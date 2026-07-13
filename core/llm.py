@@ -6,14 +6,30 @@ import requests
 SERVER_URL = "http://127.0.0.1:8080"
 MODEL_PATH = "model.gguf"
 
-
 def start_server():
-    # Check if llama-server is already running
-    try:
-        requests.get(f"{SERVER_URL}/health", timeout=1)
-        return
-    except:
-        pass
+    # Check if the model is already ready
+    while True:
+        try:
+            response = requests.post(
+                f"{SERVER_URL}/v1/chat/completions",
+                json={
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": "ping"
+                        }
+                    ],
+                    "max_tokens": 1
+                },
+                timeout=2
+            )
+
+            if response.status_code == 200:
+                print("✅ AI ready")
+                return
+
+        except:
+            break
 
     print("🚀 Starting llama server...")
 
@@ -27,17 +43,32 @@ def start_server():
         stderr=subprocess.DEVNULL
     )
 
-    # Wait for server
-    for _ in range(60):
+    print("📦 Loading model...")
+
+    while True:
         try:
-            requests.get(f"{SERVER_URL}/health", timeout=1)
-            print("✅ llama server ready")
-            return
+            response = requests.post(
+                f"{SERVER_URL}/v1/chat/completions",
+                json={
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": "ping"
+                        }
+                    ],
+                    "max_tokens": 1
+                },
+                timeout=2
+            )
+
+            if response.status_code == 200:
+                print("✅ AI ready")
+                return
+
         except:
-            time.sleep(1)
+            pass
 
-    raise RuntimeError("llama-server failed to start")
-
+        time.sleep(1)
 
 class LLM:
 

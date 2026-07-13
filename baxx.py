@@ -1,15 +1,23 @@
-from core.llm import LLM
+from core.llm import LLM, start_server
 from core.router import Router
+from core.memory import Memory
 
 with open("system_prompt.txt", "r") as f:
     prompt = f.read()
-from core.llm import start_server
 
+print("🚀 Starting llama server...")
 start_server()
+
+print("🧠 Loading AI...")
 llm = LLM(prompt)
+
+print("💾 Loading memory...")
+memory = Memory()
+
+print("🛠️ Loading tools...")
 router = Router()
 
-print("🤖 Baxx Online")
+print("\n🤖 Baxx Online")
 print("Type 'exit' to quit.\n")
 
 while True:
