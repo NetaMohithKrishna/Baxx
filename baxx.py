@@ -3,7 +3,9 @@ from core.router import Router
 
 with open("system_prompt.txt", "r") as f:
     prompt = f.read()
+from core.llm import start_server
 
+start_server()
 llm = LLM(prompt)
 router = Router()
 
