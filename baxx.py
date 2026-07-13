@@ -1,24 +1,33 @@
 from core.llm import LLM
+from core.router import Router
 
-with open("prompt.txt", "r") as f:
+with open("system_prompt.txt", "r") as f:
     prompt = f.read()
 
 llm = LLM(prompt)
+router = Router()
 
 print("🤖 Baxx Online")
 print("Type 'exit' to quit.\n")
 
 while True:
-
     user = input("You > ")
 
-    if user.lower() == "exit":
+    action, data = router.handle(user)
+
+    if action == "exit":
+        print("\n👋 Goodbye!")
         break
 
-    try:
-        answer = llm.ask(user)
-        print("\nBaxx >", answer)
+    elif action == "python":
+        print("\nBaxx >", data)
         print()
 
-    except Exception as e:
-        print("\nError:", e)
+    elif action == "llm":
+        try:
+            answer = llm.ask(data)
+            print("\nBaxx >", answer)
+            print()
+
+        except Exception as e:
+            print("\nError:", e)
