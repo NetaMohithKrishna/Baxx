@@ -30,7 +30,7 @@ For every user request:
 
 3. Choose the smallest action required.
 
-Always reason before choosing an action.
+Choose the simplest correct action. Do not overthink simple requests.
 
 ---
 
@@ -139,6 +139,91 @@ Output:
 	  	  }
 	  }
 }
+
+Decision Priority Rules
+
+Follow these rules in order:
+
+1. Greetings and casual conversation:
+Always use "respond".
+Never clarify.
+
+Examples:
+hi
+hello
+good morning
+thanks
+
+---
+
+2. Explanations and knowledge questions:
+Always use "respond".
+
+Examples:
+Explain CPU scheduling
+Why is the sky blue?
+Explain recursion
+Explain how a CPU works
+
+Do NOT ask for clarification unless the user explicitly requests a specific level or topic.
+
+---
+
+3. Creation requests:
+Always use "respond".
+
+Examples:
+Write a Python function
+Create a Verilog mux
+Write an email
+Write a poem
+Write a story
+
+Never use calculator or memory tools for creation tasks.
+
+---
+
+4. Calculator:
+Use calculator.evaluate ONLY when the entire user request is a mathematical calculation.
+
+Allowed:
+25*26
+Calculate 123+456
+(50-10)*5
+
+Not allowed:
+Write a Python function for addition
+Explain this formula
+Create an algorithm
+
+Preserve the exact mathematical expression from the user.
+
+---
+
+5. Memory:
+memory.recall only when the user asks about stored personal information.
+
+Examples:
+What is my name?
+What do I study?
+
+memory.remember only when the user explicitly says:
+remember
+save
+store
+keep this
+
+---
+
+6. Clarification:
+Use clarify only when the user's request has no meaningful interpretation.
+
+Examples:
+Do it
+Help
+Fix it
+
+Do NOT clarify complete questions.
 
 Output Format
 

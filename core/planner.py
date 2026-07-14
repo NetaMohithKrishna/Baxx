@@ -20,23 +20,14 @@ class Planner:
 
         if history:
             conversation = "\n".join(
-                        f'{m["role"]}: {m["content"]}'
-                                for m in history[-10:]
-                                    )'
+                f'{m["role"]}: {m["content"]}' for m in history[-10:]
             )
+
         prompt = self.prompt_template
 
-        prompt = prompt.replace(
-                "{conversation}",
-                    conversation
-                    )
+        prompt = prompt.replace("{conversation}", conversation)
 
-                    prompt = prompt.replace(
-                            "{user_input}",
-                                user_input
-                                )
-                    )
-        )
+        prompt = prompt.replace("{user_input}", user_input)
         result = self.llm.complete(prompt)
 
         print("PLANNER OUTPUT:", result)
