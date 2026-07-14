@@ -37,7 +37,7 @@ class ConversationManager:
 
         plan = self.planner.plan(
             self.current_task.title,
-            conversation,
+            self.history,
         )
 
         self.current_task.add_history({"plan": plan})
@@ -88,4 +88,4 @@ class ConversationManager:
         return self.history
 
     def clear_history(self):
-        self.history.clear()  
+        self.history.clear()
