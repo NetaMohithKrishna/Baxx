@@ -1,34 +1,54 @@
 class Executor:
 
-    def __init__(self, tool_manager, permissions):
+    def __init__(self, tool_manager):
         self.tools = tool_manager
-        self.permissions = permissions
 
     def execute(self, plan):
 
         results = []
 
+        if isinstance(plan, dict):
+            plan = [plan]
+
         for step in plan:
 
-            permission = step.get("permission")
+            action = step.get("action")
 
-            if permission:
-                ok = self.permissions.ask(
-                    permission,
-                    step.get("reason", "")
+            if action == "respond":
+
+                results.append({"success": True, "response": step.get("response", "")})
+
+                continue
+
+            if action == "clarify":
+
+                results.append({"success": True, "response": step.get("question", "")})
+
+                continue
+
+            if action == "permission":
+
+                results.append(
+                    {
+                        "success": False,
+                        "response": "Permission required: " + step.get("reason", ""),
+                    }
                 )
 
-                if not ok:
-                    results.append({
-                        "success": False,
-                        "error": "Permission denied"
-                    })
-                    continue
+                continue
 
-            tool = step["tool"]
+            if action == "tool":
 
-            result = self.tools.run(tool, **step)
+                tool = step.get("tool")
 
-            results.append(result)
+                arguments = step.get("arguments", {})
+
+                result = self.tools.run(tool, **arguments)
+
+                results.append({"success": True, "result": result})
+
+                continue
+
+            results.append({"success": False, "error": "Unknown action"})
 
         return results

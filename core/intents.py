@@ -1,5 +1,6 @@
 import re
 
+
 def detect_intent(text):
     text = text.lower().strip()
 
@@ -19,4 +20,3 @@ def detect_intent(text):
         return "files"
 
     return "llm"
-
