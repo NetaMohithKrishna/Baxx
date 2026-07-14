@@ -1,24 +1,33 @@
-from core.commands import Commands
+import os
 
 
 class Router:
-
-    def __init__(self):
-        self.commands = Commands()
 
     def handle(self, user_input):
 
         text = user_input.lower().strip()
 
-        # Slash commands
-        if text.startswith("/"):
-            result = self.commands.run(text)
-            if result:
-                return ("python", result)
-
-        # Exit
         if text in ["exit", "quit", "/exit"]:
-            return ("exit", None)
+            return {
+                "action": "exit"
+            }
 
-        # Everything else goes to the LLM
-        return ("llm", user_input)
+        elif text in ["clear", "/clear"]:
+            return {
+                "action": "clear"
+            }
+
+        elif text in ["settings", "/settings"]:
+            return {
+                "action": "settings"
+            }
+
+        elif text in ["reset memory", "/reset"]:
+            return {
+                "action": "reset_memory"
+            }
+
+        return {
+            "action": "planner",
+            "input": user_input
+        }

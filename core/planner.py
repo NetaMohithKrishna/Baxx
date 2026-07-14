@@ -1,31 +1,42 @@
+import json
+
 class Planner:
+
+    def __init__(self, llm):
+        self.llm = llm
+
+        with open("config/planner_prompt.txt", "r") as f:
+            self.prompt_template = f.read()
+
 
     def plan(self, user_input):
 
-        text = user_input.lower()
+        prompt = self.prompt_template.replace(
+            "{user_input}",
+            user_input
+        )
 
-        if "search" in text or "internet" in text:
-            return [
-                {
-                    "tool": "internet",
-                    "permission": "internet",
-                    "reason": "Need current information",
-                    "query": user_input
-                }
-            ]
+        result = self.llm.ask(prompt)
 
-        if "date" in text:
-            return [
-                {
-                    "tool": "date"
-                }
-            ]
+        print("PLANNER OUTPUT:", result)
 
-        if "time" in text:
-            return [
-                {
-                    "tool": "time"
-                }
-            ]
+        try:
+            result = result.strip()
 
-        return []
+            if result.startswith("```json"):
+                result = result[7:]
+
+            if result.startswith("```"):
+                result = result[3:]
+
+            if result.endswith("```"):
+                result = result[:-3]
+
+            result = result.strip()
+            return json.loads(result)
+
+        except json.JSONDecodeError:
+            return {
+                "action": "respond",
+                "response": result
+            }
