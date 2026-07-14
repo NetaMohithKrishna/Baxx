@@ -94,7 +94,4 @@ User request:
 
         except json.JSONDecodeError:
 
-            return {
-                "action": "respond",
-                "response": result
-            }
+            return {"action": "respond", "response": result}

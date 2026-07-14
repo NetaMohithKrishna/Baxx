@@ -1,6 +1,7 @@
 import json
 import os
 
+
 class PermissionManager:
     def __init__(self):
         self.file = "permissions.json"

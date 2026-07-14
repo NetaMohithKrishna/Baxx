@@ -1,3 +1,5 @@
+from core.executor import Executor
+from core.conversation import ConversationManager
 from core.llm import LLM, start_server
 from core.router import Router
 from core.tool_manager import ToolManager
@@ -21,7 +23,9 @@ planner = Planner(llm)
 
 print("🛠️ Loading tools...")
 tools = ToolManager()
+executor = Executor(tools)
 
+conversation = ConversationManager(planner=planner, executor=executor)
 
 router = Router()
 
@@ -38,8 +42,8 @@ while True:
     route = router.handle(user)
 
     if route["action"] == "exit":
-       print("\n👋 Goodbye!")
-       break
+        print("\n👋 Goodbye!")
+        break
 
     elif route["action"] == "clear":
         print("\n" * 60)
@@ -52,62 +56,12 @@ while True:
     elif route["action"] == "reset_memory":
         print("\nBaxx > Reset memory is not implemented yet.\n")
         continue
+    result = conversation.receive(route["input"])
 
-    planner_start = time.perf_counter()
+    print("\nBaxx >", result)
 
-    plan = planner.plan(route["input"])
+    total_time = time.perf_counter() - request_start
 
-    planner_time = time.perf_counter() - planner_start
-
-    if plan["action"] == "respond":
-
-        print("\nBaxx >", plan["response"])
-        print()
-
-
-    elif plan["action"] == "tool":
-
-        tool_start = time.perf_counter()
-
-        result = tools.run(
-           plan["tool"],
-           **plan.get("arguments", {})
-        )
-
-        tool_time = time.perf_counter() - tool_start
-
-        final_prompt = f"""
-You are Baxx, a helpful local AI assistant.
-
-The user asked:
-{user}
-
-A trusted tool already calculated the answer.
-
-Tool result:
-{result}
-
-Rules:
-- Use the tool result exactly.
-- Do NOT recalculate.
-- Do NOT modify numbers.
-- Do NOT add extra values.
-- Give only the final answer to the user.
-
-Answer naturally.
-"""
-        llm_start = time.perf_counter()
-
-        print("\nBaxx >", result)
-
-        llm_time = time.perf_counter() - llm_start
-        total_time = time.perf_counter() - request_start
-
-        print("\n----- DEBUG -----")
-        print(f"Planner : {planner_time:.3f} s")
-        print(f"Tool    : {tool_time:.3f} s")
-        print(f"LLM     : {llm_time:.3f} s")
-        print(f"Total   : {total_time:.3f} s")
-        print("-----------------\n")
-        print("\nBaxx >", answer)
-        print()
+    print("\n----- DEBUG -----")
+    print(f"Total : {total_time:.3f} s")
+    print("-----------------\n")

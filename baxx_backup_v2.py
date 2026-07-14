@@ -31,12 +31,10 @@ while True:
         print("\n👋 Goodbye!")
         break
 
-
     try:
 
         # Ask planner what to do
         plan = planner.plan(user)
-
 
         # Direct response
         if plan["action"] == "respond":
@@ -44,19 +42,13 @@ while True:
             print("\nBaxx >", plan["response"])
             print()
 
-
         # Tool execution
         elif plan["action"] == "tool":
 
-            result = tools.run(
-                plan["tool"],
-                **plan.get("arguments", {})
-            )
-
+            result = tools.run(plan["tool"], **plan.get("arguments", {}))
 
             print("\nTool result:", result)
             print()
-
 
     except Exception as e:
 

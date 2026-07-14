@@ -5,4 +5,4 @@ TOOLS = {
     "date": current_date,
     "time": current_time,
     "calculator": calculate,
-
+}
