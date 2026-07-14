@@ -1,5 +1,6 @@
 from tools.date_time import current_date, current_time
 from core.memory import Memory
+from tools.calculator import evaluate
 
 
 class ToolManager:
@@ -22,12 +23,21 @@ class ToolManager:
         elif tool_name == "memory.remember":
             key = kwargs.get("key")
             value = kwargs.get("value")
+
             self.memory.remember(key, value)
+
             return "OK"
 
         elif tool_name == "memory.forget":
             key = kwargs.get("key")
+
             self.memory.forget(key)
+
             return "OK"
+
+        elif tool_name == "calculator.evaluate":
+            expression = kwargs.get("expression")
+
+            return evaluate(expression)
 
         return None
