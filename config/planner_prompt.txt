@@ -35,7 +35,32 @@ Rules:
 - For every mathematical expression use calculator.evaluate.
 - If a tool is required, choose the correct tool.
 - If no tool is required, respond naturally.
+User:
+who am i
 
+Output:
+
+{
+  "action":"tool",
+  "tool":"memory.recall",
+  "arguments":{
+    "key":"name"
+  }
+}
+
+
+User:
+what is my name
+
+Output:
+
+{
+  "action":"tool",
+  "tool":"memory.recall",
+  "arguments":{
+    "key":"name"
+  }
+}
 User request:
 
 {user_input}
