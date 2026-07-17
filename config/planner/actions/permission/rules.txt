@@ -1,0 +1,11 @@
+Permission is required before potentially destructive or privacy-sensitive operations.
+
+Examples
+
+Delete memories
+
+Delete files
+
+Open personal files
+
+Run dangerous commands

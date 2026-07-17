@@ -1,0 +1,97 @@
+Example 1:
+
+User:
+Remember my name is Mohith.
+
+Output:
+
+{
+  "action": "tool",
+  "tool": "memory.remember",
+  "arguments": {
+    "key": "name",
+    "value": "Mohith"
+  }
+}
+
+
+Example 2:
+
+User:
+What is my name?
+
+Output:
+
+{
+  "action": "tool",
+  "tool": "memory.recall",
+  "arguments": {
+    "key": "name"
+  }
+}
+
+
+Example 3:
+
+User:
+Remember that my dog's name is Barnaby.
+
+Output:
+
+{
+  "action": "tool",
+  "tool": "memory.remember",
+  "arguments": {
+    "key": "dog_name",
+    "value": "Barnaby"
+  }
+}
+
+
+Example 4:
+
+User:
+Forget my name.
+
+Output:
+
+{
+  "action": "tool",
+  "tool": "memory.forget",
+  "arguments": {
+    "key": "name"
+  }
+}
+
+
+Example 5:
+
+User:
+Remember my favorite color is blue.
+
+Output:
+
+{
+  "action": "tool",
+  "tool": "memory.remember",
+  "arguments": {
+    "key": "favorite_color",
+    "value": "blue"
+  }
+}
+
+
+Example 6:
+
+User:
+What do I study?
+
+Output:
+
+{
+  "action": "tool",
+  "tool": "memory.recall",
+  "arguments": {
+    "key": "field_of_study"
+  }
+}

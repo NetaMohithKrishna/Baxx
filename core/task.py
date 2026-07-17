@@ -54,10 +54,12 @@ class Task:
         self.add_history(f"Error: {error}")
 
     def add_history(self, event):
-        self.history.append({
-            "time": time.time(),
-            "event": event,
-        })
+        self.history.append(
+            {
+                "time": time.time(),
+                "event": event,
+            }
+        )
 
     def summary(self):
         return {

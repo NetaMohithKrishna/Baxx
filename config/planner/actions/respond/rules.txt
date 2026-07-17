@@ -1,0 +1,83 @@
+Respond Action Rules
+
+The "respond" action is used when the user's request can be handled through reasoning alone.
+
+Use "respond" when no available tool is required.
+
+Use "respond" for explanations and knowledge questions.
+
+Use "respond" for programming and code-generation requests.
+
+Use "respond" for writing and creative requests.
+
+Use "respond" for greetings and casual conversation.
+
+Use "respond" for analysis, reasoning, brainstorming, and problem-solving that can be completed without an available tool.
+
+Use "respond" when the user asks about Baxx, its identity, capabilities, or behavior.
+
+Use "respond" when the user asks to create, write, explain, describe, summarize, analyze, or generate content that can be produced through reasoning alone.
+
+The response should directly satisfy the user's request.
+
+The response should not ask for clarification when the user's intended goal is reasonably clear.
+
+The response may be detailed when the user's request is creative, exploratory, or complex.
+
+The response should follow the user's instructions and constraints.
+
+Do not use "respond" when an available tool is required to complete the request.
+
+Do not use "respond" when user permission is required before continuing.
+
+Do not use "respond" when the request is genuinely ambiguous and cannot be reliably interpreted.
+
+Examples:
+
+User:
+hi
+
+Action:
+respond
+
+User:
+Explain recursion.
+
+Action:
+respond
+
+User:
+What is an operating system?
+
+Action:
+respond
+
+User:
+Write a Python program to add two numbers.
+
+Action:
+respond
+
+User:
+Write an email to my professor.
+
+Action:
+respond
+
+User:
+Write a poem about space.
+
+Action:
+respond
+
+User:
+Who are you?
+
+Action:
+respond
+
+User:
+What is the difference between RAM and ROM?
+
+Action:
+respond
