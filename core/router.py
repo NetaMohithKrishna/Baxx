@@ -1,6 +1,3 @@
-import os
-
-
 class Router:
 
     def handle(self, user_input):

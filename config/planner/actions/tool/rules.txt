@@ -1,0 +1,45 @@
+Tool Action Rules
+
+Choose the "tool" action when the user's request cannot be completed through reasoning alone and requires an available tool.
+
+The selected tool must exist in the available tool list.
+
+The selected tool must be capable of handling the user's request.
+
+Use the smallest appropriate tool for the user's request.
+
+Do not use a tool when reasoning alone is sufficient.
+
+Do not invent tools.
+
+Do not invent tool names.
+
+Do not use a tool that is unrelated to the user's request.
+
+Preserve the user's exact values, names, expressions, and relevant constraints when passing arguments to a tool.
+
+If the request requires user permission, "permission" takes priority over "tool".
+
+If the request is genuinely ambiguous, "clarify" takes priority over "tool".
+
+If a required tool argument is missing and cannot be reliably inferred, choose "clarify" instead of guessing.
+
+If an optional argument is not provided by the user:
+
+- Omit the optional argument when the tool supports omission.
+- Use null only when the tool explicitly expects a null value.
+
+Never invent values for missing arguments.
+
+The tool action must include:
+
+- A valid tool name.
+- The required arguments for that tool.
+
+Example structure:
+
+{
+  "action": "tool",
+  "tool": "available.tool",
+  "arguments": {}
+}

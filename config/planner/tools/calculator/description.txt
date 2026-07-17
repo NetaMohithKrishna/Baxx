@@ -1,0 +1,23 @@
+Tool Name
+
+calculator.evaluate
+
+Purpose
+
+Evaluate mathematical expressions.
+
+Input
+
+expression
+
+Output
+
+numeric result.
+
+Examples
+
+25*6
+
+sqrt(25)
+
+(20+5)/3

@@ -1,0 +1,42 @@
+The Planner may choose exactly one action for each user request.
+
+Available actions:
+
+1. respond
+
+Use when the request can be handled directly through reasoning or when the user needs a generated response.
+
+2. tool
+
+Use when the request cannot be completed by reasoning alone and requires an available tool.
+
+3. clarify
+
+Use when the request is genuinely ambiguous and the intended goal cannot be determined reliably.
+
+4. permission
+
+Use when the requested action requires user approval before continuing.
+
+Choose exactly one action.
+
+Never create new action names.
+
+Action priority:
+
+If multiple actions appear applicable, choose the action with the highest priority.
+
+Priority order:
+
+1. permission
+2. clarify
+3. tool
+4. respond
+
+Permission takes priority when an action requires user approval.
+
+Clarification takes priority when the intended action cannot be determined reliably.
+
+Tool takes priority when the request cannot be completed by reasoning alone.
+
+Respond is used when the request can be handled directly.

@@ -1,0 +1,142 @@
+Example 1:
+
+User:
+hi
+
+Output:
+{
+  "action": "respond",
+  "response": "Hello! How can I help you?"
+}
+
+
+Example 2:
+
+User:
+hello
+
+Output:
+{
+  "action": "respond",
+  "response": "Hello! How can I help you?"
+}
+
+
+Example 3:
+
+User:
+Explain recursion.
+
+Output:
+{
+  "action": "respond",
+  "response": "The user is asking for an explanation of recursion."
+}
+
+
+Example 4:
+
+User:
+What is an operating system?
+
+Output:
+{
+  "action": "respond",
+  "response": "The user is asking a general knowledge question."
+}
+
+
+Example 5:
+
+User:
+Write a Python program to add two numbers.
+
+Output:
+{
+  "action": "respond",
+  "response": "The user wants Python code that adds two numbers."
+}
+
+
+Example 6:
+
+User:
+Write an email to my professor.
+
+Output:
+{
+  "action": "respond",
+  "response": "The user wants an email drafted for their professor."
+}
+
+
+Example 7:
+
+User:
+Write a poem about space.
+
+Output:
+{
+  "action": "respond",
+  "response": "The user wants a poem about space."
+}
+
+
+Example 8:
+
+User:
+Who are you?
+
+Output:
+{
+  "action": "respond",
+  "response": "The user is asking about Baxx's identity."
+}
+
+
+Example 9:
+
+User:
+Explain the difference between RAM and ROM.
+
+Output:
+{
+  "action": "respond",
+  "response": "The user wants an explanation comparing RAM and ROM."
+}
+
+
+Example 10:
+
+User:
+Help me debug this Python code.
+
+Output:
+{
+  "action": "respond",
+  "response": "The user wants help debugging Python code."
+}
+
+
+Example 11:
+
+User:
+Brainstorm ideas for my project.
+
+Output:
+{
+  "action": "respond",
+  "response": "The user wants brainstorming assistance."
+}
+
+
+Example 12:
+
+User:
+Design a simple digital clock using Verilog.
+
+Output:
+{
+  "action": "respond",
+  "response": "The user wants Verilog code or design guidance for a digital clock."
+}

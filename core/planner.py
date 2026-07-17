@@ -1,13 +1,12 @@
 import json
+from core.prompt_loader import load_planner_prompt
 
 
 class Planner:
 
     def __init__(self, llm):
         self.llm = llm
-
-        with open("config/planner_prompt.txt", "r") as f:
-            self.prompt_template = f.read()
+        self.prompt_template = load_planner_prompt()
 
     def plan(self, task, history=None):
 
