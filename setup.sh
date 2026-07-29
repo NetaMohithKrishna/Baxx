@@ -5,127 +5,88 @@ echo "====================================="
 echo "        Baxx One-Click Installer"
 echo "====================================="
 
-# -------------------------------------
+# Detect platform
+if [ -d "/data/data/com.termux/files/home" ]; then
+    PLATFORM="termux"
+else
+    PLATFORM="linux"
+fi
 
-# Update system
+echo "Detected platform: $PLATFORM"
 
-# -------------------------------------
+# Install dependencies
+echo "[1/5] Installing system dependencies..."
 
-echo "[1/8] Updating packages..."
-sudo apt update
+if [ "$PLATFORM" = "termux" ]; then
+    pkg update -y
+    pkg install -y git wget curl cmake clang make python
+else
+    sudo apt update
+    sudo apt install -y git curl wget build-essential cmake python3 python3-pip python3-venv
+fi
 
-# -------------------------------------
-
-# Install required packages
-
-# -------------------------------------
-
-echo "[2/8] Installing required packages..."
-sudo apt install -y \
-git \
-curl \
-wget \
-build-essential \
-cmake \
-python3 \
-python3-pip \
-python3-venv
-
-# -------------------------------------
-
-# Create Python virtual environment
-
-# -------------------------------------
-
-echo "[3/8] Creating Python virtual environment..."
+# Create virtual environment
+echo "[2/5] Creating Python virtual environment..."
 
 if [ ! -d ".venv" ]; then
-python3 -m venv .venv
+    python3 -m venv .venv
 fi
 
 source .venv/bin/activate
 
-# -------------------------------------
-
-# Install Python dependencies
-
-# -------------------------------------
-
-echo "[4/8] Installing Python dependencies..."
+# Install Python packages
+echo "[3/5] Installing Python dependencies..."
 
 pip install --upgrade pip
-pip install requests sympy
-
-# -------------------------------------
+pip install -r requirements.txt
 
 # Install llama.cpp
-
-# -------------------------------------
-
-echo "[5/8] Installing llama.cpp..."
+echo "[4/5] Installing llama.cpp..."
 
 if [ ! -d "$HOME/llama.cpp" ]; then
-git clone https://github.com/ggml-org/llama.cpp.git "$HOME/llama.cpp"
+    git clone --depth 1 --branch b4770 https://github.com/ggml-org/llama.cpp.git "$HOME/llama.cpp"
 fi
 
 cd "$HOME/llama.cpp"
 
+rm -rf build
 cmake -B build
-cmake --build build -j
+cmake --build build -j1
 
-# -------------------------------------
+# Configure PATH
+LLAMA_BIN="$HOME/llama.cpp/build/bin"
 
-# Add llama-server to PATH
-
-# -------------------------------------
-
-echo "[6/8] Configuring llama-server..."
-
-if ! grep -q "llama.cpp/build/bin" "$HOME/.bashrc"; then
-echo 'export PATH="$HOME/llama.cpp/build/bin:$PATH"' >> "$HOME/.bashrc"
+if ! grep -q "$LLAMA_BIN" "$HOME/.bashrc"; then
+    echo "export PATH=\\"$LLAMA_BIN:\\$PATH\\"" >> "$HOME/.bashrc"
 fi
 
-export PATH="$HOME/llama.cpp/build/bin:$PATH"
+export PATH="$LLAMA_BIN:$PATH"
 
-# -------------------------------------
+# Verify installation
+echo "[5/5] Verifying installation..."
 
-# Download model
-
-# -------------------------------------
-
-echo "[7/8] Checking model..."
-
-cd "$OLDPWD"
-
-MODEL="model.gguf"
-
-if [ ! -f "$MODEL" ]; then
-echo
-echo "Model not found."
-echo
-echo "Place your GGUF model in the Baxx folder with the name:"
-echo
-echo "    model.gguf"
-echo
-echo "Then run setup.sh again."
-echo
-exit 1
+if command -v llama-server >/dev/null 2>&1; then
+    echo "llama-server installed successfully."
+else
+    echo "Error: llama-server not found."
+    exit 1
 fi
 
-# -------------------------------------
+cd - >/dev/null
 
-# Done
+mkdir -p models
 
-# -------------------------------------
-
-echo "[8/8] Installation complete!"
 echo
 echo "====================================="
-echo "Baxx is ready."
+echo "Baxx installation completed successfully."
+echo
+echo "Next steps:"
+echo "1. Download any GGUF model."
+echo "2. Place it in this folder as: model.gguf"
+echo
+echo "Recommended: Qwen2.5-3B-Instruct-Q4_K_M.gguf"
 echo
 echo "To start Baxx:"
-echo
-echo "    source .venv/bin/activate"
-echo "    python3 baxx.py"
-echo
+echo "  source .venv/bin/activate"
+echo "  python3 baxx.py"
 echo "====================================="
