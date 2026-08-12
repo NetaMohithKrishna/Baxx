@@ -53,20 +53,20 @@ rm -rf build
 cmake -B build
 cmake --build build -j1
 
-# Configure PATH
-LLAMA_BIN="$HOME/llama.cpp/build/bin"
-
-if ! grep -q "$LLAMA_BIN" "$HOME/.bashrc"; then
-    echo "export PATH=\\"$LLAMA_BIN:\\$PATH\\"" >> "$HOME/.bashrc"
+# Install binaries into PATH
+if [ "$PLATFORM" = "linux" ]; then
+    sudo install -m 755 build/bin/llama-server /usr/local/bin/llama-server
+    sudo install -m 755 build/bin/llama-cli /usr/local/bin/llama-cli
+else
+    install -m 755 build/bin/llama-server "$PREFIX/bin/llama-server"
+    install -m 755 build/bin/llama-cli "$PREFIX/bin/llama-cli"
 fi
-
-export PATH="$LLAMA_BIN:$PATH"
 
 # Verify installation
 echo "[5/5] Verifying installation..."
 
 if command -v llama-server >/dev/null 2>&1; then
-    echo "llama-server installed successfully."
+    echo "llama-server installed successfully: $(command -v llama-server)"
 else
     echo "Error: llama-server not found."
     exit 1
@@ -84,7 +84,9 @@ echo "Next steps:"
 echo "1. Download any GGUF model."
 echo "2. Place it in this folder as: model.gguf"
 echo
-echo "Recommended: Qwen2.5-3B-Instruct-Q4_K_M.gguf"
+echo "Recommended (Desktop-8GB RAM) : Qwen2.5-3B-Instruct-Q4_K_M.gguf"
+echo "Recommended (Desktop-16GB RAM): Qwen2.5-7B-Instruct-Q4_K_M.gguf"
+echo "Recommended (Termux/6 GB phones): Qwen2.5-3B-Instruct-Q4_K_M.gguf"
 echo
 echo "To start Baxx:"
 echo "  source .venv/bin/activate"
