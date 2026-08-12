@@ -59,6 +59,30 @@ At the end of the installation you should see:
 ```text
 llama-server installed successfully.
 ```
+## Verify the Installation
+
+Before downloading a model, verify that `llama-server` is available:
+
+```bash
+which llama-server
+llama-server --version
+```
+
+Expected output:
+
+```text
+/usr/local/bin/llama-server
+```
+
+or another valid path.
+
+If `which llama-server` returns nothing, run:
+
+```bash
+source ~/.bashrc
+```
+
+or restart the terminal before continuing.
 
 ---
 
@@ -96,7 +120,7 @@ Download the model:
 
 ```bash
 wget -O models/model.gguf \
-https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf
+https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf
 ```
 
 Copy it to the location expected by Baxx:
@@ -200,7 +224,7 @@ chmod +x setup.sh
 
 mkdir -p models
 wget -O models/model.gguf \
-https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf
+https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf
 
 cp models/model.gguf model.gguf
 
