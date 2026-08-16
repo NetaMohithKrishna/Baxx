@@ -1,7 +1,0 @@
-User
-Delete all memories
-
-{
- "action":"permission",
- "reason":"..."
-}
