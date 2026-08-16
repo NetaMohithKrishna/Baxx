@@ -1,237 +1,157 @@
+import os
 import subprocess
 import time
-
 import requests
 
-SERVER_URL = "http://127.0.0.1:8080"
-CHAT_URL = f"{SERVER_URL}/v1/chat/completions"
 
-MODEL_PATH = "model.gguf"
+SERVER_URL = "http://127.0.0.1:8080/completion"
+
+# Adjust these paths if needed
+LLAMA_SERVER = os.path.expanduser("~/llama.cpp/build/bin/llama-server")
+MODEL_PATH = os.path.expanduser("~/Baxx/model.gguf")
+
+_server_process = None
 
 
 def start_server():
+    """Start llama-server if it is not already running."""
+    global _server_process
+
+    # Already running
+    if _server_process and _server_process.poll() is None:
+        return
 
     print("🚀 Starting local AI server...")
 
-    try:
-
-        subprocess.Popen(
-            [
-                "llama-server",
-                "-m",
-                MODEL_PATH,
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "8080",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-    except FileNotFoundError:
-
-        raise RuntimeError(
-            "llama-server was not found. "
-            "Make sure llama-server is installed and available in PATH."
-        )
+    _server_process = subprocess.Popen(
+        [
+            LLAMA_SERVER,
+            "-m", MODEL_PATH,
+            "--ctx-size", "2048",
+            "--threads", "6",
+            "--gpu-layers", "35",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
     print("⏳ Waiting for AI server...")
 
-    for _ in range(30):
-
+    for _ in range(60):
         try:
-
-            response = requests.get(
-                f"{SERVER_URL}/health",
+            requests.post(
+                SERVER_URL,
+                json={"prompt": "ping", "n_predict": 1},
                 timeout=2,
             )
-
-            if response.status_code == 200:
-
-                print("✅ AI server is ready.")
-                return
-
-        except requests.RequestException:
-
-            pass
-
-        time.sleep(1)
+            print("✅ AI server is ready.")
+            return
+        except Exception:
+            time.sleep(1)
 
     raise RuntimeError("The AI server did not become ready in time.")
 
 
 class LLM:
-
     def __init__(self, system_prompt):
-
         self.system_prompt = system_prompt
         self.request_count = 0
 
-        self.history = []
-
-    def _send_request(
+    def complete(
         self,
-        messages,
-        temperature=0.0,
-        max_tokens=512,
+        prompt,
+        max_tokens=256,
+        temperature=0.7,
+        retries=2,
     ):
+        """
+        Send a completion request to llama-server.
+
+        Returns:
+        {
+            "text": generated_text,
+            "metrics": {
+                "prompt_tokens": int,
+                "completion_tokens": int,
+                "prompt_ms": float,
+                "generation_ms": float,
+                "tokens_per_second": float,
+                "total_ms": float,
+            }
+        }
+        """
+
+        full_prompt = (
+            self.system_prompt
+            + "\\n\\nUser: "
+            + prompt
+            + "\\nBaxx:"
+        )
+
+        self.request_count += 1
+        print(f"\\n🧠 LLM REQUEST #{self.request_count}")
 
         payload = {
-            "messages": messages,
+            "prompt": full_prompt,
+            "n_predict": max_tokens,
             "temperature": temperature,
-            "max_tokens": max_tokens,
+            "stream": False,
         }
 
-        max_attempts = 2
+        last_error = None
 
-        for attempt in range(max_attempts):
-
+        for attempt in range(retries + 1):
             try:
-
                 response = requests.post(
-                    CHAT_URL,
+                    SERVER_URL,
                     json=payload,
-                    timeout=(
-                        10,
-                        90,
-                    ),
+                    timeout=180,
                 )
 
                 response.raise_for_status()
 
                 data = response.json()
 
-                return data["choices"][0]["message"]["content"]
+                timings = data.get("timings", {})
 
-            except requests.exceptions.ConnectTimeout:
+                metrics = {
+                    "prompt_tokens": timings.get("prompt_n", 0),
+                    "completion_tokens": timings.get("predicted_n", 0),
+                    "prompt_ms": timings.get("prompt_ms", 0.0),
+                    "generation_ms": timings.get("predicted_ms", 0.0),
+                    "tokens_per_second": timings.get(
+                        "predicted_per_second",
+                        0.0,
+                    ),
+                    "total_ms": (
+                        timings.get("prompt_ms", 0.0)
+                        + timings.get("predicted_ms", 0.0)
+                    ),
+                }
 
-                print(
-                    f"\n⚠️ AI server connection timeout "
-                    f"(attempt {attempt + 1}/{max_attempts})"
-                )
+                return {
+                    "text": data.get("content", "").strip(),
+                    "metrics": metrics,
+                }
 
-                if attempt < max_attempts - 1:
-
-                    time.sleep(1)
-
-                    continue
-
-                raise RuntimeError("The AI server could not be reached.")
-
-            except requests.exceptions.ReadTimeout:
-
-                print(
-                    f"\n⚠️ AI server response timeout "
-                    f"(attempt {attempt + 1}/{max_attempts})"
-                )
-
-                if attempt < max_attempts - 1:
-
+            except requests.Timeout as e:
+                last_error = e
+                if attempt < retries:
+                    print(
+                        f"\\n⚠️ AI server response timeout (attempt {attempt + 1}/{retries})"
+                    )
                     print("🔄 Retrying the AI request...")
-
-                    time.sleep(1)
-
                     continue
 
-                raise RuntimeError("The AI server took too long to respond.")
-
-            except requests.exceptions.ConnectionError:
-
-                print(
-                    f"\n⚠️ AI server connection error "
-                    f"(attempt {attempt + 1}/{max_attempts})"
-                )
-
-                if attempt < max_attempts - 1:
-
+            except requests.RequestException as e:
+                last_error = e
+                if attempt < retries:
+                    print(
+                        f"\\n⚠️ AI server connection error (attempt {attempt + 1}/{retries})"
+                    )
                     print("🔄 Retrying the AI request...")
-
-                    time.sleep(1)
-
                     continue
 
-                raise RuntimeError("The AI server is unavailable.")
-
-            except requests.exceptions.HTTPError as e:
-
-                print(
-                    "\n⚠️ AI server HTTP error:",
-                    e,
-                )
-
-                raise RuntimeError("The AI server returned an error.")
-
-            except requests.exceptions.RequestException as e:
-
-                print(
-                    "\n⚠️ AI request failed:",
-                    repr(e),
-                )
-
-                raise RuntimeError("The AI request failed.")
-
-            except (KeyError, IndexError, TypeError, ValueError):
-
-                print("\n⚠️ Invalid response received from AI server.")
-
-                raise RuntimeError("The AI server returned an invalid response.")
-
-    def complete(self, prompt):
-        self.request_count += 1
-
-        print(f"\n🧠 LLM REQUEST #{self.request_count}")
-        
-        messages = [
-            {
-                "role": "system",
-                "content": self.system_prompt,
-            },
-            {
-                "role": "user",
-                "content": prompt,
-            },
-        ]
-
-        return self._send_request(
-            messages,
-            temperature=0.0,
-            max_tokens=512,
+        raise RuntimeError(
+            f"The AI server request failed: {last_error}"
         )
-
-    def ask(self, user_input):
-
-        self.history.append(
-            {
-                "role": "user",
-                "content": user_input,
-            }
-        )
-
-        messages = [
-            {
-                "role": "system",
-                "content": self.system_prompt,
-            }
-        ]
-
-        messages.extend(self.history)
-
-        response = self._send_request(
-            messages,
-            temperature=0.7,
-            max_tokens=512,
-        )
-
-        self.history.append(
-            {
-                "role": "assistant",
-                "content": response,
-            }
-        )
-
-        return response
-
-    def clear_history(self):
-
-        self.history.clear()
