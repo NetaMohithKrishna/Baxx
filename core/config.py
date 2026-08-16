@@ -1,0 +1,100 @@
+from pathlib import Path
+
+
+# --------------------------------------------------
+# Baxx v3 paths
+# --------------------------------------------------
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+CORE_DIR = BASE_DIR / "core"
+TOOLS_DIR = BASE_DIR / "tools"
+PROMPTS_DIR = BASE_DIR / "prompts"
+
+MEMORY_FILE = BASE_DIR / "memory.json"
+PERMISSIONS_FILE = BASE_DIR / "permissions.json"
+SYSTEM_PROMPT_FILE = PROMPTS_DIR / "system.txt"
+
+
+# --------------------------------------------------
+# LLM configuration
+# --------------------------------------------------
+
+LLM_SERVER_URL = "http://127.0.0.1:8080"
+
+LLM_COMPLETION_ENDPOINT = f"{LLM_SERVER_URL}/completion"
+
+# Keep this deliberately small initially.
+# We will benchmark different values later.
+CONTEXT_SIZE = 2048
+
+# Maximum generated tokens for a normal response.
+MAX_TOKENS = 256
+
+# Sampling
+TEMPERATURE = 0.7
+TOP_P = 0.9
+TOP_K = 40
+
+# Request timeout in seconds.
+LLM_TIMEOUT = 120
+
+
+# --------------------------------------------------
+# Application configuration
+# --------------------------------------------------
+
+APP_NAME = "Baxx"
+APP_VERSION = "3.0.0"
+
+DEBUG = True
+
+
+# --------------------------------------------------
+# Memory configuration
+# --------------------------------------------------
+
+MEMORY_ENABLED = True
+
+
+# --------------------------------------------------
+# Telemetry configuration
+# --------------------------------------------------
+
+TELEMETRY_ENABLED = True
+
+
+def validate():
+    """
+    Validate basic Baxx configuration.
+    """
+
+    if CONTEXT_SIZE <= 0:
+        raise ValueError("CONTEXT_SIZE must be greater than zero")
+
+    if MAX_TOKENS <= 0:
+        raise ValueError("MAX_TOKENS must be greater than zero")
+
+    if not 0 <= TEMPERATURE:
+        raise ValueError("TEMPERATURE cannot be negative")
+
+    if not 0 < TOP_P <= 1:
+        raise ValueError("TOP_P must be between 0 and 1")
+
+    if TOP_K <= 0:
+        raise ValueError("TOP_K must be greater than zero")
+
+    if LLM_TIMEOUT <= 0:
+        raise ValueError("LLM_TIMEOUT must be greater than zero")
+
+
+if __name__ == "__main__":
+    validate()
+
+    print(f"{APP_NAME} v{APP_VERSION}")
+    print(f"Base directory : {BASE_DIR}")
+    print(f"LLM server     : {LLM_SERVER_URL}")
+    print(f"Context size   : {CONTEXT_SIZE}")
+    print(f"Max tokens     : {MAX_TOKENS}")
+    print(f"Memory         : {MEMORY_ENABLED}")
+    print(f"Telemetry      : {TELEMETRY_ENABLED}")
