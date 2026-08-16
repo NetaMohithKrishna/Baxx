@@ -1,6 +1,6 @@
 from core.task_manager import TaskManager
 from core.permission_manager import PermissionManager
-
+from core.telemetry import telemetry
 
 class ConversationManager:
 
@@ -27,7 +27,7 @@ class ConversationManager:
         self.history = []
 
     def receive(self, user_input):
-
+        telemetry.reset()
         self.history.append(
             {
                 "role": "user",
@@ -74,7 +74,14 @@ class ConversationManager:
         self.task_manager.planning(self.current_task)
 
         return self.process_task()
-
+        summary = telemetry.summary()
+        print("\n=== REQUEST SUMMARY ===")
+        print(f"LLM calls:            {summary['llm_calls']}")
+        print(f"Prompt tokens:        {summary['prompt_tokens']}")
+        print(f"Completion tokens:    {summary['completion_tokens']}")
+        print(f"Total LLM time:       {summary['llm_time_ms']/1000:.2f}s")
+        print(f"Total request time:   {summary['request_time_ms']/1000:.2f}s")
+        return response
     def process_task(self):
 
         if not self.classifier:
@@ -172,7 +179,10 @@ Reply with only the answer to the user.
 """
 
         response = self.planner.llm.complete(prompt)
-
+        telemetry.record_llm(
+              "conversation",
+              result["metrics"],
+        )
         self.history.append(
             {
                 "role": "assistant",

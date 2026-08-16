@@ -1,52 +1,35 @@
-import json
 from core.prompt_loader import load_planner_prompt
+from core.telemetry import telemetry
 
 
 class Planner:
-
     def __init__(self, llm):
         self.llm = llm
-        self.prompt_template = load_planner_prompt()
+        self.prompt = load_planner_prompt()
 
-    def plan(self, task, history=None):
+        print(
+            f"\nPlanner prompt size: {len(self.prompt)} characters"
+        )
 
-        # Support Task object or normal string
-        if hasattr(task, "__dict__") and "title" in task.__dict__:
-            user_input = task.title
-        else:
-            user_input = task
-        conversation = ""
+    def plan(
+        self,
+        user_input,
+        history=None,
+    ):
+        prompt = self.prompt.replace(
+            "{user_input}",
+            user_input,
+        )
 
-        if history:
-            conversation = "\n".join(
-                f'{m["role"]}: {m["content"]}' for m in history[-10:]
-            )
+        result = self.llm.complete(
+            prompt,
+            max_tokens=256,
+            temperature=0.0,
+        )
 
-        prompt = self.prompt_template
+        telemetry.record_llm(
+            "planner",
+            result["metrics"],
+        )
 
-        prompt = prompt.replace("{conversation}", conversation)
-
-        prompt = prompt.replace("{user_input}", user_input)
-        result = self.llm.complete(prompt)
-
-        print("PLANNER OUTPUT:", result)
-
-        try:
-            result = result.strip()
-
-            if result.startswith("```json"):
-                result = result[7:]
-
-            if result.startswith("```"):
-                result = result[3:]
-
-            if result.endswith("```"):
-                result = result[:-3]
-
-            result = result.strip()
-
-            return json.loads(result)
-
-        except json.JSONDecodeError:
-
-            return {"action": "respond", "response": result}
+        return result["text"]
