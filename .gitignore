@@ -1,0 +1,5 @@
+model.gguf
+__pycache__/
+*.pyc
+.venv/
+.cache/
