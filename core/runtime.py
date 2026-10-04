@@ -24,7 +24,7 @@ class LLMRuntime:
         server_path=None,
         threads=6,
         context_size=None,
-        startup_timeout=30,
+        startup_timeout=90,
         gpu_layers=22,
         flash_attention=True,
     ):
