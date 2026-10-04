@@ -1,0 +1,801 @@
+from pathlib import Path
+
+from core.config import (
+    APP_NAME,
+    APP_VERSION,
+    SYSTEM_PROMPT_FILE,
+)
+from core.conversation import Conversation
+from core.llm import LLM, LLMError
+from core.memory import Memory
+from core.router import Router
+from core.runtime import LLMRuntime
+from core.telemetry import telemetry
+from core.config import MEMORY_ENABLED
+from core.facts import get_reference
+from tools.calculator import calculate, format_result, CalculatorError
+from tools.date_time import get_time, get_date
+
+
+DEFAULT_SYSTEM_PROMPT = (
+    "You are Baxx, a concise local AI assistant. "
+    "Answer directly and accurately. "
+    "By default, answer in 1-2 sentences and about 35 words or fewer. Do not show a word count or add labels such as '(35 words)'. "
+    "Use memory only for facts explicitly provided. "
+    "Do not invent hardware capabilities or facts. "
+    "Give more detail only when the user asks for it."
+)
+
+
+class Baxx:
+
+    def __init__(self):
+
+        self.router = Router()
+        self.memory = Memory()
+
+        self.conversation = Conversation(
+            max_turns=2,
+            max_chars=3000,
+            system_prompt="",
+        )
+
+        self.runtime = LLMRuntime(
+            threads=6,
+            context_size=2048,
+        )
+
+        self.llm = LLM()
+
+        self.system_prompt = (
+            "You are Baxx. "
+            "Answer accurately and concisely. "
+            "Use provided memory only when relevant. "
+            "Do not invent hardware facts or specifications. "
+            "For hardware families with multiple variants, "
+            "do not assume a CPU core, clock speed, memory, storage, "
+            "or peripheral unless the variant is known. "
+            "When uncertain, state the general fact instead."
+        )
+
+        self.running = False
+
+    # ==================================================
+    # SYSTEM PROMPT
+    # ==================================================
+
+    def _load_system_prompt(self):
+
+        path = Path(SYSTEM_PROMPT_FILE)
+
+        try:
+            text = path.read_text(
+                encoding="utf-8"
+            ).strip()
+
+            if text:
+                return text
+
+        except OSError:
+            pass
+
+        return DEFAULT_SYSTEM_PROMPT
+
+    # ==================================================
+    # START
+    # ==================================================
+
+    def start(self):
+
+        print("=" * 32)
+        print(f"{APP_NAME} v{APP_VERSION}")
+        print("=" * 32)
+        print("Type /help for commands.")
+        print("Type /exit to quit.")
+        print()
+
+        self.running = True
+
+        try:
+            self.loop()
+
+        except KeyboardInterrupt:
+            print()
+
+        finally:
+            self.shutdown()
+
+    # ==================================================
+    # MAIN LOOP
+    # ==================================================
+
+    def loop(self):
+
+        while self.running:
+
+            try:
+                user_input = input(
+                    "Baxx > "
+                ).strip()
+
+            except EOFError:
+                break
+
+            except KeyboardInterrupt:
+                print()
+                break
+
+            if not user_input:
+                continue
+
+            if user_input.lower() in (
+                "/exit",
+                "/quit",
+                "/q",
+            ):
+                break
+
+            self.handle(
+                user_input
+            )
+
+    # ==================================================
+    # REQUEST HANDLER
+    # ==================================================
+
+    def handle(self, user_input):
+
+        request = telemetry.start_request()
+
+        try:
+
+            # ------------------------------------------
+            # Commands are handled before routing.
+            # ------------------------------------------
+
+            if user_input.lower() == "/help":
+
+                request.route = "command"
+
+                self._help()
+                return
+
+            if user_input.lower() == "/status":
+
+                request.route = "command"
+
+                self._status()
+                return
+
+            if user_input.lower() == "/memory":
+
+                request.route = "command"
+
+                self._show_memory()
+                return
+
+            if user_input.lower().startswith(
+                "/remember "
+            ):
+
+                request.route = "command"
+
+                self._remember(
+                    user_input[
+                        len("/remember "):
+                    ]
+                )
+                return
+
+            if user_input.lower().startswith(
+                "/forget "
+            ):
+
+                request.route = "command"
+
+                self._forget(
+                    user_input[
+                        len("/forget "):
+                    ]
+                )
+                return
+
+            if user_input.lower() == "/clear-short":
+
+                request.route = "command"
+
+                self.memory.clear_session()
+
+                print(
+                    "Baxx: Short-term memory cleared."
+                )
+
+                return
+
+            if user_input.lower() == "/clear-memory":
+
+                request.route = "command"
+
+                self.memory.clear_session()
+                self.memory.clear_long()
+
+                print(
+                    "Baxx: All memory cleared."
+                )
+
+                return
+
+            # ------------------------------------------
+            # Deterministic / LLM router
+            # ------------------------------------------
+
+            route, data = self.router.route(
+                user_input
+            )
+
+            request.route = route
+
+            # ------------------------------------------
+            # EMPTY
+            # ------------------------------------------
+
+            if route == "empty":
+                return
+
+            # ------------------------------------------
+            # FIXED RESPONSE
+            # ------------------------------------------
+
+            if route == "respond":
+
+                result = data["text"]
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # TIME
+            # ------------------------------------------
+
+            if route == "time":
+
+                result = get_time()
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # DATE
+            # ------------------------------------------
+
+            if route == "date":
+
+                result = get_date()
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # CALCULATOR
+            # ------------------------------------------
+
+            if route == "calculator":
+
+                try:
+
+                    result = format_result(
+                        calculate(
+                            data["expression"]
+                        )
+                    )
+
+                except CalculatorError as exc:
+
+                    result = (
+                        f"Calculator error: {exc}"
+                    )
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # LLM
+            # ------------------------------------------
+
+            if route == "llm":
+
+                result = self._ask_llm(
+                    user_input,
+                    request,
+                )
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # UNKNOWN
+            # ------------------------------------------
+
+            result = (
+                "I don't know how to handle "
+                "that request yet."
+            )
+
+            print(
+                f"Baxx: {result}"
+            )
+
+            self._record_turn(
+                user_input,
+                result,
+            )
+
+        except LLMError as exc:
+
+            request.error = str(exc)
+
+            print(
+                f"Baxx: LLM error: {exc}"
+            )
+
+        except Exception as exc:
+
+            request.error = str(exc)
+
+            print(
+                f"Baxx: Error: {exc}"
+            )
+
+        finally:
+
+            telemetry.finish_request()
+
+            request.print_summary()
+
+    # ==================================================
+    # BUILD LLM PROMPT
+    # ==================================================
+
+    def _build_llm_prompt(
+        self,
+        user_input: str,
+        memory_context: str = "",
+    ) -> str:
+        """Build the smallest useful grounded prompt."""
+
+        reference = get_reference(user_input)
+
+        lowered = " " + user_input.lower().strip() + " "
+
+        followup_markers = (
+            "tell me more",
+            "explain more",
+            "more details",
+            "continue",
+            "what about",
+            "how about",
+            "why is that",
+            "what did you mean",
+            "earlier",
+            "previous",
+            "that ",
+            "this ",
+            "it ",
+            "they ",
+            "them ",
+            "those ",
+            "these ",
+        )
+
+        needs_history = any(
+            marker in lowered
+            for marker in followup_markers
+        )
+
+        # Ultra-small prompt for direct trusted-reference questions.
+        if reference and not memory_context and not needs_history:
+            return (
+                "Answer accurately and concisely using only the reference. "
+                "Do not invent specifications.\n"
+                f"Reference: {reference}\n"
+                f"User: {user_input.strip()}\n"
+                "Assistant:"
+            )
+
+        system = (
+            "You are Baxx. "
+            "Answer accurately and concisely. "
+            "Use supplied facts and memory when relevant. "
+            "Do not invent hardware specifications."
+        )
+
+        parts = [system]
+
+        if reference:
+            parts.append("Trusted reference:\n" + reference)
+
+        if memory_context:
+            parts.append("Relevant memory:\n" + memory_context)
+
+        if needs_history:
+            messages = self.conversation.get_messages()
+
+            if len(messages) >= 2:
+                previous_user = messages[-2]
+                previous_assistant = messages[-1]
+
+                if isinstance(previous_user, dict):
+                    previous_user_text = previous_user.get("content", "")
+                else:
+                    previous_user_text = previous_user.content
+
+                if isinstance(previous_assistant, dict):
+                    previous_assistant_text = previous_assistant.get("content", "")
+                else:
+                    previous_assistant_text = previous_assistant.content
+
+                followup_reference = get_reference(previous_user_text)
+
+                if followup_reference and not reference:
+                    parts.append(
+                        "Trusted reference:\n" + followup_reference
+                    )
+
+                followup_memory = self.memory.build_context(
+                    previous_user_text,
+                    limit=2,
+                    long_only=True,
+                ).strip()
+
+                if followup_memory and not memory_context:
+                    parts.append(
+                        "Relevant memory:\n" + followup_memory
+                    )
+
+                parts.append(
+                    "Previous exchange:\n"
+                    f"User: {previous_user_text}\n"
+                    f"Assistant: {previous_assistant_text}"
+                )
+
+        parts.append("User: " + user_input.strip())
+        parts.append("Assistant:")
+
+        return "\n\n".join(parts)
+
+    # ==================================================
+    # LLM REQUEST
+    # ==================================================
+
+    def _ask_llm(
+        self,
+        user_input,
+        telemetry_request,
+    ):
+
+        memory_context = ""
+
+        if MEMORY_ENABLED:
+            lowered = user_input.lower().strip()
+
+            memory_markers = (
+                "my ",
+                "our ",
+                "remember",
+                "memory",
+                "what did i tell you",
+                "what do you remember",
+                "what do you know about my",
+                "my swarm robot",
+                "my robot",
+                "my project",
+                "my setup",
+                "my system",
+            )
+
+            needs_memory = any(
+                marker in lowered
+                for marker in memory_markers
+            )
+
+            if needs_memory:
+                memory_context = self.memory.build_context(
+                    user_input,
+                    limit=2,
+                    long_only=True,
+                ).strip()
+
+        prompt = self._build_llm_prompt(
+            user_input,
+            memory_context,
+        )
+
+        print("Thinking...")
+
+        # Runtime is lazy:
+        # it starts only for a real LLM request.
+        self.runtime.start()
+
+        return self.llm.generate(
+            prompt,
+            telemetry_request=telemetry_request,
+            max_tokens=48,
+        )
+
+    # ==================================================
+    # RECORD SUCCESSFUL TURN
+    # ==================================================
+
+    def _record_turn(
+        self,
+        user,
+        assistant,
+    ):
+
+        self.conversation.add_user(
+            user
+        )
+
+        self.conversation.add_assistant(
+            assistant
+        )
+
+        self.memory.add_turn(
+            user,
+            assistant,
+        )
+
+    # ==================================================
+    # MEMORY
+    # ==================================================
+
+    def _remember(self, text):
+
+        text = text.strip()
+
+        if not text:
+
+            print(
+                "Baxx: Nothing to remember."
+            )
+
+            return
+
+        if self.memory.remember(
+            text,
+            category="general",
+        ):
+
+            print(
+                "Baxx: Remembered."
+            )
+
+        else:
+
+            print(
+                "Baxx: Already remembered."
+            )
+
+    def _forget(self, query):
+
+        query = query.strip()
+
+        if not query:
+
+            print(
+                "Baxx: Nothing to forget."
+            )
+
+            return
+
+        if self.memory.forget(
+            query
+        ):
+
+            print(
+                "Baxx: Forgotten."
+            )
+
+        else:
+
+            print(
+                "Baxx: No matching memory found."
+            )
+
+    # ==================================================
+    # SHOW MEMORY
+    # ==================================================
+
+    def _show_memory(self):
+
+        data = self.memory.current()
+
+        print()
+        print("===== VERY-SHORT =====")
+
+        if data["very_short"]:
+
+            for item in data["very_short"]:
+
+                print(
+                    f"User: {item['user']}"
+                )
+
+                print(
+                    f"Baxx: {item['assistant']}"
+                )
+
+                print()
+
+        else:
+            print("(empty)")
+
+        print("===== SHORT =====")
+
+        if data["short"]:
+
+            for item in data["short"]:
+
+                print(
+                    f"User: {item['user']}"
+                )
+
+                print(
+                    f"Baxx: {item['assistant']}"
+                )
+
+                print()
+
+        else:
+            print("(empty)")
+
+        print("===== LONG =====")
+
+        if data["long"]:
+
+            for index, item in enumerate(
+                data["long"],
+                start=1,
+            ):
+
+                print(
+                    f"{index}. "
+                    f"[{item.get('category', 'general')}] "
+                    f"{item.get('text', '')}"
+                )
+
+        else:
+            print("(empty)")
+
+        print()
+
+    # ==================================================
+    # STATUS
+    # ==================================================
+
+    def _status(self):
+
+        running = (
+            self.runtime.process is not None
+            and self.runtime.process.poll() is None
+        )
+
+        data = self.memory.current()
+
+        print()
+        print("===== BAXX STATUS =====")
+        print(
+            f"Version        : {APP_VERSION}"
+        )
+        print(
+            f"LLM runtime    : "
+            f"{'running' if running else 'stopped'}"
+        )
+        print(
+            f"Conversation   : "
+            f"{len(self.conversation)} messages"
+        )
+        print(
+            f"Very-short     : "
+            f"{len(data['very_short'])} turns"
+        )
+        print(
+            f"Short          : "
+            f"{len(data['short'])} turns"
+        )
+        print(
+            f"Long           : "
+            f"{len(data['long'])} memories"
+        )
+        print(
+            f"LLM endpoint   : "
+            f"{self.llm.endpoint}"
+        )
+        print(
+            "=======================\n"
+        )
+
+    # ==================================================
+    # HELP
+    # ==================================================
+
+    def _help(self):
+
+        print("""
+Baxx commands:
+
+/help
+/status
+/memory
+/remember <text>
+/forget <text>
+/clear-short
+/clear-memory
+/exit
+""")
+
+    # ==================================================
+    # SHUTDOWN
+    # ==================================================
+
+    def shutdown(self):
+
+        try:
+
+            self.runtime.stop()
+
+        except Exception as exc:
+
+            print(
+                f"Runtime shutdown error: {exc}"
+            )
+
+        self.running = False
+
+        print(
+            "Baxx stopped."
+        )
+
+
+if __name__ == "__main__":
+    Baxx().start()

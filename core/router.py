@@ -1,9 +1,18 @@
 import re
+from core.facts import get_direct_answer
 
 
 class Router:
 
     def route(self, text: str):
+
+        # Deterministic canonical facts: 0 LLM calls.
+        direct_answer = get_direct_answer(text)
+        if direct_answer:
+            return "respond", {"text": direct_answer}
+
+
+
 
         text = text.strip()
 

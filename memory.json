@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "text": "My swarm robot uses ESP32 and LoRa",
+    "category": "general"
+  },
+  {
+    "text": "My swarm robot uses ESP32 and LoRa.",
+    "category": "general"
+  }
+]

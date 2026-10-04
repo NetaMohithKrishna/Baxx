@@ -127,6 +127,32 @@ class Conversation:
             for message in self.messages
         ]
 
+    def get_turns(self):
+
+        turns = []
+
+        i = 0
+
+        while i < len(self.messages):
+
+            if (
+                i + 1 < len(self.messages)
+                and self.messages[i].role == "user"
+                and self.messages[i + 1].role == "assistant"
+            ):
+
+                turns.append({
+                    "user": self.messages[i].content,
+                    "assistant": self.messages[i + 1].content,
+                })
+
+                i += 2
+
+            else:
+                i += 1
+
+        return turns
+
     def last_user_message(self):
 
         for message in reversed(self.messages):
