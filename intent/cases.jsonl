@@ -1,0 +1,67 @@
+{"id":1,"text":"hi Baxx","intent":"greeting"}
+{"id":2,"text":"hello","intent":"greeting"}
+{"id":3,"text":"hey, are you there?","intent":"greeting"}
+
+{"id":4,"text":"thanks","intent":"thanks"}
+{"id":5,"text":"thank you for helping","intent":"thanks"}
+{"id":6,"text":"that's helpful, thanks","intent":"thanks"}
+
+{"id":7,"text":"what is an ESP32?","intent":"factual_question"}
+{"id":8,"text":"what does UART mean?","intent":"factual_question"}
+{"id":9,"text":"how many GPIO pins does an ESP32 have?","intent":"factual_question"}
+
+{"id":10,"text":"explain UART to me","intent":"explanation"}
+{"id":11,"text":"can you explain how PWM works?","intent":"explanation"}
+{"id":12,"text":"explain interrupts in simple terms","intent":"explanation"}
+
+{"id":13,"text":"ESP32 vs STM32","intent":"comparison"}
+{"id":14,"text":"compare LoRa and Wi-Fi","intent":"comparison"}
+{"id":15,"text":"which is better for a small robot, ESP32 or STM32?","intent":"comparison"}
+
+{"id":16,"text":"25 times 37","intent":"calculation"}
+{"id":17,"text":"calculate 125 divided by 5","intent":"calculation"}
+{"id":18,"text":"what is 84 plus 19?","intent":"calculation"}
+
+{"id":19,"text":"what time is it?","intent":"date_time"}
+{"id":20,"text":"what's today's date?","intent":"date_time"}
+{"id":21,"text":"tell me the current time","intent":"date_time"}
+
+{"id":22,"text":"what hardware does my swarm robot use?","intent":"memory_recall"}
+{"id":23,"text":"what did I tell you about my robot?","intent":"memory_recall"}
+{"id":24,"text":"do you remember what microcontroller I use?","intent":"memory_recall"}
+
+{"id":25,"text":"remember that my swarm robot uses ESP32 and LoRa","intent":"memory_write"}
+{"id":26,"text":"remember that my project budget is 1500 rupees","intent":"memory_write"}
+{"id":27,"text":"save this: my robot uses four motors","intent":"memory_write"}
+
+{"id":28,"text":"forget what I told you about my robot","intent":"memory_delete"}
+{"id":29,"text":"remove the saved memory about my project","intent":"memory_delete"}
+{"id":30,"text":"forget that my robot uses LoRa","intent":"memory_delete"}
+
+{"id":31,"text":"tell me more about it","intent":"follow_up"}
+{"id":32,"text":"what about the second one?","intent":"follow_up"}
+{"id":33,"text":"can you explain that part further?","intent":"follow_up"}
+
+{"id":34,"text":"write C code for UART initialization","intent":"coding"}
+{"id":35,"text":"how do I implement a ring buffer in C?","intent":"coding"}
+{"id":36,"text":"write Verilog for a 4-to-1 mux","intent":"coding"}
+
+{"id":37,"text":"turn on the LED","intent":"device_action"}
+{"id":38,"text":"set the motor speed to 50 percent","intent":"device_action"}
+{"id":39,"text":"read the temperature sensor","intent":"device_action"}
+
+{"id":40,"text":"find recent papers about LoRa mesh networks","intent":"search_request"}
+{"id":41,"text":"search the web for ESP32 power consumption","intent":"search_request"}
+{"id":42,"text":"find documentation for the STM32 HAL UART API","intent":"search_request"}
+
+{"id":43,"text":"I'm bored","intent":"general_chat"}
+{"id":44,"text":"tell me something interesting","intent":"general_chat"}
+{"id":45,"text":"let's talk","intent":"general_chat"}
+
+{"id":46,"text":"what do you mean by that?","intent":"clarification"}
+{"id":47,"text":"what exactly are you referring to?","intent":"clarification"}
+{"id":48,"text":"can you clarify your last answer?","intent":"clarification"}
+
+{"id":49,"text":"do the thing I mentioned earlier","intent":"unknown"}
+{"id":50,"text":"handle it like before","intent":"unknown"}
+{"id":51,"text":"make it better","intent":"unknown"}

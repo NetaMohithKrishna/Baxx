@@ -1,0 +1,118 @@
+{"id":101,"text":"Baxx, good afternoon","intent":"greeting"}
+{"id":102,"text":"hey there assistant","intent":"greeting"}
+{"id":103,"text":"hi, I need some help","intent":"greeting"}
+{"id":104,"text":"hello Baxx, are you working?","intent":"greeting"}
+{"id":105,"text":"yo Baxx","intent":"greeting"}
+{"id":106,"text":"good evening","intent":"greeting"}
+
+{"id":107,"text":"I really appreciate that","intent":"thanks"}
+{"id":108,"text":"you've been useful, thank you","intent":"thanks"}
+{"id":109,"text":"great, thanks Baxx","intent":"thanks"}
+{"id":110,"text":"that solved it, thank you","intent":"thanks"}
+{"id":111,"text":"many thanks","intent":"thanks"}
+{"id":112,"text":"I appreciate the explanation","intent":"thanks"}
+
+{"id":113,"text":"what exactly is an STM32?","intent":"factual_question"}
+{"id":114,"text":"what does SPI stand for?","intent":"factual_question"}
+{"id":115,"text":"define an interrupt in embedded systems","intent":"factual_question"}
+{"id":116,"text":"what is a GPIO?","intent":"factual_question"}
+{"id":117,"text":"what does I2C mean?","intent":"factual_question"}
+{"id":118,"text":"what is a watchdog timer?","intent":"factual_question"}
+
+{"id":119,"text":"show me how PWM actually works","intent":"explanation"}
+{"id":120,"text":"help me understand interrupts","intent":"explanation"}
+{"id":121,"text":"teach me the basics of SPI","intent":"explanation"}
+{"id":122,"text":"walk me through how I2C communicates","intent":"explanation"}
+{"id":123,"text":"break down how a UART transfer happens","intent":"explanation"}
+{"id":124,"text":"help me understand watchdog timers","intent":"explanation"}
+
+{"id":125,"text":"which is different, STM32 or ESP32?","intent":"comparison"}
+{"id":126,"text":"how does Wi-Fi differ from LoRa?","intent":"comparison"}
+{"id":127,"text":"put ESP32 and STM32 side by side","intent":"comparison"}
+{"id":128,"text":"what are the tradeoffs between Wi-Fi and LoRa?","intent":"comparison"}
+{"id":129,"text":"which controller is more suitable, ESP32 or STM32?","intent":"comparison"}
+{"id":130,"text":"contrast SPI with I2C","intent":"comparison"}
+
+{"id":131,"text":"calculate 18 multiplied by 27","intent":"calculation"}
+{"id":132,"text":"work out 144 divided by 12","intent":"calculation"}
+{"id":133,"text":"what is 73 minus 28?","intent":"calculation"}
+{"id":134,"text":"solve 16 times 9","intent":"calculation"}
+{"id":135,"text":"find the result of 125 plus 375","intent":"calculation"}
+{"id":136,"text":"compute 100 modulo 7","intent":"calculation"}
+
+{"id":137,"text":"can you give me the time right now?","intent":"date_time"}
+{"id":138,"text":"what date is it today?","intent":"date_time"}
+{"id":139,"text":"tell me today's day and date","intent":"date_time"}
+{"id":140,"text":"what's the clock showing right now?","intent":"date_time"}
+{"id":141,"text":"which day is today?","intent":"date_time"}
+{"id":142,"text":"give me the current date and time","intent":"date_time"}
+
+{"id":143,"text":"which controller did I say my robot uses?","intent":"memory_recall"}
+{"id":144,"text":"remind me what communication method I chose","intent":"memory_recall"}
+{"id":145,"text":"what components have I told you about?","intent":"memory_recall"}
+{"id":146,"text":"can you recall the setup I described?","intent":"memory_recall"}
+{"id":147,"text":"what was the hardware choice I mentioned earlier?","intent":"memory_recall"}
+{"id":148,"text":"do you remember my robot configuration?","intent":"memory_recall"}
+
+{"id":149,"text":"keep in memory that I use an STM32","intent":"memory_write"}
+{"id":150,"text":"store the fact that my robot has two motors","intent":"memory_write"}
+{"id":151,"text":"make a note that my project uses LoRa","intent":"memory_write"}
+{"id":152,"text":"save my preferred microcontroller as ESP32","intent":"memory_write"}
+{"id":153,"text":"please retain that my robot has four wheels","intent":"memory_write"}
+{"id":154,"text":"add this fact to my memory: I use an IMU","intent":"memory_write"}
+
+{"id":155,"text":"erase the saved fact about my controller","intent":"memory_delete"}
+{"id":156,"text":"remove the information you stored about my robot","intent":"memory_delete"}
+{"id":157,"text":"clear the saved detail about my project","intent":"memory_delete"}
+{"id":158,"text":"I don't want that fact remembered anymore","intent":"memory_delete"}
+{"id":159,"text":"wipe that saved memory","intent":"memory_delete"}
+{"id":160,"text":"take that information out of memory","intent":"memory_delete"}
+
+{"id":161,"text":"can you expand on your last explanation?","intent":"follow_up"}
+{"id":162,"text":"go deeper into that","intent":"follow_up"}
+{"id":163,"text":"and what happens next?","intent":"follow_up"}
+{"id":164,"text":"continue from the previous point","intent":"follow_up"}
+{"id":165,"text":"can you elaborate on this?","intent":"follow_up"}
+{"id":166,"text":"what about the other part?","intent":"follow_up"}
+
+{"id":167,"text":"generate C code to configure SPI","intent":"coding"}
+{"id":168,"text":"write a Python program that reads a CSV file","intent":"coding"}
+{"id":169,"text":"implement this algorithm in C++","intent":"coding"}
+{"id":170,"text":"give me Verilog for a D flip-flop","intent":"coding"}
+{"id":171,"text":"show me the source code for this","intent":"coding"}
+{"id":172,"text":"how would I code this peripheral driver?","intent":"coding"}
+
+{"id":173,"text":"switch the relay on","intent":"device_action"}
+{"id":174,"text":"set the servo to 90 degrees","intent":"device_action"}
+{"id":175,"text":"turn the buzzer off","intent":"device_action"}
+{"id":176,"text":"read the humidity sensor","intent":"device_action"}
+{"id":177,"text":"set the fan speed to 70 percent","intent":"device_action"}
+{"id":178,"text":"what value is the attached temperature sensor reporting?","intent":"device_action"}
+
+{"id":179,"text":"look for recent research on embedded LoRa systems","intent":"search_request"}
+{"id":180,"text":"find the official ESP32 datasheet","intent":"search_request"}
+{"id":181,"text":"search online for STM32 UART examples","intent":"search_request"}
+{"id":182,"text":"look up the latest documentation for this API","intent":"search_request"}
+{"id":183,"text":"find papers about swarm robot communication","intent":"search_request"}
+{"id":184,"text":"search the internet for ESP32 power numbers","intent":"search_request"}
+
+{"id":185,"text":"I'm just passing time","intent":"general_chat"}
+{"id":186,"text":"want to chat?","intent":"general_chat"}
+{"id":187,"text":"give me a random interesting fact","intent":"general_chat"}
+{"id":188,"text":"let's have a casual conversation","intent":"general_chat"}
+{"id":189,"text":"I feel like talking","intent":"general_chat"}
+{"id":190,"text":"say something fun","intent":"general_chat"}
+
+{"id":191,"text":"could you be more specific?","intent":"clarification"}
+{"id":192,"text":"I didn't understand that part","intent":"clarification"}
+{"id":193,"text":"can you clarify what you meant?","intent":"clarification"}
+{"id":194,"text":"which thing are you talking about?","intent":"clarification"}
+{"id":195,"text":"please make your previous answer clearer","intent":"clarification"}
+{"id":196,"text":"can you explain what you were referring to?","intent":"clarification"}
+
+{"id":197,"text":"I need you to deal with that","intent":"unknown"}
+{"id":198,"text":"change the setup somehow","intent":"unknown"}
+{"id":199,"text":"do whatever makes sense here","intent":"unknown"}
+{"id":200,"text":"fix the previous thing","intent":"unknown"}
+{"id":201,"text":"make the result better somehow","intent":"unknown"}
+{"id":202,"text":"handle the issue from before","intent":"unknown"}

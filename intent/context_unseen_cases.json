@@ -1,0 +1,242 @@
+[
+  {
+    "id": 1,
+    "turns": [
+      {"user": "Could you walk me through SPI?", "expected": "explanation"},
+      {"user": "Can you go deeper on the clock part?", "expected": "follow_up"},
+      {"user": "And how is I2C different?", "expected": "comparison"}
+    ]
+  },
+  {
+    "id": 2,
+    "turns": [
+      {"user": "What's a watchdog timer?", "expected": "factual_question"},
+      {"user": "Can you explain how it actually works?", "expected": "follow_up"},
+      {"user": "What about interrupts?", "expected": "factual_question"}
+    ]
+  },
+  {
+    "id": 3,
+    "turns": [
+      {"user": "Write C code for SPI setup", "expected": "coding"},
+      {"user": "Can you do the same for I2C?", "expected": "coding"},
+      {"user": "Now do one for UART.", "expected": "coding"}
+    ]
+  },
+  {
+    "id": 4,
+    "turns": [
+      {"user": "Find recent papers on LoRa mesh networking", "expected": "search_request"},
+      {"user": "Look for Wi-Fi mesh papers too", "expected": "search_request"},
+      {"user": "What are the main differences between them?", "expected": "comparison"}
+    ]
+  },
+  {
+    "id": 5,
+    "turns": [
+      {"user": "Please remember that my robot uses an STM32", "expected": "memory_write"},
+      {"user": "What controller did I tell you it uses?", "expected": "memory_recall"},
+      {"user": "Actually remove that saved detail", "expected": "memory_delete"}
+    ]
+  },
+  {
+    "id": 6,
+    "turns": [
+      {"user": "How does PWM work?", "expected": "explanation"},
+      {"user": "I don't follow that bit", "expected": "clarification"},
+      {"user": "Could you explain the duty-cycle part again?", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 7,
+    "turns": [
+      {"user": "What is a CAN bus?", "expected": "factual_question"},
+      {"user": "How is it different from UART?", "expected": "comparison"},
+      {"user": "Tell me more about CAN arbitration", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 8,
+    "turns": [
+      {"user": "Calculate 47 x 29", "expected": "calculation"},
+      {"user": "And 63 divided by 9?", "expected": "calculation"},
+      {"user": "What about 125 plus 38?", "expected": "calculation"}
+    ]
+  },
+  {
+    "id": 9,
+    "turns": [
+      {"user": "What's the time right now?", "expected": "date_time"},
+      {"user": "And what's today's date?", "expected": "date_time"},
+      {"user": "What about tomorrow?", "expected": "date_time"}
+    ]
+  },
+  {
+    "id": 10,
+    "turns": [
+      {"user": "My robot is not moving", "expected": "unknown"},
+      {"user": "What about the motor driver?", "expected": "factual_question"},
+      {"user": "Tell me more about that", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 11,
+    "turns": [
+      {"user": "Turn the LED on", "expected": "device_action"},
+      {"user": "Set it to 50 percent brightness", "expected": "device_action"},
+      {"user": "Now switch the buzzer off", "expected": "device_action"}
+    ]
+  },
+  {
+    "id": 12,
+    "turns": [
+      {"user": "Why would I use an RTOS?", "expected": "factual_question"},
+      {"user": "Explain the scheduling part", "expected": "follow_up"},
+      {"user": "Compare that with a bare-metal approach", "expected": "comparison"}
+    ]
+  },
+  {
+    "id": 13,
+    "turns": [
+      {"user": "Can you generate Verilog for a counter?", "expected": "coding"},
+      {"user": "Make it synchronous instead", "expected": "coding"},
+      {"user": "What about a reset input?", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 14,
+    "turns": [
+      {"user": "Do you remember my embedded project?", "expected": "memory_recall"},
+      {"user": "Which board did I mention?", "expected": "memory_recall"},
+      {"user": "Forget that board choice", "expected": "memory_delete"}
+    ]
+  },
+  {
+    "id": 15,
+    "turns": [
+      {"user": "I'm just killing time", "expected": "general_chat"},
+      {"user": "Tell me something surprising", "expected": "general_chat"},
+      {"user": "Anything interesting about robots?", "expected": "general_chat"}
+    ]
+  },
+  {
+    "id": 16,
+    "turns": [
+      {"user": "Could you define DMA?", "expected": "factual_question"},
+      {"user": "Please teach me how it works", "expected": "explanation"},
+      {"user": "What are the benefits compared with CPU copying?", "expected": "comparison"}
+    ]
+  },
+  {
+    "id": 17,
+    "turns": [
+      {"user": "Search for the official STM32 reference manual", "expected": "search_request"},
+      {"user": "Also find an example for SPI DMA", "expected": "search_request"},
+      {"user": "What exactly does DMA do here?", "expected": "factual_question"}
+    ]
+  },
+  {
+    "id": 18,
+    "turns": [
+      {"user": "Can you tell me what UART parity is?", "expected": "factual_question"},
+      {"user": "Why is it needed?", "expected": "follow_up"},
+      {"user": "Compare even and odd parity", "expected": "comparison"}
+    ]
+  },
+  {
+    "id": 19,
+    "turns": [
+      {"user": "Save this for later: my robot has six wheels", "expected": "memory_write"},
+      {"user": "What did you save about my robot?", "expected": "memory_recall"},
+      {"user": "Delete that memory", "expected": "memory_delete"}
+    ]
+  },
+  {
+    "id": 20,
+    "turns": [
+      {"user": "Can you explain this diagram?", "expected": "explanation"},
+      {"user": "I mean the left side", "expected": "clarification"},
+      {"user": "Okay, go into more detail", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 21,
+    "turns": [
+      {"user": "What's an ADC?", "expected": "factual_question"},
+      {"user": "How would I code a driver for it?", "expected": "coding"},
+      {"user": "Can you do the same for a DAC?", "expected": "coding"}
+    ]
+  },
+  {
+    "id": 22,
+    "turns": [
+      {"user": "Look up ESP32 power consumption", "expected": "search_request"},
+      {"user": "What about STM32 power numbers?", "expected": "search_request"},
+      {"user": "Which one usually consumes less?", "expected": "comparison"}
+    ]
+  },
+  {
+    "id": 23,
+    "turns": [
+      {"user": "Do you remember which wireless link my robot uses?", "expected": "memory_recall"},
+      {"user": "And what controller did I pair with it?", "expected": "memory_recall"},
+      {"user": "Tell me more about the wireless side", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 24,
+    "turns": [
+      {"user": "Set the servo to 45 degrees", "expected": "device_action"},
+      {"user": "Now set it to 90", "expected": "device_action"},
+      {"user": "What happens if I go to 180?", "expected": "factual_question"}
+    ]
+  },
+  {
+    "id": 25,
+    "turns": [
+      {"user": "Why does my code keep crashing?", "expected": "unknown"},
+      {"user": "What do you mean by stack overflow?", "expected": "clarification"},
+      {"user": "Explain stack overflow", "expected": "explanation"}
+    ]
+  },
+  {
+    "id": 26,
+    "turns": [
+      {"user": "Could you explain CAN arbitration?", "expected": "explanation"},
+      {"user": "How is that different from collision handling on Ethernet?", "expected": "comparison"},
+      {"user": "Can you go into more detail?", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 27,
+    "turns": [
+      {"user": "Remember my preferred board is the ESP32", "expected": "memory_write"},
+      {"user": "Which board did I say I prefer?", "expected": "memory_recall"},
+      {"user": "Remove that preference", "expected": "memory_delete"}
+    ]
+  },
+  {
+    "id": 28,
+    "turns": [
+      {"user": "What does a pull-up resistor do?", "expected": "factual_question"},
+      {"user": "Can you walk me through it?", "expected": "follow_up"},
+      {"user": "What about a pull-down?", "expected": "factual_question"}
+    ]
+  },
+  {
+    "id": 29,
+    "turns": [
+      {"user": "Write a Python script to parse serial data", "expected": "coding"},
+      {"user": "Can you make it do the same thing for CSV?", "expected": "coding"},
+      {"user": "What about JSON?", "expected": "coding"}
+    ]
+  },
+  {
+    "id": 30,
+    "turns": [
+      {"user": "Search for papers on swarm robot communication", "expected": "search_request"},
+      {"user": "Find some on LoRa specifically", "expected": "search_request"},
+      {"user": "What are the main tradeoffs?", "expected": "comparison"}
+    ]
+  }
+]
