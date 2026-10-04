@@ -1,0 +1,142 @@
+[
+  {
+    "id": 1,
+    "turns": [
+      {"user": "Explain UART.", "expected": "explanation"},
+      {"user": "Tell me more about it.", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 2,
+    "turns": [
+      {"user": "What is an ESP32?", "expected": "factual_question"},
+      {"user": "What about STM32?", "expected": "factual_question"}
+    ]
+  },
+  {
+    "id": 3,
+    "turns": [
+      {"user": "Compare ESP32 and STM32.", "expected": "comparison"},
+      {"user": "What about LoRa?", "expected": "factual_question"}
+    ]
+  },
+  {
+    "id": 4,
+    "turns": [
+      {"user": "Explain PWM.", "expected": "explanation"},
+      {"user": "Can you explain that part further?", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 5,
+    "turns": [
+      {"user": "What hardware does my swarm robot use?", "expected": "memory_recall"},
+      {"user": "Tell me more about it.", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 6,
+    "turns": [
+      {"user": "Remember that my robot uses ESP32.", "expected": "memory_write"},
+      {"user": "What did I tell you about my robot?", "expected": "memory_recall"}
+    ]
+  },
+  {
+    "id": 7,
+    "turns": [
+      {"user": "What is LoRa?", "expected": "factual_question"},
+      {"user": "How does it compare to Wi-Fi?", "expected": "comparison"}
+    ]
+  },
+  {
+    "id": 8,
+    "turns": [
+      {"user": "Explain UART.", "expected": "explanation"},
+      {"user": "What is SPI?", "expected": "factual_question"}
+    ]
+  },
+  {
+    "id": 9,
+    "turns": [
+      {"user": "What is ESP32?", "expected": "factual_question"},
+      {"user": "What do you mean by that?", "expected": "clarification"}
+    ]
+  },
+  {
+    "id": 10,
+    "turns": [
+      {"user": "Explain interrupts.", "expected": "explanation"},
+      {"user": "Which part were you referring to?", "expected": "clarification"}
+    ]
+  },
+  {
+    "id": 11,
+    "turns": [
+      {"user": "Calculate 25 times 37.", "expected": "calculation"},
+      {"user": "What about 42 times 12?", "expected": "calculation"}
+    ]
+  },
+  {
+    "id": 12,
+    "turns": [
+      {"user": "What time is it?", "expected": "date_time"},
+      {"user": "What about tomorrow?", "expected": "date_time"}
+    ]
+  },
+  {
+    "id": 13,
+    "turns": [
+      {"user": "Write C code for UART initialization.", "expected": "coding"},
+      {"user": "Can you do the same for SPI?", "expected": "coding"}
+    ]
+  },
+  {
+    "id": 14,
+    "turns": [
+      {"user": "Find papers about LoRa mesh networks.", "expected": "search_request"},
+      {"user": "What about Wi-Fi mesh?", "expected": "search_request"}
+    ]
+  },
+  {
+    "id": 15,
+    "turns": [
+      {"user": "Turn on the LED.", "expected": "device_action"},
+      {"user": "Now set the motor speed to 50 percent.", "expected": "device_action"}
+    ]
+  },
+  {
+    "id": 16,
+    "turns": [
+      {"user": "What hardware does my robot use?", "expected": "memory_recall"},
+      {"user": "What is LoRa?", "expected": "factual_question"}
+    ]
+  },
+  {
+    "id": 17,
+    "turns": [
+      {"user": "Explain PWM.", "expected": "explanation"},
+      {"user": "What hardware does my robot use?", "expected": "memory_recall"}
+    ]
+  },
+  {
+    "id": 18,
+    "turns": [
+      {"user": "Remember that my project uses LoRa.", "expected": "memory_write"},
+      {"user": "Forget that.", "expected": "memory_delete"}
+    ]
+  },
+  {
+    "id": 19,
+    "turns": [
+      {"user": "Compare ESP32 and STM32.", "expected": "comparison"},
+      {"user": "Tell me more about the ESP32 side.", "expected": "follow_up"}
+    ]
+  },
+  {
+    "id": 20,
+    "turns": [
+      {"user": "I'm bored.", "expected": "general_chat"},
+      {"user": "Tell me something interesting.", "expected": "general_chat"}
+    ]
+  }
+]
