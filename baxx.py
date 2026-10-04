@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 from core.config import (
     APP_NAME,
@@ -9,6 +10,8 @@ from core.conversation import Conversation
 from core.llm import LLM, LLMError
 from core.memory import Memory
 from core.router import Router
+from core.facts import get_direct_answer
+from core.nlu.canonicalizer import Canonicalizer
 from core.runtime import LLMRuntime
 from core.telemetry import telemetry
 from core.config import MEMORY_ENABLED
@@ -32,6 +35,7 @@ class Baxx:
     def __init__(self):
 
         self.router = Router()
+        self.canonicalizer = Canonicalizer()
         self.memory = Memory()
 
         self.conversation = Conversation(
@@ -58,6 +62,8 @@ class Baxx:
             "When uncertain, state the general fact instead."
         )
 
+        self.last_intent = None
+        self.last_memory_write = None
         self.running = False
 
     # ==================================================
@@ -229,11 +235,85 @@ class Baxx:
             # Deterministic / LLM router
             # ------------------------------------------
 
-            route, data = self.router.route(
-                user_input
+            previous_user = self.conversation.last_user_message()
+            previous_intent = self.last_intent
+
+            # ------------------------------------------
+            # PRIMARY NLU: CANONICAL BIR
+            # ------------------------------------------
+
+            try:
+                bir = self.canonicalizer.parse(
+                    user_input,
+                    previous_user=previous_user,
+                    previous_intent=previous_intent,
+                )
+
+                route = bir.route
+
+                data = {
+                    "intent": bir.intent,
+                    "source": (
+                        bir.sources[-1]
+                        if bir.sources
+                        else "unknown"
+                    ),
+                    "confidence": bir.confidence,
+                    "bir": bir,
+                }
+
+                # Preserve data required by the existing executor.
+                if route == "calculator":
+                    expression = bir.entities.get("expression")
+
+                    if expression:
+                        data["expression"] = expression
+
+                elif route == "memory_write":
+                    memory_text = bir.entities.get("memory_text")
+
+                    if memory_text:
+                        data["memory_text"] = memory_text
+
+                elif route == "memory_delete":
+                    memory_query = bir.entities.get("memory_query")
+
+                    if memory_query:
+                        data["memory_query"] = memory_query
+
+                # BIR identifies a deterministic trusted-fact request.
+                # The executor obtains the actual answer from facts.py.
+                if route == "respond":
+                    direct_text = get_direct_answer(user_input)
+
+                    if direct_text:
+                        data["text"] = direct_text
+
+            except Exception as exc:
+                # ------------------------------------------
+                # COMPATIBILITY FALLBACK
+                # ------------------------------------------
+
+                print(
+                    f"[BIR] Falling back to Router: {exc}"
+                )
+
+                route, data = self.router.route(
+                    user_input,
+                    previous_user=previous_user,
+                    previous_intent=previous_intent,
+                )
+
+            intent = (
+                data.get("intent")
+                if isinstance(data, dict)
+                else None
             )
 
-            request.route = route
+            request.route = intent or route
+
+            if intent:
+                self.last_intent = intent
 
             # ------------------------------------------
             # EMPTY
@@ -300,6 +380,202 @@ class Baxx:
                 return
 
             # ------------------------------------------
+            # MEMORY RECALL
+            # ------------------------------------------
+
+            if route == "memory_recall":
+
+                data = self.memory.current()
+
+                # Read persistent long-term memories directly.
+                entries = (
+                    data.get("long")
+                    or data.get("long_memory")
+                    or data.get("long_term")
+                    or []
+                )
+
+                query_words = {
+                    word.lower()
+                    for word in re.findall(
+                        r"[A-Za-z0-9]+",
+                        user_input,
+                    )
+                    if len(word) >= 3
+                }
+
+                stopwords = {
+                    "what",
+                    "did",
+                    "you",
+                    "save",
+                    "saved",
+                    "about",
+                    "tell",
+                    "remember",
+                    "memory",
+                    "have",
+                    "has",
+                    "from",
+                    "that",
+                    "this",
+                    "with",
+                    "your",
+                    "mine",
+                    "my",
+                    "the",
+                    "for",
+                    "does",
+                    "and",
+                    "are",
+                }
+
+                query_words -= stopwords
+
+                # Require stronger matching when the query
+                # contains multiple meaningful terms.
+                required_matches = (
+                    2 if len(query_words) >= 2 else 1
+                )
+
+                matches = []
+                seen = set()
+
+                for item in entries:
+
+                    if isinstance(item, dict):
+
+                        text = (
+                            item.get("text")
+                            or item.get("content")
+                            or item.get("memory")
+                            or item.get("value")
+                            or ""
+                        )
+
+                        category = (
+                            item.get("category")
+                            or "general"
+                        )
+
+                    else:
+
+                        text = str(item)
+                        category = "general"
+
+                    text = str(text).strip()
+
+                    if not text:
+                        continue
+
+                    key = text.lower()
+
+                    if key in seen:
+                        continue
+
+                    seen.add(key)
+
+                    text_words = {
+                        word.lower()
+                        for word in re.findall(
+                            r"[A-Za-z0-9]+",
+                            text,
+                        )
+                    }
+
+                    score = len(
+                        query_words & text_words
+                    )
+
+                    if score >= required_matches:
+                        matches.append(
+                            (
+                                score,
+                                category,
+                                text,
+                            )
+                        )
+
+                matches.sort(
+                    key=lambda item: item[0],
+                    reverse=True,
+                )
+
+                if matches:
+
+                    lines = []
+
+                    for _, category, text in matches[:5]:
+
+                        lines.append(
+                            f"Memory ({category}): {text}"
+                        )
+
+                    result = (
+                        "I remember:\n"
+                        + "\n".join(lines)
+                    )
+
+                else:
+
+                    result = (
+                        "I don't have any saved memory "
+                        "matching that."
+                    )
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # MEMORY WRITE
+            # ------------------------------------------
+
+            if route == "memory_write":
+
+                result = self._remember(
+                    user_input
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # MEMORY DELETE
+            # ------------------------------------------
+
+            if route == "memory_delete":
+
+                query = self._extract_forget_query(
+                    user_input,
+                    previous_user,
+                    previous_intent,
+                    self.last_memory_write,
+                )
+
+                result = self._forget(
+                    query
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
             # CALCULATOR
             # ------------------------------------------
 
@@ -339,6 +615,7 @@ class Baxx:
                 result = self._ask_llm(
                     user_input,
                     request,
+                    intent=intent,
                 )
 
                 print(
@@ -511,6 +788,7 @@ class Baxx:
         self,
         user_input,
         telemetry_request,
+        intent=None,
     ):
 
         memory_context = ""
@@ -538,7 +816,7 @@ class Baxx:
                 for marker in memory_markers
             )
 
-            if needs_memory:
+            if intent == "memory_recall" or needs_memory:
                 memory_context = self.memory.build_context(
                     user_input,
                     limit=2,
@@ -589,32 +867,92 @@ class Baxx:
     # MEMORY
     # ==================================================
 
-    def _remember(self, text):
+    def _extract_memory_payload(self, text):
 
         text = text.strip()
 
-        if not text:
+        return re.sub(
+            r"^\s*remember(?:\s+that)?\s*",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        ).strip()
 
-            print(
-                "Baxx: Nothing to remember."
+    def _extract_forget_query(
+        self,
+        text,
+        previous_user="",
+        previous_intent=None,
+        last_memory_write=None,
+    ):
+
+        lowered = text.strip().lower()
+
+        # "forget that" / "forget it" refers to the
+        # most recently written persistent memory.
+        if (
+            lowered in {
+                "forget that",
+                "forget it",
+                "delete that",
+                "remove that",
+            }
+            and last_memory_write
+        ):
+            return last_memory_write
+
+        # Fallback for a memory-write immediately before
+        # the delete request.
+        if (
+            lowered in {
+                "forget that",
+                "forget it",
+                "delete that",
+                "remove that",
+            }
+            and previous_intent == "memory_write"
+            and previous_user
+        ):
+            return self._extract_memory_payload(
+                previous_user
             )
 
-            return
+        return re.sub(
+            r"^\s*(?:forget|delete|remove)"
+            r"(?:\s+that)?\s*",
+            "",
+            text.strip(),
+            flags=re.IGNORECASE,
+        ).strip()
+
+    def _remember(self, text):
+
+        payload = self._extract_memory_payload(text)
+
+        if not payload:
+
+            result = "Nothing to remember."
+
+            print(f"Baxx: {result}")
+
+            return result
 
         if self.memory.remember(
-            text,
+            payload,
             category="general",
         ):
 
-            print(
-                "Baxx: Remembered."
-            )
+            self.last_memory_write = payload
+            result = "Remembered."
 
         else:
 
-            print(
-                "Baxx: Already remembered."
-            )
+            self.last_memory_write = payload
+            result = "Already remembered."
+
+        print(f"Baxx: {result}")
+
+        return result
 
     def _forget(self, query):
 
@@ -622,25 +960,29 @@ class Baxx:
 
         if not query:
 
-            print(
-                "Baxx: Nothing to forget."
-            )
+            result = "Nothing to forget."
 
-            return
+            print(f"Baxx: {result}")
 
-        if self.memory.forget(
-            query
-        ):
+            return result
 
-            print(
-                "Baxx: Forgotten."
-            )
+        if self.memory.forget(query):
+
+            if (
+                self.last_memory_write
+                and query == self.last_memory_write
+            ):
+                self.last_memory_write = None
+
+            result = "Forgotten."
 
         else:
 
-            print(
-                "Baxx: No matching memory found."
-            )
+            result = "No matching memory found."
+
+        print(f"Baxx: {result}")
+
+        return result
 
     # ==================================================
     # SHOW MEMORY
