@@ -302,59 +302,55 @@ class Memory:
 
     def build_context(
         self,
-        query,
-        limit=3,
-    ):
+        query: str,
+        limit: int = 3,
+        exclude_turns=None,
+        long_only: bool = False,
+    ) -> str:
+        if long_only:
+            query_words = self._keywords(query)
+            scored = []
 
-        matches = self.retrieve(
-            query,
-            limit=limit,
-        )
+            for item in self.long:
+                # Never use old conversation turns as persistent memory.
+                if item.get("type") == "turn":
+                    continue
+
+                item_text = item.get("text", "")
+                if not item_text:
+                    continue
+
+                item_words = self._keywords(item_text)
+                score = len(query_words & item_words)
+
+                if score > 0:
+                    scored.append((score, item))
+
+            scored.sort(key=lambda x: x[0], reverse=True)
+            matches = [item for _, item in scored[:limit]]
+
+        else:
+            matches = self.retrieve(
+                query,
+                limit=limit,
+            )
 
         if not matches:
             return ""
 
         lines = []
 
-        for memory_type, _, item in matches:
+        for item in matches:
+            # Long-term context should only contain explicit memories.
+            category = item.get("category", "general")
+            text = item.get("text", "").strip()
 
-            if memory_type in (
-                "very_short",
-                "short",
-            ):
-
-                user = item.get(
-                    "user",
-                    "",
-                ).strip()
-
-                assistant = item.get(
-                    "assistant",
-                    "",
-                ).strip()
-
-                lines.append(
-                    f"User: {user}\n"
-                    f"Baxx: {assistant}"
-                )
-
-            elif memory_type == "long":
-
-                category = item.get(
-                    "category",
-                    "general",
-                )
-
-                text = item.get(
-                    "text",
-                    "",
-                ).strip()
-
+            if text:
                 lines.append(
                     f"Memory ({category}): {text}"
                 )
 
-        return "\n\n".join(lines)
+        return "\n".join(lines)
 
     # ==================================================
     # INSPECTION
