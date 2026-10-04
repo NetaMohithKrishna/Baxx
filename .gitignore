@@ -1,5 +1,42 @@
-model.gguf
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.so
+
+# Virtual environments
 .venv/
-.cache/
+.venv-*/
+venv/
+env/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local models
+*.gguf
+models/
+model/
+
+# Local memory / runtime state
+memory.json
+memory.json.*
+logs/
+*.log
+
+# Generated files
+results/
+outputs/
+*.tmp
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Python tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
