@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 import time
@@ -24,6 +25,8 @@ class LLMRuntime:
         threads=6,
         context_size=None,
         startup_timeout=30,
+        gpu_layers=22,
+        flash_attention=True,
     ):
         self.model_path = (
             BASE_DIR / "model.gguf"
@@ -38,6 +41,9 @@ class LLMRuntime:
         )
 
         self.threads = threads
+        self.gpu_layers = gpu_layers
+        self.flash_attention = flash_attention
+
         self.context_size = (
             context_size
             if context_size is not None
@@ -122,20 +128,42 @@ class LLMRuntime:
             str(self.context_size),
             "-np",
             "1",
+            "-ngl",
+            str(self.gpu_layers),
+        ]
+
+        if self.flash_attention:
+            command.append("-fa")
+
+        command.extend([
             "--host",
             self._host,
             "--port",
             str(self._port),
-        ]
+        ])
 
         print("Starting local LLM runtime...")
 
         start_time = time.perf_counter()
 
+        env = os.environ.copy()
+
+        wsl_cuda_path = "/usr/lib/wsl/lib"
+
+        if os.path.isdir(wsl_cuda_path):
+            current_ld = env.get("LD_LIBRARY_PATH", "")
+
+            env["LD_LIBRARY_PATH"] = (
+                wsl_cuda_path
+                if not current_ld
+                else f"{wsl_cuda_path}:{current_ld}"
+            )
+
         self.process = subprocess.Popen(
             command,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            env=env,
         )
 
         while time.perf_counter() - start_time < self.startup_timeout:

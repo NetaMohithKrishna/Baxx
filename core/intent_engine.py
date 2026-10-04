@@ -221,6 +221,240 @@ def _hard_intent(
 ) -> Optional[IntentResult]:
     s = _norm(text)
 
+    # ------------------------------------------------------
+    # Strong memory-delete phrasing
+    # Must come before generic memory-write detection.
+    # ------------------------------------------------------
+    if any(
+        phrase in s
+        for phrase in (
+            "i don't want that fact remembered anymore",
+            "i do not want that fact remembered anymore",
+            "i don't want this fact remembered anymore",
+            "i do not want this fact remembered anymore",
+            "i don't want that remembered anymore",
+            "i do not want that remembered anymore",
+            "no longer want that remembered",
+            "don't want that fact remembered",
+            "do not want that fact remembered",
+        )
+    ):
+        return IntentResult("memory_delete", "hard", 1.0)
+
+    # ------------------------------------------------------
+    # Strong comparison phrasing
+    # ------------------------------------------------------
+    if (
+        re.search(
+            r"\bwhich\s+is\s+(different|better|faster|worse|more|less)\b",
+            s,
+        )
+        and re.search(r"\bor\b", s)
+    ):
+        return IntentResult("comparison", "hard", 0.99)
+
+    # ------------------------------------------------------
+    # Strong follow-up phrasing
+    # ------------------------------------------------------
+    if any(
+        phrase in s
+        for phrase in (
+            "can you explain that part further",
+            "can you elaborate on this",
+            "can you elaborate on that",
+            "what about the other part",
+            "explain that part further",
+            "tell me more about that",
+            "what about this part",
+        )
+    ):
+        return IntentResult("follow_up", "hard", 0.98)
+
+    # ------------------------------------------------------
+    # Strong clarification phrasing
+    # ------------------------------------------------------
+    if any(
+        phrase in s
+        for phrase in (
+            "i didn't understand",
+            "i did not understand",
+            "i don't understand",
+            "i do not understand",
+            "please make your previous answer clearer",
+            "make your previous answer clearer",
+            "please clarify",
+            "can you clarify",
+            "i'm confused",
+            "im confused",
+        )
+    ):
+        return IntentResult("clarification", "hard", 0.99)
+
+    # ------------------------------------------------------
+    # Strong general-chat phrasing
+    # ------------------------------------------------------
+    if any(
+        phrase in s
+        for phrase in (
+            "tell me something interesting",
+            "tell me something fun",
+            "say something interesting",
+            "anything interesting",
+        )
+    ):
+        return IntentResult("general_chat", "hard", 0.98)
+
+    # --------------------------------------------------
+    # HIGH-CONFIDENCE FACTUAL QUESTIONS
+    # --------------------------------------------------
+
+    clean = _norm(text).strip().rstrip("?.!")
+
+    if (
+        clean.startswith("tell me what ")
+        and clean.endswith(" is")
+    ):
+        return IntentResult(
+            "factual_question",
+            "hard",
+            0.99,
+        )
+
+    # --------------------------------------------------
+    # HIGH-CONFIDENCE COMPARISON / CHOICE
+    # --------------------------------------------------
+
+    if (
+        clean.startswith("which should i choose")
+        and " or " in f" {clean} "
+    ):
+        return IntentResult(
+            "comparison",
+            "hard",
+            0.99,
+        )
+
+    if (
+        clean.startswith("which should i pick")
+        and " or " in f" {clean} "
+    ):
+        return IntentResult(
+            "comparison",
+            "hard",
+            0.99,
+        )
+
+    if (
+        clean.startswith("which should i use")
+        and " or " in f" {clean} "
+    ):
+        return IntentResult(
+            "comparison",
+            "hard",
+            0.99,
+        )
+
+    # --------------------------------------------------
+    # MEMORY RECALL
+    # IMPORTANT: MUST COME BEFORE MEMORY WRITE
+    # --------------------------------------------------
+
+    memory_recall_phrases = (
+        "do you remember",
+        "what do you remember",
+        "what information did i ask you to keep",
+        "what information did i ask you to remember",
+        "what did i ask you to keep",
+        "what did i ask you to remember",
+        "what have you stored",
+        "what have you saved",
+        "what have you kept",
+        "remind me what you know about",
+        "remind me what you remember about",
+    )
+
+    if any(
+        clean.startswith(phrase)
+        for phrase in memory_recall_phrases
+    ):
+        return IntentResult(
+            "memory_recall",
+            "hard",
+            0.99,
+        )
+
+    # --------------------------------------------------
+    # MEMORY DELETE
+    # IMPORTANT: MUST COME BEFORE GENERIC "REMEMBER"
+    # --------------------------------------------------
+
+    memory_delete_phrases = (
+        "i don't want you to remember",
+        "i do not want you to remember",
+        "i don't want you remembering",
+        "i do not want you remembering",
+        "stop remembering",
+        "don't remember that",
+        "do not remember that",
+    )
+
+    if any(
+        phrase in clean
+        for phrase in memory_delete_phrases
+    ):
+        return IntentResult(
+            "memory_delete",
+            "hard",
+            0.99,
+        )
+
+    # --------------------------------------------------
+    # MEMORY WRITE
+    # "DON'T FORGET THAT" MEANS REMEMBER THIS
+    # --------------------------------------------------
+
+    memory_write_phrases = (
+        "don't forget that",
+        "do not forget that",
+        "never forget that",
+        "please don't forget that",
+        "please do not forget that",
+    )
+
+    if any(
+        clean.startswith(phrase)
+        for phrase in memory_write_phrases
+    ):
+        return IntentResult(
+            "memory_write",
+            "hard",
+            0.99,
+        )
+
+    # --------------------------------------------------
+    # GENERAL CHAT
+    # --------------------------------------------------
+
+    general_chat_phrases = (
+        "how is everything going",
+        "how's everything going",
+        "hows everything going",
+        "how is it going",
+        "how's it going",
+        "hows it going",
+        "how are things going",
+        "how's everything",
+        "hows everything",
+    )
+
+    if clean in general_chat_phrases:
+        return IntentResult(
+            "general_chat",
+            "hard",
+            0.99,
+        )
+
+
     # --------------------------------------------------------
     # Greeting / thanks
     # --------------------------------------------------------
@@ -234,6 +468,96 @@ def _hard_intent(
         or "i appreciate" in s
     ):
         return IntentResult("thanks", "hard", 0.99)
+
+    # --------------------------------------------------------
+    # High-value deterministic NLU rules
+    # These resolve patterns that semantic routing can confuse.
+    # --------------------------------------------------------
+
+    # "how are you?" is conversation, not a greeting.
+    if s in {
+        "how are you",
+        "how are you?",
+        "how are you doing",
+        "how are you doing?",
+        "how is it going",
+        "how is it going?",
+        "how's it going",
+    }:
+        return IntentResult(
+            "general_chat",
+            "hard",
+            0.99,
+        )
+
+    # Explicit comparison language.
+    if (
+        "difference between" in s
+        or "difference among" in s
+        or s.startswith("compare ")
+        or " versus " in f" {s} "
+        or " vs " in f" {s} "
+        or (
+            "which is better" in s
+            and (
+                " or " in f" {s} "
+                or " versus " in f" {s} "
+                or " vs " in f" {s} "
+            )
+        )
+    ):
+        return IntentResult(
+            "comparison",
+            "hard",
+            0.99,
+        )
+
+    # Explicit explanation language.
+    if (
+        (
+            s.startswith("how does ")
+            or s.startswith("how do ")
+            or s.startswith("how is ")
+            or s.startswith("how are ")
+        )
+        and (
+            "work" in s
+            or "works" in s
+            or "function" in s
+            or "operate" in s
+            or "operates" in s
+            or "implemented" in s
+            or "used" in s
+            or "configured" in s
+            or "initialized" in s
+            or "connected" in s
+            or "handled" in s
+        )
+    ):
+        return IntentResult(
+            "explanation",
+            "hard",
+            0.99,
+        )
+
+    # Contextual follow-up.
+    if (
+        previous_intent
+        and previous_intent != "unknown"
+        and (
+            s.startswith("how about ")
+            or s.startswith("what about ")
+            or s.startswith("tell me more")
+            or s.startswith("explain more")
+            or s.startswith("go into more detail")
+            or s.startswith("continue")
+        )
+    ):
+        return IntentResult(
+            "follow_up",
+            "context",
+            0.96,
+        )
 
     # --------------------------------------------------------
     # Calculation
@@ -696,6 +1020,117 @@ class IntentEngine:
             self._router = _build_semantic_router()
         return self._router
 
+    def _should_rerank(
+        self,
+        text: str,
+        semantic_intent: str,
+        previous_intent: Optional[str] = None,
+    ) -> bool:
+
+        s = _norm(text)
+
+        # Unknown is the clearest case for a secondary semantic check.
+        if semantic_intent == "unknown":
+            return True
+
+        ambiguity_cues = (
+            "difference between",
+            "difference among",
+            "different",
+            "versus",
+            " vs ",
+            "compare ",
+            "how does ",
+            "how do ",
+            "how is ",
+            "how are ",
+            "in what way",
+            "what about ",
+            "how about ",
+            "tell me more",
+            "more details",
+            "what do you mean",
+            "what exactly",
+            "explain ",
+        )
+
+        if not any(
+            cue in s
+            for cue in ambiguity_cues
+        ):
+            return False
+
+        return semantic_intent in {
+            "factual_question",
+            "explanation",
+            "comparison",
+            "follow_up",
+            "unknown",
+        }
+
+    @staticmethod
+    def _reranker_candidates(
+        text: str,
+        previous_intent: Optional[str] = None,
+    ) -> tuple[str, ...]:
+
+        s = _norm(text)
+
+        if (
+            "difference between" in s
+            or "difference among" in s
+            or "compare " in s
+            or " versus " in f" {s} "
+            or " vs " in f" {s} "
+            or "different" in s
+        ):
+            return (
+                "comparison",
+                "explanation",
+                "factual_question",
+            )
+
+        if (
+            s.startswith("what about ")
+            or s.startswith("how about ")
+            or s.startswith("tell me more")
+            or s.startswith("explain more")
+            or "what do you mean" in s
+            or "what exactly" in s
+        ):
+            return (
+                "follow_up",
+                "clarification",
+                "explanation",
+                "factual_question",
+                "comparison",
+            )
+
+        if (
+            s.startswith("how does ")
+            or s.startswith("how do ")
+            or s.startswith("how is ")
+            or s.startswith("how are ")
+            or s.startswith("in what way")
+            or s.startswith("explain ")
+        ):
+            return (
+                "explanation",
+                "factual_question",
+                "comparison",
+                "coding",
+            )
+
+        return (
+            "factual_question",
+            "explanation",
+            "comparison",
+            "coding",
+            "follow_up",
+            "general_chat",
+            "clarification",
+        )
+
     def classify(
         self,
         user_input: str,
@@ -724,6 +1159,60 @@ class IntentEngine:
         result = self._get_router()(user_input)
 
         if result is None:
+            semantic_intent = "unknown"
+        else:
+            semantic_intent = result.name
+
+        if self._should_rerank(
+            user_input,
+            semantic_intent,
+            previous_intent=previous_intent,
+        ):
+            try:
+                from core.nlu.reranker import rerank
+
+                candidates = self._reranker_candidates(
+                    user_input,
+                    previous_intent=previous_intent,
+                )
+
+                ranked = rerank(
+                    user_input,
+                    candidates=candidates,
+                    top_k=2,
+                )
+
+                if ranked:
+                    best_intent, best_score = ranked[0]
+
+                    second_score = (
+                        ranked[1][1]
+                        if len(ranked) > 1
+                        else 0.0
+                    )
+
+                    margin = (
+                        best_score - second_score
+                    )
+
+                    # Only trust a strong and clearly
+                    # separated reranker result.
+                    if (
+                        best_score >= 0.65
+                        and margin >= 0.08
+                    ):
+                        return IntentResult(
+                            intent=best_intent,
+                            source="reranker",
+                            confidence=best_score,
+                        )
+
+            except Exception:
+                # Reranker is optional. Fall back to the
+                # existing semantic result if unavailable.
+                pass
+
+        if semantic_intent == "unknown":
             return IntentResult(
                 "unknown",
                 "semantic",
@@ -731,7 +1220,7 @@ class IntentEngine:
             )
 
         return IntentResult(
-            intent=result.name,
+            intent=semantic_intent,
             source="semantic",
             confidence=1.0,
         )

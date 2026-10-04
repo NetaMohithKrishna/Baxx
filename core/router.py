@@ -1,19 +1,20 @@
 import re
+
 from core.facts import get_direct_answer
+from core.intent_engine import IntentEngine
 
 
 class Router:
 
-    def route(self, text: str):
+    def __init__(self):
+        self.intent_engine = IntentEngine()
 
-        # Deterministic canonical facts: 0 LLM calls.
-        direct_answer = get_direct_answer(text)
-        if direct_answer:
-            return "respond", {"text": direct_answer}
-
-
-
-
+    def route(
+        self,
+        text: str,
+        previous_user: str = "",
+        previous_intent: str | None = None,
+    ):
         text = text.strip()
 
         if not text:
@@ -21,10 +22,20 @@ class Router:
 
         lower = text.lower()
 
-        # ==================================================
-        # FIXED RESPONSES
-        # ==================================================
+        # --------------------------------------------------
+        # Trusted deterministic facts
+        # --------------------------------------------------
+        direct_answer = get_direct_answer(text)
 
+        if direct_answer:
+            return "respond", {
+                "text": direct_answer,
+                "intent": "factual_question",
+            }
+
+        # --------------------------------------------------
+        # Fixed responses
+        # --------------------------------------------------
         greetings = {
             "hi",
             "hello",
@@ -36,7 +47,8 @@ class Router:
 
         if lower in greetings:
             return "respond", {
-                "text": "Hello! How can I help you?"
+                "text": "Hello! How can I help you?",
+                "intent": "greeting",
             }
 
         if lower in {
@@ -46,7 +58,8 @@ class Router:
             "thank you baxx",
         }:
             return "respond", {
-                "text": "You're welcome."
+                "text": "You're welcome.",
+                "intent": "thanks",
             }
 
         if lower in {
@@ -56,31 +69,148 @@ class Router:
             "what are you?",
         }:
             return "respond", {
-                "text": "I'm Baxx, your local AI assistant."
+                "text": "I'm Baxx, your local AI assistant.",
+                "intent": "general_chat",
             }
 
-        # ==================================================
-        # TIME
-        # ==================================================
+        # --------------------------------------------------
+        # Deterministic date/time aliases
+        # --------------------------------------------------
 
         time_patterns = (
-            r"\bwhat time is it\b",
-            r"\bwhat's the time\b",
-            r"\bcurrent time\b",
-            r"\btell me the time\b",
-            r"\btime now\b",
-            r"\btime right now\b",
+            r"^what time is it\??$",
+            r"^what'?s the time\??$",
+            r"^what is the time\??$",
+            r"^current time\??$",
+            r"^tell me the time\??$",
+            r"^time now\??$",
+            r"^time right now\??$",
+        )
+
+        date_patterns = (
+            r"^what'?s today'?s date\??$",
+            r"^what'?s today date\??$",
+            r"^what is today'?s date\??$",
+            r"^what is today date\??$",
+            r"^what date is it\??$",
+            r"^what day is today\??$",
+            r"^today'?s date\??$",
+            r"^today date\??$",
+            r"^date today\??$",
+            r"^current date\??$",
+            r"^tell me today'?s date\??$",
         )
 
         if any(
             re.search(pattern, lower)
             for pattern in time_patterns
         ):
-            return "time", None
+            return "time", {
+                "intent": "date_time",
+                "source": "hard",
+                "confidence": 1.0,
+            }
 
-        # ==================================================
-        # DATE
-        # ==================================================
+        if any(
+            re.search(pattern, lower)
+            for pattern in date_patterns
+        ):
+            return "date", {
+                "intent": "date_time",
+                "source": "hard",
+                "confidence": 1.0,
+            }
+
+        # --------------------------------------------------
+        # Intent engine
+        # --------------------------------------------------
+        result = self.intent_engine.classify(
+            text,
+            previous_user=previous_user,
+            previous_intent=previous_intent,
+        )
+
+        intent = result.intent
+
+        # --------------------------------------------------
+        # Date/time
+        # --------------------------------------------------
+        if intent == "date_time":
+
+            if self._looks_like_date(text):
+                return "date", {
+                    "intent": intent,
+                }
+
+            return "time", {
+                "intent": intent,
+            }
+
+        # --------------------------------------------------
+        # Calculation
+        # --------------------------------------------------
+        if intent == "calculation":
+
+            expression = self._normalize_math(text)
+
+            if self._is_math(expression):
+                return "calculator", {
+                    "expression": expression,
+                    "intent": intent,
+                }
+
+            return "llm", {
+                "intent": intent,
+                "source": result.source,
+                "confidence": result.confidence,
+            }
+
+        # --------------------------------------------------
+        # Memory recall
+        # --------------------------------------------------
+        if intent == "memory_recall":
+            return "memory_recall", {
+                "intent": intent,
+                "source": result.source,
+                "confidence": result.confidence,
+            }
+
+        # --------------------------------------------------
+        # Memory writes
+        # --------------------------------------------------
+        if intent == "memory_write":
+            return "memory_write", {
+                "intent": intent,
+                "source": result.source,
+                "confidence": result.confidence,
+            }
+
+        # --------------------------------------------------
+        # Memory deletes
+        # --------------------------------------------------
+        if intent == "memory_delete":
+            return "memory_delete", {
+                "intent": intent,
+                "source": result.source,
+                "confidence": result.confidence,
+            }
+
+        # --------------------------------------------------
+        # Everything else currently requiring generation
+        # --------------------------------------------------
+        return "llm", {
+            "intent": intent,
+            "source": result.source,
+            "confidence": result.confidence,
+        }
+
+    # ------------------------------------------------------
+    # Date detection
+    # ------------------------------------------------------
+
+    def _looks_like_date(self, text: str) -> bool:
+
+        lower = text.lower()
 
         date_patterns = (
             r"\bwhat(?:'s| is)? today's date\b",
@@ -88,40 +218,23 @@ class Router:
             r"\bcurrent date\b",
             r"\bwhat date is it\b",
             r"\bwhat day is it\b",
+            r"\btoday's date\b",
+            r"\btodays date\b",
         )
 
-        if any(
+        return any(
             re.search(pattern, lower)
             for pattern in date_patterns
-        ):
-            return "date", None
-
-        # ==================================================
-        # ARITHMETIC
-        # ==================================================
-
-        expression = self._normalize_math(text)
-
-        if self._is_math(expression):
-            return "calculator", {
-                "expression": expression
-            }
-
-        # ==================================================
-        # UNKNOWN → LLM
-        # ==================================================
-
-        return "llm", None
+        )
 
     # ------------------------------------------------------
-    # MATH NORMALIZATION
+    # Math normalization
     # ------------------------------------------------------
 
     def _normalize_math(self, text: str) -> str:
 
         expression = text
 
-        # Unicode operators
         replacements = {
             "×": "*",
             "✕": "*",
@@ -133,12 +246,8 @@ class Router:
         }
 
         for old, new in replacements.items():
-            expression = expression.replace(
-                old,
-                new,
-            )
+            expression = expression.replace(old, new)
 
-        # Natural-language operators
         replacements = (
             (r"\bmultiplied\s+by\b", "*"),
             (r"\bmultiply\s+by\b", "*"),
@@ -157,7 +266,6 @@ class Router:
                 flags=re.IGNORECASE,
             )
 
-        # Common calculation prefixes
         expression = re.sub(
             r"^\s*(calculate|compute|solve)\s+",
             "",
@@ -172,8 +280,8 @@ class Router:
             flags=re.IGNORECASE,
         )
 
-        # Remove question mark and normalize spaces
         expression = expression.replace("?", "")
+
         expression = re.sub(
             r"\s+",
             " ",
@@ -201,33 +309,41 @@ class Router:
         )
 
 
-def test_router():
+if __name__ == "__main__":
 
     router = Router()
 
     tests = [
-        "hi",
-        "what time is it",
-        "what's today's date",
-        "24÷4",
-        "25 × 37",
-        "100 − 25",
-        "25 times 37",
-        "calculate 125 multiplied by 5",
-        "100 divided by 4",
-        "what is an embedded system?",
-        "tell me about ESP32",
+        ("hi", "", None),
+        ("what time is it", "", None),
+        ("what's today's date", "", None),
+        ("25 × 37", "", None),
+        ("what is an ESP32?", "", None),
+        ("remember that my robot uses LoRa", "", None),
+        (
+            "forget that",
+            "remember that my robot uses LoRa",
+            "memory_write",
+        ),
+        ("write C code for UART", "", None),
+        (
+            "what about SPI?",
+            "write C code for UART",
+            "coding",
+        ),
     ]
 
     print("===== ROUTER TEST =====")
 
-    for text in tests:
-        route, data = router.route(text)
-        print(
-            f"{text!r:45} -> "
-            f"{route:12} {data}"
+    for text, previous_user, previous_intent in tests:
+
+        route, data = router.route(
+            text,
+            previous_user=previous_user,
+            previous_intent=previous_intent,
         )
 
-
-if __name__ == "__main__":
-    test_router()
+        print(
+            f"{text!r:50} -> "
+            f"{route:15} {data}"
+        )

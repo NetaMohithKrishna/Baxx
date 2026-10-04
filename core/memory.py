@@ -388,11 +388,21 @@ class Memory:
 
     def _normalize(self, text):
 
-        return re.sub(
+        normalized = re.sub(
             r"\s+",
             " ",
             str(text).strip().lower(),
         )
+
+        # Ignore sentence punctuation at the end when
+        # comparing persistent memories.
+        normalized = re.sub(
+            r"[.!?,;:]+$",
+            "",
+            normalized,
+        ).strip()
+
+        return normalized
 
     def _keywords(self, text):
 
