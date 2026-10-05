@@ -40,3 +40,9 @@ Thumbs.db
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.aider*
+
+# Local research/cache data
+data/*.db
+agent-sandbox/
+mini-review-test/

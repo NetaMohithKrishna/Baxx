@@ -1,0 +1,6 @@
+model:
+  model_name: "openai/baxx-local-qwen2.5-7b"
+  model_kwargs:
+    custom_llm_provider: "openai"
+    api_base: "http://127.0.0.1:8080/v1"
+    drop_params: true

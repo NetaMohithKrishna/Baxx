@@ -16,6 +16,15 @@ class RuntimeErrorBaxx(Exception):
     """Raised when the local LLM runtime cannot be started or stopped."""
 
 
+from core.compute import (
+    ComputeManager,
+    ComputeRequest,
+    TaskKind,
+)
+from core.compute.backends.llama_cpp import (
+    server_arguments,
+)
+
 class LLMRuntime:
 
     def __init__(
@@ -25,7 +34,7 @@ class LLMRuntime:
         threads=6,
         context_size=None,
         startup_timeout=90,
-        gpu_layers=22,
+        gpu_layers=None,
         flash_attention=True,
     ):
         self.model_path = (
@@ -43,6 +52,7 @@ class LLMRuntime:
         self.threads = threads
         self.gpu_layers = gpu_layers
         self.flash_attention = flash_attention
+        self.compute = ComputeManager()
 
         self.context_size = (
             context_size
@@ -118,22 +128,47 @@ class LLMRuntime:
                 "Stop it before starting Baxx."
             )
 
+        compute_plan = self.compute.plan(
+            ComputeRequest(
+                kind=TaskKind.LLM,
+                preferred_accelerator="auto",
+                allow_cpu_fallback=True,
+            )
+        )
+
+        compute_args = server_arguments(
+            compute_plan,
+            explicit_gpu_layers=self.gpu_layers,
+        )
+
         command = [
             self.server_path,
             "-m",
             str(self.model_path),
+            "--alias",
+            "baxx-local-qwen2.5-7b",
+            "--jinja",
             "-t",
             str(self.threads),
             "-c",
             str(self.context_size),
             "-np",
             "1",
-            "-ngl",
-            str(self.gpu_layers),
         ]
 
+        command.extend(compute_args)
+
+        if compute_plan.device_ids:
+            command.extend([
+                "--device",
+                ",".join(compute_plan.device_ids),
+            ])
+
         if self.flash_attention:
-            command.append("-fa")
+            command.extend([
+                "--flash-attn",
+                "on",
+            ])
 
         command.extend([
             "--host",
@@ -141,6 +176,8 @@ class LLMRuntime:
             "--port",
             str(self._port),
         ])
+
+        print("Compute plan:", compute_plan.summary())
 
         print("Starting local LLM runtime...")
 
