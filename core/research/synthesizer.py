@@ -83,7 +83,15 @@ class ResearchSynthesizer:
 
         # Qwen may occasionally ignore the citation-format instruction.
         # Repair citations deterministically without making another LLM call.
-        answer = self._repair_citations(answer, evidence)
+        answer = self._repair_citations(
+            answer,
+            evidence,
+        )
+
+        answer = self._append_sources_section(
+            answer,
+            evidence,
+        )
 
         self._validate_answer(
             answer,
@@ -219,13 +227,7 @@ RULES:
     or code example.
 20. NEVER output a line containing only citation markers such as
     [S1] or [S1] [S4].
-21. End with exactly this structure:
-
-### Sources
-- [S1] URL
-- [S2] URL
-
-Do not output a separate "Sources:" line before the Sources section.
+21. Do NOT generate a Sources section. Baxx will generate the final Sources section deterministically after citation repair.
 
 OUTPUT FORMAT:
 
@@ -237,46 +239,32 @@ Brief explanation with [S#] citation.
 
 3. Step title — explanation. [S#]
 
-### Sources
-- [S1] URL
-- [S2] URL
+Return only the answer body.
 
-Return only the final answer.
 """.strip()
 
     def _normalize_answer(self, answer: str) -> str:
-        """Remove malformed citation-only lines before citation repair."""
-
         import re
 
         lines = []
+        in_sources = False
 
         for line in answer.splitlines():
             stripped = line.strip()
 
-            # Remove lines such as:
-            # [S1]
-            # [S1] [S4]
-            # [S2][S3]
-            if stripped and re.fullmatch(
-                r"(?:\[S\d+\]\s*)+",
-                stripped,
-            ):
+            if re.fullmatch(r"(?:#{1,6}\s*)?sources\s*:?", stripped, re.IGNORECASE):
+                in_sources = True
                 continue
 
-            # Normalize an old-style Sources heading.
-            if re.fullmatch(
-                r"sources\s*:?",
-                stripped,
-                re.IGNORECASE,
-            ):
-                lines.append("### Sources")
+            if in_sources:
+                continue
+
+            if stripped and re.fullmatch(r"(?:\[S\d+\]\s*)+", stripped):
                 continue
 
             lines.append(line)
 
         return "\n".join(lines).strip()
-
     def _repair_citations(self, answer, evidence):
         """Deterministically add [S#] citations without another LLM call."""
 
@@ -459,39 +447,47 @@ Return only the final answer.
             repaired
         ).strip()
 
-        # Add a deterministic Sources section if Qwen omitted it.
-        if not re.search(
-            r"(?im)^#{0,3}\s*(sources|references)\s*:?",
-            repaired_answer,
-        ):
-            lines = [
-                "",
-                "### Sources",
-            ]
-
-            for source in sources:
-                title = (
-                    source["title"].strip()
-                    or f"Source {source['id']}"
-                )
-
-                url = source["url"].strip()
-
-                if url:
-                    lines.append(
-                        f"- [S{source['id']}] "
-                        f"{title} — {url}"
-                    )
-                else:
-                    lines.append(
-                        f"- [S{source['id']}] "
-                        f"{title}"
-                    )
-
-            repaired_answer += "\n".join(lines)
-
         return repaired_answer
 
+    def _append_sources_section(
+        self,
+        answer: str,
+        evidence: list[RetrievedEvidence],
+    ) -> str:
+        import re
+
+        cited_ids = {
+            int(source_id)
+            for source_id in re.findall(
+                r"\[S(\d+)\]",
+                answer,
+            )
+        }
+
+        source_map = {}
+
+        for index, item in enumerate(evidence, start=1):
+            source_id = (
+                getattr(item, "source_rank", None)
+                or getattr(item, "source_index", None)
+                or getattr(item, "rank", None)
+                or index
+            )
+            url = str(getattr(item, "url", "")).strip()
+            source_map[int(source_id)] = url
+
+        output = [
+            answer.strip(),
+            "",
+            "### Sources",
+        ]
+
+        for source_id in sorted(cited_ids):
+            url = source_map.get(source_id)
+            if url:
+                output.append(f"- [S{source_id}] {url}")
+
+        return "\n".join(output)
     def _validate_answer(
         self,
         answer: str,
