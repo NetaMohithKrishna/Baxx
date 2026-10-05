@@ -24,6 +24,8 @@ __all__ = [
     "RetrievedVerificationReport",
     "ResearchAnswer",
     "ResearchSynthesizer",
+    "DeepResearchResult",
+    "DeepResearchManager",
 ]
 
 
@@ -90,6 +92,14 @@ _LAZY_IMPORTS = {
     "ResearchSynthesizer": (
         ".synthesizer",
         "ResearchSynthesizer",
+    ),
+    "DeepResearchResult": (
+        ".deep_research",
+        "DeepResearchResult",
+    ),
+    "DeepResearchManager": (
+        ".deep_research",
+        "DeepResearchManager",
     ),
 }
 
