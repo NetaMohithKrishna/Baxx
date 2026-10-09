@@ -1,146 +1,158 @@
 # Baxx
 
-Baxx is a local-first personal AI assistant designed for low latency, controlled LLM usage, persistent local memory, and resource-aware execution.
+**Baxx is a local-first AI assistant written in Python.** It combines deterministic request handling, conversational memory, local LLM inference, research pipelines, and modular subsystems for future capability expansion.
 
-## Core idea
+> **Version:** 3.0.0
+> **Primary goal:** Build a lightweight, extensible assistant with local inference and explicit control over tools and integrations.
 
-Baxx does not send every request to an LLM.
+## Features
+
+- **Request processing:** Canonicalizes user input into a structured representation and uses routing logic to select a response path.
+- **Local LLM:** Supports a local `llama.cpp`-compatible inference server.
+- **Memory:** Provides conversation context and persistent memory operations.
+- **Deterministic tools:** Includes calculator and date/time functionality.
+- **Research:** Supports standard and deep-research paths through dedicated research managers and pipelines.
+- **Management:** Exposes assistant status through the management subsystem.
+- **Modular architecture:** Contains separate planner, resource, capability, integration, activation, and package-management components.
+- **Coding agents:** Includes an agent gateway and coding-loop infrastructure.
+
+The presence of a subsystem does not necessarily mean every workflow is exposed through the main CLI or fully validated.
+
+## Architecture
 
 ```text
 User
  |
  v
-Normalization
+Baxx CLI (baxx.py)
  |
  v
-BIR
+Canonicalizer / BIR
  |
  v
-Intent Engine
+Request Routing
  |
- +---- deterministic ----> Local handler ----> 0 LLM
+ +--> Deterministic responses and tools
+ +--> Memory operations
+ +--> Research / Deep Research
+ +--> Local LLM
  |
- +---- ambiguous --------> Semantic routing
-                              |
-                              v
-                           Reranker
-                              |
-                              v
-                            1 LLM
-                              |
-                              v
-                         llama.cpp
-Features
-Local-first execution
-0 or 1 LLM call per request
-Deterministic calculator
-Local persistent memory
-Trusted local facts
-Conversation-aware follow-ups
-Semantic intent routing
-Lightweight domain entity extraction
-Local llama.cpp inference
-CUDA/GPU-aware execution
-Automatic LLM runtime startup/shutdown
-Latency telemetry
-Regression testing
-Stack
-Assistant
-Python
-BIR
-Intent Engine
-Local Memory
-NLU
-Deterministic rules
-semantic-router
-FastEmbed
-sentence-transformers
-LLM
-llama.cpp
-Qwen2.5-7B-Instruct
-Q4_K_M GGUF
-Runtime
-Local HTTP llama-server
-CUDA
-NVIDIA RTX 3050
-Performance
+ v
+Response
+```
 
-Production intent evaluation:
+Supporting components provide management, planning, resources, integrations, activation, and coding-agent functionality.
 
-Training cases : 51
-Unseen cases   : 102
-Total cases    : 153
+## Repository Structure
 
-Correct        : 153
-Accuracy       : 100%
-
-Observed steady-state performance:
-
-Deterministic BIR : approximately 0–2 ms
-Warm reranking    : approximately 13–17 ms
-LLM generation    : approximately 17–18 tok/s
-LLM calls         : 0 or 1
-
-The first semantic/reranker request includes model initialization and should be measured separately from steady-state latency.
-
-Example
-Deterministic request
-User:
-25 times 37
-
-Baxx:
-925
-
-LLM calls:
-0
-Memory request
-User:
-what do you remember about my robot?
-
-Baxx:
-I remember:
-Memory (general): My swarm robot uses ESP32 and LoRa
-
-LLM calls:
-0
-LLM request
-User:
-compare CAN and UART
-
-Baxx:
-[local Qwen response]
-
-LLM calls:
-1
-Architecture
-
-See:
-
-Architecture
-Benchmarks
-Repository structure
+```text
 Baxx/
-├── baxx.py
+├── baxx.py                 # Main assistant and CLI
 ├── core/
-│   ├── intent_engine.py
-│   ├── memory.py
-│   ├── router.py
-│   ├── runtime.py
-│   └── nlu/
-├── intent/
-├── intent-test/
-├── docs/
-├── BENCHMARKS.md
-└── README.md
-Design goal
+│   ├── agents/             # Coding-agent infrastructure
+│   ├── activation/         # Activation subsystem
+│   ├── integration/        # Integration registry and manager
+│   ├── management/         # Management and package lifecycle
+│   ├── planner/            # Planning and validation
+│   ├── resources/          # Resource and capability management
+│   ├── research/           # Research pipelines and verification
+│   ├── config.py           # Application configuration
+│   └── router.py           # Request routing
+├── services/               # Research and supporting services
+├── tools/                  # Deterministic tools
+├── prompts/                # System prompts
+├── models/                 # Local model files, if installed
+├── data/                   # Local application data
+├── memory.json             # Persistent memory, if present
+└── permissions.json        # Permission data, if present
+```
 
-Baxx is not intended to compete with hosted assistants by model size.
+## Requirements
 
-The project focuses on:
+- Python 3
+- A compatible local LLM runtime for LLM-backed requests
+- A compatible GGUF model if using `llama.cpp`
+- Python dependencies required by the enabled subsystems
 
-predictable routing
-minimal unnecessary inference
-local execution
-measurable latency
-controlled resource usage
-modular runtime components
+Some research and coding-agent features may require additional dependencies or configuration.
+
+## Running Baxx
+
+From the project directory:
+
+```bash
+cd ~/Baxx
+python baxx.py
+```
+
+Available CLI commands include:
+
+- `/help` — show help
+- `/status` — show assistant status
+- `/memory` — inspect memory
+- `/remember` — save a memory
+- `/forget` — remove a memory
+- `/clear-short` — clear short-term context
+- `/clear-memory` — clear persistent memory
+- `/exit` — exit Baxx
+
+Use `/help` in the running application to confirm the commands supported by your current checkout.
+
+## Configuration
+
+Main settings are defined in `core/config.py`.
+
+| Setting | Default |
+|---|---|
+| Application version | `3.0.0` |
+| LLM server | `http://127.0.0.1:8080` |
+| Completion endpoint | `/completion` |
+| Context size | `2048` tokens |
+| Maximum output | `256` tokens |
+| Temperature | `0.0` |
+| Top-p | `0.9` |
+| Top-k | `40` |
+| LLM timeout | `120` seconds |
+
+Check the configuration file before changing model paths, runtime settings, or local data locations.
+
+## Subsystem Status
+
+| Subsystem | Purpose | Status note |
+|---|---|---|
+| Request processing | Canonicalization and routing | Used by the main assistant |
+| Memory | Persistent memory and conversation context | Integrated into the main assistant |
+| Deterministic tools | Calculator and date/time | Available through request handling |
+| Research | Standard and deep research | Invoked by the main assistant |
+| Management | Assistant status and management | Status is exposed through the CLI |
+| Planner | Planning and validation | Separate subsystem; verify individual call paths |
+| Resources and capabilities | Resource registration and capability mapping | Separate subsystem; verify factory and runtime integration |
+| Integrations and activation | Integration lifecycle and activation | Verify supported workflows before relying on them |
+| Coding agents | Agent gateway and coding loop | Available infrastructure; verify dependencies and invocation path |
+
+These labels describe the known architecture, not a guarantee that every feature has passed end-to-end testing.
+
+## Roadmap
+
+- Improve request-routing accuracy and reduce unnecessary LLM calls.
+- Keep short-term context and persistent memory efficient.
+- Strengthen capability and integration lifecycle validation.
+- Improve research evidence handling and answer verification.
+- Validate coding-agent changes with reliable final test results.
+- Add focused tests for subsystem integration and failure handling.
+- Document installation and configuration requirements as they are verified.
+
+## Limitations
+
+- Local model performance depends on available memory, hardware, model size, and runtime configuration.
+- Research quality depends on source availability and verification.
+- Some modular subsystems may not yet be connected to the main CLI.
+- Configuration and dependency requirements can vary by enabled feature.
+
+## Development Principles
+
+- Prefer local execution where practical.
+- Keep deterministic behavior separate from LLM-generated responses.
+- Make integrations explicit and validate them before use.
+- Avoid claiming a feature is complete solely because its files exist.
+- Preserve existing user data and unrelated working-tree changes.
