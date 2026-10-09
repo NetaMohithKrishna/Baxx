@@ -159,6 +159,7 @@ This is a repair iteration.
         )
 
         history: list[dict] = []
+        last_test: TestResult | None = None
 
         if not self.aider.available():
             return AgentLoopResult(
@@ -236,6 +237,7 @@ This is a repair iteration.
                 test_command,
                 deadline,
             )
+            last_test = test
 
             history.append(
                 {
@@ -371,6 +373,82 @@ This is a repair iteration.
                 )
 
         # --------------------------------------------------
+        # FINAL REPAIR VERIFICATION
+        # --------------------------------------------------
+
+        # The loop tests before each repair. Verify the last
+        # successful repair before reporting that iterations
+        # were exhausted.
+        if (
+            history
+            and history[-1].get("stage", "").startswith(
+                "aider_repair_"
+            )
+        ):
+            if time.monotonic() >= deadline:
+                return AgentLoopResult(
+                    ok=False,
+                    iterations=self.config.max_iterations,
+                    elapsed_seconds=(
+                        time.monotonic() - started
+                    ),
+                    final_test=last_test,
+                    history=history,
+                    error=(
+                        "Global coding-agent timeout "
+                        "was exceeded before final verification."
+                    ),
+                )
+
+            verification = self._run_test(
+                test_command,
+                deadline,
+            )
+            last_test = verification
+
+            history.append(
+                {
+                    "stage": "test_final_verification",
+                    "result": {
+                        "passed": verification.passed,
+                        "command": verification.command,
+                        "output": verification.output,
+                        "returncode": verification.returncode,
+                        "timed_out": verification.timed_out,
+                    },
+                }
+            )
+
+            if verification.passed:
+                return AgentLoopResult(
+                    ok=True,
+                    iterations=self.config.max_iterations,
+                    elapsed_seconds=(
+                        time.monotonic() - started
+                    ),
+                    final_test=verification,
+                    history=history,
+                )
+
+            if (
+                verification.timed_out
+                and self.config.stop_on_test_timeout
+            ):
+                return AgentLoopResult(
+                    ok=False,
+                    iterations=self.config.max_iterations,
+                    elapsed_seconds=(
+                        time.monotonic() - started
+                    ),
+                    final_test=verification,
+                    history=history,
+                    error=(
+                        "Final verification test exceeded "
+                        "its timeout; repair loop stopped."
+                    ),
+                )
+
+        # --------------------------------------------------
         # MAX ITERATIONS
         # --------------------------------------------------
 
@@ -381,11 +459,7 @@ This is a repair iteration.
                 time.monotonic()
                 - started
             ),
-            final_test=(
-                history[-1]["result"]
-                if history
-                else None
-            ),
+            final_test=last_test,
             history=history,
             error=(
                 "Maximum coding repair iterations "
