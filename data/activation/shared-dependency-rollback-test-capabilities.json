@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "shared_dependency_rollback_capability",
+    "tool_name": "shared-dependency-rollback-provider",
+    "resource_name": "shared-dependency-rollback-main",
+    "priority": 100
+  }
+]

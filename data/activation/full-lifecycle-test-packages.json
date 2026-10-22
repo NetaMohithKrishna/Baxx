@@ -1,0 +1,42 @@
+{
+  "full-lifecycle-package": {
+    "manifest": {
+      "id": "full-lifecycle-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "full-lifecycle-provider",
+      "capabilities": [
+        {
+          "name": "full_lifecycle_capability",
+          "description": ""
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "Full lifecycle verification evidence."
+      ],
+      "verified": true,
+      "verifier": "full-lifecycle-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "full_lifecycle_capability"
+      ],
+      "reason": "Full lifecycle capability proposal.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "full-lifecycle-test",
+      "note": ""
+    }
+  }
+}

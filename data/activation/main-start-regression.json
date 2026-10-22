@@ -1,0 +1,19 @@
+{
+  "main-start-regression-provider": {
+    "name": "main-start-regression-provider",
+    "version": "1.0",
+    "description": "",
+    "state": "integrated",
+    "capabilities": [
+      "main_start_regression_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

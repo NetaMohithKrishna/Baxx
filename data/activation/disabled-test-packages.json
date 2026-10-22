@@ -1,0 +1,42 @@
+{
+  "disabled-test-package": {
+    "manifest": {
+      "id": "disabled-test-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "disabled-test-provider",
+      "capabilities": [
+        {
+          "name": "disabled_test_capability",
+          "description": ""
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "disabled",
+    "evidence": {
+      "items": [
+        "Disabled lifecycle test evidence."
+      ],
+      "verified": true,
+      "verifier": "disabled-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "disabled_test_capability"
+      ],
+      "reason": "Disabled lifecycle test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "disabled-test",
+      "note": ""
+    }
+  }
+}

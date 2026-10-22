@@ -122,6 +122,65 @@ class Router:
             }
 
         # --------------------------------------------------
+        # Deep research requests
+        # --------------------------------------------------
+
+        deep_research_patterns = (
+            r"\bdeep research\b",
+            r"\bin[- ]depth research\b",
+            r"\bdeep dive\b",
+            r"\bcomprehensive research\b",
+            r"\bthorough research\b",
+            r"\bexhaustive research\b",
+            r"\bcomprehensive investigation\b",
+            r"\bthorough investigation\b",
+            r"\bliterature review\b",
+            r"\bsystematic review\b",
+            r"\binvestigate thoroughly\b",
+        )
+
+        if any(
+            re.search(
+                pattern,
+                lower,
+            )
+            for pattern in deep_research_patterns
+        ):
+            return "llm", {
+                "intent": "search_request",
+                "source": "hard",
+                "confidence": 1.0,
+                "research_depth": "deep",
+            }
+
+        # --------------------------------------------------
+        # Explicit research / search requests
+        # --------------------------------------------------
+
+        research_patterns = (
+            r"^research\b",
+            r"^search\b",
+            r"^look up\b",
+            r"^lookup\b",
+            r"^find information about\b",
+            r"^investigate\b",
+        )
+
+        if any(
+            re.search(
+                pattern,
+                lower,
+            )
+            for pattern in research_patterns
+        ):
+            return "llm", {
+                "intent": "search_request",
+                "source": "hard",
+                "confidence": 1.0,
+                "research_depth": "normal",
+            }
+
+        # --------------------------------------------------
         # Intent engine
         # --------------------------------------------------
         result = self.intent_engine.classify(

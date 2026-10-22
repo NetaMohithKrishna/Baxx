@@ -1,0 +1,292 @@
+from __future__ import annotations
+
+import errno
+import json
+import os
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+from .models import IntegrationState, ToolEvidence, ToolRecord
+
+
+class RegistryLoadError(RuntimeError):
+    """Raised when an existing registry cannot be read safely."""
+
+
+class IntegrationRegistry:
+    def __init__(
+        self,
+        path: str | Path = "data/integrations/registry.json",
+    ) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock_path = self.path.with_name(self.path.name + ".lock")
+        self._records: dict[str, ToolRecord] = {}
+
+        with self._file_lock():
+            self._load()
+
+    @contextmanager
+    def _file_lock(self, timeout: float = 30.0) -> Iterator[None]:
+        """Acquire an exclusive cross-process lock on a sidecar file."""
+        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+
+        with self._lock_path.open("a+b") as lock_file:
+            if os.name == "nt":
+                import msvcrt
+
+                # Ensure byte zero exists before attempting to lock it.
+                lock_file.seek(0, os.SEEK_END)
+                if lock_file.tell() == 0:
+                    lock_file.write(b"\0")
+                    lock_file.flush()
+
+                retry_interval = 0.05
+                deadline = time.monotonic() + timeout
+
+                while True:
+                    lock_file.seek(0)
+                    try:
+                        msvcrt.locking(
+                            lock_file.fileno(),
+                            msvcrt.LK_NBLCK,
+                            1,
+                        )
+                        break
+                    except OSError as exc:
+                        busy_errnos = {
+                            errno.EACCES,
+                            errno.EAGAIN,
+                            errno.EDEADLK,
+                        }
+                        if (
+                            exc.errno not in busy_errnos
+                            and getattr(exc, "winerror", None) != 33
+                        ):
+                            raise
+
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError(
+                                f"Timed out after {timeout:.0f}s waiting "
+                                f"for registry lock: {self._lock_path}"
+                            ) from exc
+
+                        time.sleep(min(retry_interval, remaining))
+
+                try:
+                    yield
+                finally:
+                    lock_file.seek(0)
+                    msvcrt.locking(
+                        lock_file.fileno(),
+                        msvcrt.LK_UNLCK,
+                        1,
+                    )
+            else:
+                import fcntl
+
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def _load(self) -> None:
+        """Load the registry. Caller must hold _file_lock()."""
+        try:
+            raw_text = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            self._records = {}
+            return
+        except OSError as exc:
+            raise RegistryLoadError(
+                f"Cannot read registry {self.path}: {exc}"
+            ) from exc
+
+        try:
+            raw = json.loads(raw_text)
+        except json.JSONDecodeError as exc:
+            raise RegistryLoadError(
+                f"Registry JSON is malformed: {self.path}"
+            ) from exc
+
+        if not isinstance(raw, dict):
+            raise RegistryLoadError(
+                f"Registry root must be a JSON object: {self.path}"
+            )
+
+        records: dict[str, ToolRecord] = {}
+
+        try:
+            for name, data in raw.items():
+                if not isinstance(name, str) or not isinstance(data, dict):
+                    raise ValueError("Each record must be an object keyed by a string")
+
+                evidence_data = data.get("evidence", {})
+                if not isinstance(evidence_data, dict):
+                    raise ValueError(f"Invalid evidence object for {name!r}")
+
+                capabilities = data.get("capabilities", [])
+                if not isinstance(capabilities, list) or not all(
+                    isinstance(item, str) for item in capabilities
+                ):
+                    raise ValueError(f"Invalid capabilities for {name!r}")
+
+                capability_usage = evidence_data.get("capability_usage", {})
+                workflow_usage = evidence_data.get("workflow_usage", {})
+                if not isinstance(capability_usage, dict):
+                    raise ValueError(f"Invalid capability usage for {name!r}")
+                if not isinstance(workflow_usage, dict):
+                    raise ValueError(f"Invalid workflow usage for {name!r}")
+
+                records[name] = ToolRecord(
+                    name=data.get("name", name),
+                    version=data.get("version", ""),
+                    description=data.get("description", ""),
+                    state=IntegrationState(
+                        data.get("state", IntegrationState.DISCOVERED.value)
+                    ),
+                    capabilities=list(capabilities),
+                    evidence=ToolEvidence(
+                        total_uses=int(evidence_data.get("total_uses", 0)),
+                        successful_uses=int(
+                            evidence_data.get("successful_uses", 0)
+                        ),
+                        failed_uses=int(evidence_data.get("failed_uses", 0)),
+                        capability_usage=dict(capability_usage),
+                        workflow_usage=dict(workflow_usage),
+                    ),
+                    confidence=float(data.get("confidence", 0.0)),
+                )
+        except (TypeError, ValueError, KeyError) as exc:
+            raise RegistryLoadError(
+                f"Registry contains an invalid record: {self.path}: {exc}"
+            ) from exc
+
+        # Replace the cache only after every record has been validated.
+        self._records = records
+
+    def _save(self) -> None:
+        """Atomically save the registry. Caller must hold _file_lock()."""
+        payload = {
+            name: record.to_dict()
+            for name, record in self._records.items()
+        }
+        encoded = json.dumps(payload, indent=2, ensure_ascii=False)
+
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{self.path.name}.",
+            suffix=".tmp",
+            dir=self.path.parent,
+        )
+        temporary = Path(temporary_name)
+
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+                stream.write(encoded)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+
+            os.replace(temporary, self.path)
+        finally:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+
+    def discover(
+        self,
+        name: str,
+        version: str = "",
+        description: str = "",
+    ) -> ToolRecord:
+        with self._file_lock():
+            self._load()
+            if name not in self._records:
+                self._records[name] = ToolRecord(
+                    name=name,
+                    version=version,
+                    description=description,
+                )
+            self._save()
+            return self._records[name]
+
+    def record_usage(
+        self,
+        name: str,
+        capability: str,
+        workflow: str,
+        success: bool,
+    ) -> ToolRecord:
+        with self._file_lock():
+            self._load()
+            record = self._records.get(name)
+
+            if record is None:
+                record = ToolRecord(name=name)
+                self._records[name] = record
+
+            evidence = record.evidence
+            evidence.total_uses += 1
+
+            if success:
+                evidence.successful_uses += 1
+            else:
+                evidence.failed_uses += 1
+
+            evidence.capability_usage[capability] = (
+                evidence.capability_usage.get(capability, 0) + 1
+            )
+            evidence.workflow_usage[workflow] = (
+                evidence.workflow_usage.get(workflow, 0) + 1
+            )
+
+            if record.state == IntegrationState.DISCOVERED:
+                record.state = IntegrationState.EVIDENCE_FOUND
+
+            self._save()
+            return record
+
+    def get(self, name: str) -> ToolRecord | None:
+        with self._file_lock():
+            self._load()
+            return self._records.get(name)
+
+    def all(self) -> tuple[ToolRecord, ...]:
+        with self._file_lock():
+            self._load()
+            return tuple(self._records.values())
+
+    def approve(
+        self,
+        name: str,
+        capabilities: list[str],
+    ) -> ToolRecord:
+        with self._file_lock():
+            self._load()
+            record = self._records[name]
+            record.capabilities = sorted(set(capabilities))
+            record.state = IntegrationState.APPROVED
+            self._save()
+            return record
+
+    def mark_integrated(self, name: str) -> ToolRecord:
+        with self._file_lock():
+            self._load()
+            record = self._records[name]
+            record.state = IntegrationState.INTEGRATED
+            self._save()
+            return record
+
+    def disable(self, name: str) -> ToolRecord:
+        with self._file_lock():
+            self._load()
+            record = self._records[name]
+            record.state = IntegrationState.DISABLED
+            self._save()
+            return record

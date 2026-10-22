@@ -1,0 +1,20 @@
+[
+  {
+    "capability": "resource_rollback_capability_a",
+    "tool_name": "resource-rollback-provider",
+    "resource_name": "resource-rollback-a",
+    "priority": 100
+  },
+  {
+    "capability": "resource_rollback_capability_b",
+    "tool_name": "resource-rollback-provider",
+    "resource_name": "resource-rollback-b",
+    "priority": 100
+  },
+  {
+    "capability": "resource_rollback_capability_c",
+    "tool_name": "resource-rollback-provider",
+    "resource_name": "resource-rollback-preexisting",
+    "priority": 100
+  }
+]

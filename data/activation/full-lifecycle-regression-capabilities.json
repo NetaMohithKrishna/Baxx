@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "full_lifecycle_regression_capability",
+    "tool_name": "full-lifecycle-regression-provider",
+    "resource_name": "full-lifecycle-regression-resource",
+    "priority": 100
+  }
+]

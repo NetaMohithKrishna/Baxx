@@ -1,0 +1,17 @@
+{
+  "stale-binding-provider": {
+    "name": "stale-binding-provider",
+    "version": "2.0.0",
+    "description": "Recreated provider",
+    "state": "discovered",
+    "capabilities": [],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "partial-retry-package": {
+    "activated_capabilities": [
+      "partial_retry_capability"
+    ],
+    "bindings": [
+      {
+        "capability": "partial_retry_capability",
+        "priority": 100,
+        "resource_name": "partial-retry-resource",
+        "tool_name": "partial-retry-provider"
+      }
+    ],
+    "last_error": "",
+    "package_id": "partial-retry-package",
+    "resources_started": [
+      "partial-retry-resource"
+    ],
+    "state": "active"
+  }
+}

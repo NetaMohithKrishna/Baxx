@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass
 from urllib.request import Request, urlopen
 
@@ -9,6 +10,7 @@ from .hybrid_client import RetrievedEvidence
 from .retrieved_verifier import (
     RetrievedVerificationReport,
 )
+from core.telemetry import telemetry
 
 
 DEFAULT_ENDPOINT = (
@@ -128,9 +130,9 @@ class ResearchSynthesizer:
             )
 
             # Keep the synthesis prompt compact.
-            if len(content) > 1600:
+            if len(content) > 900:
                 content = (
-                    content[:1600]
+                    content[:900]
                     + "\n[Evidence truncated]"
                 )
 
@@ -636,6 +638,13 @@ Return only the answer body.
             method="POST",
         )
 
+        started = time.perf_counter()
+
+        current_telemetry = telemetry.get_current()
+
+        if current_telemetry is not None:
+            current_telemetry.llm_calls += 1
+
         with urlopen(
             request,
             timeout=self.timeout,
@@ -646,6 +655,29 @@ Return only the answer body.
                     "utf-8"
                 )
             )
+
+        elapsed_ms = (
+            time.perf_counter() - started
+        ) * 1000
+
+        if current_telemetry is not None:
+            usage = result.get("usage") or {}
+
+            current_telemetry.prompt_tokens += int(
+                usage.get("prompt_tokens", 0) or 0
+            )
+
+            current_telemetry.generated_tokens += int(
+                usage.get("completion_tokens", 0) or 0
+            )
+
+            if (
+                usage.get("prompt_tokens")
+                or usage.get("completion_tokens")
+            ):
+                current_telemetry.generation_time_ms += (
+                    elapsed_ms
+                )
 
         choices = result.get(
             "choices",

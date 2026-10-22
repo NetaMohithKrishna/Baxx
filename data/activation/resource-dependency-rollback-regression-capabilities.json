@@ -1,0 +1,14 @@
+[
+  {
+    "capability": "resource_dependency_capability_a",
+    "tool_name": "resource-dependency-rollback-provider",
+    "resource_name": "resource-dependency-a",
+    "priority": 100
+  },
+  {
+    "capability": "resource_dependency_capability_z",
+    "tool_name": "resource-dependency-rollback-provider",
+    "resource_name": "resource-dependency-z",
+    "priority": 100
+  }
+]

@@ -1,0 +1,199 @@
+import json
+import multiprocessing
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.integration.models import IntegrationState
+from core.integration.registry import (
+    IntegrationRegistry,
+    RegistryLoadError,
+)
+
+
+def _discover_worker(path: str, name: str) -> None:
+    IntegrationRegistry(path).discover(name)
+
+
+class IntegrationRegistryConsistencyTests(unittest.TestCase):
+    def test_second_instance_sees_new_record_and_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            first = IntegrationRegistry(path)
+            second = IntegrationRegistry(path)
+
+            first.discover("test_tool")
+            first.approve("test_tool", ["test_capability"])
+            first.mark_integrated("test_tool")
+
+            record = second.get("test_tool")
+            self.assertIsNotNone(record)
+            self.assertEqual(record.state, IntegrationState.INTEGRATED)
+
+    def test_sequential_writes_preserve_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            first = IntegrationRegistry(path)
+            second = IntegrationRegistry(path)
+
+            first.discover("tool_a")
+            second.discover("tool_b")
+
+            self.assertIsNotNone(first.get("tool_a"))
+            self.assertIsNotNone(first.get("tool_b"))
+            self.assertIsNotNone(second.get("tool_a"))
+            self.assertIsNotNone(second.get("tool_b"))
+
+            first.mark_integrated("tool_a")
+            second.disable("tool_a")
+
+            self.assertEqual(
+                first.get("tool_a").state,
+                IntegrationState.DISABLED,
+            )
+            self.assertIsNotNone(first.get("tool_b"))
+
+    def test_concurrent_processes_preserve_all_records(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "registry.json")
+            process_count = 8
+            context = multiprocessing.get_context("spawn")
+            processes = [
+                context.Process(
+                    target=_discover_worker,
+                    args=(path, f"tool_{index}"),
+                )
+                for index in range(process_count)
+            ]
+
+            for process in processes:
+                process.start()
+            for process in processes:
+                process.join(20)
+
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+                    process.join()
+                    self.fail("A registry writer process timed out")
+                self.assertEqual(process.exitcode, 0)
+
+            records = IntegrationRegistry(path).all()
+            self.assertEqual(
+                {record.name for record in records},
+                {f"tool_{index}" for index in range(process_count)},
+            )
+
+    def test_malformed_json_blocks_mutations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            registry = IntegrationRegistry(path)
+            registry.discover("tool_a")
+
+            original = b'{"tool_a": '
+            path.write_bytes(original)
+
+            with self.assertRaises(RegistryLoadError):
+                registry.discover("tool_b")
+
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_saved_json_is_valid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            registry = IntegrationRegistry(path)
+            registry.discover("test_tool")
+
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertIn("test_tool", data)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+def _hold_registry_lock(path: str, acquired, release) -> None:
+    registry = IntegrationRegistry(path)
+    with registry._file_lock():
+        acquired.set()
+        release.wait(5)
+
+
+def _read_registry_worker(path: str, result_queue) -> None:
+    try:
+        registry = IntegrationRegistry(path)
+        registry.all()
+        result_queue.put("ok")
+    except Exception as exc:
+        result_queue.put(f"{type(exc).__name__}: {exc}")
+
+
+class IntegrationRegistryLockContentionTests(unittest.TestCase):
+    def test_waiter_acquires_lock_after_holder_releases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "registry.json")
+            IntegrationRegistry(path)
+
+            context = multiprocessing.get_context("spawn")
+            acquired = context.Event()
+            release = context.Event()
+            result_queue = context.Queue()
+
+            holder = context.Process(
+                target=_hold_registry_lock,
+                args=(path, acquired, release),
+            )
+            waiter = context.Process(
+                target=_read_registry_worker,
+                args=(path, result_queue),
+            )
+
+            holder.start()
+            try:
+                self.assertTrue(acquired.wait(5), "Holder did not acquire lock")
+                waiter.start()
+                release.set()
+
+                holder.join(5)
+                waiter.join(10)
+
+                self.assertFalse(holder.is_alive(), "Holder did not exit")
+                self.assertFalse(waiter.is_alive(), "Waiter did not exit")
+                self.assertEqual(holder.exitcode, 0)
+                self.assertEqual(waiter.exitcode, 0)
+                self.assertEqual(result_queue.get(timeout=2), "ok")
+            finally:
+                release.set()
+                for process in (holder, waiter):
+                    if process.is_alive():
+                        process.terminate()
+                        process.join()
+
+    @unittest.skipUnless(__import__("os").name == "nt", "Windows-only timeout")
+    def test_windows_lock_timeout_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "registry.json")
+            registry = IntegrationRegistry(path)
+
+            context = multiprocessing.get_context("spawn")
+            acquired = context.Event()
+            release = context.Event()
+
+            holder = context.Process(
+                target=_hold_registry_lock,
+                args=(path, acquired, release),
+            )
+            holder.start()
+            try:
+                self.assertTrue(acquired.wait(5), "Holder did not acquire lock")
+
+                with self.assertRaises(TimeoutError):
+                    with registry._file_lock(timeout=0.25):
+                        self.fail("Lock unexpectedly acquired while held")
+            finally:
+                release.set()
+                holder.join(5)
+                if holder.is_alive():
+                    holder.terminate()
+                    holder.join()
+                self.assertEqual(holder.exitcode, 0)

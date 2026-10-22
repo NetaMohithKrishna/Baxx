@@ -1,0 +1,21 @@
+{
+  "resource-rollback-provider": {
+    "name": "resource-rollback-provider",
+    "version": "1.0",
+    "description": "Resource acquisition rollback provider",
+    "state": "integrated",
+    "capabilities": [
+      "resource_rollback_capability_a",
+      "resource_rollback_capability_b",
+      "resource_rollback_capability_c"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

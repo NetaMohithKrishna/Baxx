@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "main_start_regression_capability",
+    "tool_name": "main-start-regression-provider",
+    "resource_name": "main-start-regression-main",
+    "priority": 100
+  }
+]

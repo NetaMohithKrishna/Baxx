@@ -1,0 +1,19 @@
+{
+  "partial-retry-provider": {
+    "name": "partial-retry-provider",
+    "version": "1.0",
+    "description": "Partial activation retry provider",
+    "state": "integrated",
+    "capabilities": [
+      "partial_retry_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

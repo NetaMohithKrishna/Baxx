@@ -1,0 +1,37 @@
+{
+  "idempotent-removal-package": {
+    "manifest": {
+      "id": "idempotent-removal-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "",
+      "capabilities": [],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "Idempotent removal test evidence."
+      ],
+      "verified": true,
+      "verifier": "idempotent-removal-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "idempotent_test_capability"
+      ],
+      "reason": "Idempotent removal test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "idempotent-removal-test",
+      "note": ""
+    }
+  }
+}

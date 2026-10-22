@@ -1,0 +1,20 @@
+[
+  {
+    "capability": "multi_provider_test",
+    "tool_name": "provider-low",
+    "resource_name": "provider-low-resource",
+    "priority": 10
+  },
+  {
+    "capability": "multi_provider_test",
+    "tool_name": "provider-medium",
+    "resource_name": "provider-medium-resource",
+    "priority": 50
+  },
+  {
+    "capability": "multi_provider_test",
+    "tool_name": "provider-high",
+    "resource_name": "provider-high-resource",
+    "priority": 100
+  }
+]

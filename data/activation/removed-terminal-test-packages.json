@@ -1,0 +1,25 @@
+{
+  "removed-terminal-test-package": {
+    "manifest": {
+      "id": "removed-terminal-test-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "",
+      "capabilities": [],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [],
+      "verified": false,
+      "verifier": ""
+    },
+    "proposal": null,
+    "decision": null
+  }
+}

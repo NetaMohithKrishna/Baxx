@@ -1,0 +1,29 @@
+{
+  "multi-owner-package-a": {
+    "activated_capabilities": [
+      "multi_owner_failure_capability"
+    ],
+    "bindings": [
+      {
+        "capability": "multi_owner_failure_capability",
+        "priority": 100,
+        "resource_name": "multi-owner-failure-resource",
+        "tool_name": "multi-owner-failure-provider"
+      }
+    ],
+    "last_error": "",
+    "package_id": "multi-owner-package-a",
+    "resources_started": [
+      "multi-owner-failure-resource"
+    ],
+    "state": "active"
+  },
+  "multi-owner-package-b": {
+    "activated_capabilities": [],
+    "bindings": [],
+    "last_error": "Intentional post-claim failure for Package B",
+    "package_id": "multi-owner-package-b",
+    "resources_started": [],
+    "state": "failed"
+  }
+}

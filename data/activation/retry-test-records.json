@@ -1,0 +1,21 @@
+{
+  "retry-test-package": {
+    "activated_capabilities": [
+      "retry_test_capability"
+    ],
+    "bindings": [
+      {
+        "capability": "retry_test_capability",
+        "priority": 100,
+        "resource_name": "retry-test-resource",
+        "tool_name": "retry-test-provider"
+      }
+    ],
+    "last_error": "",
+    "package_id": "retry-test-package",
+    "resources_started": [
+      "retry-test-resource"
+    ],
+    "state": "active"
+  }
+}

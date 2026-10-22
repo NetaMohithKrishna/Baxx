@@ -1,0 +1,42 @@
+{
+  "direct-removed-package": {
+    "manifest": {
+      "id": "direct-removed-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "direct-removed-provider",
+      "capabilities": [
+        {
+          "name": "direct_removed_capability",
+          "description": ""
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "Direct removed activation guard evidence."
+      ],
+      "verified": true,
+      "verifier": "direct-removed-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "direct_removed_capability"
+      ],
+      "reason": "Direct removed activation guard test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "direct-removed-test",
+      "note": ""
+    }
+  }
+}

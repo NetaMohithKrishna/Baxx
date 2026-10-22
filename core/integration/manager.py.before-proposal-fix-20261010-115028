@@ -1,0 +1,174 @@
+from __future__ import annotations
+
+from .models import (
+    IntegrationState,
+    ToolRecord,
+)
+from .registry import IntegrationRegistry
+
+
+class IntegrationManager:
+    def __init__(
+        self,
+        registry: IntegrationRegistry | None = None,
+    ) -> None:
+        self.registry = (
+            registry
+            or IntegrationRegistry()
+        )
+
+    def discover(
+        self,
+        name: str,
+        version: str = "",
+        description: str = "",
+    ) -> ToolRecord:
+
+        return self.registry.discover(
+            name=name,
+            version=version,
+            description=description,
+        )
+
+    def record_usage(
+        self,
+        name: str,
+        capability: str,
+        workflow: str,
+        success: bool,
+    ) -> ToolRecord:
+
+        return self.registry.record_usage(
+            name=name,
+            capability=capability,
+            workflow=workflow,
+            success=success,
+        )
+
+    def proposal(
+        self,
+        name: str,
+    ) -> dict:
+
+        record = self.registry.get(name)
+
+        if record is None:
+            raise KeyError(
+                f"Unknown tool: {name}"
+            )
+
+        evidence = record.evidence
+
+        if evidence.total_uses == 0:
+            record.state = (
+                IntegrationState.AWAITING_APPROVAL
+            )
+            record.confidence = 0.0
+
+            self.registry._save()
+
+            return {
+                "tool": record.name,
+                "state": record.state.value,
+                "confidence": 0.0,
+                "proposed_capabilities": [],
+                "evidence": {
+                    "total_uses": 0,
+                    "successful_uses": 0,
+                    "failed_uses": 0,
+                },
+                "reason": (
+                    "No prior usage evidence exists. "
+                    "Baxx will not guess how this tool "
+                    "should be integrated."
+                ),
+                "requires_user_approval": True,
+            }
+
+        usage_score = min(
+            evidence.total_uses / 10.0,
+            1.0,
+        )
+
+        success_rate = (
+            evidence.successful_uses
+            / evidence.total_uses
+        )
+
+        capability_score = min(
+            len(
+                evidence.capability_usage
+            ) / 3.0,
+            1.0,
+        )
+
+        confidence = round(
+            (
+                0.45 * usage_score
+                + 0.35 * success_rate
+                + 0.20 * capability_score
+            ),
+            2,
+        )
+
+        proposed_capabilities = [
+            capability
+            for capability, _count
+            in sorted(
+                evidence.capability_usage.items(),
+                key=lambda item: item[1],
+                reverse=True,
+            )
+        ]
+
+        record.confidence = confidence
+        record.state = (
+            IntegrationState.AWAITING_APPROVAL
+        )
+
+        self.registry._save()
+
+        return {
+            "tool": record.name,
+            "state": record.state.value,
+            "confidence": confidence,
+            "proposed_capabilities":
+                proposed_capabilities,
+            "evidence": {
+                "total_uses":
+                    evidence.total_uses,
+                "successful_uses":
+                    evidence.successful_uses,
+                "failed_uses":
+                    evidence.failed_uses,
+                "workflows":
+                    evidence.workflow_usage,
+                "capability_usage":
+                    evidence.capability_usage,
+            },
+            "requires_user_approval": True,
+        }
+
+    def approve(
+        self,
+        name: str,
+        capabilities: list[str],
+    ) -> ToolRecord:
+
+        return self.registry.approve(
+            name,
+            capabilities,
+        )
+
+    def is_integrated(
+        self,
+        name: str,
+    ) -> bool:
+
+        record = self.registry.get(name)
+
+        return bool(
+            record
+            and record.state
+            == IntegrationState.INTEGRATED
+        )

@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "full_lifecycle_capability",
+    "tool_name": "full-lifecycle-provider",
+    "resource_name": "full-lifecycle-resource",
+    "priority": 100
+  }
+]

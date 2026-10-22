@@ -1,0 +1,19 @@
+{
+  "restart-removal-provider": {
+    "name": "restart-removal-provider",
+    "version": "1.0",
+    "description": "Restart removal test provider",
+    "state": "integrated",
+    "capabilities": [
+      "restart_removal_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

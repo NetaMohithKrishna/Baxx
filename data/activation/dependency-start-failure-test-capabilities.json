@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "dependency_start_failure_capability",
+    "tool_name": "dependency-start-failure-provider",
+    "resource_name": "dependency-start-failure-main-resource",
+    "priority": 100
+  }
+]

@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "partial_start_raises_capability",
+    "tool_name": "partial-start-raises-provider",
+    "resource_name": "partial-start-raises-resource",
+    "priority": 100
+  }
+]

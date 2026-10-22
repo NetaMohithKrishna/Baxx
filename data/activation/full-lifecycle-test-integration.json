@@ -1,0 +1,19 @@
+{
+  "full-lifecycle-provider": {
+    "name": "full-lifecycle-provider",
+    "version": "1.0",
+    "description": "Full lifecycle test provider",
+    "state": "integrated",
+    "capabilities": [
+      "full_lifecycle_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

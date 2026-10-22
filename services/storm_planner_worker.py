@@ -1,4 +1,5 @@
 from __future__ import annotations
+from difflib import SequenceMatcher
 
 import re
 from dataclasses import dataclass
@@ -55,11 +56,32 @@ QUESTION_REQUIRED_TERMS = (
 )
 
 QUESTION_FALLBACKS = (
-    "What are the main stages llama.cpp follows to automatically fit a model into available GPU memory?",
-    "Which internal algorithms, parameters, and source-level functions does llama.cpp use to calculate and adjust the configuration for available GPU memory?",
-    "At runtime, which llama.cpp CLI controls affect automatic fitting, and how does the system behave when GPU memory is insufficient?",
-    "What limitations and edge cases can occur during llama.cpp automatic memory fitting, and what trade-offs are made when reducing context or GPU offload?",
+    "What are the main stages and overall workflow involved in {topic}?",
+    "Which internal algorithms, parameters, components, and source-level mechanisms are used in {topic}?",
+    "What runtime controls, observable behavior, and practical operating considerations matter for {topic}?",
+    "What limitations, failure modes, edge cases, and trade-offs matter for {topic}?",
 )
+FOCUS_ANCHORS = (
+    frozenset({
+        "stage", "stages", "workflow", "process",
+        "setup", "overall", "main",
+    }),
+    frozenset({
+        "algorithm", "algorithms", "parameter", "parameters",
+        "component", "components", "source", "implementation",
+        "internal", "function", "functions",
+    }),
+    frozenset({
+        "runtime", "cli", "command", "control", "controls",
+        "behavior", "observable", "operating", "operation",
+    }),
+    frozenset({
+        "limitation", "limitations", "failure", "failures",
+        "edge", "trade", "trade-off", "trade-offs",
+        "constraint", "constraints", "error", "risk",
+    }),
+)
+
 
 
 class StormResearchPlanner:
@@ -147,10 +169,85 @@ class StormResearchPlanner:
             for term in QUESTION_REQUIRED_TERMS[index]
         )
 
+    @staticmethod
+    def _question_tokens(
+        question: str,
+        topic: str = "",
+    ) -> set[str]:
+        stopwords = {
+            "the", "a", "an", "and", "or", "for", "to", "of",
+            "in", "on", "with", "what", "which", "how", "does",
+            "do", "are", "is", "can", "during", "when", "that",
+            "this", "their", "into", "from", "by", "used", "use",
+            "matter", "involved", "about",
+        }
+
+        normalized = question.lower()
+
+        clean_topic = (
+            topic.strip()
+            .rstrip(" ?!.")
+            .lower()
+        )
+
+        if clean_topic:
+            normalized = normalized.replace(
+                clean_topic,
+                " ",
+            )
+
+        words = re.findall(
+            r"[A-Za-z0-9_./-]{3,}",
+            normalized,
+        )
+
+        return {
+            word
+            for word in words
+            if word not in stopwords
+        }
+
+    @classmethod
+    def _too_similar(
+        cls,
+        left: str,
+        right: str,
+        topic: str = "",
+    ) -> bool:
+        left_tokens = cls._question_tokens(
+            left,
+            topic,
+        )
+        right_tokens = cls._question_tokens(
+            right,
+            topic,
+        )
+
+        if not left_tokens or not right_tokens:
+            return False
+
+        overlap = len(
+            left_tokens & right_tokens
+        ) / len(
+            left_tokens | right_tokens
+        )
+
+        sequence_similarity = SequenceMatcher(
+            None,
+            " ".join(sorted(left_tokens)),
+            " ".join(sorted(right_tokens)),
+        ).ratio()
+
+        return (
+            overlap >= 0.55
+            or sequence_similarity >= 0.65
+        )
+
     @classmethod
     def _enforce_focus(
         cls,
         questions: list[str],
+        topic: str,
     ) -> list[str]:
         enforced = []
 
@@ -159,19 +256,54 @@ class StormResearchPlanner:
             max(len(questions), 4),
         )
 
+        clean_topic = (
+            topic.strip()
+            .rstrip(" ?!.")
+        )
+
+        fallbacks = tuple(
+            template.format(
+                topic=clean_topic,
+            )
+            for template in QUESTION_FALLBACKS
+        )
+
         for index in range(target_count):
             if index < len(questions):
                 question = questions[index]
             else:
-                question = QUESTION_FALLBACKS[index]
+                question = fallbacks[index]
 
-            if not cls._matches_focus(
+            tokens = cls._question_tokens(
                 question,
-                index,
-            ):
-                question = QUESTION_FALLBACKS[index]
+                topic,
+            )
 
-            if question not in enforced:
+            has_role_focus = bool(
+                tokens & FOCUS_ANCHORS[index]
+            )
+
+            if not has_role_focus:
+                question = fallbacks[index]
+
+            if any(
+                cls._too_similar(
+                    question,
+                    previous,
+                    topic,
+                )
+                for previous in enforced
+            ):
+                question = fallbacks[index]
+
+            if not any(
+                cls._too_similar(
+                    question,
+                    previous,
+                    topic,
+                )
+                for previous in enforced
+            ):
                 enforced.append(question)
 
         return enforced
@@ -247,7 +379,8 @@ class StormResearchPlanner:
             questions.append(question)
 
         questions = self._enforce_focus(
-            questions
+            questions,
+            topic,
         )
 
         return DeepResearchPlan(

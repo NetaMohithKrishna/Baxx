@@ -1,0 +1,20 @@
+{
+  "resource-preexisting-dependency-provider": {
+    "name": "resource-preexisting-dependency-provider",
+    "version": "1.0",
+    "description": "Pre-existing dependency rollback provider",
+    "state": "integrated",
+    "capabilities": [
+      "resource_preexisting_dependency_capability_a",
+      "resource_preexisting_dependency_capability_z"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

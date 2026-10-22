@@ -1,0 +1,42 @@
+{
+  "restart-removal-package": {
+    "manifest": {
+      "id": "restart-removal-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "restart-removal-provider",
+      "capabilities": [
+        {
+          "name": "restart_removal_capability",
+          "description": ""
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "Restart removal test evidence."
+      ],
+      "verified": true,
+      "verifier": "restart-removal-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "restart_removal_capability"
+      ],
+      "reason": "Restart removal test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "restart-removal-test",
+      "note": ""
+    }
+  }
+}

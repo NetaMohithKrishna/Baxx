@@ -1,0 +1,53 @@
+{
+  "provider-low": {
+    "name": "provider-low",
+    "version": "1.0.0",
+    "description": "Multi-provider test: provider-low",
+    "state": "disabled",
+    "capabilities": [
+      "multi_provider_test"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "provider-medium": {
+    "name": "provider-medium",
+    "version": "1.0.0",
+    "description": "Multi-provider test: provider-medium",
+    "state": "integrated",
+    "capabilities": [
+      "multi_provider_test"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "provider-high": {
+    "name": "provider-high",
+    "version": "1.0.0",
+    "description": "Multi-provider test: provider-high",
+    "state": "integrated",
+    "capabilities": [
+      "multi_provider_test"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

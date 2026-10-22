@@ -1,0 +1,73 @@
+{
+  "rejection-test": {
+    "manifest": {
+      "id": "rejection-test",
+      "type": "tool",
+      "version": "1.0.0",
+      "description": "Rejection persistence test",
+      "entrypoint": "",
+      "capabilities": [],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "rejected",
+    "evidence": {
+      "items": [
+        "Static inspection completed."
+      ],
+      "verified": true,
+      "verifier": "management-test"
+    },
+    "proposal": {
+      "capabilities": [],
+      "reason": "Test proposal.",
+      "confidence": 0.9
+    },
+    "decision": {
+      "decision": "rejected",
+      "decided_by": "user",
+      "note": "User rejected this package."
+    }
+  },
+  "persistence-test": {
+    "manifest": {
+      "id": "persistence-test",
+      "type": "tool",
+      "version": "1.0.0",
+      "description": "Persistence test",
+      "entrypoint": "",
+      "capabilities": [
+        {
+          "name": "test_capability",
+          "description": "Test capability"
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "active",
+    "evidence": {
+      "items": [
+        "Static inspection passed."
+      ],
+      "verified": true,
+      "verifier": "management-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "test_capability"
+      ],
+      "reason": "Explicitly declared and verified.",
+      "confidence": 0.95
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "user",
+      "note": "Approved for future activation."
+    }
+  }
+}

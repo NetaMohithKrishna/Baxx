@@ -1,0 +1,10 @@
+{
+  "disabled-test-package": {
+    "activated_capabilities": [],
+    "bindings": [],
+    "last_error": "",
+    "package_id": "disabled-test-package",
+    "resources_started": [],
+    "state": "inactive"
+  }
+}

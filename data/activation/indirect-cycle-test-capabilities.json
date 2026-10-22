@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "indirect_cycle_capability",
+    "tool_name": "indirect-cycle-provider",
+    "resource_name": "indirect-cycle-a",
+    "priority": 100
+  }
+]

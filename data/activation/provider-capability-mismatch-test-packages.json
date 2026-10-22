@@ -1,0 +1,42 @@
+{
+  "provider-capability-mismatch-package": {
+    "manifest": {
+      "id": "provider-capability-mismatch-package",
+      "type": "tool",
+      "version": "1.0.0",
+      "description": "Provider/capability mismatch test",
+      "entrypoint": "",
+      "provider_id": "provider-a",
+      "capabilities": [
+        {
+          "name": "provider_b_capability",
+          "description": "Capability belongs to provider B"
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "approved",
+    "evidence": {
+      "items": [
+        "provider/capability mismatch test evidence"
+      ],
+      "verified": true,
+      "verifier": "test-verifier"
+    },
+    "proposal": {
+      "capabilities": [
+        "provider_b_capability"
+      ],
+      "reason": "Testing provider/capability mismatch protection",
+      "confidence": 0.99
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "test-user",
+      "note": "Approved only to test activation boundary"
+    }
+  }
+}

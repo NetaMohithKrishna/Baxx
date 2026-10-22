@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "retry_test_capability",
+    "tool_name": "retry-test-provider",
+    "resource_name": "retry-test-resource",
+    "priority": 100
+  }
+]

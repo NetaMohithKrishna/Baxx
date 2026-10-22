@@ -1,0 +1,27 @@
+{
+  "negative-lifecycle-regression-package": {
+    "manifest": {
+      "id": "negative-lifecycle-regression-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "Negative lifecycle regression package",
+      "entrypoint": "",
+      "provider_id": "negative-lifecycle-provider",
+      "capabilities": [],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "negative lifecycle regression evidence"
+      ],
+      "verified": true,
+      "verifier": "test-verifier"
+    },
+    "proposal": null,
+    "decision": null
+  }
+}

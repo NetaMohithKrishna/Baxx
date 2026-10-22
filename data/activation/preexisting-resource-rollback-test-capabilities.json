@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "preexisting_resource_rollback_capability",
+    "tool_name": "preexisting-resource-rollback-provider",
+    "resource_name": "preexisting-rollback-main-resource",
+    "priority": 100
+  }
+]

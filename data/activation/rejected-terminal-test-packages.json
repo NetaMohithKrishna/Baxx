@@ -1,0 +1,72 @@
+{
+  "rejected-terminal-package": {
+    "manifest": {
+      "id": "rejected-terminal-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "",
+      "capabilities": [],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "Rejected terminal lifecycle test evidence."
+      ],
+      "verified": true,
+      "verifier": "rejected-terminal-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "rejected_terminal_capability"
+      ],
+      "reason": "Rejected terminal lifecycle test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "rejected",
+      "decided_by": "rejected-terminal-test",
+      "note": "Explicit rejection."
+    }
+  },
+  "rejected-terminal-test-package": {
+    "manifest": {
+      "id": "rejected-terminal-test-package",
+      "type": "tool",
+      "version": "1.0.0",
+      "description": "Rejected terminal persistence test",
+      "entrypoint": "",
+      "provider_id": "rejected-terminal-test-provider",
+      "capabilities": [],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "rejected",
+    "evidence": {
+      "items": [
+        "test evidence"
+      ],
+      "verified": true,
+      "verifier": "test-verifier"
+    },
+    "proposal": {
+      "capabilities": [
+        "rejected_terminal_test_capability"
+      ],
+      "reason": "Testing rejected package persistence",
+      "confidence": 0.95
+    },
+    "decision": {
+      "decision": "rejected",
+      "decided_by": "test-user",
+      "note": "Explicitly rejected for terminal-state test"
+    }
+  }
+}

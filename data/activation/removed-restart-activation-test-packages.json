@@ -1,0 +1,42 @@
+{
+  "removed-restart-package": {
+    "manifest": {
+      "id": "removed-restart-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "removed-restart-provider",
+      "capabilities": [
+        {
+          "name": "removed_restart_capability",
+          "description": ""
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "Removed package reactivation guard evidence."
+      ],
+      "verified": true,
+      "verifier": "removed-restart-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "removed_restart_capability"
+      ],
+      "reason": "Removed package reactivation guard test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "removed-restart-test",
+      "note": ""
+    }
+  }
+}

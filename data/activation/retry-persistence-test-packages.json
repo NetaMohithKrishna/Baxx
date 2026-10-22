@@ -1,0 +1,42 @@
+{
+  "retry-persistence-package": {
+    "manifest": {
+      "id": "retry-persistence-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "retry-persistence-provider",
+      "capabilities": [
+        {
+          "name": "retry_persistence_capability",
+          "description": ""
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "Retry persistence evidence."
+      ],
+      "verified": true,
+      "verifier": "retry-persistence-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "retry_persistence_capability"
+      ],
+      "reason": "Retry persistence test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "retry-persistence-test",
+      "note": ""
+    }
+  }
+}

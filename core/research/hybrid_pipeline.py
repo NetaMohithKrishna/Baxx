@@ -116,6 +116,18 @@ class HybridResearchPipeline:
                     f"{site_filter} {query}"
                 )
 
+        if "llama.cpp" in lowered:
+            queries.extend(
+                [
+                    "site:github.com/ggml-org/llama.cpp/tools/fit-params "
+                    "llama_params_fit fit params GPU memory",
+                    "site:github.com/ggml-org/llama.cpp "
+                    "llama_params_fit GPU memory fitting",
+                    "site:github.com/ggml-org/llama.cpp "
+                    "fit-params README GPU memory",
+                ]
+            )
+
         return queries
 
     @staticmethod

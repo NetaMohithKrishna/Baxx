@@ -1,0 +1,10 @@
+{
+  "activation-failure-regression": {
+    "activated_capabilities": [],
+    "bindings": [],
+    "last_error": "Intentional post-claim activation failure",
+    "package_id": "activation-failure-regression",
+    "resources_started": [],
+    "state": "failed"
+  }
+}

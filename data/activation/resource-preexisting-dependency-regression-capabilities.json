@@ -1,0 +1,14 @@
+[
+  {
+    "capability": "resource_preexisting_dependency_capability_a",
+    "tool_name": "resource-preexisting-dependency-provider",
+    "resource_name": "resource-preexisting-dependent-a",
+    "priority": 100
+  },
+  {
+    "capability": "resource_preexisting_dependency_capability_z",
+    "tool_name": "resource-preexisting-dependency-provider",
+    "resource_name": "resource-preexisting-failing-z",
+    "priority": 100
+  }
+]

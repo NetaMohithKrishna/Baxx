@@ -1,0 +1,19 @@
+{
+  "activation-retry-provider": {
+    "name": "activation-retry-provider",
+    "version": "1.0",
+    "description": "Activation retry regression provider",
+    "state": "integrated",
+    "capabilities": [
+      "activation_retry_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}
