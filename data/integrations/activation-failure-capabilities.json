@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "activation_failure_capability",
+    "tool_name": "activation-failure-provider",
+    "resource_name": "activation-failure-resource",
+    "priority": 0
+  }
+]

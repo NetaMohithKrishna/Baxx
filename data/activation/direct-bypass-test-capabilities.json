@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "direct_bypass_capability",
+    "tool_name": "direct-bypass-provider",
+    "resource_name": "direct-bypass-resource",
+    "priority": 100
+  }
+]

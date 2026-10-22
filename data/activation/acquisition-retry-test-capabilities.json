@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "acquisition_retry_capability",
+    "tool_name": "acquisition-retry-provider",
+    "resource_name": "acquisition-retry-main-resource",
+    "priority": 100
+  }
+]

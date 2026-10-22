@@ -1,0 +1,21 @@
+{
+  "activation-retry-package": {
+    "activated_capabilities": [
+      "activation_retry_capability"
+    ],
+    "bindings": [
+      {
+        "capability": "activation_retry_capability",
+        "priority": 100,
+        "resource_name": "activation-retry-resource",
+        "tool_name": "activation-retry-provider"
+      }
+    ],
+    "last_error": "",
+    "package_id": "activation-retry-package",
+    "resources_started": [
+      "activation-retry-resource"
+    ],
+    "state": "active"
+  }
+}

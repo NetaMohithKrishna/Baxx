@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "stale_binding_capability",
+    "tool_name": "stale-binding-provider",
+    "resource_name": "stale-binding-resource",
+    "priority": 100
+  }
+]

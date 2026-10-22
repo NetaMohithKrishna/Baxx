@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "missing_dependency_capability",
+    "tool_name": "missing-dependency-provider",
+    "resource_name": "missing-dependency-main-resource",
+    "priority": 100
+  }
+]

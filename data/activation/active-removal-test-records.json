@@ -1,0 +1,10 @@
+{
+  "active-removal-package": {
+    "activated_capabilities": [],
+    "bindings": [],
+    "last_error": "",
+    "package_id": "active-removal-package",
+    "resources_started": [],
+    "state": "inactive"
+  }
+}

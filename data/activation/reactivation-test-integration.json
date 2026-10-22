@@ -1,0 +1,19 @@
+{
+  "reactivation-test-provider": {
+    "name": "reactivation-test-provider",
+    "version": "1.0",
+    "description": "Reactivation test provider",
+    "state": "integrated",
+    "capabilities": [
+      "reactivation_test_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

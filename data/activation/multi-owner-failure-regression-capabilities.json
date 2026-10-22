@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "multi_owner_failure_capability",
+    "tool_name": "multi-owner-failure-provider",
+    "resource_name": "multi-owner-failure-resource",
+    "priority": 100
+  }
+]

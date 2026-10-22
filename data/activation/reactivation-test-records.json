@@ -1,0 +1,21 @@
+{
+  "reactivation-test-package": {
+    "activated_capabilities": [
+      "reactivation_test_capability"
+    ],
+    "bindings": [
+      {
+        "capability": "reactivation_test_capability",
+        "priority": 100,
+        "resource_name": "reactivation-test-resource",
+        "tool_name": "reactivation-test-provider"
+      }
+    ],
+    "last_error": "",
+    "package_id": "reactivation-test-package",
+    "resources_started": [
+      "reactivation-test-resource"
+    ],
+    "state": "active"
+  }
+}

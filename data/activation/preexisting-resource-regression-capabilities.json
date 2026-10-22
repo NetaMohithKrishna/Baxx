@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "preexisting_resource_regression_capability",
+    "tool_name": "preexisting-resource-regression-provider",
+    "resource_name": "preexisting-regression-main",
+    "priority": 100
+  }
+]

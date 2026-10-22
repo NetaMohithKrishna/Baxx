@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "dependency_cycle_capability",
+    "tool_name": "dependency-cycle-provider",
+    "resource_name": "dependency-cycle-a",
+    "priority": 100
+  }
+]

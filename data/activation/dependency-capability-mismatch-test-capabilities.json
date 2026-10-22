@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "dependency_required_capability",
+    "tool_name": "dependency-mismatch-provider",
+    "resource_name": "dependency-mismatch-main-resource",
+    "priority": 100
+  }
+]

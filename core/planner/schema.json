@@ -1,0 +1,65 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "intent",
+    "operation",
+    "entities",
+    "capabilities",
+    "complexity"
+  ],
+  "properties": {
+    "intent": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "calculation",
+        "memory",
+        "research",
+        "coding",
+        "conversation",
+        "clarification",
+        "unknown"
+      ]
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "answer",
+        "calculate",
+        "recall",
+        "remember",
+        "search",
+        "research",
+        "generate_code",
+        "explain",
+        "compare",
+        "chat",
+        "clarify"
+      ]
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true,
+      "maxItems": 10
+    },
+    "complexity": {
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    }
+  }
+}

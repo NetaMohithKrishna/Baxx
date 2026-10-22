@@ -1,0 +1,37 @@
+{
+  "inactive-removal-package": {
+    "manifest": {
+      "id": "inactive-removal-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "",
+      "capabilities": [],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "Inactive removal test evidence."
+      ],
+      "verified": true,
+      "verifier": "inactive-removal-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "inactive_test_capability"
+      ],
+      "reason": "Inactive package removal test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "inactive-removal-test",
+      "note": ""
+    }
+  }
+}

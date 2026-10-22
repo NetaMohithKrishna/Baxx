@@ -1,0 +1,42 @@
+{
+  "retry-test-package": {
+    "manifest": {
+      "id": "retry-test-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "retry-test-provider",
+      "capabilities": [
+        {
+          "name": "retry_test_capability",
+          "description": ""
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "approved",
+    "evidence": {
+      "items": [
+        "Activation retry test evidence."
+      ],
+      "verified": true,
+      "verifier": "retry-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "retry_test_capability"
+      ],
+      "reason": "Activation retry test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "retry-test",
+      "note": ""
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "full-lifecycle-regression-package": {
+    "manifest": {
+      "id": "full-lifecycle-regression-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "Full lifecycle regression package",
+      "entrypoint": "",
+      "provider_id": "full-lifecycle-regression-provider",
+      "capabilities": [
+        {
+          "name": "full_lifecycle_regression_capability",
+          "description": "Full lifecycle regression capability"
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "provider manifest matches integrated provider"
+      ],
+      "verified": true,
+      "verifier": "full-lifecycle-regression-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "full_lifecycle_regression_capability"
+      ],
+      "reason": "Verified provider exposes the declared capability.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "user",
+      "note": "Explicit regression-test approval"
+    }
+  }
+}

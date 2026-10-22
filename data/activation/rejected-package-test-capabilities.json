@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "rejected_package_capability",
+    "tool_name": "rejected-package-provider",
+    "resource_name": "rejected-package-resource",
+    "priority": 100
+  }
+]

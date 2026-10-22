@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "dependency_start_failure_regression_capability",
+    "tool_name": "dependency-start-failure-regression-provider",
+    "resource_name": "dependency-start-failure-regression-main",
+    "priority": 100
+  }
+]

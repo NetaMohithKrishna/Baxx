@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "main_start_failure_regression_capability",
+    "tool_name": "main-start-failure-regression-provider",
+    "resource_name": "main-start-failure-regression-main",
+    "priority": 100
+  }
+]

@@ -14,6 +14,7 @@ from core.facts import get_direct_answer
 from core.nlu.canonicalizer import Canonicalizer
 from core.runtime import LLMRuntime
 from core.telemetry import telemetry
+from core.management.manager import ManagementManager
 from core.config import MEMORY_ENABLED
 from core.facts import get_reference
 from tools.calculator import calculate, format_result, CalculatorError
@@ -65,6 +66,13 @@ class Baxx:
         self.last_intent = None
         self.last_memory_write = None
         self.running = False
+        self._research_manager = None
+        self._deep_research_manager = None
+
+        self.management = ManagementManager(
+            name=APP_NAME,
+            version=APP_VERSION,
+        )
 
     # ==================================================
     # SYSTEM PROMPT
@@ -86,6 +94,63 @@ class Baxx:
             pass
 
         return DEFAULT_SYSTEM_PROMPT
+
+    @staticmethod
+    def _is_deep_research_request(text):
+        patterns = (
+            r"\bdeep research\b",
+            r"\bin[- ]depth research\b",
+            r"\bdeep dive\b",
+            r"\bcomprehensive research\b",
+            r"\bthorough research\b",
+            r"\bexhaustive research\b",
+            r"\bcomprehensive investigation\b",
+            r"\bthorough investigation\b",
+            r"\bliterature review\b",
+            r"\bsystematic review\b",
+            r"\binvestigate thoroughly\b",
+        )
+
+        lower = str(text).lower()
+        return any(re.search(pattern, lower) for pattern in patterns)
+
+    @staticmethod
+    def _normalize_self_research_query(text):
+        patterns = (
+            r"\bsearch\s+about\s+yourself\b",
+            r"\bresearch\s+about\s+yourself\b",
+            r"\bsearch\s+yourself\b",
+            r"\bresearch\s+yourself\b",
+            r"\blook\s+up\s+yourself\b",
+            r"\blookup\s+yourself\b",
+            r"\bfind\s+information\s+about\s+yourself\b",
+            r"\binvestigate\s+yourself\b",
+        )
+
+        lower = str(text).lower().strip()
+
+        if any(
+            re.search(pattern, lower)
+            for pattern in patterns
+        ):
+            return (
+                "Baxx local AI assistant "
+                "NetaMohithKrishna Baxx GitHub project"
+            )
+
+        return text
+
+    def _get_research_manager(self):
+        if self._research_manager is None:
+            from core.research.manager import ResearchManager
+            self._research_manager = ResearchManager()
+        return self._research_manager
+
+    def _get_deep_research_manager(self):
+        if self._deep_research_manager is None:
+            from core.research.deep_research import DeepResearchManager
+            self._deep_research_manager = DeepResearchManager()
+        return self._deep_research_manager
 
     # ==================================================
     # START
@@ -158,6 +223,15 @@ class Baxx:
             # ------------------------------------------
             # Commands are handled before routing.
             # ------------------------------------------
+
+            if (
+                user_input.lower() == "/integration"
+                or user_input.lower().startswith("/integration ")
+            ):
+                request.route = "command"
+                self._integration_command(user_input)
+                return
+
 
             if user_input.lower() == "/help":
 
@@ -593,6 +667,53 @@ class Baxx:
 
                     result = (
                         f"Calculator error: {exc}"
+                    )
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # RESEARCH
+            # ------------------------------------------
+
+            if intent == "search_request":
+
+                try:
+                    research_query = (
+                        self._normalize_self_research_query(
+                            user_input
+                        )
+                    )
+
+                    if self._is_deep_research_request(user_input):
+                        request.route = "deep_research"
+
+                        deep_result = self._get_deep_research_manager().research(
+                            research_query
+                        )
+
+                        result = deep_result.answer.answer
+                    else:
+                        request.route = "research"
+
+                        research_result = self._get_research_manager().research(
+                            user_input
+                        )
+
+                        result = research_result.answer
+
+                except Exception as exc:
+                    result = (
+                        "Research could not be completed right now. "
+                        f"{exc}"
                     )
 
                 print(
@@ -1065,9 +1186,14 @@ class Baxx:
         data = self.memory.current()
 
         print()
+        management_status = self.management.status()
+
         print("===== BAXX STATUS =====")
         print(
-            f"Version        : {APP_VERSION}"
+            f"Version        : {management_status.version}"
+        )
+        print(
+            f"Management     : {management_status.management}"
         )
         print(
             f"LLM runtime    : "
@@ -1098,6 +1224,119 @@ class Baxx:
         )
 
     # ==================================================
+    # INTEGRATION COMMANDS
+    # ==================================================
+
+    def _integration_command(self, user_input):
+        """Handle integration administration without LLM routing."""
+        from core.integration.manager import IntegrationManager
+        from core.integration.registry import RegistryLoadError
+
+        parts = user_input.strip().split()
+        if len(parts) < 2:
+            print(
+                "Usage: /integration "
+                "<discover|propose|approve|status> ..."
+            )
+            return
+
+        action = parts[1].lower()
+
+        try:
+            manager = getattr(self, "_integration_manager", None)
+            if manager is None:
+                manager = IntegrationManager()
+                self._integration_manager = manager
+
+            if action == "discover":
+                if len(parts) < 3:
+                    print(
+                        "Usage: /integration discover "
+                        "<name> [description]"
+                    )
+                    return
+
+                name = parts[2]
+                description = " ".join(parts[3:]).strip()
+                record = manager.discover(
+                    name=name,
+                    description=description,
+                )
+                print(f"Tool discovered: {record.name}")
+                print(f"State: {record.state.value}")
+                print("No tool code was executed.")
+                return
+
+            if action == "propose":
+                if len(parts) != 3:
+                    print("Usage: /integration propose <name>")
+                    return
+
+                proposal = manager.proposal(parts[2])
+                print(f"Tool: {proposal['tool']}")
+                print(f"State: {proposal['state']}")
+                print(f"Confidence: {proposal['confidence']:.2f}")
+                capabilities = proposal["proposed_capabilities"]
+                print(
+                    "Proposed capabilities: "
+                    + (", ".join(capabilities) if capabilities else "(none)")
+                )
+                print(f"Evidence: {proposal['evidence']}")
+                if proposal.get("reason"):
+                    print(f"Reason: {proposal['reason']}")
+                print("Explicit user approval is required.")
+                return
+
+            if action == "approve":
+                if len(parts) < 4:
+                    print(
+                        "Usage: /integration approve "
+                        "<name> <capability> [capability ...]"
+                    )
+                    return
+
+                name = parts[2]
+                capabilities = parts[3:]
+                record = manager.approve(name, capabilities)
+                print(f"Tool approved: {record.name}")
+                print(f"Capabilities: {', '.join(record.capabilities)}")
+                print("This records approval; it does not execute tool code.")
+                return
+
+            if action == "status":
+                if len(parts) != 3:
+                    print("Usage: /integration status <name>")
+                    return
+
+                record = manager.registry.get(parts[2])
+                if record is None:
+                    print(f"Unknown tool: {parts[2]}")
+                    return
+
+                evidence = record.evidence
+                print(f"Tool: {record.name}")
+                print(f"State: {record.state.value}")
+                print(f"Version: {record.version or '(unspecified)'}")
+                print(f"Description: {record.description or '(none)'}")
+                print(f"Confidence: {record.confidence:.2f}")
+                print(
+                    "Capabilities: "
+                    + (", ".join(record.capabilities) or "(none)")
+                )
+                print(f"Total uses: {evidence.total_uses}")
+                print(f"Successful uses: {evidence.successful_uses}")
+                print(f"Failed uses: {evidence.failed_uses}")
+                return
+
+            print(
+                "Unknown integration action. Use discover, propose, "
+                "approve, or status."
+            )
+
+        except (KeyError, ValueError, RegistryLoadError, OSError) as exc:
+            print(f"Integration command failed: {exc}")
+
+    # ==================================================
     # HELP
     # ==================================================
 
@@ -1108,6 +1347,10 @@ Baxx commands:
 
 /help
 /status
+/integration discover <name> [description]
+/integration propose <name>
+/integration approve <name> <capability> [capability ...]
+/integration status <name>
 /memory
 /remember <text>
 /forget <text>
@@ -1140,4 +1383,10 @@ Baxx commands:
 
 
 if __name__ == "__main__":
-    Baxx().start()
+    import sys
+
+    if len(sys.argv) > 1 and sys.argv[1].lower() == "status":
+        baxx = Baxx()
+        baxx._status()
+    else:
+        Baxx().start()

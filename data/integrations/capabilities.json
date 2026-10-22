@@ -1,0 +1,26 @@
+[
+  {
+    "capability": "large_model_synthesis",
+    "tool_name": "baxx_qwen7b",
+    "resource_name": "qwen7b",
+    "priority": 100
+  },
+  {
+    "capability": "complex_reasoning",
+    "tool_name": "baxx_qwen7b",
+    "resource_name": "qwen7b",
+    "priority": 100
+  },
+  {
+    "capability": "coding",
+    "tool_name": "baxx_qwen7b",
+    "resource_name": "qwen7b",
+    "priority": 100
+  },
+  {
+    "capability": "summarization",
+    "tool_name": "baxx_qwen7b",
+    "resource_name": "qwen7b",
+    "priority": 100
+  }
+]

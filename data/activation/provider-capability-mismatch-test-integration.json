@@ -1,0 +1,36 @@
+{
+  "provider-a": {
+    "name": "provider-a",
+    "version": "1.0.0",
+    "description": "Provider capability mismatch test: provider-a",
+    "state": "integrated",
+    "capabilities": [
+      "provider_a_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "provider-b": {
+    "name": "provider-b",
+    "version": "1.0.0",
+    "description": "Provider capability mismatch test: provider-b",
+    "state": "integrated",
+    "capabilities": [
+      "provider_b_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

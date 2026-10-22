@@ -48,7 +48,7 @@ class DeepResearchManager:
         self,
         max_personas: int = 3,
         max_sources_per_question: int = 3,
-        max_evidence: int = 10,
+        max_evidence: int = 6,
     ):
         self.planner = StormResearchPlanner(
             max_personas=max_personas,

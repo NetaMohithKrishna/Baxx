@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "active_removal_capability",
+    "tool_name": "active-removal-provider",
+    "resource_name": "active-removal-resource",
+    "priority": 100
+  }
+]

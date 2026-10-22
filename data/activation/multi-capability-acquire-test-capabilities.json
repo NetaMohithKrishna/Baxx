@@ -1,0 +1,14 @@
+[
+  {
+    "capability": "multi_capability_a",
+    "tool_name": "multi-capability-acquire-provider",
+    "resource_name": "multi-capability-resource",
+    "priority": 100
+  },
+  {
+    "capability": "multi_capability_b",
+    "tool_name": "multi-capability-acquire-provider",
+    "resource_name": "multi-capability-resource",
+    "priority": 100
+  }
+]

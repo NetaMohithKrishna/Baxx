@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "partial_dependency_failure_capability",
+    "tool_name": "partial-dependency-failure-provider",
+    "resource_name": "partial-dependency-main-resource",
+    "priority": 100
+  }
+]

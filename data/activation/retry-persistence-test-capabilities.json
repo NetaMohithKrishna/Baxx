@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "retry_persistence_capability",
+    "tool_name": "retry-persistence-provider",
+    "resource_name": "retry-persistence-resource",
+    "priority": 100
+  }
+]

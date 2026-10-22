@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "start_not_ready_capability",
+    "tool_name": "start-not-ready-provider",
+    "resource_name": "start-not-ready-resource",
+    "priority": 100
+  }
+]

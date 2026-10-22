@@ -1,0 +1,14 @@
+[
+  {
+    "capability": "provider_a_capability",
+    "tool_name": "provider-a",
+    "resource_name": "provider-a-resource",
+    "priority": 100
+  },
+  {
+    "capability": "provider_b_capability",
+    "tool_name": "provider-b",
+    "resource_name": "provider-b-resource",
+    "priority": 100
+  }
+]

@@ -1,0 +1,37 @@
+{
+  "rejected-reapproval-package": {
+    "manifest": {
+      "id": "rejected-reapproval-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "",
+      "capabilities": [],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "rejected",
+    "evidence": {
+      "items": [
+        "Rejected re-approval lifecycle test evidence."
+      ],
+      "verified": true,
+      "verifier": "rejected-reapproval-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "reapproval_test_capability"
+      ],
+      "reason": "Rejected re-approval lifecycle test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "rejected",
+      "decided_by": "rejected-reapproval-test",
+      "note": "Explicit rejection for lifecycle test."
+    }
+  }
+}

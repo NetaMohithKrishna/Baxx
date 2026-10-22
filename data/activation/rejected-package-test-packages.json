@@ -1,0 +1,42 @@
+{
+  "rejected-package": {
+    "manifest": {
+      "id": "rejected-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "rejected-package-provider",
+      "capabilities": [
+        {
+          "name": "rejected_package_capability",
+          "description": ""
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "rejected",
+    "evidence": {
+      "items": [
+        "Rejected package safety test evidence."
+      ],
+      "verified": true,
+      "verifier": "rejected-package-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "rejected_package_capability"
+      ],
+      "reason": "Rejected package safety test.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "rejected",
+      "decided_by": "rejected-package-test",
+      "note": "User rejected this package."
+    }
+  }
+}

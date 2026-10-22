@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "direct_removed_capability",
+    "tool_name": "direct-removed-provider",
+    "resource_name": "direct-removed-resource",
+    "priority": 100
+  }
+]

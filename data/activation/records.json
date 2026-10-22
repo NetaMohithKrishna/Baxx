@@ -1,0 +1,21 @@
+{
+  "bridge-package": {
+    "activated_capabilities": [
+      "bridge_capability"
+    ],
+    "bindings": [
+      {
+        "capability": "bridge_capability",
+        "priority": 10,
+        "resource_name": "bridge-resource",
+        "tool_name": "bridge-provider"
+      }
+    ],
+    "last_error": "",
+    "package_id": "bridge-package",
+    "resources_started": [
+      "bridge-resource"
+    ],
+    "state": "active"
+  }
+}

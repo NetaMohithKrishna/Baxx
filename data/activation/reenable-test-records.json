@@ -1,0 +1,21 @@
+{
+  "reenable-test-package": {
+    "activated_capabilities": [
+      "reenable_test_capability"
+    ],
+    "bindings": [
+      {
+        "capability": "reenable_test_capability",
+        "priority": 100,
+        "resource_name": "reenable-test-resource",
+        "tool_name": "reenable-test-provider"
+      }
+    ],
+    "last_error": "",
+    "package_id": "reenable-test-package",
+    "resources_started": [
+      "reenable-test-resource"
+    ],
+    "state": "active"
+  }
+}

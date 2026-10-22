@@ -1,0 +1,54 @@
+{
+  "baxx_qwen7b": {
+    "name": "baxx_qwen7b",
+    "version": "builtin",
+    "description": "Built-in Qwen 2.5 7B local reasoning model.",
+    "state": "integrated",
+    "capabilities": [
+      "coding",
+      "complex_reasoning",
+      "large_model_synthesis",
+      "summarization"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "baxx_cli_test": {
+    "name": "baxx_cli_test",
+    "version": "",
+    "description": "Temporary CLI workflow test",
+    "state": "awaiting_approval",
+    "capabilities": [],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "baxx_cli_guard_test": {
+    "name": "baxx_cli_guard_test",
+    "version": "",
+    "description": "Approval guard test",
+    "state": "approved",
+    "capabilities": [
+      "test_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

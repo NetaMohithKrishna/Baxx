@@ -1,0 +1,19 @@
+{
+  "removed-restart-provider": {
+    "name": "removed-restart-provider",
+    "version": "1.0",
+    "description": "Removed package reactivation test provider",
+    "state": "integrated",
+    "capabilities": [
+      "removed_restart_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

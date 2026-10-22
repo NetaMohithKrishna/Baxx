@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "capability_disable_test",
+    "tool_name": "capability-disable-test-tool",
+    "resource_name": "capability-disable-test-resource",
+    "priority": 100
+  }
+]

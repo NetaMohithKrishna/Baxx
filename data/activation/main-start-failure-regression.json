@@ -1,0 +1,19 @@
+{
+  "main-start-failure-regression-provider": {
+    "name": "main-start-failure-regression-provider",
+    "version": "1.0",
+    "description": "",
+    "state": "integrated",
+    "capabilities": [
+      "main_start_failure_regression_capability"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  }
+}

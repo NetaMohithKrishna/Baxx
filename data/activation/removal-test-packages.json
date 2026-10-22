@@ -1,0 +1,42 @@
+{
+  "removal-test-package": {
+    "manifest": {
+      "id": "removal-test-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "removal-test-provider",
+      "capabilities": [
+        {
+          "name": "removal_test_capability",
+          "description": "removal test capability"
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "removed",
+    "evidence": {
+      "items": [
+        "Removal lifecycle test evidence."
+      ],
+      "verified": true,
+      "verifier": "removal-test"
+    },
+    "proposal": {
+      "capabilities": [
+        "removal_test_capability"
+      ],
+      "reason": "Removal lifecycle test proposal.",
+      "confidence": 1.0
+    },
+    "decision": {
+      "decision": "approved",
+      "decided_by": "removal-test",
+      "note": ""
+    }
+  }
+}

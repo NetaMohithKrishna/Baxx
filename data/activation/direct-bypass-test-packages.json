@@ -1,0 +1,30 @@
+{
+  "direct-bypass-package": {
+    "manifest": {
+      "id": "direct-bypass-package",
+      "type": "provider",
+      "version": "1.0",
+      "description": "",
+      "entrypoint": "",
+      "provider_id": "direct-bypass-provider",
+      "capabilities": [
+        {
+          "name": "direct_bypass_capability",
+          "description": ""
+        }
+      ],
+      "requirements": {
+        "network": false,
+        "models": false
+      }
+    },
+    "state": "evidence_collection",
+    "evidence": {
+      "items": [],
+      "verified": false,
+      "verifier": ""
+    },
+    "proposal": null,
+    "decision": null
+  }
+}

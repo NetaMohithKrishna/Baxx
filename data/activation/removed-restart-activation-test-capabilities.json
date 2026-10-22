@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "removed_restart_capability",
+    "tool_name": "removed-restart-provider",
+    "resource_name": "removed-restart-resource",
+    "priority": 100
+  }
+]

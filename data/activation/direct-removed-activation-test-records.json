@@ -1,0 +1,10 @@
+{
+  "direct-removed-package": {
+    "activated_capabilities": [],
+    "bindings": [],
+    "last_error": "Package is not approved for activation: direct-removed-package",
+    "package_id": "direct-removed-package",
+    "resources_started": [],
+    "state": "failed"
+  }
+}

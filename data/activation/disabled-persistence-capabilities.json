@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "disabled_persistence_capability",
+    "tool_name": "disabled-persistence-provider",
+    "resource_name": "disabled-persistence-resource",
+    "priority": 100
+  }
+]

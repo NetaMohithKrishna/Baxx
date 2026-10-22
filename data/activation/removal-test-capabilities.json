@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "removal_test_capability",
+    "tool_name": "removal-test-provider",
+    "resource_name": "removal-test-resource",
+    "priority": 100
+  }
+]

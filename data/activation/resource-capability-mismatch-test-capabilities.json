@@ -1,0 +1,8 @@
+[
+  {
+    "capability": "resource_required_capability",
+    "tool_name": "resource-mismatch-provider",
+    "resource_name": "resource-mismatch-resource",
+    "priority": 100
+  }
+]
