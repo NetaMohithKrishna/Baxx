@@ -36,7 +36,7 @@ class MiniSWEBackend(AgentBackend):
         task: str,
         cwd: str,
         test_output: str,
-        timeout: int = 300,
+        timeout: int = 600,
     ) -> AgentResult:
         resolved = self._resolve_command()
         if not resolved:
@@ -74,35 +74,38 @@ class MiniSWEBackend(AgentBackend):
                 encoding="utf-8",
             )
 
+            # mini-swe 2.4.6 terminates ONLY when it emits the
+            # hardcoded sentinel 'echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT'.
+            # The prompt below must instruct the model to do that exactly.
             review_task = f"""
-You are the review stage of Baxx's coding pipeline.
+You are in READ-ONLY diagnostic mode inside Baxx's coding pipeline.
 
-The implementation was produced by another coding agent.
-
-Your job is ONLY to inspect and diagnose the implementation.
-
-DO NOT intentionally edit, delete, rename, or generate project files.
-The actual implementation changes will be performed by Aider later.
+DO NOT edit, delete, or create any files. Inspect only. A different
+agent (Aider) will make the actual changes.
 
 Original task:
 {task}
 
-The latest test result is in:
+The test failure output is in:
 BAXX_TEST_RESULT.txt
 
-Inspect the code and test result.
+Your procedure:
+1. Run: cat BAXX_TEST_RESULT.txt
+2. Run: cat calculator.py (or whichever file the test references)
+3. Run: cat test_*.py (whichever test file is shown in the test output)
+4. Diagnose why the test fails.
+5. Propose a precise minimal fix.
 
-Determine:
-1. Why the implementation failed.
-2. Which files/functions are responsible.
-3. What exact changes should be made.
-4. What tests should be rerun.
-5. Any edge cases that should be checked.
+Write your final report in plain text. Include:
+- Which file and function is failing
+- Why (what the code does wrong)
+- The exact change needed (show the before/after lines)
+- What test should verify the fix
 
-Return a concise repair report.
+When your report is complete, on its OWN line, run exactly:
+echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT
 
-End your response with:
-REVIEW COMPLETE
+Do not run any other command after that.
 """.strip()
 
             command = [
