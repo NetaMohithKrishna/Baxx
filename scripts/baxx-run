@@ -79,4 +79,10 @@ fi
 
 echo "python       : $py"
 echo
+echo "Environment:"
+echo "  BAXX_ACCELERATOR=cpu    Force CPU inference (default: auto-detect GPU)"
+echo "  BAXX_TOOL_GATE=enforce  Enforce tool permissions (default: dry-run)"
+echo "  BAXX_HOME=<path>        Override project directory"
+echo "  BAXX_LLAMA_BASE=<path>  Override llama.cpp build path"
+echo
 exec "$py" baxx.py "$@"

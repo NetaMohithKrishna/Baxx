@@ -34,19 +34,59 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
 def _cmd_subsystems(baxx, rest):
     print()
     print("=== SUBSYSTEMS ===")
+
+    def _check_integration():
+        from core.integration.manager import IntegrationManager
+        print(f"{len(IntegrationManager().registry.all())} records")
+
+    def _check_resources():
+        from core.resources.builtins import build_default_resource_manager
+        m = build_default_resource_manager()
+        print([r.spec.name for r in m.registry.all()])
+
+    def _check_activation():
+        from core.activation.manager import ActivationManager  # noqa: F401
+        print("importable")
+
+    def _check_planner():
+        from core.planner.validator import PlannerValidator
+        PlannerValidator()
+        print("schema OK")
+
+    def _check_agents():
+        from core.agents.orchestrator import CodingFeedbackLoop  # noqa: F401
+        print("importable")
+
+    def _check_research():
+        from core.research.manager import ResearchManager  # noqa: F401
+        print("importable")
+
+    def _check_management():
+        from core.management import (  # noqa: F401
+            lifecycle, manager, manifest, packages,
+        )
+        print("all 4 OK")
+
+    def _check_compute():
+        from core.compute import ComputeManager, ComputeRequest, TaskKind
+        p = ComputeManager().plan(
+            ComputeRequest(kind=TaskKind.LLM, preferred_accelerator="auto")
+        )
+        print(p.accelerator)
+
     checks = [
-        ("integration",   "from core.integration.manager import IntegrationManager; print(f'{len(IntegrationManager().registry.all())} records')"),
-        ("resources",     "from core.resources.builtins import build_default_resource_manager; m=build_default_resource_manager(); print([r.spec.name for r in m.registry.all()])"),
-        ("activation",    "from core.activation.manager import ActivationManager; print('importable')"),
-        ("planner",       "from core.planner.validator import PlannerValidator; PlannerValidator(); print('schema OK')"),
-        ("agents",        "from core.agents.orchestrator import CodingFeedbackLoop; print('importable')"),
-        ("research",      "from core.research.manager import ResearchManager; print('importable')"),
-        ("management",    "from core.management import lifecycle, manager, manifest, packages; print('all 4 OK')"),
-        ("compute",       "from core.compute import ComputeManager, ComputeRequest, TaskKind; p=ComputeManager().plan(ComputeRequest(kind=TaskKind.LLM, preferred_accelerator='auto')); print(p.accelerator)"),
+        ("integration", _check_integration),
+        ("resources",   _check_resources),
+        ("activation",  _check_activation),
+        ("planner",     _check_planner),
+        ("agents",      _check_agents),
+        ("research",    _check_research),
+        ("management",  _check_management),
+        ("compute",     _check_compute),
     ]
-    for name, code in checks:
+    for name, fn in checks:
         try:
-            exec(code)
+            fn()
         except Exception as e:
             print(f"  [FAIL] {name}: {type(e).__name__}: {e}")
     print()
