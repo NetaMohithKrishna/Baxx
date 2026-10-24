@@ -64,9 +64,20 @@ for p in KEY:
 # ---------- 2. Inventory ----------
 section("Python files")
 SKIP = {".git", ".venv-trial", ".venv-popos", "__pycache__", "llama.cpp", "build"}
+# Dormant / non-package directories — excluded from import checks.
+# These are standalone daemons and test fixtures, not modules the CLI imports.
+# Rationale:
+#   services/                 — background HTTP daemons; not reachable from baxx.py.
+#                               Depends on haystack/knowledge-storm which conflict with
+#                               the main dspy 2.4.9 pin. Install in a separate venv if needed.
+#   agent-sandbox/            — pytest fixture used by the coding-agent feedback loop.
+#   mini-review-test/         — pytest fixture for the mini-SWE review path.
+DORMANT_DIRS = {"services", "agent-sandbox", "mini-review-test"}
 py_files = [
     p for p in ROOT.rglob("*.py")
     if not any(part in SKIP for part in p.parts)
+    and not any(p.relative_to(ROOT).parts[0] in DORMANT_DIRS
+                for _ in [0] if p.relative_to(ROOT).parts)
     and "code_chunk_" not in p.name
 ]
 print(f"  {len(py_files)} files")

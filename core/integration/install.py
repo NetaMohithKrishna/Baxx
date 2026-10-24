@@ -14,6 +14,8 @@ from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
 
+_coverage_logged = False
+
 _BUILTIN_TOOLS = ("calculator", "date_time", "memory", "facts")
 
 _BAXX_GLOBALS = {
@@ -159,7 +161,12 @@ def _verify_coverage(gate: Any) -> None:
             "ToolGate attached but wrapped 0 methods. Tools are NOT gated."
         )
         return
-    logger.info("ToolGate wrapped %d methods (mode=%s)", wrapped, gate.mode)
+    global _coverage_logged
+    if _coverage_logged:
+        logger.debug("ToolGate wrapped %d methods (mode=%s)", wrapped, gate.mode)
+    else:
+        logger.info("ToolGate wrapped %d methods (mode=%s)", wrapped, gate.mode)
+        _coverage_logged = True
     if getattr(gate, "mode", "dry-run") != "enforce":
         return
     missing = []
