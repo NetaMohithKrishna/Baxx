@@ -305,6 +305,39 @@ def _hard_intent(
         return IntentResult("general_chat", "hard", 0.98)
 
     # --------------------------------------------------
+    # --------------------------------------------------
+    # Conversational-prefix math (BEFORE factual questions)
+    # --------------------------------------------------
+    # "what is 100 / 4" and "how much is 7 * 8" must be calculation,
+    # not factual. The factual_question block fires below this section,
+    # so without this check those queries would route to the LLM before
+    # reaching the calculation block at ~line 563.
+    #
+    # Only fires when the prefix actually strips AND the remainder is
+    # pure math (digits + operators + parens), so "what is an esp32"
+    # and "what is the date" fall through unchanged.
+    _prefix_clean = _norm(text).strip().rstrip("?.!").lower()
+    _prefix_re = r"^(what\s+is|what'?s|how\s+much\s+is)\s+"
+    if re.match(_prefix_re, _prefix_clean):
+        _probe = re.sub(_prefix_re, "", _prefix_clean).strip()
+        _norm_math = _probe
+        for _w, _sym in (
+            (r"\btimes\b", "*"),
+            (r"\bmultiplied\s+by\b", "*"),
+            (r"\bmultiply\s+by\b", "*"),
+            (r"\bplus\b", "+"),
+            (r"\bminus\b", "-"),
+            (r"\bdivided\s+by\b", "/"),
+            (r"\bdivide\s+by\b", "/"),
+        ):
+            _norm_math = re.sub(_w, _sym, _norm_math)
+        if (
+            re.search(r"\d", _norm_math)
+            and re.search(r"[+\-*/]", _norm_math)
+            and re.fullmatch(r"[0-9\s.+\-*/()]+", _norm_math)
+        ):
+            return IntentResult("calculation", "hard", 0.99)
+
     # HIGH-CONFIDENCE FACTUAL QUESTIONS
     # --------------------------------------------------
 
