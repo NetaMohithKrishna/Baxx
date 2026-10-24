@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 
+from core.config import BASE_DIR
 from core.integration.models import IntegrationState
 from core.integration.registry import IntegrationRegistry
 
@@ -57,7 +60,7 @@ def build_default_resource_manager(
     router_port: int = 18080,
 ) -> ResourceManager:
 
-    root = Path.home() / "Baxx"
+    root = BASE_DIR
 
     integration_registry = (
         IntegrationRegistry()
@@ -114,14 +117,21 @@ def build_default_resource_manager(
         capability_registry=capability_registry,
     )
 
+    candidates = [
+        BASE_DIR.parent / "llama.cpp" / "build" / "bin" / "llama-server",
+        BASE_DIR.parent / "llama.cpp" / "build-popos-cuda" / "bin" / "llama-server",
+        BASE_DIR.parent / "llama.cpp" / "build-popos" / "bin" / "llama-server",
+    ]
+    llama_bin = shutil.which("llama-server")
+    for cand in candidates:
+        if cand.is_file() and os.access(cand, os.X_OK):
+            llama_bin = str(cand)
+            break
+    if not llama_bin:
+        llama_bin = str(candidates[0])
+
     router = LlamaRouterAdapter(
-        llama_bin=str(
-            Path.home()
-            / "llama.cpp"
-            / "build"
-            / "bin"
-            / "llama-server"
-        ),
+        llama_bin=llama_bin,
         models_dir=str(
             root / "models"
         ),

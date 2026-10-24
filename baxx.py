@@ -220,6 +220,10 @@ class Baxx:
 
         try:
 
+            from core.subsystem_commands import handle_subsystem_command
+            if handle_subsystem_command(self, user_input):
+                return
+
             # ------------------------------------------
             # Commands are handled before routing.
             # ------------------------------------------
@@ -359,9 +363,7 @@ class Baxx:
                 # The executor obtains the actual answer from facts.py.
                 if route == "respond":
                     direct_text = get_direct_answer(user_input)
-
-                    if direct_text:
-                        data["text"] = direct_text
+                    data["text"] = direct_text or ""
 
             except Exception as exc:
                 # ------------------------------------------
@@ -402,7 +404,7 @@ class Baxx:
 
             if route == "respond":
 
-                result = data["text"]
+                result = data.get("text") or "Hello! How can I help?"
 
                 print(
                     f"Baxx: {result}"

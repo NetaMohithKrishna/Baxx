@@ -1,0 +1,400 @@
+                matches.append(text)
+
+        if not matches:
+            return []
+
+        return [
+            DeviceInfo(
+                device_id="ROCM0",
+                accelerator=AcceleratorKind.ROCM,
+                name=matches[0][:160],
+            )
+        ]
+
+    def _detect_torch_accelerators(self) -> list[DeviceInfo]:
+        if importlib.util.find_spec("torch") is None:
+            return []
+
+        try:
+            import torch
+        except Exception:
+            return []
+
+        devices: list[DeviceInfo] = []
+
+        try:
+            xpu = getattr(torch, "xpu", None)
+
+            if xpu is not None and xpu.is_available():
+                for index in range(xpu.device_count()):
+                    devices.append(
+                        DeviceInfo(
+                            device_id=f"XPU{index}",
+                            accelerator=AcceleratorKind.XPU,
+                            name=f"Intel XPU {index}",
+                        )
+                    )
+        except Exception:
+            pass
+
+        try:
+            mps = getattr(torch.backends, "mps", None)
+
+            if mps is not None and mps.is_available():
+                devices.append(
+                    DeviceInfo(
+                        device_id="MPS0",
+                        accelerator=AcceleratorKind.METAL,
+                        name="Apple Metal (MPS)",
+                    )
+                )
+        except Exception:
+            pass
+
+        return devices
+
+    @staticmethod
+    def _detect_python_ml_backends() -> tuple[str, ...]:
+        available = []
+
+        if importlib.util.find_spec("torch") is not None:
+            available.append("pytorch")
+
+        if importlib.util.find_spec("ray") is not None:
+            available.append("ray")
+
+        return tuple(available)
+
+    @staticmethod
+    def _deduplicate(
+        devices: Iterable[DeviceInfo],
+    ) -> tuple[DeviceInfo, ...]:
+        result: list[DeviceInfo] = []
+        seen: set[str] = set()
+
+        for device in devices:
+            if device.device_id in seen:
+                continue
+
+            seen.add(device.device_id)
+            result.append(device)
+
+        return tuple(result)
+```
+
+---
+
+## `core/compute/manager.py`
+
+```python
+from __future__ import annotations
+
+from .capabilities import (
+    CapabilityDetector,
+    CapabilitySnapshot,
+)
+from .policy import ComputePolicy
+from .types import (
+    AcceleratorKind,
+    ComputePlan,
+    ComputeRequest,
+)
+
+
+class ComputeManager:
+    """
+    Central compute abstraction for Baxx.
+    """
+
+    def __init__(self):
+        self._detector = CapabilityDetector()
+        self._snapshot = self._detector.detect()
+        self._policy = ComputePolicy(
+            self._snapshot
+        )
+
+    @property
+    def capabilities(self) -> CapabilitySnapshot:
+        return self._snapshot
+
+    def refresh(self) -> CapabilitySnapshot:
+        self._snapshot = self._detector.detect()
+        self._policy = ComputePolicy(
+            self._snapshot
+        )
+        return self._snapshot
+
+    def plan(
+        self,
+        request: ComputeRequest,
+    ) -> ComputePlan:
+        return self._policy.plan(request)
+
+    def summary(self) -> dict:
+        return {
+            "devices": [
+                {
+                    "id": device.device_id,
+                    "accelerator": device.accelerator.value,
+                    "name": device.name,
+                    "total_memory_mib": device.total_memory_mib,
+                    "free_memory_mib": device.free_memory_mib,
+                    "available": device.available,
+                }
+                for device in self._snapshot.devices
+            ],
+            "python_ml_backends": list(
+                self._snapshot.python_ml_backends
+            ),
+        }
+```
+
+---
+
+## `core/compute/policy.py`
+
+```python
+from __future__ import annotations
+
+import os
+
+from .capabilities import CapabilitySnapshot
+from .types import (
+    AcceleratorKind,
+    ComputePlan,
+    ComputeRequest,
+    TaskKind,
+)
+
+
+class ComputePolicy:
+    """
+    Decide where a task should run.
+
+    Baxx chooses the backend.
+    Mature backends perform the actual acceleration.
+    """
+
+    def __init__(self, capabilities: CapabilitySnapshot):
+        self.capabilities = capabilities
+
+    def plan(self, request: ComputeRequest) -> ComputePlan:
+        kind = self._normalize_kind(request.kind)
+
+        preferred = self._normalize_accelerator(
+            request.preferred_accelerator
+        )
+
+        env_preferred = os.getenv(
+            "BAXX_ACCELERATOR",
+            "",
+        ).strip().lower()
+
+        if env_preferred:
+            preferred = self._normalize_accelerator(
+                env_preferred
+            )
+
+        if kind == TaskKind.LLM:
+            return self._plan_llm(
+                request,
+                preferred,
+            )
+
+        if kind == TaskKind.ML:
+            return self._plan_ml(
+                request,
+                preferred,
+            )
+
+        if kind in {
+            TaskKind.CODE,
+            TaskKind.DATA,
+            TaskKind.BROWSER,
+            TaskKind.AGENT,
+        }:
+            return ComputePlan(
+                task_kind=kind.value,
+                backend=request.backend or "cpu",
+                accelerator=AcceleratorKind.CPU,
+                reason="System/orchestration workload is CPU-native.",
+            )
+
+        if request.gpu_required or preferred != AcceleratorKind.AUTO:
+            accelerator = self._choose_accelerator(
+                preferred,
+                request,
+            )
+
+            if (
+                accelerator == AcceleratorKind.CPU
+                and request.gpu_required
+            ):
+                raise RuntimeError(
+                    "GPU acceleration was required, "
+                    "but no compatible accelerator is available."
+                )
+
+            return ComputePlan(
+                task_kind=kind.value,
+                backend=request.backend or "auto",
+                accelerator=accelerator,
+                reason="Explicit accelerator preference/request.",
+            )
+
+        return ComputePlan(
+            task_kind=kind.value,
+            backend=request.backend or "cpu",
+            accelerator=AcceleratorKind.CPU,
+            reason="Safe default for arbitrary workloads.",
+        )
+
+    def _plan_llm(
+        self,
+        request: ComputeRequest,
+        preferred: AcceleratorKind,
+    ) -> ComputePlan:
+        accelerator = self._choose_accelerator(
+            preferred,
+            request,
+        )
+
+        if accelerator != AcceleratorKind.CPU:
+            return ComputePlan(
+                task_kind=TaskKind.LLM.value,
+                backend=request.backend or "llama.cpp",
+                accelerator=accelerator,
+                device_ids=tuple(
+                    device.device_id
+                    for device in self.capabilities.devices
+                    if device.accelerator == accelerator
+                ),
+                gpu_layers="auto",
+                fit=True,
+                reason=(
+                    "GPU-first LLM plan; llama.cpp handles "
+                    "memory fitting and CPU/GPU hybrid offload."
+                ),
+            )
+
+        if request.gpu_required and not request.allow_cpu_fallback:
+            raise RuntimeError(
+                "LLM GPU acceleration was required, "
+                "but no accelerator is available."
+            )
+
+        return ComputePlan(
+            task_kind=TaskKind.LLM.value,
+            backend=request.backend or "llama.cpp",
+            accelerator=AcceleratorKind.CPU,
+            gpu_layers=0,
+            fit=False,
+            reason="No usable accelerator; CPU fallback.",
+        )
+
+    def _plan_ml(
+        self,
+        request: ComputeRequest,
+        preferred: AcceleratorKind,
+    ) -> ComputePlan:
+        accelerator = self._choose_accelerator(
+            preferred,
+            request,
+        )
+
+        if accelerator != AcceleratorKind.CPU:
+            return ComputePlan(
+                task_kind=TaskKind.ML.value,
+                backend=request.backend or "pytorch",
+                accelerator=accelerator,
+                reason="Accelerator-first ML plan.",
+            )
+
+        if request.gpu_required and not request.allow_cpu_fallback:
+            raise RuntimeError(
+                "ML GPU acceleration was required, "
+                "but no accelerator is available."
+            )
+
+        return ComputePlan(
+            task_kind=TaskKind.ML.value,
+            backend=request.backend or "pytorch",
+            accelerator=AcceleratorKind.CPU,
+            reason="No compatible ML accelerator; CPU fallback.",
+        )
+
+    def _choose_accelerator(
+        self,
+        preferred: AcceleratorKind,
+        request: ComputeRequest,
+    ) -> AcceleratorKind:
+        if preferred == AcceleratorKind.CPU:
+            return AcceleratorKind.CPU
+
+        if preferred != AcceleratorKind.AUTO:
+            if self.capabilities.devices_for(preferred):
+                return preferred
+
+            if not request.allow_cpu_fallback:
+                raise RuntimeError(
+                    f"Requested accelerator "
+                    f"'{preferred.value}' is unavailable."
+                )
+
+            return AcceleratorKind.CPU
+
+        # Current preference order.
+        # This can later become utilization/memory/power aware.
+        for candidate in (
+            AcceleratorKind.CUDA,
+            AcceleratorKind.ROCM,
+            AcceleratorKind.XPU,
+            AcceleratorKind.METAL,
+        ):
+            if self.capabilities.devices_for(candidate):
+                return candidate
+
+        return AcceleratorKind.CPU
+
+    @staticmethod
+    def _normalize_kind(
+        value: TaskKind | str,
+    ) -> TaskKind:
+        if isinstance(value, TaskKind):
+            return value
+
+        try:
+            return TaskKind(str(value).lower())
+        except ValueError:
+            return TaskKind.GENERIC
+
+    @staticmethod
+    def _normalize_accelerator(
+        value: AcceleratorKind | str,
+    ) -> AcceleratorKind:
+        if isinstance(value, AcceleratorKind):
+            return value
+
+        try:
+            return AcceleratorKind(str(value).lower())
+        except ValueError as exc:
+            raise ValueError(
+                f"Unsupported accelerator '{value}'."
+            ) from exc
+```
+
+---
+
+## `core/compute/types.py`
+
+```python
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import Any
+
+
+class TaskKind(str, Enum):
+    GENERIC = "generic"
+    LLM = "llm"

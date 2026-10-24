@@ -1,0 +1,400 @@
+            return
+
+        if self.process is None:
+            return
+
+        pid = self.process.pid
+
+        if self.process.poll() is not None:
+            self.process = None
+            return
+
+        try:
+            os.killpg(
+                pid,
+                signal.SIGTERM,
+            )
+            self.process.wait(
+                timeout=10
+            )
+        except (
+            ProcessLookupError,
+            subprocess.TimeoutExpired,
+        ):
+            try:
+                os.killpg(
+                    pid,
+                    signal.SIGKILL,
+                )
+            except ProcessLookupError:
+                pass
+
+            try:
+                self.process.wait(
+                    timeout=5
+                )
+            except subprocess.TimeoutExpired:
+                pass
+
+        self.process = None
+
+    def is_ready(self) -> bool:
+        return self._health()
+
+
+class LlamaModelAdapter:
+    def __init__(
+        self,
+        router: LlamaRouterAdapter,
+        model_id: str,
+    ) -> None:
+        self.router = router
+        self.model_id = model_id
+
+    def _request(
+        self,
+        method: str,
+        path: str,
+        payload: dict | None = None,
+    ) -> dict:
+
+        body = None
+        headers = {}
+
+        if payload is not None:
+            body = json.dumps(
+                payload
+            ).encode("utf-8")
+            headers["Content-Type"] = (
+                "application/json"
+            )
+
+        request = Request(
+            self.router.base_url + path,
+            data=body,
+            headers=headers,
+            method=method,
+        )
+
+        with urlopen(
+            request,
+            timeout=10,
+        ) as response:
+            return json.loads(
+                response.read().decode(
+                    "utf-8"
+                )
+            )
+
+    def _status(self) -> str:
+        result = self._request(
+            "GET",
+            "/models",
+        )
+
+        for item in result.get(
+            "data",
+            [],
+        ):
+            if str(
+                item.get("id")
+            ) != self.model_id:
+                continue
+
+            status = item.get(
+                "status"
+            ) or {}
+
+            return str(
+                status.get(
+                    "value",
+                    "unloaded",
+                )
+            )
+
+        raise RuntimeError(
+            "Model was not found by llama.cpp router: "
+            f"{self.model_id}"
+        )
+
+    def start(self) -> None:
+        self.router.start()
+
+        status = self._status()
+
+        if status in {
+            "loaded",
+            "sleeping",
+        }:
+            return
+
+        if status != "loading":
+            self._request(
+                "POST",
+                "/models/load",
+                {
+                    "model": self.model_id,
+                },
+            )
+
+        deadline = (
+            time.monotonic()
+            + 120.0
+        )
+
+        while time.monotonic() < deadline:
+
+            status = self._status()
+
+            if status in {
+                "loaded",
+                "sleeping",
+            }:
+                return
+
+            time.sleep(0.5)
+
+        raise TimeoutError(
+            "Qwen model did not become ready "
+            "through llama.cpp router."
+        )
+
+    def generate(
+        self,
+        messages: list[dict[str, str]],
+        max_tokens: int = 256,
+        temperature: float = 0.2,
+    ) -> str:
+
+        if not self.is_ready():
+            raise RuntimeError(
+                "Qwen resource is not loaded."
+            )
+
+        payload = {
+            "model": self.model_id,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+
+        body = json.dumps(
+            payload,
+            ensure_ascii=False,
+        ).encode("utf-8")
+
+        request = Request(
+            self.router.base_url
+            + "/v1/chat/completions",
+            data=body,
+            headers={
+                "Content-Type":
+                    "application/json",
+            },
+            method="POST",
+        )
+
+        with urlopen(
+            request,
+            timeout=180,
+        ) as response:
+
+            result = json.loads(
+                response.read().decode(
+                    "utf-8"
+                )
+            )
+
+        choices = result.get(
+            "choices",
+            [],
+        )
+
+        if not choices:
+            raise RuntimeError(
+                "Qwen returned no choices."
+            )
+
+        message = choices[0].get(
+            "message",
+            {},
+        )
+
+        content = message.get(
+            "content"
+        )
+
+        if not content:
+            raise RuntimeError(
+                "Qwen returned an empty response."
+            )
+
+        return str(content).strip()
+
+    def stop(self) -> None:
+        if not self.router.is_ready():
+            return
+
+        try:
+            status = self._status()
+        except Exception:
+            return
+
+        if status not in {
+            "loaded",
+            "loading",
+            "sleeping",
+        }:
+            return
+
+        try:
+            self._request(
+                "POST",
+                "/models/unload",
+                {
+                    "model": self.model_id,
+                },
+            )
+        except Exception:
+            return
+
+    def is_ready(self) -> bool:
+        if not self.router.is_ready():
+            return False
+
+        try:
+            return (
+                self._status()
+                in {
+                    "loaded",
+                    "sleeping",
+                }
+            )
+        except Exception:
+            return False
+```
+
+---
+
+## `core/resources/manager.py`
+
+```python
+from __future__ import annotations
+
+from time import monotonic
+
+from .adapters import ResourceAdapter
+from .capabilities import CapabilityRegistry
+from .models import ResourceRuntime, ResourceState, ResourceSpec
+from .registry import ResourceRegistry
+
+
+class ResourceManager:
+    def __init__(
+        self,
+        registry: ResourceRegistry,
+        capability_registry: CapabilityRegistry | None = None,
+    ) -> None:
+        self.registry = registry
+        self.capability_registry = (
+            capability_registry
+            or CapabilityRegistry()
+        )
+        self.adapters: dict[str, ResourceAdapter] = {}
+
+        # Runtime ownership:
+        # resource name -> package IDs currently using it.
+        #
+        # ResourceManager owns this runtime relationship.
+        # ActivationManager owns package activation state.
+        self._resource_users: dict[str, set[str]] = {}
+
+        self.prompt_number = 0
+
+    def register_resource(
+        self,
+        spec: ResourceSpec,
+        adapter: ResourceAdapter,
+    ) -> None:
+        self.registry.register(spec)
+        self.adapters[spec.name] = adapter
+
+    def begin_prompt(self) -> int:
+        self.prompt_number += 1
+
+        for runtime in self.registry.all():
+            if runtime.state == ResourceState.ACTIVE:
+                runtime.state = ResourceState.IDLE
+
+            if runtime.state in {
+                ResourceState.READY,
+                ResourceState.IDLE,
+            }:
+                runtime.idle_prompt_count += 1
+
+        return self.prompt_number
+
+    def _ensure_ready(
+        self,
+        name: str,
+        stack: set[str] | None = None,
+    ) -> ResourceRuntime:
+
+        if stack is None:
+            stack = set()
+
+        if name in stack:
+            cycle = " -> ".join(
+                [*stack, name]
+            )
+            raise RuntimeError(
+                "Resource dependency cycle detected: "
+                f"{cycle}"
+            )
+
+        runtime = self.registry.get(name)
+
+        adapter = self.adapters.get(name)
+
+        if adapter is None:
+            raise RuntimeError(
+                "No adapter registered for resource: "
+                f"{name}"
+            )
+
+        if runtime.state in {
+            ResourceState.READY,
+            ResourceState.ACTIVE,
+            ResourceState.IDLE,
+        }:
+            if adapter.is_ready():
+                runtime.mark_used(
+                    self.prompt_number
+                )
+                return runtime
+
+            runtime.state = ResourceState.OFF
+
+        next_stack = set(stack)
+        next_stack.add(name)
+
+        for dependency in runtime.spec.dependencies:
+            self._ensure_ready(
+                dependency,
+                next_stack,
+            )
+
+        runtime.state = ResourceState.STARTING
+        started = False
+
+        try:
+            adapter.start()
+            started = True
+
+            if not adapter.is_ready():
+                try:
+                    adapter.stop()
+                finally:
+                    runtime.state = ResourceState.OFF
+                    started = False
+

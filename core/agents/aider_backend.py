@@ -5,6 +5,8 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
+from pathlib import Path
 
 from .base import AgentBackend, AgentResult
 
@@ -15,8 +17,16 @@ class AiderBackend(AgentBackend):
     def __init__(self, command: str = "aider") -> None:
         self.command = command
 
+    def _resolve_command(self) -> str | None:
+        if shutil.which(self.command) is not None:
+            return self.command
+        venv_candidate = Path(sys.executable).parent / self.command
+        if venv_candidate.is_file() and os.access(venv_candidate, os.X_OK):
+            return str(venv_candidate)
+        return None
+
     def available(self) -> bool:
-        return shutil.which(self.command) is not None
+        return self._resolve_command() is not None
 
     def run(
         self,
@@ -24,7 +34,8 @@ class AiderBackend(AgentBackend):
         cwd: str,
         timeout: int = 300,
     ) -> AgentResult:
-        if not self.available():
+        resolved = self._resolve_command()
+        if not resolved:
             return AgentResult(
                 ok=False,
                 agent=self.name,
@@ -33,7 +44,7 @@ class AiderBackend(AgentBackend):
             )
 
         command = [
-            self.command,
+            resolved,
             "--message",
             task,
         ]

@@ -1,0 +1,400 @@
+# Baxx project source — 82 files
+
+## Table of contents
+
+  1. `baxx.py`
+  2. `core/__init__.py`
+  3. `core/activation/__init__.py`
+  4. `core/activation/manager.py`
+  5. `core/activation/models.py`
+  6. `core/agents/__init__.py`
+  7. `core/agents/aider_backend.py`
+  8. `core/agents/base.py`
+  9. `core/agents/gateway.py`
+ 10. `core/agents/miniswe_backend.py`
+ 11. `core/agents/orchestrator.py`
+ 12. `core/agents/test_runner.py`
+ 13. `core/compute/__init__.py`
+ 14. `core/compute/backends/__init__.py`
+ 15. `core/compute/backends/cpu.py`
+ 16. `core/compute/backends/llama_cpp.py`
+ 17. `core/compute/backends/pytorch.py`
+ 18. `core/compute/capabilities.py`
+ 19. `core/compute/manager.py`
+ 20. `core/compute/policy.py`
+ 21. `core/compute/types.py`
+ 22. `core/config.py`
+ 23. `core/conversation.py`
+ 24. `core/facts.py`
+ 25. `core/integration/__init__.py`
+ 26. `core/integration/manager.py`
+ 27. `core/integration/models.py`
+ 28. `core/integration/registry.py`
+ 29. `core/integration/test_manager.py`
+ 30. `core/integration/test_registry.py`
+ 31. `core/intent_engine.py`
+ 32. `core/llm.py`
+ 33. `core/management/__init__.py`
+ 34. `core/management/lifecycle.py`
+ 35. `core/management/manager.py`
+ 36. `core/management/manifest.py`
+ 37. `core/management/packages.py`
+ 38. `core/memory.py`
+ 39. `core/nlu/bir.py`
+ 40. `core/nlu/canonicalizer.py`
+ 41. `core/nlu/duckling_layer.py`
+ 42. `core/nlu/normalizer.py`
+ 43. `core/nlu/reranker.py`
+ 44. `core/nlu/spacy_layer.py`
+ 45. `core/planner/planner.py`
+ 46. `core/planner/validator.py`
+ 47. `core/research/__init__.py`
+ 48. `core/research/cache.py`
+ 49. `core/research/compressor.py`
+ 50. `core/research/deep_research.py`
+ 51. `core/research/evidence.py`
+ 52. `core/research/extractor.py`
+ 53. `core/research/fetcher.py`
+ 54. `core/research/grounding.py`
+ 55. `core/research/hybrid_client.py`
+ 56. `core/research/hybrid_pipeline.py`
+ 57. `core/research/manager.py`
+ 58. `core/research/policy.py`
+ 59. `core/research/ranker.py`
+ 60. `core/research/retrieved_verifier.py`
+ 61. `core/research/storm_planner.py`
+ 62. `core/research/synthesizer.py`
+ 63. `core/research/types.py`
+ 64. `core/research/verifier.py`
+ 65. `core/research/web.py`
+ 66. `core/resources/__init__.py`
+ 67. `core/resources/adapters.py`
+ 68. `core/resources/builtins.py`
+ 69. `core/resources/capabilities.py`
+ 70. `core/resources/llama.py`
+ 71. `core/resources/manager.py`
+ 72. `core/resources/models.py`
+ 73. `core/resources/registry.py`
+ 74. `core/resources/test_builtins.py`
+ 75. `core/router.py`
+ 76. `core/runtime.py`
+ 77. `core/subsystem_commands.py`
+ 78. `core/telemetry.py`
+ 79. `services/research_service.py`
+ 80. `services/storm_planner_worker.py`
+ 81. `tools/calculator.py`
+ 82. `tools/date_time.py`
+
+---
+
+
+## `baxx.py`
+
+```python
+from pathlib import Path
+import re
+
+from core.config import (
+    APP_NAME,
+    APP_VERSION,
+    SYSTEM_PROMPT_FILE,
+)
+from core.conversation import Conversation
+from core.llm import LLM, LLMError
+from core.memory import Memory
+from core.router import Router
+from core.facts import get_direct_answer
+from core.nlu.canonicalizer import Canonicalizer
+from core.runtime import LLMRuntime
+from core.telemetry import telemetry
+from core.management.manager import ManagementManager
+from core.config import MEMORY_ENABLED
+from core.facts import get_reference
+from tools.calculator import calculate, format_result, CalculatorError
+from tools.date_time import get_time, get_date
+
+
+DEFAULT_SYSTEM_PROMPT = (
+    "You are Baxx, a concise local AI assistant. "
+    "Answer directly and accurately. "
+    "By default, answer in 1-2 sentences and about 35 words or fewer. Do not show a word count or add labels such as '(35 words)'. "
+    "Use memory only for facts explicitly provided. "
+    "Do not invent hardware capabilities or facts. "
+    "Give more detail only when the user asks for it."
+)
+
+
+class Baxx:
+
+    def __init__(self):
+
+        self.router = Router()
+        self.canonicalizer = Canonicalizer()
+        self.memory = Memory()
+
+        self.conversation = Conversation(
+            max_turns=2,
+            max_chars=3000,
+            system_prompt="",
+        )
+
+        self.runtime = LLMRuntime(
+            threads=6,
+            context_size=2048,
+        )
+
+        self.llm = LLM()
+
+        self.system_prompt = (
+            "You are Baxx. "
+            "Answer accurately and concisely. "
+            "Use provided memory only when relevant. "
+            "Do not invent hardware facts or specifications. "
+            "For hardware families with multiple variants, "
+            "do not assume a CPU core, clock speed, memory, storage, "
+            "or peripheral unless the variant is known. "
+            "When uncertain, state the general fact instead."
+        )
+
+        self.last_intent = None
+        self.last_memory_write = None
+        self.running = False
+        self._research_manager = None
+        self._deep_research_manager = None
+
+        self.management = ManagementManager(
+            name=APP_NAME,
+            version=APP_VERSION,
+        )
+
+    # ==================================================
+    # SYSTEM PROMPT
+    # ==================================================
+
+    def _load_system_prompt(self):
+
+        path = Path(SYSTEM_PROMPT_FILE)
+
+        try:
+            text = path.read_text(
+                encoding="utf-8"
+            ).strip()
+
+            if text:
+                return text
+
+        except OSError:
+            pass
+
+        return DEFAULT_SYSTEM_PROMPT
+
+    @staticmethod
+    def _is_deep_research_request(text):
+        patterns = (
+            r"\bdeep research\b",
+            r"\bin[- ]depth research\b",
+            r"\bdeep dive\b",
+            r"\bcomprehensive research\b",
+            r"\bthorough research\b",
+            r"\bexhaustive research\b",
+            r"\bcomprehensive investigation\b",
+            r"\bthorough investigation\b",
+            r"\bliterature review\b",
+            r"\bsystematic review\b",
+            r"\binvestigate thoroughly\b",
+        )
+
+        lower = str(text).lower()
+        return any(re.search(pattern, lower) for pattern in patterns)
+
+    @staticmethod
+    def _normalize_self_research_query(text):
+        patterns = (
+            r"\bsearch\s+about\s+yourself\b",
+            r"\bresearch\s+about\s+yourself\b",
+            r"\bsearch\s+yourself\b",
+            r"\bresearch\s+yourself\b",
+            r"\blook\s+up\s+yourself\b",
+            r"\blookup\s+yourself\b",
+            r"\bfind\s+information\s+about\s+yourself\b",
+            r"\binvestigate\s+yourself\b",
+        )
+
+        lower = str(text).lower().strip()
+
+        if any(
+            re.search(pattern, lower)
+            for pattern in patterns
+        ):
+            return (
+                "Baxx local AI assistant "
+                "NetaMohithKrishna Baxx GitHub project"
+            )
+
+        return text
+
+    def _get_research_manager(self):
+        if self._research_manager is None:
+            from core.research.manager import ResearchManager
+            self._research_manager = ResearchManager()
+        return self._research_manager
+
+    def _get_deep_research_manager(self):
+        if self._deep_research_manager is None:
+            from core.research.deep_research import DeepResearchManager
+            self._deep_research_manager = DeepResearchManager()
+        return self._deep_research_manager
+
+    # ==================================================
+    # START
+    # ==================================================
+
+    def start(self):
+
+        print("=" * 32)
+        print(f"{APP_NAME} v{APP_VERSION}")
+        print("=" * 32)
+        print("Type /help for commands.")
+        print("Type /exit to quit.")
+        print()
+
+        self.running = True
+
+        try:
+            self.loop()
+
+        except KeyboardInterrupt:
+            print()
+
+        finally:
+            self.shutdown()
+
+    # ==================================================
+    # MAIN LOOP
+    # ==================================================
+
+    def loop(self):
+
+        while self.running:
+
+            try:
+                user_input = input(
+                    "Baxx > "
+                ).strip()
+
+            except EOFError:
+                break
+
+            except KeyboardInterrupt:
+                print()
+                break
+
+            if not user_input:
+                continue
+
+            if user_input.lower() in (
+                "/exit",
+                "/quit",
+                "/q",
+            ):
+                break
+
+            self.handle(
+                user_input
+            )
+
+    # ==================================================
+    # REQUEST HANDLER
+    # ==================================================
+
+    def handle(self, user_input):
+
+        request = telemetry.start_request()
+
+        try:
+
+            from core.subsystem_commands import handle_subsystem_command
+            if handle_subsystem_command(self, user_input):
+                return
+
+            # ------------------------------------------
+            # Commands are handled before routing.
+            # ------------------------------------------
+
+            if (
+                user_input.lower() == "/integration"
+                or user_input.lower().startswith("/integration ")
+            ):
+                request.route = "command"
+                self._integration_command(user_input)
+                return
+
+
+            if user_input.lower() == "/help":
+
+                request.route = "command"
+
+                self._help()
+                return
+
+            if user_input.lower() == "/status":
+
+                request.route = "command"
+
+                self._status()
+                return
+
+            if user_input.lower() == "/memory":
+
+                request.route = "command"
+
+                self._show_memory()
+                return
+
+            if user_input.lower().startswith(
+                "/remember "
+            ):
+
+                request.route = "command"
+
+                self._remember(
+                    user_input[
+                        len("/remember "):
+                    ]
+                )
+                return
+
+            if user_input.lower().startswith(
+                "/forget "
+            ):
+
+                request.route = "command"
+
+                self._forget(
+                    user_input[
+                        len("/forget "):
+                    ]
+                )
+                return
+
+            if user_input.lower() == "/clear-short":
+
+                request.route = "command"
+
+                self.memory.clear_session()
+
+                print(
+                    "Baxx: Short-term memory cleared."
+                )
+
+                return
+
+            if user_input.lower() == "/clear-memory":
+
+                request.route = "command"
+
+                self.memory.clear_session()
+                self.memory.clear_long()
+
+                print(
+                    "Baxx: All memory cleared."

@@ -1,0 +1,400 @@
+
+            store = InMemoryDocumentStore(
+                embedding_similarity_function="cosine"
+            )
+
+            store.write_documents(
+                embedded_documents
+            )
+
+            bm25 = InMemoryBM25Retriever(
+                document_store=store,
+                top_k=RETRIEVAL_TOP_K,
+            )
+
+            semantic = (
+                InMemoryEmbeddingRetriever(
+                    document_store=store,
+                    top_k=RETRIEVAL_TOP_K,
+                )
+            )
+
+            query_embedding = (
+                self.text_embedder.run(
+                    text=query
+                )["embedding"]
+            )
+
+            joiner = DocumentJoiner(
+                join_mode="reciprocal_rank_fusion"
+            )
+
+            pipeline = Pipeline()
+
+            pipeline.add_component(
+                "bm25",
+                bm25,
+            )
+
+            pipeline.add_component(
+                "semantic",
+                semantic,
+            )
+
+            pipeline.add_component(
+                "joiner",
+                joiner,
+            )
+
+            pipeline.connect(
+                "bm25.documents",
+                "joiner.documents",
+            )
+
+            pipeline.connect(
+                "semantic.documents",
+                "joiner.documents",
+            )
+
+            retrieved = pipeline.run(
+                {
+                    "bm25": {
+                        "query": query,
+                    },
+                    "semantic": {
+                        "query_embedding":
+                            query_embedding,
+                    },
+                }
+            )
+
+            candidates = retrieved[
+                "joiner"
+            ]["documents"]
+
+            ranked = (
+                self.diversity_ranker.run(
+                    documents=candidates,
+                    query=query,
+                )["documents"]
+            )
+
+            final_ranked = self._authority_rerank(
+                ranked,
+                top_k,
+            )
+
+            results = []
+
+            for rank, (
+                retrieval_score,
+                source_rank,
+                document,
+            ) in enumerate(
+                final_ranked,
+                start=1,
+            ):
+
+                results.append(
+                    {
+                        "rank": rank,
+                        "score": retrieval_score,
+                        "final_score": retrieval_score,
+                        "retrieval_score": retrieval_score,
+                        "authority_score": (
+                            1.0 /
+                            max(source_rank, 1)
+                        ),
+                        "source_index":
+                            document.meta.get(
+                                "source_index"
+                            ),
+                        "source_rank":
+                            source_rank,
+                        "title":
+                            document.meta.get(
+                                "title",
+                                "",
+                            ),
+                        "url":
+                            document.meta.get(
+                                "url",
+                                "",
+                            ),
+                        "domain":
+                            document.meta.get(
+                                "domain",
+                                "",
+                            ),
+                        "evidence_level":
+                            document.meta.get(
+                                "evidence_level",
+                                "secondary",
+                            ),
+                        "header":
+                            document.meta.get(
+                                "header"
+                            ),
+                        "parent_headers":
+                            document.meta.get(
+                                "parent_headers",
+                                [],
+                            ),
+                        "content":
+                            document.content,
+                    }
+                )
+
+            return {
+                "query": query,
+                "device": str(
+                    self.device
+                ),
+                "cuda": torch.cuda.is_available(),
+                "sources_fetched":
+                    len(root_documents),
+                "sections":
+                    len(sections),
+                "documents":
+                    results,
+            }
+
+
+ENGINE = ResearchEngine()
+
+
+class Handler(BaseHTTPRequestHandler):
+
+    def send_json(
+        self,
+        payload,
+        status=200,
+    ):
+
+        body = json.dumps(
+            payload,
+            ensure_ascii=False,
+        ).encode("utf-8")
+
+        self.send_response(status)
+
+        self.send_header(
+            "Content-Type",
+            "application/json",
+        )
+
+        self.send_header(
+            "Content-Length",
+            str(len(body)),
+        )
+
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+
+        if self.path == "/health":
+
+            self.send_json(
+                {
+                    "status": "ok",
+                    "service":
+                        "baxx-research",
+                    "device":
+                        str(ENGINE.device),
+                    "cuda":
+                        torch.cuda.is_available(),
+                }
+            )
+
+            return
+
+        self.send_json(
+            {"error": "not found"},
+            404,
+        )
+
+    def do_POST(self):
+
+        if self.path != "/retrieve":
+            self.send_json(
+                {"error": "not found"},
+                404,
+            )
+            return
+
+        try:
+
+            length = int(
+                self.headers.get(
+                    "Content-Length",
+                    "0",
+                )
+            )
+
+            body = self.rfile.read(
+                length
+            )
+
+            payload = json.loads(
+                body.decode("utf-8")
+            )
+
+            result = ENGINE.retrieve(
+                query=str(
+                    payload["query"]
+                ),
+                sources=payload.get(
+                    "sources",
+                    [],
+                ),
+                top_k=int(
+                    payload.get(
+                        "top_k",
+                        FINAL_TOP_K,
+                    )
+                ),
+            )
+
+            self.send_json(result)
+
+        except Exception as exc:
+
+            self.send_json(
+                {
+                    "error":
+                        type(exc).__name__,
+                    "message":
+                        str(exc),
+                },
+                400,
+            )
+
+    def log_message(
+        self,
+        format,
+        *args,
+    ):
+        print(
+            "[research]",
+            format % args,
+        )
+
+
+def main():
+
+    print(
+        f"Baxx Research Service"
+        f" → http://{HOST}:{PORT}"
+    )
+
+    print(
+        "Device:",
+        ENGINE.device,
+    )
+
+    print(
+        "CUDA:",
+        torch.cuda.is_available(),
+    )
+
+    server = ThreadingHTTPServer(
+        (HOST, PORT),
+        Handler,
+    )
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print(
+            "\nStopping research service..."
+        )
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+## `services/storm_planner_worker.py`
+
+```python
+from __future__ import annotations
+from difflib import SequenceMatcher
+
+import re
+from dataclasses import dataclass
+
+from knowledge_storm.lm import LitellmModel
+from knowledge_storm.storm_wiki.modules.knowledge_curation import (
+    WikiWriter,
+)
+from knowledge_storm.storm_wiki.modules.persona_generator import (
+    StormPersonaGenerator,
+)
+
+
+DEFAULT_MODEL = "openai/baxx-local-qwen2.5-7b"
+DEFAULT_API_BASE = "http://127.0.0.1:8080/v1"
+
+
+@dataclass(frozen=True)
+class DeepResearchPlan:
+    topic: str
+    personas: tuple[str, ...]
+    questions: tuple[str, ...]
+
+QUESTION_FOCI = (
+    "Focus on the basic end-to-end mechanism and the main stages.",
+    "Focus on internal implementation details, algorithms, parameters, and source-level behavior.",
+    "Focus on practical runtime behavior, CLI controls, and what users observe when memory is insufficient.",
+    "Focus on edge cases, limitations, failure modes, and trade-offs.",
+)
+
+QUESTION_REQUIRED_TERMS = (
+    (
+        "stage", "stages", "step", "steps",
+        "process", "workflow", "overall",
+    ),
+    (
+        "internal", "implementation", "algorithm",
+        "algorithms", "parameter", "parameters",
+        "function", "functions", "source",
+        "mechanism", "mechanisms",
+    ),
+    (
+        "runtime", "user", "users", "cli",
+        "command", "commands", "observe",
+        "observed", "experience", "memory",
+        "vram", "offload", "offloading",
+    ),
+    (
+        "limitation", "limitations", "edge",
+        "failure", "fail", "insufficient",
+        "trade-off", "tradeoffs", "oom",
+        "constraint", "constraints",
+    ),
+)
+
+QUESTION_FALLBACKS = (
+    "What are the main stages and overall workflow involved in {topic}?",
+    "Which internal algorithms, parameters, components, and source-level mechanisms are used in {topic}?",
+    "What runtime controls, observable behavior, and practical operating considerations matter for {topic}?",
+    "What limitations, failure modes, edge cases, and trade-offs matter for {topic}?",
+)
+FOCUS_ANCHORS = (
+    frozenset({
+        "stage", "stages", "workflow", "process",
+        "setup", "overall", "main",
+    }),
+    frozenset({
+        "algorithm", "algorithms", "parameter", "parameters",
+        "component", "components", "source", "implementation",
+        "internal", "function", "functions",
+    }),
+    frozenset({
+        "runtime", "cli", "command", "control", "controls",
+        "behavior", "observable", "operating", "operation",

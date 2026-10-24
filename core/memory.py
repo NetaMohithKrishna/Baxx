@@ -341,9 +341,18 @@ class Memory:
         lines = []
 
         for item in matches:
-            # Long-term context should only contain explicit memories.
-            category = item.get("category", "general")
-            text = item.get("text", "").strip()
+            # Matches can be a 3-tuple from self.retrieve: (tier, score, record)
+            if isinstance(item, tuple) and len(item) == 3:
+                _, _, item = item
+
+            if isinstance(item, dict):
+                category = item.get("category", "general")
+                text = item.get("text", "").strip()
+                if not text and "user" in item:
+                    text = f"User: {item.get('user', '')} | Assistant: {item.get('assistant', '')}"
+            else:
+                category = "general"
+                text = str(item).strip()
 
             if text:
                 lines.append(

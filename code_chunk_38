@@ -1,0 +1,400 @@
+
+        nli_model = self._get_nli_model()
+
+        checks = []
+
+        for left, right, similarity in candidate_pairs:
+
+            forward = self._predict(
+                nli_model,
+                left["text"],
+                right["text"],
+            )
+
+            reverse = self._predict(
+                nli_model,
+                right["text"],
+                left["text"],
+            )
+
+            contradiction_score = min(
+                forward[0],
+                reverse[0],
+            )
+
+            entailment_score = max(
+                forward[1],
+                reverse[1],
+            )
+
+            neutral_score = (
+                forward[2] +
+                reverse[2]
+            ) / 2.0
+
+            # -----------------------------------------------------
+            # Strong contradiction rule
+            #
+            # Contradiction must survive BOTH NLI directions.
+            # -----------------------------------------------------
+
+            if (
+                contradiction_score
+                >= self.contradiction_threshold
+                and contradiction_score
+                > entailment_score
+                and contradiction_score
+                > neutral_score
+            ):
+                relation = "contradiction"
+
+            elif entailment_score >= 0.75:
+                relation = "entailment"
+
+            else:
+                relation = "neutral"
+
+            checks.append(
+                ClaimCheck(
+                    left_source=left["source"],
+                    right_source=right["source"],
+                    left_passage=left["passage"],
+                    right_passage=right["passage"],
+                    semantic_similarity=similarity,
+                    contradiction_score=contradiction_score,
+                    entailment_score=entailment_score,
+                    neutral_score=neutral_score,
+                    relation=relation,
+                )
+            )
+
+        return VerificationReport(
+            checks=tuple(checks),
+            candidate_pairs=len(
+                candidate_pairs
+            ),
+            skipped_pairs=skipped_pairs,
+        )
+
+    # =============================================================
+    # Semantic model
+    # =============================================================
+
+    def _semantic_scores(
+        self,
+        pairs: list[tuple[str, str]],
+    ) -> list[float]:
+
+        if not pairs:
+            return []
+
+        model = self._get_embedding_model()
+
+        texts = []
+
+        for left, right in pairs:
+            texts.append(left)
+            texts.append(right)
+
+        embeddings = model.encode(
+            texts,
+            normalize_embeddings=True,
+            convert_to_numpy=True,
+            show_progress_bar=False,
+        )
+
+        scores = []
+
+        for index in range(0, len(embeddings), 2):
+            left_embedding = embeddings[index]
+            right_embedding = embeddings[index + 1]
+
+            similarity = float(
+                left_embedding @ right_embedding
+            )
+
+            scores.append(similarity)
+
+        return scores
+
+    def _get_embedding_model(self):
+        if self._embedding_model is not None:
+            return self._embedding_model
+
+        plan = self.compute.plan(
+            ComputeRequest(
+                kind=TaskKind.ML,
+                preferred_accelerator="auto",
+            )
+        )
+
+        self._embedding_device = (
+            "cuda"
+            if plan.accelerator.value == "cuda"
+            else "cpu"
+        )
+
+        print(
+            "Verifier embedding device:",
+            self._embedding_device,
+        )
+
+        self._embedding_model = (
+            SentenceTransformer(
+                self.EMBEDDING_MODEL,
+                device=self._embedding_device,
+            )
+        )
+
+        return self._embedding_model
+
+    # =============================================================
+    # NLI model
+    # =============================================================
+
+    def _get_nli_model(self):
+
+        if self._nli_model is not None:
+            return self._nli_model
+
+        plan = self.compute.plan(
+            ComputeRequest(
+                kind=TaskKind.ML,
+                preferred_accelerator="auto",
+            )
+        )
+
+        self._nli_device = (
+            "cuda"
+            if plan.accelerator.value == "cuda"
+            else "cpu"
+        )
+
+        print(
+            "Verifier NLI device:",
+            self._nli_device,
+        )
+
+        self._nli_model = CrossEncoder(
+            self.NLI_MODEL,
+            device=self._nli_device,
+        )
+
+        return self._nli_model
+
+    # =============================================================
+    # NLI prediction
+    # =============================================================
+
+    def _predict(
+        self,
+        model,
+        left: str,
+        right: str,
+    ) -> list[float]:
+
+        prediction = model.predict(
+            [(left, right)],
+            apply_softmax=True,
+        )
+
+        values = [
+            float(value)
+            for value in prediction[0]
+        ]
+
+        if len(values) != 3:
+            raise RuntimeError(
+                "Unexpected NLI output size: "
+                f"{len(values)}"
+            )
+
+        return values
+
+    # =============================================================
+    # Technical anchor extraction
+    # =============================================================
+
+    def _technical_anchors(
+        self,
+        text: str,
+    ) -> set[str]:
+
+        anchors: set[str] = set()
+
+        # CLI flags
+        anchors.update(
+            re.findall(
+                r"--[a-zA-Z0-9_-]+",
+                text,
+            )
+        )
+
+        # Identifiers / API names
+        anchors.update(
+            re.findall(
+                r"\b[a-zA-Z_][a-zA-Z0-9_]{4,}\b",
+                text,
+            )
+        )
+
+        # File paths / source files
+        anchors.update(
+            re.findall(
+                r"\b[a-zA-Z0-9_.-]+\.(?:cpp|h|c|py|yaml|json)\b",
+                text,
+            )
+        )
+
+        stopwords = {
+            "about",
+            "after",
+            "again",
+            "available",
+            "because",
+            "between",
+            "could",
+            "device",
+            "during",
+            "first",
+            "from",
+            "given",
+            "using",
+            "which",
+            "while",
+            "would",
+            "their",
+            "there",
+            "these",
+            "those",
+            "where",
+            "model",
+            "models",
+            "memory",
+            "system",
+            "source",
+            "example",
+            "total",
+            "value",
+            "used",
+            "uses",
+            "with",
+        }
+
+        normalized = set()
+
+        for token in anchors:
+            token = token.lower()
+
+            if token in stopwords:
+                continue
+
+            if len(token) < 5:
+                continue
+
+            normalized.add(token)
+
+        return normalized
+
+    def _shared_technical_anchors(
+        self,
+        left: str,
+        right: str,
+    ) -> set[str]:
+
+        return (
+            self._technical_anchors(left)
+            &
+            self._technical_anchors(right)
+        )
+```
+
+---
+
+## `core/research/web.py`
+
+```python
+from __future__ import annotations
+
+import logging
+
+from ddgs import DDGS
+from ddgs.exceptions import DDGSException, TimeoutException
+
+from .types import SearchResult
+
+
+logger = logging.getLogger(__name__)
+
+
+class WebSearchProvider:
+    """
+    Thin abstraction around DDGS.
+
+    Baxx does not depend on DDGS directly anywhere else.
+    This lets us replace it later with SearXNG or another provider.
+    """
+
+    # Ordered fallback list.
+    #
+    # Google is deliberately not first because it timed out in the previous
+    # run. Each backend is queried independently so one failure cannot discard
+    # results from another backend.
+    BACKENDS = (
+        "bing",
+        "brave",
+        "duckduckgo",
+        "mojeek",
+        "startpage",
+        "yahoo",
+        "google",
+    )
+
+    def __init__(self) -> None:
+        self.timeout = 10
+
+    def _search_backend(
+        self,
+        backend: str,
+        query: str,
+        max_results: int,
+    ) -> list[dict]:
+        client = DDGS(timeout=self.timeout)
+
+        return client.text(
+            query,
+            max_results=max_results,
+            backend=backend,
+        )
+
+    def _search_with_fallback(
+        self,
+        query: str,
+        max_results: int,
+    ) -> list[dict]:
+        last_error: Exception | None = None
+
+        for backend in self.BACKENDS:
+            try:
+                logger.info(
+                    "DDGS search: backend=%s query=%r",
+                    backend,
+                    query,
+                )
+
+                raw_results = self._search_backend(
+                    backend,
+                    query,
+                    max_results,
+                )
+
+                if raw_results:
+                    logger.info(
+                        "DDGS search succeeded: backend=%s results=%d",
+                        backend,
+                        len(raw_results),
+                    )
+                    return raw_results
+
+                logger.warning(
+                    "DDGS backend returned no results: %s",

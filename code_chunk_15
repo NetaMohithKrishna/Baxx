@@ -1,0 +1,400 @@
+        "what information did i ask you to keep",
+        "what information did i ask you to remember",
+        "what did i ask you to keep",
+        "what did i ask you to remember",
+        "what have you stored",
+        "what have you saved",
+        "what have you kept",
+        "remind me what you know about",
+        "remind me what you remember about",
+    )
+
+    if any(
+        clean.startswith(phrase)
+        for phrase in memory_recall_phrases
+    ):
+        return IntentResult(
+            "memory_recall",
+            "hard",
+            0.99,
+        )
+
+    # --------------------------------------------------
+    # MEMORY DELETE
+    # IMPORTANT: MUST COME BEFORE GENERIC "REMEMBER"
+    # --------------------------------------------------
+
+    memory_delete_phrases = (
+        "i don't want you to remember",
+        "i do not want you to remember",
+        "i don't want you remembering",
+        "i do not want you remembering",
+        "stop remembering",
+        "don't remember that",
+        "do not remember that",
+    )
+
+    if any(
+        phrase in clean
+        for phrase in memory_delete_phrases
+    ):
+        return IntentResult(
+            "memory_delete",
+            "hard",
+            0.99,
+        )
+
+    # --------------------------------------------------
+    # MEMORY WRITE
+    # "DON'T FORGET THAT" MEANS REMEMBER THIS
+    # --------------------------------------------------
+
+    memory_write_phrases = (
+        "don't forget that",
+        "do not forget that",
+        "never forget that",
+        "please don't forget that",
+        "please do not forget that",
+    )
+
+    if any(
+        clean.startswith(phrase)
+        for phrase in memory_write_phrases
+    ):
+        return IntentResult(
+            "memory_write",
+            "hard",
+            0.99,
+        )
+
+    # --------------------------------------------------
+    # GENERAL CHAT
+    # --------------------------------------------------
+
+    general_chat_phrases = (
+        "how is everything going",
+        "how's everything going",
+        "hows everything going",
+        "how is it going",
+        "how's it going",
+        "hows it going",
+        "how are things going",
+        "how's everything",
+        "hows everything",
+    )
+
+    if clean in general_chat_phrases:
+        return IntentResult(
+            "general_chat",
+            "hard",
+            0.99,
+        )
+
+
+    # --------------------------------------------------------
+    # Greeting / thanks
+    # --------------------------------------------------------
+
+    if re.fullmatch(r"(hi|hello|hey)( baxx)?[!.?]?", s):
+        return IntentResult("greeting", "hard", 0.99)
+
+    if (
+        re.search(r"\bthanks\b|\bthank you\b", s)
+        or "much appreciated" in s
+        or "i appreciate" in s
+    ):
+        return IntentResult("thanks", "hard", 0.99)
+
+    # --------------------------------------------------------
+    # High-value deterministic NLU rules
+    # These resolve patterns that semantic routing can confuse.
+    # --------------------------------------------------------
+
+    # "how are you?" is conversation, not a greeting.
+    if s in {
+        "how are you",
+        "how are you?",
+        "how are you doing",
+        "how are you doing?",
+        "how is it going",
+        "how is it going?",
+        "how's it going",
+    }:
+        return IntentResult(
+            "general_chat",
+            "hard",
+            0.99,
+        )
+
+    # Explicit comparison language.
+    if (
+        "difference between" in s
+        or "difference among" in s
+        or s.startswith("compare ")
+        or " versus " in f" {s} "
+        or " vs " in f" {s} "
+        or (
+            "which is better" in s
+            and (
+                " or " in f" {s} "
+                or " versus " in f" {s} "
+                or " vs " in f" {s} "
+            )
+        )
+    ):
+        return IntentResult(
+            "comparison",
+            "hard",
+            0.99,
+        )
+
+    # Explicit explanation language.
+    if (
+        (
+            s.startswith("how does ")
+            or s.startswith("how do ")
+            or s.startswith("how is ")
+            or s.startswith("how are ")
+        )
+        and (
+            "work" in s
+            or "works" in s
+            or "function" in s
+            or "operate" in s
+            or "operates" in s
+            or "implemented" in s
+            or "used" in s
+            or "configured" in s
+            or "initialized" in s
+            or "connected" in s
+            or "handled" in s
+        )
+    ):
+        return IntentResult(
+            "explanation",
+            "hard",
+            0.99,
+        )
+
+    # Contextual follow-up.
+    if (
+        previous_intent
+        and previous_intent != "unknown"
+        and (
+            s.startswith("how about ")
+            or s.startswith("what about ")
+            or s.startswith("tell me more")
+            or s.startswith("explain more")
+            or s.startswith("go into more detail")
+            or s.startswith("continue")
+        )
+    ):
+        return IntentResult(
+            "follow_up",
+            "context",
+            0.96,
+        )
+
+    # --------------------------------------------------------
+    # Calculation
+    # --------------------------------------------------------
+
+    if re.search(
+        r"\b(calculate|compute|solve|work out)\b",
+        s,
+    ) and re.search(r"\d", s):
+        return IntentResult("calculation", "hard", 0.99)
+
+    if _looks_like_expression(s):
+        return IntentResult("calculation", "hard", 0.99)
+
+    if re.search(
+        r"\b\d+\s*(times|plus|minus|divided by|multiplied by|modulo)\s*\d+\b",
+        s,
+    ):
+        return IntentResult("calculation", "hard", 0.99)
+
+    # --------------------------------------------------------
+    # Date / time
+    # --------------------------------------------------------
+
+    if _contains_any(
+        s,
+        (
+            "what time",
+            "current time",
+            "clock showing",
+            "what date",
+            "today's date",
+            "what day is today",
+            "current date",
+            "day and date",
+        ),
+    ):
+        return IntentResult("date_time", "hard", 0.99)
+
+    # --------------------------------------------------------
+    # Explicit memory recall
+    # --------------------------------------------------------
+
+    if (
+        re.match(
+            r"^(what do you remember|"
+            r"what did you save|"
+            r"what did you store|"
+            r"what did you keep|"
+            r"what did you record|"
+            r"what did you retain|"
+            r"what did i tell you|"
+            r"what did i save|"
+            r"what did i store|"
+            r"what did i keep|"
+            r"what did i record|"
+            r"what did i retain|"
+            r"what information did you save|"
+            r"what information did you store|"
+            r"which information did you save|"
+            r"which information did you store|"
+            r"remind me what|"
+            r"do you remember what)\b",
+            s,
+        )
+        or "what do you still remember" in s
+        or "which controller did i" in s
+        or "which hardware did i" in s
+    ):
+        return IntentResult("memory_recall", "hard", 0.99)
+
+    if "remind me" in s:
+        return IntentResult("memory_recall", "hard", 0.98)
+
+    # --------------------------------------------------------
+    # Memory delete
+    # --------------------------------------------------------
+
+    if (
+        re.search(
+            r"\b(forget|delete|erase|remove|clear|wipe)\b",
+            s,
+        )
+        and (
+            "memory" in s
+            or "remember" in s
+            or "saved" in s
+            or "stored" in s
+            or "what i told you" in s
+            or "the fact" in s
+            or "the information" in s
+            or "preference" in s
+        )
+    ):
+        return IntentResult("memory_delete", "hard", 0.99)
+
+    if (
+        previous_intent in {"memory_write", "memory_recall"}
+        and re.search(
+            r"\b(remove|delete|forget|erase|clear|wipe)\b",
+            s,
+        )
+        and _contains_any(
+            s,
+            (
+                "that",
+                "it",
+                "this",
+                "preference",
+                "choice",
+                "board",
+                "controller",
+                "detail",
+                "saved",
+                "memory",
+            ),
+        )
+    ):
+        return IntentResult("memory_delete", "context", 0.98)
+
+    # --------------------------------------------------------
+    # Memory write
+    # --------------------------------------------------------
+
+    if re.search(
+        r"\b(remember|save|store|retain|keep|record|note|add)\b",
+        s,
+    ):
+        if not re.search(
+            r"\b(forget|delete|remove|erase|clear|wipe)\b",
+            s,
+        ):
+            return IntentResult("memory_write", "hard", 0.99)
+
+    # --------------------------------------------------------
+    # Search
+    # --------------------------------------------------------
+
+    if re.search(
+        r"\b(search|find|look up|lookup|browse|google)\b",
+        s,
+    ):
+        return IntentResult("search_request", "hard", 0.99)
+
+    if _contains_any(
+        s,
+        (
+            "search the web",
+            "search online",
+            "on the internet",
+            "find recent papers",
+            "find documentation",
+            "find the official",
+            "look for recent research",
+        ),
+    ):
+        return IntentResult("search_request", "hard", 0.99)
+
+    # --------------------------------------------------------
+    # Coding
+    # --------------------------------------------------------
+
+    if re.search(
+        r"\b(write|generate|implement|program|code|"
+        r"create.*code|show.*code|"
+        r"how would i code|how do i implement)\b",
+        s,
+    ):
+        if _contains_any(
+            s,
+            (
+                "code",
+                "python",
+                "c++",
+                "verilog",
+                "vhdl",
+                "program",
+                "script",
+                "driver",
+                "source",
+                "example",
+                "peripheral",
+            ),
+        ):
+            return IntentResult("coding", "hard", 0.99)
+
+    if (
+        previous_intent == "coding"
+        and _contains_any(
+            s,
+            (
+                "do the same",
+                "same for",
+                "same thing for",
+                "do one for",
+                "now make one for",
+                "make one for",
+            ),
+        )
+    ):
+        return IntentResult("coding", "context", 0.98)
+
+    # --------------------------------------------------------
+    # Device action

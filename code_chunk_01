@@ -1,0 +1,400 @@
+                )
+
+                return
+
+            # ------------------------------------------
+            # Deterministic / LLM router
+            # ------------------------------------------
+
+            previous_user = self.conversation.last_user_message()
+            previous_intent = self.last_intent
+
+            # ------------------------------------------
+            # PRIMARY NLU: CANONICAL BIR
+            # ------------------------------------------
+
+            try:
+                bir = self.canonicalizer.parse(
+                    user_input,
+                    previous_user=previous_user,
+                    previous_intent=previous_intent,
+                )
+
+                route = bir.route
+
+                data = {
+                    "intent": bir.intent,
+                    "source": (
+                        bir.sources[-1]
+                        if bir.sources
+                        else "unknown"
+                    ),
+                    "confidence": bir.confidence,
+                    "bir": bir,
+                }
+
+                # Preserve data required by the existing executor.
+                if route == "calculator":
+                    expression = bir.entities.get("expression")
+
+                    if expression:
+                        data["expression"] = expression
+
+                elif route == "memory_write":
+                    memory_text = bir.entities.get("memory_text")
+
+                    if memory_text:
+                        data["memory_text"] = memory_text
+
+                elif route == "memory_delete":
+                    memory_query = bir.entities.get("memory_query")
+
+                    if memory_query:
+                        data["memory_query"] = memory_query
+
+                # BIR identifies a deterministic trusted-fact request.
+                # The executor obtains the actual answer from facts.py.
+                if route == "respond":
+                    direct_text = get_direct_answer(user_input)
+                    data["text"] = direct_text or ""
+
+            except Exception as exc:
+                # ------------------------------------------
+                # COMPATIBILITY FALLBACK
+                # ------------------------------------------
+
+                print(
+                    f"[BIR] Falling back to Router: {exc}"
+                )
+
+                route, data = self.router.route(
+                    user_input,
+                    previous_user=previous_user,
+                    previous_intent=previous_intent,
+                )
+
+            intent = (
+                data.get("intent")
+                if isinstance(data, dict)
+                else None
+            )
+
+            request.route = intent or route
+
+            if intent:
+                self.last_intent = intent
+
+            # ------------------------------------------
+            # EMPTY
+            # ------------------------------------------
+
+            if route == "empty":
+                return
+
+            # ------------------------------------------
+            # FIXED RESPONSE
+            # ------------------------------------------
+
+            if route == "respond":
+
+                result = data.get("text") or "Hello! How can I help?"
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # TIME
+            # ------------------------------------------
+
+            if route == "time":
+
+                result = get_time()
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # DATE
+            # ------------------------------------------
+
+            if route == "date":
+
+                result = get_date()
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # MEMORY RECALL
+            # ------------------------------------------
+
+            if route == "memory_recall":
+
+                data = self.memory.current()
+
+                # Read persistent long-term memories directly.
+                entries = (
+                    data.get("long")
+                    or data.get("long_memory")
+                    or data.get("long_term")
+                    or []
+                )
+
+                query_words = {
+                    word.lower()
+                    for word in re.findall(
+                        r"[A-Za-z0-9]+",
+                        user_input,
+                    )
+                    if len(word) >= 3
+                }
+
+                stopwords = {
+                    "what",
+                    "did",
+                    "you",
+                    "save",
+                    "saved",
+                    "about",
+                    "tell",
+                    "remember",
+                    "memory",
+                    "have",
+                    "has",
+                    "from",
+                    "that",
+                    "this",
+                    "with",
+                    "your",
+                    "mine",
+                    "my",
+                    "the",
+                    "for",
+                    "does",
+                    "and",
+                    "are",
+                }
+
+                query_words -= stopwords
+
+                # Require stronger matching when the query
+                # contains multiple meaningful terms.
+                required_matches = (
+                    2 if len(query_words) >= 2 else 1
+                )
+
+                matches = []
+                seen = set()
+
+                for item in entries:
+
+                    if isinstance(item, dict):
+
+                        text = (
+                            item.get("text")
+                            or item.get("content")
+                            or item.get("memory")
+                            or item.get("value")
+                            or ""
+                        )
+
+                        category = (
+                            item.get("category")
+                            or "general"
+                        )
+
+                    else:
+
+                        text = str(item)
+                        category = "general"
+
+                    text = str(text).strip()
+
+                    if not text:
+                        continue
+
+                    key = text.lower()
+
+                    if key in seen:
+                        continue
+
+                    seen.add(key)
+
+                    text_words = {
+                        word.lower()
+                        for word in re.findall(
+                            r"[A-Za-z0-9]+",
+                            text,
+                        )
+                    }
+
+                    score = len(
+                        query_words & text_words
+                    )
+
+                    if score >= required_matches:
+                        matches.append(
+                            (
+                                score,
+                                category,
+                                text,
+                            )
+                        )
+
+                matches.sort(
+                    key=lambda item: item[0],
+                    reverse=True,
+                )
+
+                if matches:
+
+                    lines = []
+
+                    for _, category, text in matches[:5]:
+
+                        lines.append(
+                            f"Memory ({category}): {text}"
+                        )
+
+                    result = (
+                        "I remember:\n"
+                        + "\n".join(lines)
+                    )
+
+                else:
+
+                    result = (
+                        "I don't have any saved memory "
+                        "matching that."
+                    )
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # MEMORY WRITE
+            # ------------------------------------------
+
+            if route == "memory_write":
+
+                result = self._remember(
+                    user_input
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # MEMORY DELETE
+            # ------------------------------------------
+
+            if route == "memory_delete":
+
+                query = self._extract_forget_query(
+                    user_input,
+                    previous_user,
+                    previous_intent,
+                    self.last_memory_write,
+                )
+
+                result = self._forget(
+                    query
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # CALCULATOR
+            # ------------------------------------------
+
+            if route == "calculator":
+
+                try:
+
+                    result = format_result(
+                        calculate(
+                            data["expression"]
+                        )
+                    )
+
+                except CalculatorError as exc:
+
+                    result = (
+                        f"Calculator error: {exc}"
+                    )
+
+                print(
+                    f"Baxx: {result}"
+                )
+
+                self._record_turn(
+                    user_input,
+                    result,
+                )
+
+                return
+
+            # ------------------------------------------
+            # RESEARCH
+            # ------------------------------------------
+
+            if intent == "search_request":
+
+                try:
+                    research_query = (
+                        self._normalize_self_research_query(
+                            user_input
+                        )
+                    )
+
+                    if self._is_deep_research_request(user_input):
+                        request.route = "deep_research"
+
+                        deep_result = self._get_deep_research_manager().research(
+                            research_query
+                        )
+
+                        result = deep_result.answer.answer
+                    else:
+                        request.route = "research"
