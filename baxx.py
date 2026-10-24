@@ -328,6 +328,11 @@ class Baxx:
             # ------------------------------------------
 
             try:
+                # Route coding tasks to the autonomous agent
+                if self._looks_like_coding_task(user_input):
+                    self._handle_coding_task(user_input)
+                    return
+
                 bir = self.canonicalizer.parse(
                     user_input,
                     previous_user=previous_user,
@@ -1015,6 +1020,113 @@ class Baxx:
     # ==================================================
     # RECORD SUCCESSFUL TURN
     # ==================================================
+
+    @staticmethod
+    def _looks_like_coding_task(text: str) -> bool:
+        """Deterministic: does this ask to create/modify code?
+
+        Excludes questions ("what is", "explain"), fix requests
+        (7B can't reason about test failures), and anything not
+        referencing a code artifact.
+        """
+        if not text:
+            return False
+        lower = text.lower().strip()
+
+        # Questions go to LLM, not aider
+        if lower.endswith("?"):
+            return False
+        if lower.startswith((
+            "what ", "how ", "why ", "when ", "where ",
+            "who ", "explain ", "tell me about ", "describe ",
+        )):
+            return False
+
+        # Fix/debug requests — 7B benchmark-proven unable
+        if any(w in lower for w in (
+            "fix ", "debug ", "broken", " bug", "bug ",
+            "not working", "doesn't work", "does not work",
+            "failing test", "test fails",
+        )):
+            return False
+
+        # Must have a creation verb
+        creation_verbs = (
+            "add ", "create ", "write ", "implement ",
+            "build ", "generate ", "make a ", "make an ",
+        )
+        has_verb = (
+            any(lower.startswith(v) for v in creation_verbs)
+            or any((" " + v) in (" " + lower) for v in creation_verbs)
+        )
+        if not has_verb:
+            return False
+
+        # Must reference a code artifact
+        code_indicators = (
+            ".py", ".js", ".ts", ".go", ".rs", ".java",
+            "function", "method", "class", "script",
+            "endpoint", "route", "module",
+        )
+        if not any(ind in lower for ind in code_indicators):
+            return False
+
+        return True
+
+    def _handle_coding_task(self, user_input: str) -> None:
+        """Run decomposer -> executor for a coding task.
+
+        Workspace precedence: BAXX_AGENT_WORKSPACE env > ./agent-sandbox > cwd.
+        """
+        import os as _os
+        import sys as _sys
+
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.decomposer import TaskDecomposer
+
+        workspace = _os.environ.get("BAXX_AGENT_WORKSPACE")
+        if not workspace:
+            if _os.path.isdir("agent-sandbox"):
+                workspace = "agent-sandbox"
+            else:
+                workspace = _os.getcwd()
+
+        print(f"\n[agent] workspace: {workspace}")
+
+        try:
+            if not self.runtime.is_healthy():
+                print("[agent] starting llama-server...")
+                self.runtime.start()
+        except Exception as exc:
+            print(f"[agent] warning: llama-server not startable: {exc}")
+
+        print("[agent] decomposing...")
+        try:
+            todo = TaskDecomposer().decompose(user_input)
+        except Exception as exc:
+            print(f"[agent] decomposer failed: {exc}")
+            return
+
+        print(f"[agent] plan: {len(todo.items)} item(s)")
+        for item in todo.items:
+            print(f"  [{item.id}] ({item.kind.value}) {item.description}")
+
+        interactive = _sys.stdin.isatty()
+        print(f"[agent] executing (interactive={interactive})...")
+        try:
+            ex = AgentExecutor(
+                workspace=workspace,
+                interactive=interactive,
+                max_aider_retries=1,
+                max_total_seconds=300,
+            )
+            result = ex.run(todo)
+        except Exception as exc:
+            print(f"[agent] executor failed: {exc}")
+            return
+
+        print()
+        print(result.format_human())
 
     def _record_turn(
         self,
