@@ -50,5 +50,75 @@
       "workflow_usage": {}
     },
     "confidence": 0.0
+  },
+  "calculator": {
+    "name": "calculator",
+    "version": "",
+    "description": "Built-in calculator tool",
+    "state": "integrated",
+    "capabilities": [
+      "calculation"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "date_time": {
+    "name": "date_time",
+    "version": "",
+    "description": "Built-in date_time tool",
+    "state": "integrated",
+    "capabilities": [
+      "date_time"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "memory": {
+    "name": "memory",
+    "version": "",
+    "description": "Built-in memory tool",
+    "state": "integrated",
+    "capabilities": [
+      "memory_delete",
+      "memory_recall",
+      "memory_write"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "facts": {
+    "name": "facts",
+    "version": "",
+    "description": "Built-in facts tool",
+    "state": "integrated",
+    "capabilities": [
+      "factual_question"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
   }
 }
