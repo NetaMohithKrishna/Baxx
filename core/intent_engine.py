@@ -644,9 +644,24 @@ def _hard_intent(
             "date and time",
             "date and time now",
             "current date and time",
+            "what day is it",
+            "give me the time",
+            "give me the date",
+            "give me date",
+            "give me time",
         ),
     ):
         return IntentResult("date_time", "hard", 0.99)
+
+    # Bare one-word / short-date queries (fullmatch, avoids false positives
+    # like "today is my birthday" or "what is today's weather").
+    for _pat in (
+        r"(?:the\s+)?today[?.!]*",
+        r"what\s+day\s+is\s+it[?.!]*",
+        r"what\s+is\s+today[?.!]*",
+    ):
+        if re.fullmatch(_pat, s.strip(), re.IGNORECASE):
+            return IntentResult("date_time", "hard", 0.99)
 
     # Bare "date" / "time" / "the date" / "time now" as a complete query.
     # Substring matching would catch "update" and "sometimes", so fullmatch is required.
