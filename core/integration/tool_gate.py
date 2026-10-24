@@ -5,8 +5,9 @@ Rollout modes (env var BAXX_TOOL_GATE):
   dry-run   check gates, log decisions, always allow (default)
   enforce   block calls when activation or permission check fails
 
-Fail-open by design: if a manager is missing or raises, the gate logs and
-allows, so a misconfigured ActivationManager cannot brick the CLI.
+Fail-open by design: if a manager is missing, unconfigured, or raises,
+the gate logs and allows. This prevents a misconfigured ActivationManager
+from bricking the CLI.
 """
 
 from __future__ import annotations
@@ -14,11 +15,12 @@ from __future__ import annotations
 import functools
 import logging
 import os
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
 _MODES = {"off", "dry-run", "enforce"}
+_ACTIVE_STATES = {"active", "ready", "idle", "activated"}
 
 
 def resolve_mode(default: str = "dry-run") -> str:
@@ -29,25 +31,12 @@ def resolve_mode(default: str = "dry-run") -> str:
     return raw
 
 
-def _try_call(obj: Any, methods: Iterable[str], *args) -> tuple[bool, Any]:
-    if obj is None:
-        return False, "no manager"
-    for name in methods:
-        fn = getattr(obj, name, None)
-        if callable(fn):
-            try:
-                return True, fn(*args)
-            except Exception as exc:
-                return False, exc
-    return False, "no matching method"
-
-
 class ToolGate:
     def __init__(
         self,
-        activation: Any = None,
-        integration: Any = None,
-        mode: str | None = None,
+        activation: Optional[Any] = None,
+        integration: Optional[Any] = None,
+        mode: Optional[str] = None,
     ) -> None:
         self.activation = activation
         self.integration = integration
@@ -57,32 +46,59 @@ class ToolGate:
     # -- checks -------------------------------------------------------------
 
     def check_activation(self, tool: str) -> tuple[bool, str]:
-        ok, result = _try_call(
-            self.activation,
-            ("is_active", "is_activated", "state", "status"),
-            tool,
-        )
-        if not ok:
-            return True, "activation:unknown"  # fail open
-        if result is False:
-            return False, "activation:inactive"
-        return True, "activation:ok"
+        if self.activation is None:
+            return True, "activation:no-manager"
+        for method in ("is_active", "is_activated"):
+            fn = getattr(self.activation, method, None)
+            if callable(fn):
+                try:
+                    r = fn(tool)
+                    return (r is not False), (
+                        "activation:ok" if r else "activation:inactive"
+                    )
+                except Exception:
+                    continue
+        get_record = getattr(self.activation, "get_record", None)
+        if callable(get_record):
+            try:
+                rec = get_record(tool)
+                if rec is None:
+                    return True, "activation:not-registered"
+                state = getattr(rec, "state", None)
+                state_val = getattr(state, "value", state)
+                state_str = str(state_val).lower() if state_val is not None else ""
+                if state_str in _ACTIVE_STATES:
+                    return True, "activation:ok"
+                return False, f"activation:{state_str or 'unknown-state'}"
+            except Exception as exc:
+                return True, f"activation:error:{exc}"
+        return True, "activation:unknown"
 
     def check_permission(self, tool: str, user: str = "local") -> tuple[bool, str]:
+        if self.integration is None:
+            return True, "permission:no-manager"
         for method in ("allows", "check_permission", "is_allowed", "has_permission"):
             fn = getattr(self.integration, method, None)
             if callable(fn):
                 try:
                     try:
-                        result = fn(tool, user)
+                        r = fn(tool, user)
                     except TypeError:
-                        result = fn(tool)
-                except Exception as exc:
-                    logger.debug("permission check for %s raised: %s", tool, exc)
-                    return True, "permission:unknown"
-                if result is False:
-                    return False, "permission:denied"
-                return True, "permission:ok"
+                        r = fn(tool)
+                    return (r is not False), (
+                        "permission:ok" if r else "permission:denied"
+                    )
+                except Exception:
+                    continue
+        is_integrated = getattr(self.integration, "is_integrated", None)
+        if callable(is_integrated):
+            try:
+                r = is_integrated(tool)
+                if r:
+                    return True, "permission:ok"
+                return False, "permission:not-integrated"
+            except Exception as exc:
+                return True, f"permission:error:{exc}"
         return True, "permission:unknown"
 
     def check(self, tool: str) -> tuple[bool, str]:
@@ -115,9 +131,11 @@ class ToolGate:
     def wrap(self, tool: str, fn: Callable) -> Callable:
         if getattr(fn, "_baxx_gate_wrapped", False):
             return fn
+
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
             return self.invoke(tool, fn, *args, **kwargs)
+
         wrapper._baxx_gate_wrapped = True
         self._wrapped_count += 1
         return wrapper
