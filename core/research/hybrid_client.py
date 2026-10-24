@@ -1,18 +1,28 @@
+"""Local evidence extraction — replaces the :8091 HTTP retriever.
+
+RetrievedEvidence dataclass is UNCHANGED (imported by 5 modules).
+HybridResearchClient keeps the same public methods (health, retrieve,
+retrieve_evidence) but fetches and extracts in-process using PageFetcher.
+"""
+
 from __future__ import annotations
 
-import json
+import logging
+import re
 from dataclasses import dataclass
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
+
+logger = logging.getLogger(__name__)
 
 
-DEFAULT_ENDPOINT = (
-    "http://127.0.0.1:8091/retrieve"
-)
+DEFAULT_ENDPOINT = "http://127.0.0.1:8091/retrieve"  # kept for compat, unused
 
 
+# ----------------------------------------------------------------
+# RetrievedEvidence — UNCHANGED
+# ----------------------------------------------------------------
 @dataclass(frozen=True)
 class RetrievedEvidence:
-
     rank: int
     score: float | None
     final_score: float | None
@@ -34,140 +44,231 @@ class RetrievedEvidence:
     content: str
 
 
+# ----------------------------------------------------------------
+# Passage helpers
+# ----------------------------------------------------------------
+_STOPWORDS = {
+    "the", "and", "for", "that", "this", "with", "from", "into",
+    "using", "use", "used", "are", "was", "were", "has", "have",
+    "will", "can", "may", "not", "but", "its", "their", "they",
+    "then", "than", "also", "more", "most", "such", "only",
+    "when", "where", "which", "what", "how", "why", "about",
+    "through", "between", "each", "these", "those", "your",
+    "you", "our", "all", "any", "one", "two", "three",
+}
+
+
+def _terms(text: str) -> set[str]:
+    words = re.findall(r"[A-Za-z0-9_./-]{3,}", str(text).lower())
+    return {w for w in words if w not in _STOPWORDS and not w.isdigit()}
+
+
+def _split_passages(text: str, target_chars: int = 600) -> list[str]:
+    if not text:
+        return []
+
+    paragraphs = re.split(r"\n\s*\n", text)
+    passages: list[str] = []
+
+    for para in paragraphs:
+        para = para.strip()
+        if not para:
+            continue
+
+        while len(para) > target_chars * 1.5:
+            cut = para.rfind(" ", 0, target_chars)
+            if cut < target_chars // 2:
+                cut = target_chars
+            passages.append(para[:cut].strip())
+            para = para[cut:].strip()
+
+        if para:
+            passages.append(para)
+
+    return [p for p in passages if len(p) >= 60]
+
+
+# ----------------------------------------------------------------
+# HybridResearchClient — local implementation
+# ----------------------------------------------------------------
 class HybridResearchClient:
+    """Local evidence extractor.
+
+    Same public API as the previous :8091 HTTP client:
+      - health() -> dict
+      - retrieve(query, sources, top_k) -> dict
+      - retrieve_evidence(query, sources, top_k) -> list[RetrievedEvidence]
+
+    The endpoint and timeout attributes are stored for compatibility
+    but are not used for network I/O.
+    """
 
     def __init__(
         self,
         endpoint: str = DEFAULT_ENDPOINT,
         timeout: float = 90.0,
     ):
-        self.endpoint = endpoint
-        self.timeout = timeout
+        self.endpoint = endpoint  # stored for compat
+        self.timeout = timeout    # stored for compat
+        self._fetcher = None
 
+    def _get_fetcher(self):
+        if self._fetcher is None:
+            from .fetcher import PageFetcher
+            self._fetcher = PageFetcher()
+        return self._fetcher
+
+    # ----------------------------------------------------------------
+    # health()
+    # ----------------------------------------------------------------
     def health(self):
+        return {"ok": True, "mode": "local"}
 
-        health_url = self.endpoint.replace(
-            "/retrieve",
-            "/health",
-        )
-
-        request = Request(
-            health_url,
-            method="GET",
-        )
-
-        with urlopen(
-            request,
-            timeout=self.timeout,
-        ) as response:
-
-            return json.loads(
-                response.read().decode(
-                    "utf-8"
-                )
-            )
-
+    # ----------------------------------------------------------------
+    # retrieve() — legacy dict form, kept for compatibility
+    # ----------------------------------------------------------------
     def retrieve(
         self,
         query: str,
         sources: list[dict],
         top_k: int = 5,
     ):
-
-        payload = {
-            "query": query,
-            "sources": sources,
-            "top_k": top_k,
+        evidence = self.retrieve_evidence(query, sources, top_k)
+        return {
+            "documents": [
+                {
+                    "rank": e.rank,
+                    "score": e.score,
+                    "final_score": e.final_score,
+                    "retrieval_score": e.retrieval_score,
+                    "authority_score": e.authority_score,
+                    "source_index": e.source_index,
+                    "source_rank": e.source_rank,
+                    "title": e.title,
+                    "url": e.url,
+                    "domain": e.domain,
+                    "evidence_level": e.evidence_level,
+                    "header": e.header,
+                    "parent_headers": e.parent_headers,
+                    "content": e.content,
+                }
+                for e in evidence
+            ],
         }
 
-        body = json.dumps(
-            payload,
-            ensure_ascii=False,
-        ).encode("utf-8")
-
-        request = Request(
-            self.endpoint,
-            data=body,
-            headers={
-                "Content-Type":
-                    "application/json",
-            },
-            method="POST",
-        )
-
-        with urlopen(
-            request,
-            timeout=self.timeout,
-        ) as response:
-
-            return json.loads(
-                response.read().decode(
-                    "utf-8"
-                )
-            )
-
+    # ----------------------------------------------------------------
+    # retrieve_evidence() — main method used by hybrid_pipeline
+    # ----------------------------------------------------------------
     def retrieve_evidence(
         self,
         query: str,
         sources: list[dict],
         top_k: int = 5,
-    ):
+    ) -> list[RetrievedEvidence]:
+        query_terms = _terms(query)
+        if not query_terms:
+            query_terms = {"research", "information"}
 
-        result = self.retrieve(
-            query,
-            sources,
-            top_k,
+        fetcher = self._get_fetcher()
+        candidates: list[RetrievedEvidence] = []
+
+        for idx, source in enumerate(sources):
+            url = source.get("url", "")
+            if not url:
+                continue
+
+            try:
+                page = fetcher.fetch(url)
+            except Exception as exc:
+                logger.debug(
+                    "fetch failed for %s: %s", url, exc,
+                )
+                continue
+
+            text = page.text or ""
+            if not text:
+                continue
+
+            passages = _split_passages(text)
+            if not passages:
+                continue
+
+            source_rank = source.get("source_rank", idx + 1)
+            title = page.title or source.get("title", "")
+            domain = (
+                source.get("domain", "")
+                or urlparse(url).netloc.lower()
+            )
+            evidence_level = source.get(
+                "evidence_level", "secondary"
+            )
+            authority_score = source.get("relevance_score")
+
+            for passage in passages:
+                passage_terms = _terms(passage)
+                if not passage_terms:
+                    continue
+                overlap = len(query_terms & passage_terms)
+                if overlap == 0:
+                    continue
+
+                score = overlap / max(len(query_terms), 1)
+
+                candidates.append(RetrievedEvidence(
+                    rank=0,  # assigned after global ranking
+                    score=float(score),
+                    final_score=float(score),
+                    retrieval_score=float(score),
+                    authority_score=(
+                        float(authority_score)
+                        if authority_score is not None
+                        else None
+                    ),
+                    source_index=idx,
+                    source_rank=(
+                        int(source_rank)
+                        if source_rank
+                        else idx + 1
+                    ),
+                    title=title,
+                    url=url,
+                    domain=domain,
+                    evidence_level=evidence_level,
+                    header=None,
+                    parent_headers=[],
+                    content=passage,
+                ))
+
+        if not candidates:
+            raise RuntimeError(
+                "Local retrieval produced no evidence "
+                "(sources could not be fetched or none matched the query)."
+            )
+
+        # Global ranking
+        candidates.sort(
+            key=lambda e: e.final_score or 0.0,
+            reverse=True,
         )
+        candidates = candidates[:top_k]
 
+        # Assign final rank 1..N
         return [
             RetrievedEvidence(
-                rank=item["rank"],
-                score=item.get("score"),
-                final_score=item.get(
-                    "final_score"
-                ),
-                retrieval_score=item.get(
-                    "retrieval_score"
-                ),
-                authority_score=item.get(
-                    "authority_score"
-                ),
-                source_index=item.get(
-                    "source_index"
-                ),
-                source_rank=item.get(
-                    "source_rank"
-                ),
-                title=item.get(
-                    "title",
-                    "",
-                ),
-                url=item.get(
-                    "url",
-                    "",
-                ),
-                domain=item.get(
-                    "domain",
-                    "",
-                ),
-                evidence_level=item.get(
-                    "evidence_level",
-                    "secondary",
-                ),
-                header=item.get(
-                    "header"
-                ),
-                parent_headers=item.get(
-                    "parent_headers",
-                    [],
-                ),
-                content=item.get(
-                    "content",
-                    "",
-                ),
+                rank=i + 1,
+                score=e.score,
+                final_score=e.final_score,
+                retrieval_score=e.retrieval_score,
+                authority_score=e.authority_score,
+                source_index=e.source_index,
+                source_rank=e.source_rank,
+                title=e.title,
+                url=e.url,
+                domain=e.domain,
+                evidence_level=e.evidence_level,
+                header=e.header,
+                parent_headers=e.parent_headers,
+                content=e.content,
             )
-            for item in result.get(
-                "documents",
-                [],
-            )
+            for i, e in enumerate(candidates)
         ]

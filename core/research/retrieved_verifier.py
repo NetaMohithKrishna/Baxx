@@ -88,7 +88,48 @@ class RetrievedEvidenceVerifier:
 
         return "cpu"
 
+    @staticmethod
+    def _models_are_cached() -> bool:
+        """Check if both models exist in the HF cache.
+
+        Avoids the situation where SentenceTransformer/CrossEncoder
+        attempt a download that stalls mid-flight, hanging the entire
+        verification call. If the model isn't cached, we skip
+        verification entirely instead of downloading on the hot path.
+        """
+        from pathlib import Path as _Path
+        cache = _Path.home() / ".cache" / "huggingface" / "hub"
+
+        def _has_model(repo_dir_name: str) -> bool:
+            snapshots = cache / repo_dir_name / "snapshots"
+            if not snapshots.exists():
+                return False
+            for version in snapshots.iterdir():
+                if not version.is_dir():
+                    continue
+                if (version / "model.safetensors").exists():
+                    return True
+                if (version / "pytorch_model.bin").exists():
+                    return True
+            return False
+
+        return (
+            _has_model("models--sentence-transformers--all-MiniLM-L6-v2")
+            and _has_model("models--cross-encoder--nli-MiniLM2-L6-H768")
+        )
+
     def _load_models(self):
+
+        # Fast-fail if models aren't cached. Downloading on the hot path
+        # can stall (throttled CDN, blocked network) and hang the caller
+        # indefinitely. Better to raise quickly and let the verifier
+        # be skipped than to block deep research for 5+ minutes.
+        if not self._models_are_cached():
+            raise RuntimeError(
+                "Verifier models not in HuggingFace cache. "
+                "Run scripts/warmup_models.py to download them once, "
+                "then retry. Verification is skipped for now."
+            )
 
         if self._embedding_model is None:
 
@@ -127,7 +168,20 @@ class RetrievedEvidenceVerifier:
                 checks=()
             )
 
-        self._load_models()
+        try:
+            self._load_models()
+        except Exception as exc:
+            # NLI model unavailable (offline machine, blocked CDN,
+            # first-run download failed). Verification is optional:
+            # the synthesizer accepts an empty check list.
+            import logging
+            logging.getLogger(__name__).warning(
+                "Verifier models unavailable (%s); returning empty "
+                "verification. Deep research will proceed without "
+                "cross-source contradiction checks.",
+                exc,
+            )
+            return RetrievedVerificationReport(checks=())
 
         # One evidence passage per source.
         unique = {}

@@ -1,13 +1,20 @@
+"""STORM-style research planner, in-process.
+
+Generates diverse personas and research questions via the local LLM.
+Same DeepResearchPlan contract as the previous subprocess version.
+"""
+
 from __future__ import annotations
 
-import json
-import subprocess
+import logging
+import re
 from dataclasses import dataclass
-from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 
-DEFAULT_MODEL = "openai/baxx-local-qwen2.5-7b"
-DEFAULT_API_BASE = "http://127.0.0.1:8080/v1"
+DEFAULT_MODEL = "baxx-local-qwen2.5-7b"
+DEFAULT_API_BASE = ""
 
 
 @dataclass(frozen=True)
@@ -17,11 +24,26 @@ class DeepResearchPlan:
     questions: tuple[str, ...]
 
 
-class StormResearchPlanner:
-    """
-    Lightweight Baxx-side proxy for the isolated STORM worker.
+# Lines that are clearly instruction echoes rather than content.
+_INSTRUCTION_PREFIXES = (
+    "use ", "end ", "each ", "separate ", "output ", "format ",
+    "only ", "must ", "ensure ", "one per ", "list ", "reply ",
+    "no ", "don't ", "do not ",
+    "here ", "sure ", "certainly ", "below ", "the following ",
+    "i have ", "i've ", "these are ", "certainly",
+)
 
-    knowledge-storm remains installed only in .venv-storm.
+# Words that, if 2+ appear in a candidate, mark it as an instruction line.
+_INSTRUCTION_WORDS = frozenset({
+    "use", "end", "each", "separate", "output", "format", "only",
+    "must", "ensure", "exactly", "shown", "reply", "no", "line",
+    "prefix", "numbering", "bullets", "comma",
+})
+
+
+class StormResearchPlanner:
+    """In-process research planner. Interface compatible with the old
+    subprocess version but uses core.llm.LLM directly.
     """
 
     def __init__(
@@ -36,137 +58,168 @@ class StormResearchPlanner:
         self.api_base = api_base
         self.max_tokens = max_tokens
         self.max_personas = max_personas
+        self._llm = None
 
-        repo_root = Path(
-            __file__
-        ).resolve().parents[2]
+    def _get_llm(self):
+        if self._llm is None:
+            from core.llm import LLM
+            self._llm = LLM()
+        return self._llm
 
-        self.python_executable = (
-            python_executable
-            or str(
-                repo_root
-                / ".venv-storm"
-                / "bin"
-                / "python"
-            )
-        )
-
-        self.worker = (
-            repo_root
-            / "services"
-            / "storm_planner_worker.py"
-        )
+    # ------------------------------------------------------------------
 
     def plan(
         self,
         topic: str,
         max_personas: int | None = None,
     ) -> DeepResearchPlan:
-
         topic = topic.strip()
-
         if not topic:
-            raise ValueError(
-                "Deep research topic cannot be empty."
-            )
+            raise ValueError("Deep research topic cannot be empty.")
 
         persona_count = (
             max_personas
             if max_personas is not None
             else self.max_personas
         )
+        persona_count = max(1, min(persona_count, 8))
 
-        persona_count = max(
-            1,
-            min(persona_count, 8),
-        )
+        llm = self._get_llm()
 
-        payload = {
-            "topic": topic,
-            "model": self.model,
-            "api_base": self.api_base,
-            "max_tokens": self.max_tokens,
-            "max_personas": persona_count,
-        }
-
-        completed = subprocess.run(
-            [
-                self.python_executable,
-                str(self.worker),
-            ],
-            input=json.dumps(
-                payload
-            ),
-            text=True,
-            capture_output=True,
-            check=False,
-            cwd=str(
-                self.worker.parent.parent
-            ),
-        )
-
-        if completed.returncode != 0:
-            stderr = (
-                completed.stderr.strip()
+        personas = self._generate_personas(topic, persona_count, llm)
+        if not personas:
+            raise RuntimeError(
+                f"Planner could not generate personas for topic {topic!r}."
             )
 
+        questions = self._generate_questions(topic, personas, llm)
+        if not questions:
             raise RuntimeError(
-                "STORM worker failed"
-                + (
-                    f": {stderr}"
-                    if stderr
-                    else "."
-                )
-            )
-
-        # STORM/LiteLLM may emit logging text.
-        # Find the JSON response among stdout lines.
-        result = None
-
-        for line in reversed(
-            completed.stdout.splitlines()
-        ):
-            line = line.strip()
-
-            if not line:
-                continue
-
-            try:
-                candidate = json.loads(
-                    line
-                )
-            except json.JSONDecodeError:
-                continue
-
-            if isinstance(candidate, dict):
-                result = candidate
-                break
-
-        if result is None:
-            raise RuntimeError(
-                "STORM worker returned no valid JSON."
-            )
-
-        if not result.get("ok"):
-            raise RuntimeError(
-                result.get(
-                    "error",
-                    "Unknown STORM worker error.",
-                )
+                f"Planner could not generate research questions for "
+                f"topic {topic!r}."
             )
 
         return DeepResearchPlan(
-            topic=result["topic"],
-            personas=tuple(
-                result.get(
-                    "personas",
-                    [],
-                )
-            ),
-            questions=tuple(
-                result.get(
-                    "questions",
-                    [],
-                )
-            ),
+            topic=topic,
+            personas=tuple(personas),
+            questions=tuple(questions),
         )
+
+    # ------------------------------------------------------------------
+    # Persona generation
+    # ------------------------------------------------------------------
+
+    def _generate_personas(self, topic, count, llm):
+        # Short, anchored prompt. The "Expert titles:" suffix forces the
+        # model to CONTINUE with titles rather than echoing more rules.
+        prompt = (
+            f"Research topic: {topic}\n"
+            f"\n"
+            f"Name {count} expert job titles relevant to this topic.\n"
+            f"Example format:\n"
+            f"CUDA optimization engineer\n"
+            f"Edge deployment researcher\n"
+            f"Quantization specialist\n"
+            f"\n"
+            f"Expert titles:\n"
+        )
+        raw = llm.generate(prompt, max_tokens=200)
+        return self._parse_lines(raw, max_items=count, want_question=False)
+
+    # ------------------------------------------------------------------
+    # Question generation
+    # ------------------------------------------------------------------
+
+    def _generate_questions(self, topic, personas, llm):
+        persona_block = "\n".join(f"- {p}" for p in personas)
+        prompt = (
+            f"Topic: {topic}\n"
+            f"\n"
+            f"Experts:\n{persona_block}\n"
+            f"\n"
+            f"Write one specific research question from each expert's "
+            f"perspective above.\n"
+            f"Each line is one question ending with a question mark.\n"
+            f"\n"
+            f"Questions:\n"
+        )
+        raw = llm.generate(prompt, max_tokens=400)
+        return self._parse_lines(
+            raw, max_items=len(personas), want_question=True,
+        )
+
+    # ------------------------------------------------------------------
+    # Line parsing (stricter: rejects instruction-echo lines)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _looks_like_instruction(line: str) -> bool:
+        """Detect prompt-instruction echoes like
+        'Use exact case as shown.' or 'End each line with ?'.
+        """
+        lower = line.lower()
+
+        # Prefix check
+        for prefix in _INSTRUCTION_PREFIXES:
+            if lower.startswith(prefix):
+                return True
+
+        # Word-density check: 2+ instruction-y words means echo
+        words = set(re.findall(r"[a-z]+", lower))
+        instruction_hits = words & _INSTRUCTION_WORDS
+        if len(instruction_hits) >= 2:
+            return True
+
+        return False
+
+    @classmethod
+    def _parse_lines(
+        cls,
+        text: str,
+        max_items: int,
+        want_question: bool,
+    ) -> list[str]:
+        out: list[str] = []
+
+        for raw_line in text.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+
+            # Strip leading numbering and bullets
+            line = re.sub(r"^[\d\.\)\-\*\u2022\s]+", "", line).strip()
+            if not line:
+                continue
+
+            # Too short or too long
+            if len(line) < 8 or len(line) > 200:
+                continue
+
+            # Instruction echo?
+            if cls._looks_like_instruction(line):
+                continue
+
+            if want_question:
+                # Must END with '?' (not just contain it in quotes)
+                if not line.rstrip().endswith("?"):
+                    continue
+                # Reject questions that are too short
+                if len(line) < 12:
+                    continue
+                # Reject if it's mostly a quoted instruction
+                if "'?'" in line or '"?"' in line:
+                    continue
+            else:
+                # Personas: must NOT end with '?' or period-with-quote
+                if line.rstrip().endswith("?"):
+                    continue
+                # Reject if it looks like a complete sentence
+                # (personas are short role titles)
+                if len(line.split()) > 10:
+                    continue
+
+            out.append(line)
+            if len(out) >= max_items:
+                break
+
+        return out
