@@ -441,7 +441,16 @@ class Baxx:
 
             if route == "time":
 
-                result = get_time()
+                lower = (user_input or "").lower()
+                wants_both = ("date" in lower) and ("time" in lower)
+                wants_date = ("date" in lower) and not wants_both
+
+                if wants_both:
+                    result = f"{get_date()} {get_time()}"
+                elif wants_date:
+                    result = get_date()
+                else:
+                    result = get_time()
 
                 print(
                     f"Baxx: {result}"
