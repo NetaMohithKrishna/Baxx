@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from dataclasses import dataclass, replace
 from urllib.parse import urlparse
 
@@ -16,6 +18,8 @@ from .storm_planner import (
     DeepResearchPlan,
     StormResearchPlanner,
 )
+logger = logging.getLogger(__name__)
+
 from .synthesizer import (
     ResearchAnswer,
     ResearchSynthesizer,
@@ -157,6 +161,31 @@ class DeepResearchManager:
         candidates = list(
             unique.values()
         )
+
+        # Quality floor: if we have 2+ high-authority sources, drop
+        # secondary/wiki-only results. They add noise to the synthesis
+        # prompt without adding support, and dilute the effective
+        # research quality.
+        _HIGH_QUALITY_LEVELS = {
+            "primary_or_official",
+            "research",
+            "vendor_or_primary",
+        }
+        high_count = sum(
+            1 for c in candidates
+            if c.evidence_level in _HIGH_QUALITY_LEVELS
+        )
+        if high_count >= 2:
+            candidates = [
+                c for c in candidates
+                if c.evidence_level in _HIGH_QUALITY_LEVELS
+            ]
+            logger.info(
+                "Quality floor applied: kept %d high-authority sources, "
+                "dropped %d secondary sources.",
+                len(candidates),
+                len(unique) - len(candidates),
+            )
 
         # Authority-first global ordering.
         candidates.sort(
