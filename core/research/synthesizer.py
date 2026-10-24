@@ -231,17 +231,18 @@ RULES:
     [S1] or [S1] [S4].
 21. Do NOT generate a Sources section. Baxx will generate the final Sources section deterministically after citation repair.
 
-OUTPUT FORMAT:
+OUTPUT FORMAT (shape only — do NOT echo these placeholder words):
 
-Brief explanation with [S#] citation.
+Write one short paragraph of prose, ending with citations in [S#] format.
 
-1. Step title — explanation. [S#]
+Then write 2-4 numbered steps. Each step is one line:
+<short step title> — <one sentence explanation>. [S#]
 
-2. Step title — explanation. [S#]
-
-3. Step title — explanation. [S#]
-
-Return only the answer body.
+Hard rules:
+- Do NOT write the words "Brief explanation", "Step title", or "Explanation" anywhere in your answer.
+- Do NOT write "with [S#] citation" as literal text.
+- The placeholders above are SHAPE EXAMPLES, not content.
+- Write only the answer body, starting directly with the prose.
 
 """.strip()
 

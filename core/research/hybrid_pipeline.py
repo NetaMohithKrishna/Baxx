@@ -216,6 +216,21 @@ class HybridResearchPipeline:
             )
         )
 
+        # Efficiency guards:
+        # 1. If primary search already returned >= 3 results, we don't need
+        #    supplementary official-source queries — we have enough.
+        # 2. Cap at 1 query. When DDGS is healthy, 1 site: query finds the
+        #    official source. When DDGS is degraded, 1 wasted query costs
+        #    ~30s instead of 120s for 4.
+        if len(normal_results) >= 3:
+            logger.info(
+                "Skipping official-source discovery "
+                "(%d primary results — enough)", len(normal_results),
+            )
+            return self._deduplicate_results(combined)
+
+        official_queries = official_queries[:1]
+
         for official_query in official_queries:
 
             try:

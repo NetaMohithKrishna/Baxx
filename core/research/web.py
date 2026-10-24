@@ -295,6 +295,13 @@ class WebSearchProvider:
                 raw_results = self._search_with_fallback(query, max_results)
                 if raw_results:
                     _ddgs_failure_count = 0
+                else:
+                    # empty = failure (all backends returned 0 results)
+                    _ddgs_failure_count += 1
+                    logger.debug(
+                        "DDGS returned 0 results (failures=%d)",
+                        _ddgs_failure_count,
+                    )
             except Exception as exc:
                 _ddgs_failure_count += 1
                 logger.warning(
