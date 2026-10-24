@@ -1,0 +1,347 @@
+"""Agent executor — walks a TodoList and executes each item.
+
+For INFO items:       uses LLM to answer, no files touched.
+For ASK_USER items:   prompts user for input.
+For CODE/TEST/FIX:    aider edits -> pytest -> retry once if needed -> escalate.
+
+Public API:
+    AgentExecutor(workspace, ...).run(todo_list) -> ExecutionResult
+
+Safety:
+    - max_total_seconds (default 300) prevents runaway loops
+    - max_aider_retries (default 1) caps repair attempts before escalation
+    - dry_run=True short-circuits code/test items (for testing)
+    - interactive=False skips user prompts, marks items needs_user
+"""
+
+from __future__ import annotations
+
+import logging
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .aider_backend import AiderBackend
+from .test_runner import TestRunner
+from .todo import TodoItem, TodoKind, TodoList, TodoStatus
+
+logger = logging.getLogger(__name__)
+
+
+DEFAULT_TEST_COMMAND = f"{sys.executable} -m pytest -v"
+_MAX_USER_RETRIES = 3
+
+
+@dataclass
+class ExecutionResult:
+    source_prompt: str
+    items: list[TodoItem]
+    success: bool
+    elapsed_seconds: float
+    summary: str
+    aborted: bool = False
+
+    def to_dict(self) -> dict:
+        return {
+            "source_prompt": self.source_prompt,
+            "success": self.success,
+            "aborted": self.aborted,
+            "elapsed_seconds": self.elapsed_seconds,
+            "summary": self.summary,
+            "items": [i.to_dict() for i in self.items],
+        }
+
+    def format_human(self) -> str:
+        icons = {
+            TodoStatus.DONE: "✓",
+            TodoStatus.SKIPPED: "-",
+            TodoStatus.FAILED: "✗",
+            TodoStatus.NEEDS_USER: "?",
+            TodoStatus.ESCALATED: "!",
+            TodoStatus.PENDING: " ",
+            TodoStatus.IN_PROGRESS: "…",
+        }
+        lines = [
+            f"Plan: {self.source_prompt}",
+            f"Result: {'SUCCESS' if self.success else 'FAILED'}"
+            + (" (aborted)" if self.aborted else ""),
+            f"Elapsed: {self.elapsed_seconds:.1f}s",
+            f"Summary: {self.summary}",
+            "",
+        ]
+        for item in self.items:
+            icon = icons.get(item.status, "?")
+            lines.append(
+                f"  [{icon}] {item.id}. {item.description}  "
+                f"({item.status.value})"
+            )
+            if item.error:
+                lines.append(f"      error: {item.error[:200]}")
+        return "\n".join(lines)
+
+
+class AgentExecutor:
+    def __init__(
+        self,
+        workspace: str | Path,
+        test_command: str = DEFAULT_TEST_COMMAND,
+        max_aider_retries: int = 1,
+        max_total_seconds: int = 300,
+        interactive: bool = True,
+        dry_run: bool = False,
+        aider: AiderBackend | None = None,
+        tester: TestRunner | None = None,
+    ):
+        self.workspace = Path(workspace).resolve()
+        if not self.workspace.is_dir():
+            raise ValueError(f"Workspace not found: {self.workspace}")
+
+        self.aider = aider or AiderBackend()
+        self.tester = tester or TestRunner(default_timeout=60)
+        self._llm = None
+
+        self.test_command = test_command
+        self.max_aider_retries = max_aider_retries
+        self.max_total_seconds = max_total_seconds
+        self.interactive = interactive
+        self.dry_run = dry_run
+
+    def _get_llm(self):
+        if self._llm is None:
+            from core.llm import LLM
+            self._llm = LLM()
+        return self._llm
+
+    # ------------------------------------------------------------------
+    # Public entry
+    # ------------------------------------------------------------------
+
+    def run(self, todo_list: TodoList) -> ExecutionResult:
+        if not todo_list.items:
+            raise ValueError("TodoList has no items")
+
+        start = time.time()
+        aborted = False
+
+        for item in todo_list.items:
+            if time.time() - start > self.max_total_seconds:
+                logger.warning(
+                    "Executor exceeded max_total_seconds=%s; skipping remaining",
+                    self.max_total_seconds,
+                )
+                self._skip_remaining(todo_list)
+                aborted = True
+                break
+
+            self._execute_item(item)
+
+            if item.status == TodoStatus.NEEDS_USER and self.interactive:
+                if not self._confirm_continue(item):
+                    self._skip_remaining(todo_list)
+                    aborted = True
+                    break
+
+        elapsed = time.time() - start
+        success = all(
+            i.status in (TodoStatus.DONE, TodoStatus.SKIPPED)
+            for i in todo_list.items
+        )
+
+        return ExecutionResult(
+            source_prompt=todo_list.source_prompt,
+            items=todo_list.items,
+            success=success,
+            elapsed_seconds=elapsed,
+            summary=todo_list.summary(),
+            aborted=aborted,
+        )
+
+    # ------------------------------------------------------------------
+    # Per-item dispatch
+    # ------------------------------------------------------------------
+
+    def _execute_item(self, item: TodoItem) -> None:
+        item.start()
+        try:
+            if item.kind == TodoKind.INFO:
+                self._execute_info(item)
+            elif item.kind == TodoKind.ASK_USER:
+                self._execute_ask_user(item)
+            else:
+                self._execute_coding(item)
+        except KeyboardInterrupt:
+            item.needs_user("Interrupted by user")
+        except Exception as exc:
+            logger.exception("Item %s raised: %s", item.id, exc)
+            item.fail(f"{type(exc).__name__}: {exc}")
+
+    # ------------------------------------------------------------------
+    # INFO
+    # ------------------------------------------------------------------
+
+    def _execute_info(self, item: TodoItem) -> None:
+        try:
+            answer = self._get_llm().generate(
+                f"Answer concisely and accurately:\n\n{item.description}",
+                max_tokens=400,
+            )
+        except Exception as exc:
+            item.fail(f"LLM error: {exc}")
+            return
+        item.done(answer)
+
+    # ------------------------------------------------------------------
+    # ASK_USER
+    # ------------------------------------------------------------------
+
+    def _execute_ask_user(self, item: TodoItem) -> None:
+        if not self.interactive:
+            item.needs_user(item.description)
+            return
+        print(f"\n[Q] {item.description}")
+        try:
+            reply = input("> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            item.needs_user(item.description)
+            return
+        if not reply:
+            item.needs_user(item.description)
+            return
+        item.done(reply)
+
+    # ------------------------------------------------------------------
+    # CODE / TEST / FIX
+    # ------------------------------------------------------------------
+
+    def _execute_coding(self, item: TodoItem, user_retries: int = 0) -> None:
+        if user_retries > _MAX_USER_RETRIES:
+            item.needs_user("too many user retries")
+            return
+
+        if self.dry_run:
+            logger.info("[dry-run] would run aider for: %s", item.description)
+            item.record_attempt("dry_run", "skipped")
+            item.done("[dry-run] skipped")
+            return
+
+        # Initial attempt
+        result = self.aider.run(
+            task=item.description,
+            cwd=str(self.workspace),
+            timeout=120,
+        )
+        item.record_attempt(
+            "aider_initial", result.output, "ok" if result.ok else "fail",
+        )
+
+        if not result.ok:
+            item.fail(result.error or "aider failed")
+            self._escalate(item, user_retries)
+            return
+
+        test = self._run_tests()
+        if self._is_pass(test, item.kind):
+            item.done(test.output)
+            return
+
+        # Retry loop (with failure context)
+        for attempt in range(self.max_aider_retries):
+            repair_task = (
+                f"Attempt {attempt + 2} for task: {item.description}\n\n"
+                f"Previous attempt failed:\n{test.output}\n\n"
+                f"Fix the implementation so tests pass."
+            )
+            retry = self.aider.run(
+                task=repair_task,
+                cwd=str(self.workspace),
+                timeout=120,
+            )
+            item.record_attempt(
+                f"aider_retry_{attempt + 1}",
+                retry.output,
+                "ok" if retry.ok else "fail",
+            )
+            if not retry.ok:
+                continue
+            test = self._run_tests()
+            if self._is_pass(test, item.kind):
+                item.done(test.output)
+                return
+
+        item.fail(
+            f"Tests failed after "
+            f"{self.max_aider_retries + 1} attempt(s).\n"
+            f"Last output:\n{test.output}"
+        )
+        self._escalate(item, user_retries)
+
+    def _run_tests(self):
+        return self.tester.run(
+            command=self.test_command,
+            cwd=str(self.workspace),
+            timeout=60,
+        )
+
+    @staticmethod
+    def _is_pass(test, kind: TodoKind) -> bool:
+        if test.timed_out:
+            return False
+        if test.passed:
+            return True
+        # pytest exit 5 = no tests collected
+        if test.returncode == 5:
+            return kind != TodoKind.TEST  # TEST items must find tests
+        lower = (test.output or "").lower()
+        if "no tests ran" in lower or "collected 0 items" in lower:
+            return kind != TodoKind.TEST
+        return False
+
+    # ------------------------------------------------------------------
+    # Escalation
+    # ------------------------------------------------------------------
+
+    def _escalate(self, item: TodoItem, user_retries: int) -> None:
+        if not self.interactive:
+            item.needs_user(item.error or "failed")
+            return
+
+        print(f"\n[!] Task {item.id} failed: {item.description}")
+        print(f"    {item.error or '(no error message)'}")
+        print()
+        print("  [r] Retry")
+        print("  [s] Skip this item")
+        print("  [a] Abort plan")
+        print("  [q] Quit")
+
+        try:
+            choice = input("> ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            item.needs_user(item.error or "interrupted")
+            return
+
+        if choice == "r":
+            self._execute_coding(item, user_retries + 1)
+        elif choice == "s":
+            item.status = TodoStatus.SKIPPED
+        elif choice == "a":
+            item.needs_user("aborted")
+        elif choice == "q":
+            item.needs_user("user quit")
+        else:
+            item.needs_user(item.error or "unhandled")
+
+    def _confirm_continue(self, item: TodoItem) -> bool:
+        try:
+            choice = input(
+                f"\nTask {item.id} needs input. "
+                f"Continue? [c]ontinue / [s]top: "
+            ).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return False
+        return choice in ("c", "continue", "y", "yes")
+
+    def _skip_remaining(self, todo_list: TodoList) -> None:
+        for item in todo_list.items:
+            if item.status == TodoStatus.PENDING:
+                item.status = TodoStatus.SKIPPED
