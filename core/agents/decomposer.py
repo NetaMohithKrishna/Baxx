@@ -1,0 +1,336 @@
+"""Task decomposer — converts a user prompt into a TodoList via LLM.
+
+Phase A improvements over baseline:
+  - Few-shot prompt covering 4 task shapes
+  - Guardrail validator (granularity, kinds, destructive-word check)
+  - Self-consistency (2 runs at different temps, intersection)
+  - Single-item fallback when both runs fail validation
+
+Public interface unchanged: decompose(task) -> TodoList.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+
+from .todo import TodoItem, TodoKind, TodoList
+
+logger = logging.getLogger(__name__)
+
+
+MAX_ITEMS = 6
+MAX_DESCRIPTION_CHARS = 160
+MAX_TASK_CHARS = 2000
+
+_DESTRUCTIVE_WORDS = ("delete", "remove", "rm ", "drop", "wipe", "erase")
+
+_VALID_KINDS = {k.value for k in TodoKind}
+
+_PROMPT_TEMPLATE = """You are a task planner. Break the user's request into a small JSON todo list.
+
+USER REQUEST:
+{task}
+
+OUTPUT SCHEMA — return ONLY valid JSON, nothing else:
+{{"items": [{{"description": "...", "kind": "code|test|fix|info|ask_user"}}, ...]}}
+
+RULES:
+- Max {max_items} items. Typical is 2-4.
+- "description" is one short imperative sentence, max {max_desc} chars.
+- "kind" must be exactly one of: code, test, fix, info, ask_user.
+- Use "code" to create or modify implementation files.
+- Use "test" to add or run verification tests.
+- Use "fix" only to repair a bug in existing code.
+- Use "info" for pure question-answering (no files touched).
+- Use "ask_user" when the request is too vague to act on.
+- Never combine multiple actions in one item.
+- Never include "delete", "remove", "wipe", or "drop" in a code item.
+
+EXAMPLES:
+
+User: "Add a factorial function to math_ops.py with tests"
+Output:
+{{"items": [
+  {{"description": "Add factorial(n) to math_ops.py", "kind": "code"}},
+  {{"description": "Add test_factorial to test_math_ops.py", "kind": "test"}}
+]}}
+
+User: "What is llama.cpp?"
+Output:
+{{"items": [{{"description": "Explain what llama.cpp is", "kind": "info"}}]}}
+
+User: "Build a Flask app with a /hello endpoint and tests"
+Output:
+{{"items": [
+  {{"description": "Scaffold Flask project structure", "kind": "code"}},
+  {{"description": "Create app.py with /hello route", "kind": "code"}},
+  {{"description": "Write pytest for /hello endpoint", "kind": "test"}},
+  {{"description": "Run pytest to verify", "kind": "test"}}
+]}}
+
+User: "Make it better"
+Output:
+{{"items": [{{"description": "Ask user what to improve", "kind": "ask_user"}}]}}
+
+Now process:
+{task}
+
+JSON:"""
+
+
+class TaskDecomposer:
+    """LLM-backed task → TodoList converter with validation."""
+
+    def __init__(self, max_tokens: int = 400):
+        self.max_tokens = max_tokens
+        self._llm = None
+
+    def _get_llm(self):
+        if self._llm is None:
+            from core.llm import LLM
+            self._llm = LLM()
+        return self._llm
+
+    def decompose(self, task: str) -> TodoList:
+        task = (task or "").strip()
+        if not task:
+            raise ValueError("Task cannot be empty.")
+        if len(task) > MAX_TASK_CHARS:
+            task = task[:MAX_TASK_CHARS] + " ...(truncated)"
+
+        prompt = _PROMPT_TEMPLATE.format(
+            task=task,
+            max_items=MAX_ITEMS,
+            max_desc=MAX_DESCRIPTION_CHARS,
+        )
+
+        # Self-consistency: two runs at different temperatures.
+        plan_a = self._run_once(prompt, temperature=0.2)
+        plan_b = self._run_once(prompt, temperature=0.7)
+
+        # Pick: intersection if both valid, else whichever is valid, else fallback.
+        if plan_a and plan_b:
+            combined = self._intersect(plan_a, plan_b)
+            if combined:
+                logger.info(
+                    "Self-consistency: %d+%d → %d items",
+                    len(plan_a), len(plan_b), len(combined),
+                )
+                items = combined
+            else:
+                logger.info(
+                    "Self-consistency: no overlap → using run A (%d items)",
+                    len(plan_a),
+                )
+                items = plan_a
+        elif plan_a:
+            items = plan_a
+        elif plan_b:
+            items = plan_b
+        else:
+            logger.warning(
+                "Both decomposer runs failed; falling back to single-item plan."
+            )
+            return self._fallback(task)
+
+        if not items:
+            return self._fallback(task)
+
+        return TodoList(source_prompt=task, items=items)
+
+    # ------------------------------------------------------------------
+
+    def _run_once(
+        self,
+        prompt: str,
+        temperature: float,
+    ) -> list[TodoItem] | None:
+        """One decomposer attempt. Returns validated items or None."""
+        try:
+            raw = self._get_llm().generate(
+                prompt,
+                max_tokens=self.max_tokens,
+                temperature=temperature,
+            )
+        except Exception as exc:
+            logger.debug("LLM call failed: %s", exc)
+            return None
+
+        parsed = self._parse_json(raw)
+        if parsed is None:
+            logger.debug("JSON parse failed for raw=%r", raw[:200])
+            return None
+
+        items = self._build_items(parsed)
+        if not items:
+            return None
+
+        errors = self._validate_items(items, prompt)
+        if errors:
+            logger.info("Plan rejected by guardrails: %s", errors[:3])
+            return None
+
+        return items
+
+    @staticmethod
+    def _parse_json(text: str) -> list | None:
+        if not text:
+            return None
+
+        text = text.strip()
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```\s*$", "", text)
+
+        # Find first balanced JSON object
+        start = text.find("{")
+        if start == -1:
+            return None
+
+        depth = 0
+        end = -1
+        for i in range(start, len(text)):
+            ch = text[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end = i
+                    break
+
+        if end == -1:
+            return None
+
+        try:
+            obj = json.loads(text[start : end + 1])
+        except json.JSONDecodeError:
+            return None
+
+        if not isinstance(obj, dict):
+            return None
+        items = obj.get("items")
+        if not isinstance(items, list):
+            return None
+        return items
+
+    @staticmethod
+    def _build_items(parsed: list) -> list[TodoItem]:
+        items: list[TodoItem] = []
+        for idx, entry in enumerate(parsed):
+            if not isinstance(entry, dict):
+                continue
+            desc = str(entry.get("description", "")).strip()
+            kind_str = str(entry.get("kind", "code")).strip().lower()
+            if not desc:
+                continue
+            try:
+                kind = TodoKind(kind_str)
+            except ValueError:
+                kind = TodoKind.CODE
+            items.append(TodoItem(
+                id=len(items) + 1,
+                description=desc[:MAX_DESCRIPTION_CHARS],
+                kind=kind,
+            ))
+            if len(items) >= MAX_ITEMS:
+                break
+        return items
+
+    @staticmethod
+    def _validate_items(items: list[TodoItem], prompt: str) -> list[str]:
+        errors: list[str] = []
+
+        if not items:
+            return ["empty plan"]
+
+        if len(items) > MAX_ITEMS:
+            errors.append(f"too many items ({len(items)} > {MAX_ITEMS})")
+
+        has_code_or_fix = False
+        has_test = False
+
+        for item in items:
+            desc = item.description.strip()
+
+            if not desc:
+                errors.append(f"task {item.id}: empty description")
+                continue
+
+            if len(desc) > MAX_DESCRIPTION_CHARS + 20:
+                errors.append(
+                    f"task {item.id}: description too long ({len(desc)} chars)"
+                )
+
+            if item.kind.value not in _VALID_KINDS:
+                errors.append(f"task {item.id}: invalid kind {item.kind.value!r}")
+
+            # Destructive check: delete/remove/wipe/drop only allowed on ask_user
+            lower = desc.lower()
+            if any(w in lower for w in _DESTRUCTIVE_WORDS):
+                if item.kind not in (TodoKind.ASK_USER,):
+                    errors.append(
+                        f"task {item.id}: destructive verb in {item.kind.value!r} "
+                        f"(move to ask_user)"
+                    )
+
+            if item.kind in (TodoKind.CODE, TodoKind.FIX):
+                has_code_or_fix = True
+            elif item.kind == TodoKind.TEST:
+                has_test = True
+
+        # Sanity: don't allow a test-only plan with no code to test
+        if has_test and not has_code_or_fix:
+            # Only an error if the prompt suggests creating something new
+            lower_prompt = prompt.lower()
+            if any(w in lower_prompt for w in ("add ", "create ", "build ", "write ")):
+                errors.append("test-only plan with no code item")
+
+        return errors
+
+    @staticmethod
+    def _intersect(
+        plan_a: list[TodoItem],
+        plan_b: list[TodoItem],
+    ) -> list[TodoItem]:
+        """Tasks that appear in both plans, preserving run-A order."""
+
+        def _norm(text: str) -> str:
+            return " ".join(text.lower().split())
+
+        b_set = {_norm(i.description) for i in plan_b}
+
+        intersection = []
+        for item in plan_a:
+            if _norm(item.description) in b_set:
+                intersection.append(item)
+
+        # Require at least half overlap to consider it a real consensus
+        if len(intersection) < max(1, min(len(plan_a), len(plan_b)) // 2):
+            return []
+
+        # Renumber
+        for idx, item in enumerate(intersection, start=1):
+            item.id = idx
+        return intersection
+
+    @staticmethod
+    def _fallback(task: str) -> TodoList:
+        lowered = task.lower().strip()
+        looks_question = (
+            lowered.endswith("?")
+            or lowered.startswith((
+                "what", "who", "when", "where", "why", "how",
+                "is ", "are ", "can ", "does ", "do ",
+            ))
+        )
+        kind = TodoKind.INFO if looks_question else TodoKind.CODE
+        return TodoList(
+            source_prompt=task,
+            items=[TodoItem(
+                id=1,
+                description=task[:MAX_DESCRIPTION_CHARS],
+                kind=kind,
+            )],
+        )

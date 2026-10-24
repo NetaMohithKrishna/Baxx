@@ -30,6 +30,7 @@ class LLM:
         prompt: str,
         telemetry_request=None,
         max_tokens: int | None = None,
+        temperature: float | None = None,
     ) -> str:
 
         if not prompt or not prompt.strip():
@@ -45,7 +46,10 @@ class LLM:
         payload = {
             "prompt": prompt,
             "n_predict": generation_limit,
-            "temperature": TEMPERATURE,
+            "temperature": (
+                temperature if temperature is not None
+                else TEMPERATURE
+            ),
             "top_p": TOP_P,
             "top_k": TOP_K,
             "cache_prompt": True,
