@@ -90,13 +90,20 @@ class HybridResearchPipeline:
         endpoint: str = (
             "http://127.0.0.1:8091/retrieve"
         ),
+        verifier: RetrievedEvidenceVerifier | None = None,
+        skip_verification: bool = False,
     ):
         self.search = WebSearchProvider()
         self.ranker = SourceRanker()
 
-        self.verifier = (
-            RetrievedEvidenceVerifier()
-        )
+        # Share verifier instance when passed (avoids loading NLI +
+        # embedding models twice on the same 4GB GPU when
+        # DeepResearchManager also holds a verifier).
+        self.verifier = verifier
+
+        # When True, verify() is skipped entirely. Used by deep research
+        # where verification runs once globally over merged evidence.
+        self.skip_verification = skip_verification
 
         self.client = HybridResearchClient(
             endpoint=endpoint
@@ -427,10 +434,14 @@ class HybridResearchPipeline:
             top_k=top_k,
         )
 
-        verification = self.verifier.verify(
-            query=query,
-            evidence=evidence,
-        )
+        if self.skip_verification or self.verifier is None:
+            # Caller will verify globally over merged evidence.
+            verification = None
+        else:
+            verification = self.verifier.verify(
+                query=query,
+                evidence=evidence,
+            )
 
         return HybridResearchResult(
             query=query,
