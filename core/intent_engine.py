@@ -602,6 +602,15 @@ def _hard_intent(
             "tell me the time",
             "tell me the date",
             "time is it",
+            "what is the date",
+            "what's the date",
+            "whats the date",
+            "what is today's date",
+            "what's today's date",
+            "today's date",
+            "date and time",
+            "date and time now",
+            "current date and time",
         ),
     ):
         return IntentResult("date_time", "hard", 0.99)

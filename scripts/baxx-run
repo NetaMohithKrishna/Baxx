@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+BASE="${BAXX_HOME:-$HOME/Project/Baxx}"
+LLAMA_BASE="${BAXX_LLAMA_BASE:-$HOME/Project/llama.cpp}"
+
+[ -d "$BASE" ] || { echo "Baxx dir not found: $BASE" >&2; exit 1; }
+cd "$BASE" || exit 1
+
+labels=()
+paths=()
+
+shopt -s nullglob
+for d in "$BASE"/.venv "$BASE"/.venv-* "$BASE"/venv "$BASE"/venv-*; do
+    [ -d "$d" ] || continue
+    py=""
+    if [ -x "$d/bin/python3" ]; then py="$d/bin/python3"
+    elif [ -x "$d/bin/python" ]; then py="$d/bin/python"
+    else continue
+    fi
+    if ! "$py" -c "pass" >/dev/null 2>&1; then
+        labels+=("$(basename "$d")  [BROKEN]")
+        paths+=("BROKEN")
+        continue
+    fi
+    ver=$("$py" --version 2>&1 | head -1)
+    labels+=("$(basename "$d")  ($ver)")
+    paths+=("$py")
+done
+shopt -u nullglob
+
+labels=("system python3" "${labels[@]}")
+paths=("python3" "${paths[@]}")
+
+echo "Available environments:"
+for i in "${!labels[@]}"; do
+    printf "  [%d] %s\n" "$((i+1))" "${labels[$i]}"
+done
+
+# Default to first non-system, non-broken venv; fall back to system
+default_choice="1"
+for i in "${!paths[@]}"; do
+    if [ "${paths[$i]}" != "python3" ] && [ "${paths[$i]}" != "BROKEN" ]; then
+        default_choice="$((i+1))"
+        break
+    fi
+done
+
+printf "Choose [1-%d] (default %s): " "${#labels[@]}" "$default_choice"
+read -r choice
+choice="${choice:-$default_choice}"
+
+if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#labels[@]}" ]; then
+    echo "Invalid choice" >&2
+    exit 1
+fi
+
+py="${paths[$((choice-1))]}"
+if [ "$py" = "BROKEN" ]; then
+    echo "That venv is broken — pick another." >&2
+    exit 1
+fi
+
+server_dir=""
+for d in build-popos-cuda build-popos build; do
+    if [ -x "$LLAMA_BASE/$d/bin/llama-server" ]; then
+        server_dir="$LLAMA_BASE/$d/bin"
+        break
+    fi
+done
+
+if [ -n "$server_dir" ]; then
+    export PATH="$server_dir:$PATH"
+    export LD_LIBRARY_PATH="$server_dir:${LD_LIBRARY_PATH:-}"
+    echo "llama-server : $server_dir"
+else
+    echo "WARNING      : no llama-server found under $LLAMA_BASE"
+fi
+
+echo "python       : $py"
+echo
+exec "$py" baxx.py "$@"

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import logging
+
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 
 from .cache import ResearchCache
 from .grounding import (
@@ -137,22 +141,97 @@ class ResearchManager:
                 "Research query cannot be empty."
             )
 
-        result = self.hybrid.research(
-            query=query,
-            max_sources=max_sources,
-            top_k=top_k,
+        # Primary path: hybrid pipeline (needs retrieval service on :8091)
+        try:
+            result = self.hybrid.research(
+                query=query,
+                max_sources=max_sources,
+                top_k=top_k,
+            )
+
+            self.last_hybrid_result = result
+
+            answer = self.synthesizer.synthesize(
+                query=query,
+                evidence=result.evidence,
+                verification=result.verification,
+            )
+
+            self.last_answer = answer
+            return answer
+        except Exception as exc:
+            logger.warning(
+                "Hybrid research unavailable (%s); falling back to "
+                "lightweight search digest",
+                exc,
+            )
+
+        # Fallback: lightweight search, then build a digest answer directly.
+        # The synthesizer expects a verification object with `.checks` and
+        # fully-populated RetrievedEvidence. Without the hybrid retrieval
+        # service those invariants can't be guaranteed, so skip the
+        # synthesizer and construct ResearchAnswer reflectively.
+        bundle = self.search(
+            query,
+            max_results=max_sources,
         )
 
-        self.last_hybrid_result = result
+        results = list(bundle.results)
 
-        answer = self.synthesizer.synthesize(
-            query=query,
-            evidence=result.evidence,
-            verification=result.verification,
-        )
+        if not results:
+            raise RuntimeError(
+                "Research unavailable: hybrid pipeline offline and no "
+                "search results returned."
+            )
+
+        parts = []
+        for idx, r in enumerate(results[:3], 1):
+            title = (r.title or "").strip()
+            url = (r.url or "").strip()
+            snippet = (r.snippet or "").strip()[:300]
+            block = f"{idx}. {title}"
+            if url:
+                block += f"\n   {url}"
+            if snippet:
+                block += f"\n   {snippet}"
+            parts.append(block)
+
+        digest = "Here's what I found:\n\n" + "\n\n".join(parts)
+
+        try:
+            import inspect as _inspect
+            from .synthesizer import ResearchAnswer
+
+            sig = _inspect.signature(ResearchAnswer)
+            kwargs = {}
+            for name, param in sig.parameters.items():
+                if name == "self":
+                    continue
+                if name == "query":
+                    kwargs[name] = query
+                elif name in ("answer", "text", "content", "summary", "body"):
+                    kwargs[name] = digest
+                elif name in ("sources", "results", "citations"):
+                    kwargs[name] = results
+                elif name == "evidence":
+                    kwargs[name] = []
+                elif name == "verification":
+                    kwargs[name] = None
+                elif name in ("confidence", "score"):
+                    kwargs[name] = 0.0
+                elif param.default is _inspect.Parameter.empty:
+                    kwargs[name] = []
+            answer = ResearchAnswer(**kwargs)
+        except Exception as exc:
+            logger.error(
+                "Could not construct ResearchAnswer (%s); raising cleanly",
+                exc,
+            )
+            raise RuntimeError(
+                f"Research synthesis unavailable offline ({exc})"
+            ) from exc
 
         self.last_answer = answer
-
         return answer
 
     @staticmethod
