@@ -1,0 +1,400 @@
+
+            selected.append(sentence)
+
+            if len(selected) >= (
+                self.MAX_SENTENCES_PER_PASSAGE
+            ):
+                break
+
+        # Return roughly source order where possible.
+        candidate_text = {
+            sentence
+            for _, sentence in candidates
+        }
+
+        ordered = [
+            sentence
+            for sentence in self._split_sentences(
+                " ".join(fragments)
+            )
+            if sentence.strip() in candidate_text
+            and sentence.strip() in selected
+        ]
+
+        if not ordered:
+            ordered = selected
+
+        return " ".join(ordered)
+
+    def _split_into_fragments(
+        self,
+        text: str,
+    ) -> list[str]:
+
+        # Split before common llama.cpp diagnostics.
+        pattern = (
+            r"(?="
+            r"(?:ggml_[A-Za-z0-9_]+:|"
+            r"llama_params_fit(?:_impl)?:|"
+            r"build:|"
+            r"main:|"
+            r"srv\s|"
+            r"warning:|"
+            r"loading weights:)"
+            r")"
+        )
+
+        fragments = re.split(
+            pattern,
+            text,
+            flags=re.IGNORECASE,
+        )
+
+        # Also break around shell prompts.
+        expanded = []
+
+        for fragment in fragments:
+
+            parts = re.split(
+                r"(?=[>$]\s)",
+                fragment,
+            )
+
+            expanded.extend(parts)
+
+        return [
+            fragment.strip()
+            for fragment in expanded
+            if fragment.strip()
+        ]
+
+    def _split_sentences(
+        self,
+        text: str,
+    ) -> list[str]:
+
+        # Break on sentence punctuation and obvious
+        # diagnostic boundaries.
+        parts = re.split(
+            r"(?<=[.!?])\s+|"
+            r"(?=\b(?:ggml_|llama_params_fit|"
+            r"build:|main:|srv\s))",
+            text,
+            flags=re.IGNORECASE,
+        )
+
+        return [
+            part.strip()
+            for part in parts
+            if part.strip()
+        ]
+
+    def _clean_sentence(
+        self,
+        sentence: str,
+    ) -> str:
+
+        sentence = re.sub(
+            r"\s+",
+            " ",
+            sentence,
+        ).strip()
+
+        # Remove shell prompt prefixes.
+        sentence = re.sub(
+            r"^[>$]\s*",
+            "",
+            sentence,
+        )
+
+        # Remove terminal progress fragments.
+        sentence = re.sub(
+            r"\d+%\s*\|.*?\|",
+            "",
+            sentence,
+        )
+
+        return sentence.strip()
+
+    def _valid_sentence(
+        self,
+        sentence: str,
+    ) -> bool:
+
+        if len(sentence) < (
+            self.MIN_SENTENCE_LENGTH
+        ):
+            return False
+
+        if len(sentence) > (
+            self.MAX_SENTENCE_LENGTH
+        ):
+            return False
+
+        alphanumeric = sum(
+            char.isalnum()
+            for char in sentence
+        )
+
+        if alphanumeric < 30:
+            return False
+
+        # Generated command lines.
+        if sentence.count("--") >= 2:
+            return False
+
+        # Code-like fragments.
+        code_markers = (
+            "{",
+            "}",
+            "=>",
+            "->",
+            "::",
+            ";",
+        )
+
+        if sum(
+            marker in sentence
+            for marker in code_markers
+        ) >= 3:
+            return False
+
+        return True
+
+    def _is_machine_generated(
+        self,
+        text: str,
+    ) -> bool:
+
+        lower = text.lower()
+
+        # Explicit diagnostics.
+        if any(
+            marker in lower
+            for marker in self.LOG_MARKERS
+        ):
+            # A real explanatory sentence can contain
+            # "memory" or "device", but diagnostic
+            # lines should be discarded.
+            if (
+                lower.startswith("ggml_")
+                or lower.startswith(
+                    "llama_params_fit"
+                )
+                or lower.startswith("build:")
+                or lower.startswith("main:")
+                or lower.startswith("srv ")
+                or lower.startswith("warning:")
+            ):
+                return True
+
+        # Large generated command dumps.
+        if text.count("--") >= 3:
+            return True
+
+        # Excessive escaped regex/path content.
+        if text.count("\\") >= 8:
+            return True
+
+        # Shell-heavy fragments.
+        if (
+            text.count("=") >= 8
+            and text.count("$") >= 2
+        ):
+            return True
+
+        return False
+
+    def _sentence_score(
+        self,
+        sentence: str,
+        query_terms: set[str],
+        overlap: int,
+    ) -> float:
+
+        score = float(overlap) * 2.0
+
+        lower = sentence.lower()
+
+        for term in (
+            self.TECHNICAL_QUERY_TERMS
+        ):
+            if (
+                term in query_terms
+                and term in lower
+            ):
+                score += 0.4
+
+        # Prefer explanatory language.
+        explanatory = (
+            "automatically",
+            "adjusts",
+            "reduces",
+            "distributes",
+            "fits",
+            "uses",
+            "allows",
+            "handles",
+            "determines",
+            "calculates",
+            "estimates",
+        )
+
+        for word in explanatory:
+            if word in lower:
+                score += 0.25
+
+        # Slight preference for medium-length factual text.
+        score += min(
+            len(sentence) / 400.0,
+            1.0,
+        )
+
+        return score
+
+    def _query_overlap(
+        self,
+        sentence: str,
+        query_terms: set[str],
+    ) -> int:
+
+        sentence_terms = self._terms(
+            sentence
+        )
+
+        return len(
+            sentence_terms & query_terms
+        )
+
+    def _terms(
+        self,
+        text: str,
+    ) -> set[str]:
+
+        words = re.findall(
+            r"[A-Za-z0-9_.-]{3,}",
+            text.lower(),
+        )
+
+        stopwords = {
+            "the",
+            "and",
+            "for",
+            "that",
+            "with",
+            "this",
+            "from",
+            "into",
+            "about",
+            "using",
+            "what",
+            "how",
+            "does",
+            "are",
+            "was",
+            "were",
+            "which",
+            "when",
+            "where",
+            "than",
+            "then",
+            "have",
+            "has",
+            "will",
+            "can",
+            "only",
+            "also",
+            "their",
+            "they",
+            "them",
+            "your",
+            "you",
+            "its",
+            "available",
+        }
+
+        return {
+            word
+            for word in words
+            if word not in stopwords
+        }
+```
+
+---
+
+## `core/research/deep_research.py`
+
+```python
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from urllib.parse import urlparse
+
+from .hybrid_client import RetrievedEvidence
+from .hybrid_pipeline import (
+    HybridResearchPipeline,
+    HybridResearchResult,
+)
+from .retrieved_verifier import (
+    RetrievedEvidenceVerifier,
+    RetrievedVerificationReport,
+)
+from .storm_planner import (
+    DeepResearchPlan,
+    StormResearchPlanner,
+)
+from .synthesizer import (
+    ResearchAnswer,
+    ResearchSynthesizer,
+)
+
+
+@dataclass(frozen=True)
+class DeepResearchResult:
+    topic: str
+    plan: DeepResearchPlan
+
+    question_results: tuple[
+        HybridResearchResult,
+        ...
+    ]
+
+    evidence: tuple[
+        RetrievedEvidence,
+        ...
+    ]
+
+    verification: RetrievedVerificationReport
+
+    answer: ResearchAnswer
+
+
+class DeepResearchManager:
+
+    def __init__(
+        self,
+        max_personas: int = 3,
+        max_sources_per_question: int = 3,
+        max_evidence: int = 6,
+    ):
+        self.planner = StormResearchPlanner(
+            max_personas=max_personas,
+        )
+
+        self.pipeline = HybridResearchPipeline()
+        self.pipeline.client.timeout = 180.0
+
+        self.verifier = (
+            RetrievedEvidenceVerifier()
+        )
+
+        self.synthesizer = (
+            ResearchSynthesizer()
+        )
+
+        self.max_sources_per_question = (
+            max_sources_per_question
+        )
+
+        self.max_evidence = max(
+            3,

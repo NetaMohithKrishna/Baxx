@@ -975,25 +975,36 @@ def _hard_intent(
 
 @lru_cache(maxsize=1)
 def _build_semantic_router():
-    from semantic_router import Route
-    from semantic_router.routers import SemanticRouter
-    from semantic_router.encoders import FastEmbedEncoder
+    """Build semantic router; return None if unavailable.
 
-    routes = [
-        Route(
-            name=name,
-            utterances=utterances,
+    The semantic router is optional. Any ImportError or API
+    mismatch (e.g. installed semantic_router 1.x has a
+    different class name) degrades gracefully to hard rules
+    + reranker + LLM fallback.
+    """
+    try:
+        from semantic_router import Route
+        from semantic_router.routers import SemanticRouter
+        from semantic_router.encoders import FastEmbedEncoder
+    except ImportError:
+        return None
+
+    try:
+        routes = [
+            Route(
+                name=name,
+                utterances=utterances,
+            )
+            for name, utterances in ROUTE_SEEDS.items()
+        ]
+        encoder = FastEmbedEncoder()
+        return SemanticRouter(
+            encoder=encoder,
+            routes=routes,
+            auto_sync="local",
         )
-        for name, utterances in ROUTE_SEEDS.items()
-    ]
-
-    encoder = FastEmbedEncoder()
-
-    return SemanticRouter(
-        encoder=encoder,
-        routes=routes,
-        auto_sync="local",
-    )
+    except Exception:
+        return None
 
 
 # ============================================================
@@ -1156,12 +1167,18 @@ class IntentEngine:
         if hard is not None:
             return hard
 
-        result = self._get_router()(user_input)
+        router = self._get_router()
 
-        if result is None:
+        if router is None:
             semantic_intent = "unknown"
         else:
-            semantic_intent = result.name
+            try:
+                result = router(user_input)
+            except Exception:
+                result = None
+            semantic_intent = (
+                "unknown" if result is None else result.name
+            )
 
         if self._should_rerank(
             user_input,

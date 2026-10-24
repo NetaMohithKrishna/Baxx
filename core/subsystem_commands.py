@@ -1,0 +1,109 @@
+"""CLI dispatcher for subsystems not wired into baxx.py's main handler.
+Single-line hook in baxx.handle() → this. Nothing else changes."""
+from __future__ import annotations
+import json
+from pathlib import Path
+
+
+def handle_subsystem_command(baxx, user_input: str) -> bool:
+    text = user_input.strip()
+    if not text.startswith("/"):
+        return False
+    parts = text.split(maxsplit=1)
+    cmd = parts[0].lower()
+    rest = parts[1] if len(parts) > 1 else ""
+
+    handlers = {
+        "/subsystems": _cmd_subsystems,
+        "/resources":  _cmd_resources,
+        "/plan":       _cmd_plan,
+        "/agents":     _cmd_agents,
+        "/research":   _cmd_research,
+        "/nlu":        _cmd_nlu,
+    }
+    fn = handlers.get(cmd)
+    if fn is None:
+        return False
+    try:
+        fn(baxx, rest)
+    except Exception as exc:
+        print(f"[{cmd}] error: {type(exc).__name__}: {exc}")
+    return True
+
+
+def _cmd_subsystems(baxx, rest):
+    print()
+    print("=== SUBSYSTEMS ===")
+    checks = [
+        ("integration",   "from core.integration.manager import IntegrationManager; print(f'{len(IntegrationManager().registry.all())} records')"),
+        ("resources",     "from core.resources.builtins import build_default_resource_manager; m=build_default_resource_manager(); print([r.spec.name for r in m.registry.all()])"),
+        ("activation",    "from core.activation.manager import ActivationManager; print('importable')"),
+        ("planner",       "from core.planner.validator import PlannerValidator; PlannerValidator(); print('schema OK')"),
+        ("agents",        "from core.agents.orchestrator import CodingFeedbackLoop; print('importable')"),
+        ("research",      "from core.research.manager import ResearchManager; print('importable')"),
+        ("management",    "from core.management import lifecycle, manager, manifest, packages; print('all 4 OK')"),
+        ("compute",       "from core.compute import ComputeManager, ComputeRequest, TaskKind; p=ComputeManager().plan(ComputeRequest(kind=TaskKind.LLM, preferred_accelerator='auto')); print(p.accelerator)"),
+    ]
+    for name, code in checks:
+        try:
+            exec(code)
+        except Exception as e:
+            print(f"  [FAIL] {name}: {type(e).__name__}: {e}")
+    print()
+
+
+def _cmd_resources(baxx, rest):
+    from core.resources.builtins import build_default_resource_manager
+    mgr = build_default_resource_manager()
+    print()
+    print("=== RESOURCES ===")
+    for r in mgr.registry.all():
+        print(f"  {r.spec.name}: state={r.state.name} deps={r.spec.dependencies}")
+    print()
+
+
+def _cmd_plan(baxx, rest):
+    if not rest:
+        print("Usage: /plan <task description>"); return
+    from core.planner.planner import Planner
+    from core.planner.validator import PlannerValidator
+    raw = Planner().plan(rest)
+    validated = PlannerValidator().validate(raw)
+    print(); print("=== PLAN ==="); print(json.dumps(validated, indent=2)); print()
+
+
+def _cmd_agents(baxx, rest):
+    if not rest or "|" not in rest:
+        print("Usage: /agents <task> | <test command>"); return
+    task, test_cmd = [p.strip() for p in rest.split("|", 1)]
+    from core.agents.orchestrator import CodingFeedbackLoop, AgentLoopConfig
+    loop = CodingFeedbackLoop(workspace=Path.cwd(), config=AgentLoopConfig())
+    r = loop.run(task=task, test_command=test_cmd)
+    print(); print("=== AGENT ===")
+    print(f"  ok         : {r.ok}")
+    print(f"  iterations : {r.iterations}")
+    print(f"  elapsed    : {r.elapsed_seconds:.1f}s")
+    if r.error: print(f"  error      : {r.error}")
+    if r.final_test: print(f"  test passed: {r.final_test.passed}")
+    print()
+
+
+def _cmd_research(baxx, rest):
+    if not rest:
+        print("Usage: /research <query>"); return
+    from core.research.manager import ResearchManager
+    r = ResearchManager().research(rest)
+    print(); print("=== RESEARCH ==="); print(r.answer); print()
+
+
+def _cmd_nlu(baxx, rest):
+    if not rest:
+        print("Usage: /nlu <text>"); return
+    from core.nlu.canonicalizer import Canonicalizer
+    bir = Canonicalizer().parse(rest)
+    print(); print("=== NLU ===")
+    print(f"  route      : {bir.route}")
+    print(f"  intent     : {bir.intent}")
+    print(f"  confidence : {bir.confidence}")
+    print(f"  entities   : {bir.entities}")
+    print()

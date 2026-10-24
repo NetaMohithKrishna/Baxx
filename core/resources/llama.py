@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+from core.config import BASE_DIR
+
 
 class LlamaRouterAdapter:
     def __init__(
@@ -68,18 +70,16 @@ class LlamaRouterAdapter:
 
         env = os.environ.copy()
 
+        bin_dir = str(Path(self.llama_bin).resolve().parent)
         wsl_lib = "/usr/lib/wsl/lib"
 
+        current = env.get("LD_LIBRARY_PATH", "")
+        ld_dirs = [bin_dir]
         if Path(wsl_lib).exists():
-            current = env.get(
-                "LD_LIBRARY_PATH",
-                "",
-            )
-            env["LD_LIBRARY_PATH"] = (
-                f"{wsl_lib}:{current}"
-                if current
-                else wsl_lib
-            )
+            ld_dirs.append(wsl_lib)
+        if current:
+            ld_dirs.append(current)
+        env["LD_LIBRARY_PATH"] = ":".join(ld_dirs)
 
         command = [
             self.llama_bin,
@@ -112,7 +112,7 @@ class LlamaRouterAdapter:
 
         self.process = subprocess.Popen(
             command,
-            cwd=str(Path.home() / "Baxx"),
+            cwd=str(BASE_DIR),
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=log,

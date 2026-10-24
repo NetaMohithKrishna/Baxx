@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import time
@@ -43,11 +44,22 @@ class LLMRuntime:
             else model_path
         )
 
-        self.server_path = (
-            shutil.which("llama-server")
-            if server_path is None
-            else server_path
-        )
+        if server_path is not None:
+            self.server_path = str(server_path)
+        else:
+            self.server_path = shutil.which("llama-server")
+            if not self.server_path:
+                candidates = [
+                    BASE_DIR.parent / "llama.cpp" / "build" / "bin" / "llama-server",
+                    BASE_DIR.parent / "llama.cpp" / "build-popos-cuda" / "bin" / "llama-server",
+                    BASE_DIR.parent / "llama.cpp" / "build-popos" / "bin" / "llama-server",
+                    Path.home() / "Project" / "llama.cpp" / "build" / "bin" / "llama-server",
+                    Path.home() / "wsl" / "Kali-Dev-Backup" / "llama.cpp" / "build-popos" / "bin" / "llama-server",
+                ]
+                for cand in candidates:
+                    if cand.is_file() and os.access(cand, os.X_OK):
+                        self.server_path = str(cand)
+                        break
 
         self.threads = threads
         self.gpu_layers = gpu_layers
@@ -65,7 +77,7 @@ class LLMRuntime:
 
         if not self.server_path:
             raise RuntimeErrorBaxx(
-                "llama-server was not found in PATH."
+                "llama-server was not found in PATH or project build folders."
             )
 
         if not self.model_path.exists():
@@ -164,7 +176,7 @@ class LLMRuntime:
                 ",".join(compute_plan.device_ids),
             ])
 
-        if self.flash_attention:
+        if self.flash_attention and compute_plan.accelerator.value != "cpu":
             command.extend([
                 "--flash-attn",
                 "on",
@@ -185,21 +197,22 @@ class LLMRuntime:
 
         env = os.environ.copy()
 
+        server_bin_dir = str(Path(self.server_path).resolve().parent)
         wsl_cuda_path = "/usr/lib/wsl/lib"
 
+        current_ld = env.get("LD_LIBRARY_PATH", "")
+        ld_dirs = [server_bin_dir]
         if os.path.isdir(wsl_cuda_path):
-            current_ld = env.get("LD_LIBRARY_PATH", "")
+            ld_dirs.append(wsl_cuda_path)
+        if current_ld:
+            ld_dirs.append(current_ld)
 
-            env["LD_LIBRARY_PATH"] = (
-                wsl_cuda_path
-                if not current_ld
-                else f"{wsl_cuda_path}:{current_ld}"
-            )
+        env["LD_LIBRARY_PATH"] = ":".join(ld_dirs)
 
         self.process = subprocess.Popen(
             command,
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.STDOUT,
             env=env,
         )
 

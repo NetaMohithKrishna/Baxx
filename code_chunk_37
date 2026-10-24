@@ -1,0 +1,400 @@
+            r"\s+",
+            " ",
+            cleaned,
+        ).strip()
+
+        return cleaned
+
+
+    def _call_llm(
+        self,
+        prompt: str,
+    ) -> str:
+
+        payload = {
+            "model": self.model,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a precise, "
+                        "source-grounded technical "
+                        "teacher."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": prompt,
+                },
+            ],
+            "temperature": 0.2,
+            "max_tokens": 1400,
+        }
+
+        body = json.dumps(
+            payload,
+            ensure_ascii=False,
+        ).encode("utf-8")
+
+        request = Request(
+            self.endpoint,
+            data=body,
+            headers={
+                "Content-Type":
+                    "application/json",
+            },
+            method="POST",
+        )
+
+        started = time.perf_counter()
+
+        current_telemetry = telemetry.get_current()
+
+        if current_telemetry is not None:
+            current_telemetry.llm_calls += 1
+
+        with urlopen(
+            request,
+            timeout=self.timeout,
+        ) as response:
+
+            result = json.loads(
+                response.read().decode(
+                    "utf-8"
+                )
+            )
+
+        elapsed_ms = (
+            time.perf_counter() - started
+        ) * 1000
+
+        if current_telemetry is not None:
+            usage = result.get("usage") or {}
+
+            current_telemetry.prompt_tokens += int(
+                usage.get("prompt_tokens", 0) or 0
+            )
+
+            current_telemetry.generated_tokens += int(
+                usage.get("completion_tokens", 0) or 0
+            )
+
+            if (
+                usage.get("prompt_tokens")
+                or usage.get("completion_tokens")
+            ):
+                current_telemetry.generation_time_ms += (
+                    elapsed_ms
+                )
+
+        choices = result.get(
+            "choices",
+            [],
+        )
+
+        if not choices:
+            raise RuntimeError(
+                "Local LLM returned no choices"
+            )
+
+        message = choices[0].get(
+            "message",
+            {},
+        )
+
+        content = message.get(
+            "content"
+        )
+
+        if not content:
+            raise RuntimeError(
+                "Local LLM returned empty content"
+            )
+
+        return str(content).strip()
+```
+
+---
+
+## `core/research/types.py`
+
+```python
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+
+@dataclass(frozen=True)
+class SearchResult:
+    title: str
+    url: str
+    snippet: str
+    source: str = "web"
+    fetched_at: str = field(
+        default_factory=lambda: datetime.now(
+            timezone.utc
+        ).isoformat()
+    )
+    relevance_score: float = 0.0
+    evidence_level: str = "unknown"
+
+
+@dataclass(frozen=True)
+class ResearchBundle:
+    query: str
+    results: tuple[SearchResult, ...]
+    from_cache: bool = False
+
+    @property
+    def empty(self) -> bool:
+        return not self.results
+
+    def context(self) -> str:
+        if not self.results:
+            return ""
+
+        lines = [
+            "WEB RESEARCH EVIDENCE",
+            f"Query: {self.query}",
+            "",
+        ]
+
+        for index, result in enumerate(
+            self.results,
+            1,
+        ):
+            lines.extend(
+                [
+                    f"[{index}] {result.title}",
+                    f"URL: {result.url}",
+                    f"Evidence level: {result.evidence_level}",
+                    (
+                        "Relevance score: "
+                        f"{result.relevance_score:.2f}"
+                    ),
+                    f"Snippet: {result.snippet}",
+                    "",
+                ]
+            )
+
+        return "\n".join(lines)
+```
+
+---
+
+## `core/research/verifier.py`
+
+```python
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+from sentence_transformers import CrossEncoder, SentenceTransformer
+
+from core.compute import (
+    ComputeManager,
+    ComputeRequest,
+    TaskKind,
+)
+
+from .grounding import GroundedResearch
+
+
+@dataclass(frozen=True)
+class ClaimCheck:
+    left_source: int
+    right_source: int
+    left_passage: int
+    right_passage: int
+
+    semantic_similarity: float
+
+    contradiction_score: float
+    entailment_score: float
+    neutral_score: float
+
+    relation: str
+
+
+@dataclass(frozen=True)
+class VerificationReport:
+    checks: tuple[ClaimCheck, ...]
+    candidate_pairs: int = 0
+    skipped_pairs: int = 0
+
+    @property
+    def contradictions(self) -> tuple[ClaimCheck, ...]:
+        return tuple(
+            check
+            for check in self.checks
+            if check.relation == "contradiction"
+        )
+
+    @property
+    def has_contradictions(self) -> bool:
+        return bool(self.contradictions)
+
+
+class EvidenceVerifier:
+    """
+    Claim-aware evidence verifier.
+
+    NLI is only applied when passages first pass a
+    semantic/technical relevance gate.
+
+    This avoids treating unrelated technical passages
+    as contradictions.
+    """
+
+    NLI_MODEL = (
+        "cross-encoder/"
+        "nli-MiniLM2-L6-H768"
+    )
+
+    EMBEDDING_MODEL = (
+        "sentence-transformers/"
+        "all-MiniLM-L6-v2"
+    )
+
+    CONTRADICTION_THRESHOLD = 0.75
+    SEMANTIC_THRESHOLD = 0.52
+    STRONG_SEMANTIC_THRESHOLD = 0.72
+
+    def __init__(
+        self,
+        contradiction_threshold: float = CONTRADICTION_THRESHOLD,
+        semantic_threshold: float = SEMANTIC_THRESHOLD,
+        strong_semantic_threshold: float = STRONG_SEMANTIC_THRESHOLD,
+    ):
+        self.contradiction_threshold = (
+            contradiction_threshold
+        )
+        self.semantic_threshold = (
+            semantic_threshold
+        )
+        self.strong_semantic_threshold = (
+            strong_semantic_threshold
+        )
+
+        self.compute = ComputeManager()
+
+        self._nli_model = None
+        self._embedding_model = None
+
+        self._nli_device = None
+        self._embedding_device = None
+
+    def verify(
+        self,
+        research: GroundedResearch,
+    ) -> VerificationReport:
+
+        # ---------------------------------------------------------
+        # Build passage list
+        # ---------------------------------------------------------
+
+        passages = []
+
+        for source_index, source in enumerate(
+            research.sources,
+            start=1,
+        ):
+            for passage_index, passage in enumerate(
+                source.passages,
+                start=1,
+            ):
+                passages.append(
+                    {
+                        "source": source_index,
+                        "passage": passage_index,
+                        "text": passage.text,
+                    }
+                )
+
+        if len(passages) < 2:
+            return VerificationReport(
+                checks=(),
+                candidate_pairs=0,
+                skipped_pairs=0,
+            )
+
+        # ---------------------------------------------------------
+        # Generate cross-source pairs only
+        # ---------------------------------------------------------
+
+        raw_pairs = []
+
+        for left_index in range(len(passages)):
+            left = passages[left_index]
+
+            for right_index in range(
+                left_index + 1,
+                len(passages),
+            ):
+                right = passages[right_index]
+
+                if left["source"] == right["source"]:
+                    continue
+
+                raw_pairs.append(
+                    (left, right)
+                )
+
+        # ---------------------------------------------------------
+        # Semantic prefilter
+        # ---------------------------------------------------------
+
+        semantic_scores = self._semantic_scores(
+            [
+                (pair[0]["text"], pair[1]["text"])
+                for pair in raw_pairs
+            ]
+        )
+
+        candidate_pairs = []
+        skipped_pairs = 0
+
+        for pair, similarity in zip(
+            raw_pairs,
+            semantic_scores,
+        ):
+            left, right = pair
+
+            anchors = self._shared_technical_anchors(
+                left["text"],
+                right["text"],
+            )
+
+            relevant = (
+                similarity
+                >= self.strong_semantic_threshold
+            ) or (
+                similarity
+                >= self.semantic_threshold
+                and bool(anchors)
+            )
+
+            if not relevant:
+                skipped_pairs += 1
+                continue
+
+            candidate_pairs.append(
+                (
+                    left,
+                    right,
+                    similarity,
+                )
+            )
+
+        if not candidate_pairs:
+            return VerificationReport(
+                checks=(),
+                candidate_pairs=0,
+                skipped_pairs=skipped_pairs,
+            )
+
+        # ---------------------------------------------------------
+        # NLI
+        # ---------------------------------------------------------
