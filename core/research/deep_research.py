@@ -58,12 +58,19 @@ class DeepResearchManager:
             max_personas=max_personas,
         )
 
-        self.pipeline = HybridResearchPipeline()
-        self.pipeline.client.timeout = 180.0
-
         self.verifier = (
             RetrievedEvidenceVerifier()
         )
+
+        # Pass the same verifier instance AND skip per-question
+        # verification. Verification runs once globally over merged
+        # evidence after all questions complete — avoids double-loading
+        # NLI + embedding models on 4GB GPUs.
+        self.pipeline = HybridResearchPipeline(
+            verifier=self.verifier,
+            skip_verification=True,
+        )
+        self.pipeline.client.timeout = 180.0
 
         self.synthesizer = (
             ResearchSynthesizer()
