@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import signal
 import subprocess
 from dataclasses import dataclass
@@ -24,17 +25,35 @@ class TestRunner:
 
     def run(
         self,
-        command: str,
+        command: str | list[str],
         cwd: str,
         timeout: int | None = None,
+        allow_shell: bool = False,
     ) -> TestResult:
         timeout = timeout or self.default_timeout
 
+        # Reject shell=True by default. The coding-agent backends pass
+        # command strings that may originate from model output; shlex
+        # splitting prevents metacharacter injection. Callers needing
+        # shell features (pipes, env expansion) must pass allow_shell=True.
+        if isinstance(command, str) and not allow_shell:
+            try:
+                argv: str | list[str] = shlex.split(command)
+            except ValueError as exc:
+                return TestResult(
+                    passed=False,
+                    command=command,
+                    output=f"Invalid command string: {exc}",
+                    returncode=-1,
+                )
+        else:
+            argv = command
+
         try:
             process = subprocess.Popen(
-                command,
+                argv,
                 cwd=cwd,
-                shell=True,
+                shell=allow_shell,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
