@@ -190,6 +190,23 @@ class HybridResearchPipeline:
         combined = list(normal_results)
 
         # -----------------------------------------------------
+        # Short-circuit: if primary search succeeded only via
+        # Wikipedia fallback, DDGS is clearly rate-limited.
+        # Running official-source discovery (which also uses DDGS)
+        # will just burn 10+ seconds per question for nothing.
+        # -----------------------------------------------------
+
+        if normal_results and all(
+            getattr(r, "source", "") == "wikipedia"
+            for r in normal_results
+        ):
+            logger.info(
+                "Skipping official-source discovery "
+                "(DDGS exhausted; using Wikipedia results)"
+            )
+            return self._deduplicate_results(combined)
+
+        # -----------------------------------------------------
         # Targeted official-source discovery
         # -----------------------------------------------------
 
