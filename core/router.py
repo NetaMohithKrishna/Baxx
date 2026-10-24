@@ -212,6 +212,16 @@ class Router:
 
             expression = self._normalize_math(text)
 
+            # Strip conversational prefixes before math check.
+            # 'what is 100 / 4' -> '100 / 4', "what's 2 + 3" -> '2 + 3'.
+            # _is_math() below still gates, so 'what is an esp32' -> 'an esp32' fails.
+            expression = re.sub(
+                r"^\s*(what\s+is|what'?s|how\s+much\s+is)\s+",
+                "",
+                expression,
+                flags=re.IGNORECASE,
+            )
+
             if self._is_math(expression):
                 return "calculator", {
                     "expression": expression,
