@@ -1,0 +1,9 @@
+{
+  "name": "facts",
+  "version": "1.0.0",
+  "description": "Ground-truth hardware reference facts",
+  "capabilities": ["factual_question"],
+  "entry_point": "core.facts:get_direct_answer",
+  "provenance": "builtin",
+  "permissions": ["facts"]
+}
