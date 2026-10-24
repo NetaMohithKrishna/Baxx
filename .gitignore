@@ -46,3 +46,13 @@ Thumbs.db
 data/*.db
 agent-sandbox/
 mini-review-test/
+.venv-trial/
+.venv-popos/
+__pycache__/
+*.pyc
+models/*.gguf
+data/*.db
+*.bak*
+*.before-*
+code_chunk_*
+ALL_CODE.md
