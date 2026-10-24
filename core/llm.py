@@ -50,6 +50,14 @@ class LLM:
             "cache_prompt": True,
             "n_ctx": CONTEXT_SIZE,
             "stream": False,
+            "stop": [
+                "User:",
+                "user:",
+                "Assistant:",
+                "assistant:",
+                "Baxx:",
+                "###",
+            ],
         }
 
         data = json.dumps(payload).encode("utf-8")
