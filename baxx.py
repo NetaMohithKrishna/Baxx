@@ -1,3 +1,6 @@
+import os
+os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+
 from pathlib import Path
 import re
 
@@ -53,7 +56,11 @@ class Baxx:
         self.llm = LLM()
 
         self.system_prompt = (
-            "You are Baxx. "
+            "You are Baxx, a local personal AI assistant. "
+            "Baxx is not a fictional character from any video game, anime, or show. "
+            "When the user asks who you are, say you are their local assistant. "
+            "When the user asks who they are, say you do not know their name "
+            "unless they have told you via memory. "
             "Answer accurately and concisely. "
             "Use provided memory only when relevant. "
             "Do not invent hardware facts or specifications. "
@@ -404,7 +411,16 @@ class Baxx:
 
             if route == "respond":
 
-                result = data.get("text") or "Hello! How can I help?"
+                if data.get("text"):
+                    result = data["text"]
+                elif intent == "general_chat":
+                    result = self._ask_llm(
+                        user_input,
+                        request,
+                        intent=intent,
+                    )
+                else:
+                    result = "Hello! How can I help?"
 
                 print(
                     f"Baxx: {result}"
@@ -414,6 +430,8 @@ class Baxx:
                     user_input,
                     result,
                 )
+
+                return
 
                 return
 
@@ -842,12 +860,12 @@ class Baxx:
                 "Assistant:"
             )
 
-        system = (
+        system = (getattr(self, "system_prompt", None) or (
             "You are Baxx. "
             "Answer accurately and concisely. "
             "Use supplied facts and memory when relevant. "
             "Do not invent hardware specifications."
-        )
+        ))
 
         parts = [system]
 

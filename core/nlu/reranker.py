@@ -110,9 +110,11 @@ def _load_model():
     import torch
     from sentence_transformers import SentenceTransformer
 
+    import os as _os
+    _force_cpu = _os.environ.get("BAXX_ACCELERATOR", "").strip().lower() == "cpu"
     device = (
         "cuda"
-        if torch.cuda.is_available()
+        if (torch.cuda.is_available() and not _force_cpu)
         else "cpu"
     )
 

@@ -593,7 +593,24 @@ def _hard_intent(
             "what day is today",
             "current date",
             "day and date",
+            "what's the time",
+            "whats the time",
+            "time now",
+            "date now",
+            "the current time",
+            "the current date",
+            "tell me the time",
+            "tell me the date",
+            "time is it",
         ),
+    ):
+        return IntentResult("date_time", "hard", 0.99)
+
+    # Bare "date" / "time" / "the date" / "time now" as a complete query.
+    # Substring matching would catch "update" and "sometimes", so fullmatch is required.
+    if re.fullmatch(
+        r"(the\s+)?(date|time)(\s+(now|today|please))?[?.!]*",
+        s.strip(),
     ):
         return IntentResult("date_time", "hard", 0.99)
 
