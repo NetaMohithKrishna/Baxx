@@ -1,0 +1,9 @@
+{
+  "name": "calculator",
+  "version": "1.0.0",
+  "description": "Deterministic AST-based arithmetic evaluator",
+  "capabilities": ["calculation"],
+  "entry_point": "tools.calculator:calculate",
+  "provenance": "builtin",
+  "permissions": ["calculation"]
+}

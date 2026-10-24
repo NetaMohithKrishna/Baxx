@@ -1,0 +1,9 @@
+{
+  "name": "memory",
+  "version": "1.0.0",
+  "description": "Multi-tier memory store with keyword scoring",
+  "capabilities": ["memory_recall", "memory_write", "memory_delete"],
+  "entry_point": "core.memory:Memory",
+  "provenance": "builtin",
+  "permissions": ["memory"]
+}

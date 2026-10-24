@@ -1,0 +1,9 @@
+{
+  "name": "date_time",
+  "version": "1.0.0",
+  "description": "Deterministic system date/time resolver",
+  "capabilities": ["date_time"],
+  "entry_point": "tools.date_time:get_datetime",
+  "provenance": "builtin",
+  "permissions": ["date_time"]
+}

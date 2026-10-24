@@ -1384,6 +1384,37 @@ Baxx commands:
         )
 
 
+# --- ToolGate auto-install (managed by core.integration.install) ---
+def _install_tool_gate() -> None:
+    """Wrap Baxx.__init__ so every instance gets a ToolGate attached. Idempotent."""
+    import sys as _sys
+    import logging as _log
+    _logger = _log.getLogger(__name__)
+
+    _mod = _sys.modules[__name__]
+    _Baxx = getattr(_mod, "Baxx", None)
+    if _Baxx is None:
+        return
+    if getattr(_Baxx.__init__, "_tool_gate_wrapped", False):
+        return
+
+    _original = _Baxx.__init__
+
+    def _gated(self, *args, **kwargs):
+        _original(self, *args, **kwargs)
+        try:
+            from core.integration.install import attach_gate
+            attach_gate(self, _mod)
+        except Exception as _exc:
+            _logger.debug("ToolGate attach failed: %s", _exc)
+
+    _gated._tool_gate_wrapped = True
+    _Baxx.__init__ = _gated
+
+
+_install_tool_gate()
+
+
 if __name__ == "__main__":
     import sys
 
