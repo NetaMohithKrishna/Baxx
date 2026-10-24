@@ -1,4 +1,5 @@
 import json
+import signal
 import time
 import urllib.error
 import urllib.request
@@ -73,14 +74,32 @@ class LLM:
 
         request_start = time.perf_counter()
 
-        try:
-            with urllib.request.urlopen(
-                request,
-                timeout=LLM_TIMEOUT,
-            ) as response:
+        class _LLMDeadline(BaseException):
+            pass
 
-                response_body = response.read().decode("utf-8")
-                status_code = response.status
+        def _deadline_handler(signum, frame):
+            raise _LLMDeadline()
+
+        _old_handler = signal.signal(signal.SIGALRM, _deadline_handler)
+        signal.alarm(int(LLM_TIMEOUT) + 5)
+
+        try:
+            try:
+                with urllib.request.urlopen(
+                    request,
+                    timeout=LLM_TIMEOUT,
+                ) as response:
+
+                    response_body = response.read().decode("utf-8")
+                    status_code = response.status
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, _old_handler)
+        except _LLMDeadline:
+            telemetry_request.error = "LLM hard deadline exceeded"
+            raise LLMError(
+                f"The local AI server exceeded the {LLM_TIMEOUT}s hard deadline."
+            )
 
         except urllib.error.URLError as exc:
 

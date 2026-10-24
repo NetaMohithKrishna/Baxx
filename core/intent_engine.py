@@ -454,6 +454,20 @@ def _hard_intent(
         "please do not forget that",
     )
 
+    # recall_and_forget_checks
+    # These MUST run before the write-phrase check. The write
+    # tuple contains 'remember' as a substring, so recall
+    # queries ('what do I remember about X') get misrouted without
+    # this guard.
+    _low = clean.lower()
+    if _low.startswith(("forget ", "forget about ", "delete ", "erase ", "remove ")):
+        return IntentResult("memory_delete", "hard", 0.99)
+    if _low.startswith((
+        "what do i remember", "what did i remember",
+        "what do i know about", "what do you know about",
+    )):
+        return IntentResult("memory_recall", "hard", 0.99)
+
     if any(
         clean.startswith(phrase)
         for phrase in memory_write_phrases
@@ -677,7 +691,7 @@ def _hard_intent(
 
     if (
         re.match(
-            r"^(what do you remember|"
+            r"^(what do (?:you|i) remember|"
             r"what did you save|"
             r"what did you store|"
             r"what did you keep|"
