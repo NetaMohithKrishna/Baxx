@@ -244,21 +244,21 @@ class Baxx:
                 return
 
 
-            if user_input.lower() == "/help":
+            if user_input.lower() == "/help" or user_input.lower().startswith("/help "):
 
                 request.route = "command"
 
                 self._help()
                 return
 
-            if user_input.lower() == "/status":
+            if user_input.lower() == "/status" or user_input.lower().startswith("/status "):
 
                 request.route = "command"
 
                 self._status()
                 return
 
-            if user_input.lower() == "/memory":
+            if user_input.lower() == "/memory" or user_input.lower().startswith("/memory "):
 
                 request.route = "command"
 
@@ -397,6 +397,28 @@ class Baxx:
 
             if intent:
                 self.last_intent = intent
+
+            # ------------------------------------------
+            # GREETING / THANKS FAST-PATH
+            # ------------------------------------------
+            # Match pure greeting/thanks (with optional punctuation,
+            # optional "baxx"). Anything with extra words falls through
+            # to normal routing (so "hi there" → LLM, "thanks for
+            # explaining" → LLM).
+            _greet_pat = r"^\s*(hi|hello|hey)( baxx)?[!.?,]*\s*$"
+            _thanks_pat = r"^\s*(thanks|thank you|much appreciated|i appreciate( it)?)[!.?,]*\s*$"
+
+            if re.fullmatch(_greet_pat, user_input, re.IGNORECASE):
+                result = "Hello! How can I help?"
+                print(f"Baxx: {result}")
+                self._record_turn(user_input, result)
+                return
+
+            if re.fullmatch(_thanks_pat, user_input, re.IGNORECASE):
+                result = "You're welcome!"
+                print(f"Baxx: {result}")
+                self._record_turn(user_input, result)
+                return
 
             # ------------------------------------------
             # EMPTY
