@@ -1090,8 +1090,10 @@ class Baxx:
             )
 
         return re.sub(
-            r"^\s*(?:forget|delete|remove)"
-            r"(?:\s+that)?\s*",
+            r"^\s*(?:forget|delete|remove|erase)"
+            r"(?:\s+(?:about|that|this))?"
+            r"(?:\s+(?:memory|memories|fact|facts|information|note|notes))?"
+            r"\s*",
             "",
             text.strip(),
             flags=re.IGNORECASE,
