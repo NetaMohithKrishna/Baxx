@@ -33,6 +33,13 @@ _INSTANCE_TOOLS = {
     ),
 }
 
+_BUILTIN_CAPABILITIES = {
+    "calculator": ["calculation"],
+    "date_time": ["date_time"],
+    "memory": ["memory_recall", "memory_write", "memory_delete"],
+    "facts": ["factual_question"],
+}
+
 
 def attach_gate(instance: Any, baxx_module: Any = None) -> None:
     try:
@@ -74,25 +81,46 @@ def _build_managers() -> tuple[Optional[Any], Optional[Any]]:
 
 
 def _bootstrap(integration: Optional[Any], activation: Optional[Any]) -> None:
-    """Non-persistent by default. discover() runs; activate() is opt-in."""
-    if integration is not None:
-        discover = getattr(integration, "discover", None)
-        if callable(discover):
-            try:
-                discover()
-            except Exception as exc:
-                logger.debug("discover failed: %s", exc)
+    """Register built-ins into the integration registry (discover → proposal → approve).
 
+    Opt-in via BAXX_TOOL_BOOTSTRAP=1. Idempotent: skips already-integrated tools.
+    Does NOT touch activation records; permission gate relies on integration state.
+    """
     if os.environ.get("BAXX_TOOL_BOOTSTRAP", "").lower() not in ("1", "true", "yes"):
         return
+    if integration is None:
+        logger.warning("bootstrap: integration manager is None; skipping")
+        return
 
-    if activation is not None:
-        for tool in _BUILTIN_TOOLS:
+    for tool, caps in _BUILTIN_CAPABILITIES.items():
+        try:
+            if integration.is_integrated(tool):
+                logger.info("bootstrap: %s already integrated", tool)
+                continue
+
+            # Step 1: discover (may fail if already discovered in a prior partial run)
             try:
-                activation.activate(tool)
-                logger.info("bootstrapped activation for %s", tool)
+                integration.discover(
+                    name=tool,
+                    description=f"Built-in {tool} tool",
+                )
+                logger.debug("bootstrap: discovered %s", tool)
             except Exception as exc:
-                logger.debug("activate(%s) failed: %s", tool, exc)
+                logger.debug("bootstrap: discover(%s) skipped: %s", tool, exc)
+
+            # Step 2: proposal
+            try:
+                integration.proposal(tool)
+                logger.debug("bootstrap: proposed %s", tool)
+            except Exception as exc:
+                logger.debug("bootstrap: proposal(%s) skipped: %s", tool, exc)
+
+            # Step 3: approve
+            record = integration.approve(tool, capabilities=caps)
+            state = getattr(getattr(record, "state", None), "value", record.state)
+            logger.info("bootstrap: %s -> %s", tool, state)
+        except Exception as exc:
+            logger.warning("bootstrap %s failed: %s", tool, exc)
 
 
 def _wrap_module_globals(gate: Any, baxx_module: Any) -> None:
