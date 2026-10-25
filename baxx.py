@@ -1042,22 +1042,33 @@ class Baxx:
         )):
             return False
 
-        # Fix/debug requests — 7B benchmark-proven unable
-        if any(w in lower for w in (
+        # FIX requests use the cloud-first chain (Phase 4c)
+        # Only allowed when cloud providers are configured.
+        is_fix_request = any(w in lower for w in (
             "fix ", "debug ", "broken", " bug", "bug ",
             "not working", "doesn't work", "does not work",
             "failing test", "test fails",
-        )):
-            return False
+        ))
+        if is_fix_request:
+            import os as _os
+            cloud_ready = bool(
+                _os.environ.get("GROQ_API_KEY")
+                or _os.environ.get("CEREBRAS_API_KEY")
+            )
+            if not cloud_ready:
+                return False
+
 
         # Must have a creation verb
         creation_verbs = (
             "add ", "create ", "write ", "implement ",
             "build ", "generate ", "make a ", "make an ",
         )
+        fix_verbs = ("fix ", "repair ", "debug ", "correct ")
         has_verb = (
             any(lower.startswith(v) for v in creation_verbs)
             or any((" " + v) in (" " + lower) for v in creation_verbs)
+            or any(lower.startswith(v) for v in fix_verbs)
         )
         if not has_verb:
             return False

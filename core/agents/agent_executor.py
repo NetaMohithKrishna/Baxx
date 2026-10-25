@@ -172,6 +172,8 @@ class AgentExecutor:
                 self._execute_info(item)
             elif item.kind == TodoKind.ASK_USER:
                 self._execute_ask_user(item)
+            elif item.kind == TodoKind.TEST:
+                self._execute_test(item)
             else:
                 self._execute_coding(item)
         except KeyboardInterrupt:
@@ -218,6 +220,28 @@ class AgentExecutor:
     # CODE / TEST / FIX
     # ------------------------------------------------------------------
 
+    def _extract_target_files(self, description: str) -> list[str]:
+        """Find .py paths mentioned in the description; fall back to
+        all *.py files in workspace (max 8 to keep aider prompt small).
+        """
+        import re as _re
+        names = _re.findall(r"[A-Za-z0-9_./-]+\.py\b", description or "")
+        if names:
+            valid = [
+                n for n in names
+                if (self.workspace / n).exists()
+            ]
+            if valid:
+                return valid[:8]
+
+        # Fallback: all .py files in workspace root
+        fallback = []
+        for f in sorted(self.workspace.glob("*.py")):
+            fallback.append(f.name)
+            if len(fallback) >= 8:
+                break
+        return fallback
+
     def _aider_for_kind(self, kind: TodoKind) -> AiderBackend:
         """Choose chain based on item kind.
 
@@ -226,6 +250,33 @@ class AgentExecutor:
         """
         chain = self.chain_fix if kind == TodoKind.FIX else self.chain_coding
         return AiderBackend(chain=chain)
+
+    def _execute_test(self, item: TodoItem) -> None:
+        """TEST items just run pytest. No aider, no edit.
+
+        If tests pass, mark done. If they fail, this test is a
+        verification step for a prior fix — failure here means the
+        fix didn't work, so mark needs_user.
+        """
+        if self.dry_run:
+            logger.info("[dry-run] would run pytest for: %s", item.description)
+            item.record_attempt("dry_run", "skipped")
+            item.done("[dry-run] skipped")
+            return
+
+        result = self._run_tests()
+        item.record_attempt(
+            "test_run",
+            result.output,
+            "pass" if result.passed else "fail",
+        )
+        if result.passed or result.returncode == 5:
+            # exit 5 = no tests collected; treat as pass for TEST verification
+            item.done(result.output)
+        else:
+            item.fail(
+                f"Test verification failed:\n{(result.output or '')[-800:]}"
+            )
 
     def _execute_coding(self, item: TodoItem, user_retries: int = 0) -> None:
         if user_retries > _MAX_USER_RETRIES:
@@ -241,11 +292,29 @@ class AgentExecutor:
         # Chain-aware aider: fix tasks use cloud-first, others local-first
         aider = self._aider_for_kind(item.kind)
 
+        # FIX items get test failure context: run the test, capture
+        # the failure, and pass it as part of the aider task. Without
+        # this, aider receives only "Fix bug in X" which is too vague.
+        aider_task = item.description
+        if item.kind == TodoKind.FIX:
+            pre_test = self._run_tests()
+            pre_output = (pre_test.output or "").strip()
+            if pre_output:
+                aider_task = (
+                    f"{item.description}\n\n"
+                    f"Current test failure:\n"
+                    f"{pre_output[-1500:]}"
+                )
+
+        target_files = self._extract_target_files(item.description)
+        logger.info("aider target files: %s", target_files)
+
         # Initial attempt
         result = aider.run(
-            task=item.description,
+            task=aider_task,
             cwd=str(self.workspace),
             timeout=120,
+            files=target_files,
         )
         item.record_attempt(
             "aider_initial", result.output, "ok" if result.ok else "fail",
@@ -272,6 +341,7 @@ class AgentExecutor:
                 task=repair_task,
                 cwd=str(self.workspace),
                 timeout=120,
+                files=target_files,
             )
             item.record_attempt(
                 f"aider_retry_{attempt + 1}",

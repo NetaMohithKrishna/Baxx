@@ -200,7 +200,7 @@ def default_registry() -> ProviderRegistry:
             rpm=15, rpd=1500,
             models=[
                 ModelSpec(
-                    id="gemini-2.5-flash",
+                    id="gemini-3.8-flash",
                     display_name="Gemini 2.5 Flash",
                     context=1000000,
                     capabilities=["chat", "reasoning", "large-context", "vision"],
