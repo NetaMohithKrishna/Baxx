@@ -771,7 +771,9 @@ def _hard_intent(
     # --------------------------------------------------------
 
     if re.search(
-        r"\b(remember|save|store|retain|keep|record|note|add)\b",
+        r"^\s*(?:please\s+)?(?:remember|save|store|retain|keep|record|note|add)\s+"
+            r"(?:this\b|that\b|it\b|the\s+following\b|"
+            r"to\s+memory\b|my\s+\w+|our\s+\w+)",
         s,
     ):
         if not re.search(
