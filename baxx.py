@@ -1075,9 +1075,21 @@ class Baxx:
 
         # Must reference a code artifact
         code_indicators = (
-            ".py", ".js", ".ts", ".go", ".rs", ".java",
+            # Source file extensions
+            ".py", ".js", ".ts", ".jsx", ".tsx",
+            ".go", ".rs", ".java", ".html", ".css",
+            ".sh", ".rb", ".php", ".c", ".cpp", ".h",
+            # Code constructs
             "function", "method", "class", "script",
-            "endpoint", "route", "module",
+            "endpoint", "route", "module", "api",
+            # Web/frontend
+            "website", "web page", "webpage", "web app",
+            "webapp", "landing page", "portfolio site",
+            "html page", "html file", "frontend",
+            # Common deliverable shapes
+            "cli tool", "command line tool", "shell script",
+            "bot", "game", "calculator app", "todo app",
+            "api server", "server that",
         )
         if not any(ind in lower for ind in code_indicators):
             return False
