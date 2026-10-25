@@ -31,10 +31,12 @@ class AiderBackend(AgentBackend):
         command: str = "aider",
         chain: str | None = None,
         per_candidate_timeout: int = 90,
+        skip_local_on_retry: bool = False,
     ) -> None:
         self.command = command
         self.chain = chain
         self.per_candidate_timeout = per_candidate_timeout
+        self.skip_local_on_retry = skip_local_on_retry
         self._resolver = None
 
     def _resolve_command(self) -> str | None:
@@ -179,6 +181,13 @@ class AiderBackend(AgentBackend):
             if remaining < 10:
                 failures.append(
                     f"{entry.provider.name}:{entry.model.id} (out of time)"
+                )
+                continue
+
+            if self.skip_local_on_retry and entry.provider.api_key_env is None:
+                failures.append(
+                    f"{entry.provider.name}:{entry.model.id} "
+                    "(local skipped on retry)"
                 )
                 continue
 

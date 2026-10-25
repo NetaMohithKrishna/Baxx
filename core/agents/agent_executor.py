@@ -174,6 +174,8 @@ class AgentExecutor:
                 self._execute_ask_user(item)
             elif item.kind == TodoKind.TEST:
                 self._execute_test(item)
+            elif item.kind == TodoKind.COMPLEX:
+                self._execute_complex_coding(item)
             else:
                 self._execute_coding(item)
         except KeyboardInterrupt:
@@ -221,8 +223,8 @@ class AgentExecutor:
     # ------------------------------------------------------------------
 
     def _extract_target_files(self, description: str) -> list[str]:
-        """Find .py paths mentioned in the description; fall back to
-        all *.py files in workspace (max 8 to keep aider prompt small).
+        """Find .py paths mentioned in the description; include test
+        files for verification context; fall back to all *.py files.
         """
         import re as _re
         names = _re.findall(r"[A-Za-z0-9_./-]+\.py\b", description or "")
@@ -232,6 +234,15 @@ class AgentExecutor:
                 if (self.workspace / n).exists()
             ]
             if valid:
+                # Include test files for context. Without them, aider
+                # models like Groq refuse to modify existing functions
+                # because they can't see the expected behavior.
+                test_files = [
+                    f.name for f in sorted(self.workspace.glob("test_*.py"))
+                ]
+                for tf in test_files:
+                    if tf not in valid:
+                        valid.append(tf)
                 return valid[:8]
 
         # Fallback: all .py files in workspace root
@@ -277,6 +288,112 @@ class AgentExecutor:
             item.fail(
                 f"Test verification failed:\n{(result.output or '')[-800:]}"
             )
+
+    def _has_unresolved_todos(self, files: list[str]) -> bool:
+        """True if any target file still has a TODO or NotImplementedError."""
+        for fname in files:
+            path = self.workspace / fname
+            if not path.exists():
+                continue
+            try:
+                content = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if "TODO" in content or "NotImplementedError" in content:
+                return True
+        return False
+
+    def _execute_complex_coding(self, item: TodoItem) -> None:
+        """Two-stage handoff: local scaffolds, cloud completes.
+
+        Stage 1 (local): produce structural draft with TODOs.
+        Stage 2 (cloud): fill in TODOs, preserve signatures.
+        Stage 3 (verify): run tests, fall back to _execute_coding on failure.
+        """
+        if self.dry_run:
+            logger.info("[dry-run] would run complex handoff for: %s", item.description)
+            item.record_attempt("dry_run", "skipped")
+            item.done("[dry-run] skipped")
+            return
+
+        files = self._extract_target_files(item.description)
+        logger.info("complex handoff, target files: %s", files)
+
+        # ---- Stage 1: local scaffold ----
+        aider_local = self._aider_for_kind(TodoKind.CODE)  # coding chain
+        scaffold_task = (
+            f"{item.description}\n\n"
+            "PRODUCE STRUCTURAL DRAFT ONLY:\n"
+            "- Function/class signatures\n"
+            "- Docstrings\n"
+            "- Import statements\n"
+            "- TODO comments for implementation\n"
+            "- 'return None' or 'pass' for stubs\n"
+            "Do NOT implement the algorithm logic.\n"
+        )
+        scaffold = aider_local.run(
+            task=scaffold_task,
+            cwd=str(self.workspace),
+            timeout=120,
+            files=files,
+        )
+        item.record_attempt(
+            "local_scaffold", scaffold.output,
+            "ok" if scaffold.ok else "fail",
+        )
+
+        if not scaffold.ok:
+            logger.warning("local scaffold failed: %s", scaffold.error)
+            # Fall back to single-stage cloud (regular coding flow)
+            self._execute_coding(item)
+            return
+
+        # ---- Decide: does this need cloud? ----
+        needs_cloud = self._has_unresolved_todos(files)
+        if not needs_cloud:
+            # Local actually completed it — just verify
+            test = self._run_tests()
+            if self._is_pass(test, item.kind):
+                item.done("local completed full implementation")
+                return
+            logger.info("local completed but tests fail; escalating to cloud")
+
+        # ---- Stage 2: cloud completes ----
+        aider_cloud = self._aider_for_kind(TodoKind.FIX)  # cloud-first chain
+        complete_task = (
+            f"Implement all TODO comments in: {', '.join(files)}\n\n"
+            f"Original requirements: {item.description}\n\n"
+            "Rules:\n"
+            "- Replace stubs with working implementations\n"
+            "- Keep existing function signatures and docstrings\n"
+            "- Do not remove unrelated code\n"
+            "- Make the tests pass\n"
+        )
+        complete = aider_cloud.run(
+            task=complete_task,
+            cwd=str(self.workspace),
+            timeout=120,
+            files=files,
+        )
+        item.record_attempt(
+            "cloud_complete", complete.output,
+            "ok" if complete.ok else "fail",
+        )
+
+        if not complete.ok:
+            item.fail(f"cloud completion failed: {complete.error}")
+            return
+
+        # ---- Stage 3: verify ----
+        test = self._run_tests()
+        if self._is_pass(test, item.kind):
+            item.done("local scaffold + cloud completion, tests pass")
+            return
+
+        # Cloud's work didn't pass tests — try the standard retry loop
+        logger.info("cloud completion passed aider but tests fail; retrying")
+        item.record_attempt("test_after_cloud", test.output, "fail")
+        self._execute_coding(item)
 
     def _execute_coding(self, item: TodoItem, user_retries: int = 0) -> None:
         if user_retries > _MAX_USER_RETRIES:
@@ -329,6 +446,12 @@ class AgentExecutor:
         if self._is_pass(test, item.kind):
             item.done(test.output)
             return
+
+        # Test failure — switch to FIX chain (cloud-first).
+        # Retry with skip_local_on_retry so we don't fall back to the
+        # same model that already produced the wrong answer.
+        from .aider_backend import AiderBackend as _AB
+        aider = _AB(chain=self.chain_fix, skip_local_on_retry=True)
 
         # Retry loop (with failure context)
         for attempt in range(self.max_aider_retries):
