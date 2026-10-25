@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "providers": {
+    "local": {
+      "name": "local",
+      "display_name": "Local llama-server",
+      "base_url": "http://127.0.0.1:8080/v1",
+      "api_key_env": null,
+      "training_uses_data": false,
+      "cost_tier": "free",
+      "rpm": 0,
+      "rpd": 0,
+      "enabled": true,
+      "models": [
+        {
+          "id": "baxx-local-qwen2.5-7b",
+          "display_name": "Qwen 2.5 7B",
+          "context": 32768,
+          "capabilities": [
+            "chat",
+            "coding",
+            "reasoning",
+            "synthesis"
+          ],
+          "tags": [
+            "local",
+            "private"
+          ]
+        }
+      ],
+      "notes": ""
+    },
+    "groq": {
+      "name": "groq",
+      "display_name": "Groq",
+      "base_url": "https://api.groq.com/openai/v1",
+      "api_key_env": "GROQ_API_KEY",
+      "training_uses_data": false,
+      "cost_tier": "free",
+      "rpm": 30,
+      "rpd": 1000,
+      "enabled": true,
+      "models": [
+        {
+          "id": "openai/gpt-oss-120b",
+          "display_name": "GPT-OSS 120B",
+          "context": 131072,
+          "capabilities": [
+            "reasoning",
+            "coding",
+            "large-context"
+          ],
+          "tags": []
+        },
+        {
+          "id": "llama-3.3-70b-versatile",
+          "display_name": "Llama 3.3 70B",
+          "context": 32768,
+          "capabilities": [
+            "chat",
+            "reasoning"
+          ],
+          "tags": []
+        }
+      ],
+      "notes": ""
+    },
+    "cerebras": {
+      "name": "cerebras",
+      "display_name": "Cerebras",
+      "base_url": "https://api.cerebras.ai/v1",
+      "api_key_env": "CEREBRAS_API_KEY",
+      "training_uses_data": false,
+      "cost_tier": "free",
+      "rpm": 30,
+      "rpd": 14400,
+      "enabled": true,
+      "models": [
+        {
+          "id": "gpt-oss-120b",
+          "display_name": "GPT-OSS 120B",
+          "context": 131072,
+          "capabilities": [
+            "reasoning",
+            "coding",
+            "large-context"
+          ],
+          "tags": []
+        }
+      ],
+      "notes": ""
+    },
+    "gemini": {
+      "name": "gemini",
+      "display_name": "Google Gemini",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+      "api_key_env": "GEMINI_API_KEY",
+      "training_uses_data": true,
+      "cost_tier": "free",
+      "rpm": 15,
+      "rpd": 1500,
+      "enabled": true,
+      "models": [
+        {
+          "id": "gemini-3.8-flash",
+          "display_name": "Gemini 2.5 Flash",
+          "context": 1000000,
+          "capabilities": [
+            "chat",
+            "reasoning",
+            "large-context",
+            "vision"
+          ],
+          "tags": []
+        }
+      ],
+      "notes": ""
+    }
+  }
+}
