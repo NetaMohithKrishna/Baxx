@@ -246,11 +246,14 @@ class AiderBackend(AgentBackend):
                     f"env var {entry.provider.api_key_env} not set"
                 )
 
+        # Pass credentials via environment variables, not CLI flags.
+        # - Avoids exposing the key in `ps aux` (flag would be visible)
+        # - Avoids the fragile flag path where an empty flag value makes
+        #   litellm fall back to looking for OPENAI_API_KEY and fail with
+        #   a confusing "Missing credentials" error
         command = [
             resolved,
             "--model", f"openai/{entry.model.id}",
-            "--openai-api-base", entry.provider.base_url,
-            "--openai-api-key", api_key,
             "--message", task,
             "--yes",
             "--no-stream",
@@ -270,6 +273,8 @@ class AiderBackend(AgentBackend):
 
         env = os.environ.copy()
         env["BROWSER"] = "/bin/true"
+        env["OPENAI_API_KEY"] = api_key
+        env["OPENAI_API_BASE"] = entry.provider.base_url
 
         process = subprocess.Popen(
             command,
