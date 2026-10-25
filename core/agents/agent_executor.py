@@ -92,6 +92,8 @@ class AgentExecutor:
         dry_run: bool = False,
         aider: AiderBackend | None = None,
         tester: TestRunner | None = None,
+        chain_coding: str = "coding",
+        chain_fix: str = "fix",
     ):
         self.workspace = Path(workspace).resolve()
         if not self.workspace.is_dir():
@@ -100,6 +102,8 @@ class AgentExecutor:
         self.aider = aider or AiderBackend()
         self.tester = tester or TestRunner(default_timeout=60)
         self._llm = None
+        self.chain_coding = chain_coding
+        self.chain_fix = chain_fix
 
         self.test_command = test_command
         self.max_aider_retries = max_aider_retries
@@ -214,6 +218,15 @@ class AgentExecutor:
     # CODE / TEST / FIX
     # ------------------------------------------------------------------
 
+    def _aider_for_kind(self, kind: TodoKind) -> AiderBackend:
+        """Choose chain based on item kind.
+
+        fix  -> cloud-first chain (local 7B can't reason about failures)
+        code/test -> local-first chain (fast, free, works for additive)
+        """
+        chain = self.chain_fix if kind == TodoKind.FIX else self.chain_coding
+        return AiderBackend(chain=chain)
+
     def _execute_coding(self, item: TodoItem, user_retries: int = 0) -> None:
         if user_retries > _MAX_USER_RETRIES:
             item.needs_user("too many user retries")
@@ -225,8 +238,11 @@ class AgentExecutor:
             item.done("[dry-run] skipped")
             return
 
+        # Chain-aware aider: fix tasks use cloud-first, others local-first
+        aider = self._aider_for_kind(item.kind)
+
         # Initial attempt
-        result = self.aider.run(
+        result = aider.run(
             task=item.description,
             cwd=str(self.workspace),
             timeout=120,
@@ -252,7 +268,7 @@ class AgentExecutor:
                 f"Previous attempt failed:\n{test.output}\n\n"
                 f"Fix the implementation so tests pass."
             )
-            retry = self.aider.run(
+            retry = aider.run(
                 task=repair_task,
                 cwd=str(self.workspace),
                 timeout=120,
