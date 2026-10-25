@@ -17,6 +17,13 @@ from .registry import (
     default_registry,
 )
 from .quota import QuotaTracker
+from .chains import (
+    ChainManager,
+    ChainResolver,
+    ChainResolution,
+    ResolutionEntry,
+    Rejection,
+)
 from .health import HealthChecker, HealthReport
 
 __all__ = [
@@ -29,6 +36,11 @@ __all__ = [
     "RegistryError",
     "default_registry",
     "QuotaTracker",
+    "ChainManager",
+    "ChainResolver",
+    "ChainResolution",
+    "ResolutionEntry",
+    "Rejection",
     "HealthChecker",
     "HealthReport",
 ]
