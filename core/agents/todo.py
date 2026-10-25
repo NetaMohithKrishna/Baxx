@@ -22,6 +22,7 @@ from typing import Any
 
 class TodoKind(str, Enum):
     CODE = "code"
+    COMPLEX = "complex"   # multi-file or substantial task — use handoff
     TEST = "test"
     FIX = "fix"
     INFO = "info"
@@ -38,7 +39,12 @@ class TodoStatus(str, Enum):
     SKIPPED = "skipped"
 
 
-_CODING_KINDS = {TodoKind.CODE, TodoKind.TEST, TodoKind.FIX}
+_CODING_KINDS = {
+    TodoKind.CODE,
+    TodoKind.COMPLEX,
+    TodoKind.TEST,
+    TodoKind.FIX,
+}
 
 
 @dataclass

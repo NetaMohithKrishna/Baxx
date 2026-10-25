@@ -39,7 +39,14 @@ OUTPUT SCHEMA — return ONLY valid JSON, nothing else:
 RULES:
 - Max {max_items} items. Typical is 2-4.
 - "description" is one short imperative sentence, max {max_desc} chars.
-- "kind" must be exactly one of: code, test, fix, info, ask_user.
+- "kind" must be exactly one of: code, complex, test, fix, info, ask_user.
+- Use "code" for simple single-file additions (one function, one small change).
+- Use "complex" for tasks needing multiple files, substantial logic,
+  or a full feature implementation. The executor handles complex items
+  with a two-stage local-scaffold + cloud-complete flow.
+- Use "fix" when the request explicitly says "the test expects",
+  "so the test passes", "the test fails", or otherwise references an
+  existing failing test. The executor uses cloud-first for fix items.
 - Use "code" to create or modify implementation files.
 - Use "test" to add or run verification tests.
 - Use "fix" only to repair a bug in existing code.
@@ -73,6 +80,14 @@ Output:
 User: "Make it better"
 Output:
 {{"items": [{{"description": "Ask user what to improve", "kind": "ask_user"}}]}}
+
+User: "Add user authentication with login and logout to the Flask app"
+Output:
+{{"items": [{{"description": "Implement login, logout, and session handling in auth module", "kind": "complex"}}]}}
+
+User: "Add a helper function is_even to utils.py"
+Output:
+{{"items": [{{"description": "Add is_even(n) to utils.py", "kind": "code"}}]}}
 
 User: "Fix the bug in calc.py so the test passes"
 Output:
