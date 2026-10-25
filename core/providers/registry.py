@@ -124,9 +124,11 @@ class ProviderRegistry:
 
 
 def default_registry() -> ProviderRegistry:
-    """Load registry; seed with local provider if empty."""
+    """Load registry; seed any missing built-in providers."""
     reg = ProviderRegistry()
-    if not reg.list():
+    existing = {p.name for p in reg.list()}
+
+    if "local" not in existing:
         reg.add(ProviderSpec(
             name="local",
             display_name="Local llama-server",
@@ -142,4 +144,68 @@ def default_registry() -> ProviderRegistry:
                 tags=["local", "private"],
             )],
         ))
+
+    if "groq" not in existing:
+        reg.add(ProviderSpec(
+            name="groq",
+            display_name="Groq",
+            base_url="https://api.groq.com/openai/v1",
+            api_key_env="GROQ_API_KEY",
+            training_uses_data=False,
+            cost_tier="free",
+            rpm=30, rpd=1000,
+            models=[
+                ModelSpec(
+                    id="openai/gpt-oss-120b",
+                    display_name="GPT-OSS 120B",
+                    context=131072,
+                    capabilities=["reasoning", "coding", "large-context"],
+                ),
+                ModelSpec(
+                    id="llama-3.3-70b-versatile",
+                    display_name="Llama 3.3 70B",
+                    context=32768,
+                    capabilities=["chat", "reasoning"],
+                ),
+            ],
+        ))
+
+    if "cerebras" not in existing:
+        reg.add(ProviderSpec(
+            name="cerebras",
+            display_name="Cerebras",
+            base_url="https://api.cerebras.ai/v1",
+            api_key_env="CEREBRAS_API_KEY",
+            training_uses_data=False,
+            cost_tier="free",
+            rpm=30, rpd=14400,
+            models=[
+                ModelSpec(
+                    id="gpt-oss-120b",
+                    display_name="GPT-OSS 120B",
+                    context=131072,
+                    capabilities=["reasoning", "coding", "large-context"],
+                ),
+            ],
+        ))
+
+    if "gemini" not in existing:
+        reg.add(ProviderSpec(
+            name="gemini",
+            display_name="Google Gemini",
+            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+            api_key_env="GEMINI_API_KEY",
+            training_uses_data=True,
+            cost_tier="free",
+            rpm=15, rpd=1500,
+            models=[
+                ModelSpec(
+                    id="gemini-2.5-flash",
+                    display_name="Gemini 2.5 Flash",
+                    context=1000000,
+                    capabilities=["chat", "reasoning", "large-context", "vision"],
+                ),
+            ],
+        ))
+
     return reg

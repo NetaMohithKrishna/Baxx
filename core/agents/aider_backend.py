@@ -1,3 +1,14 @@
+"""Aider backend.
+
+Two modes:
+  Legacy (no chain): single aider subprocess, same as before.
+  Chain (chain=...): walks ChainResolver candidates, uses first success.
+
+Success for a chain candidate = exit 0 AND "Applied edit" in output.
+Candidates rejected by the resolver (missing env, disabled, quota,
+privacy) are skipped without spawning aider.
+"""
+
 from __future__ import annotations
 
 import os
@@ -6,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .base import AgentBackend, AgentResult
@@ -14,8 +26,16 @@ from .base import AgentBackend, AgentResult
 class AiderBackend(AgentBackend):
     name = "aider"
 
-    def __init__(self, command: str = "aider") -> None:
+    def __init__(
+        self,
+        command: str = "aider",
+        chain: str | None = None,
+        per_candidate_timeout: int = 90,
+    ) -> None:
         self.command = command
+        self.chain = chain
+        self.per_candidate_timeout = per_candidate_timeout
+        self._resolver = None
 
     def _resolve_command(self) -> str | None:
         if shutil.which(self.command) is not None:
@@ -28,32 +48,54 @@ class AiderBackend(AgentBackend):
     def available(self) -> bool:
         return self._resolve_command() is not None
 
+    def _get_resolver(self):
+        if self._resolver is None:
+            from core.providers import (
+                ProviderRegistry, ChainManager, ChainResolver,
+                QuotaTracker, HealthChecker,
+            )
+            self._resolver = ChainResolver(
+                registry=ProviderRegistry(),
+                chains=ChainManager(),
+                quota=QuotaTracker(),
+                health=HealthChecker(),
+            )
+        return self._resolver
+
+    # ----------------------------------------------------------------
+    # Public entry
+    # ----------------------------------------------------------------
+
     def run(
         self,
         task: str,
         cwd: str,
         timeout: int = 300,
     ) -> AgentResult:
+        if self.chain:
+            return self._run_chain(task, cwd, timeout)
+        return self._run_legacy(task, cwd, timeout)
+
+    # ----------------------------------------------------------------
+    # Legacy path (no chain) — unchanged behavior
+    # ----------------------------------------------------------------
+
+    def _run_legacy(
+        self,
+        task: str,
+        cwd: str,
+        timeout: int,
+    ) -> AgentResult:
         resolved = self._resolve_command()
         if not resolved:
             return AgentResult(
-                ok=False,
-                agent=self.name,
-                task=task,
-                error="Aider is not installed.",
+                ok=False, agent=self.name, task=task,
+                data={}, error="Aider is not installed.",
             )
 
-        command = [
-            resolved,
-            "--message",
-            task,
-        ]
+        command = [resolved, "--message", task]
 
-        extra = os.environ.get(
-            "BAXX_AIDER_ARGS",
-            "",
-        ).strip()
-
+        extra = os.environ.get("BAXX_AIDER_ARGS", "").strip()
         if extra:
             command.extend(shlex.split(extra))
 
@@ -67,29 +109,16 @@ class AiderBackend(AgentBackend):
                 text=True,
                 start_new_session=True,
             )
-
             try:
-                output, _ = process.communicate(
-                    timeout=timeout
-                )
+                output, _ = process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 if process.poll() is None:
-                    os.killpg(
-                        process.pid,
-                        signal.SIGKILL,
-                    )
-
+                    os.killpg(process.pid, signal.SIGKILL)
                 output, _ = process.communicate()
-
                 return AgentResult(
-                    ok=False,
-                    agent=self.name,
-                    task=task,
-                    output=output or "",
-                    error=(
-                        f"Aider timed out after "
-                        f"{timeout} seconds."
-                    ),
+                    ok=False, agent=self.name, task=task,
+                    output=output or "", data={},
+                    error=f"Aider timed out after {timeout} seconds.",
                 )
 
             return AgentResult(
@@ -102,19 +131,174 @@ class AiderBackend(AgentBackend):
                     "command": command,
                 },
                 error=(
-                    None
-                    if process.returncode == 0
-                    else (
-                        f"Aider exited with "
-                        f"code {process.returncode}."
-                    )
+                    None if process.returncode == 0
+                    else f"Aider exited with code {process.returncode}."
                 ),
             )
-
         except OSError as exc:
             return AgentResult(
-                ok=False,
-                agent=self.name,
-                task=task,
-                error=str(exc),
+                ok=False, agent=self.name, task=task,
+                data={}, error=str(exc),
             )
+
+    # ----------------------------------------------------------------
+    # Chain path
+    # ----------------------------------------------------------------
+
+    def _run_chain(
+        self,
+        task: str,
+        cwd: str,
+        timeout: int,
+    ) -> AgentResult:
+        resolver = self._get_resolver()
+        resolution = resolver.resolve(self.chain)
+
+        if not resolution:
+            reasons = "; ".join(
+                f"{r.provider_name}:{r.model_id} ({r.reason})"
+                for r in resolution.rejections[:5]
+            )
+            return AgentResult(
+                ok=False, agent=self.name, task=task,
+                data={"chain": self.chain, "rejections": reasons},
+                error=f"no usable candidates in chain {self.chain!r}: {reasons}",
+            )
+
+        deadline = time.time() + timeout
+        failures: list[str] = []
+
+        for entry in resolution.entries:
+            remaining = int(deadline - time.time())
+            if remaining < 10:
+                failures.append(
+                    f"{entry.provider.name}:{entry.model.id} (out of time)"
+                )
+                continue
+
+            per_timeout = min(self.per_candidate_timeout, remaining)
+            try:
+                result = self._run_single_aider(
+                    task=task, cwd=cwd, entry=entry, timeout=per_timeout,
+                )
+            except Exception as exc:
+                failures.append(
+                    f"{entry.provider.name}:{entry.model.id} "
+                    f"({type(exc).__name__}: {exc})"
+                )
+                continue
+
+            output = result.output or ""
+            applied = "Applied edit" in output
+            if result.ok and applied:
+                try:
+                    resolver.quota.record(entry.provider.name)
+                except Exception:
+                    pass
+                result.data = result.data or {}
+                result.data["provider"] = entry.provider.name
+                result.data["model"] = entry.model.id
+                result.data["chain"] = self.chain
+                return result
+
+            reason = (
+                "no 'Applied edit' in output" if result.ok
+                else (result.error or "unknown failure")
+            )
+            failures.append(
+                f"{entry.provider.name}:{entry.model.id} ({reason})"
+            )
+
+        summary = "; ".join(failures)
+        return AgentResult(
+            ok=False, agent=self.name, task=task,
+            output="", data={"chain": self.chain, "failures": summary},
+            error=(
+                f"all {len(resolution.entries)} chain candidates for "
+                f"{self.chain!r} failed: {summary}"
+            ),
+        )
+
+    def _run_single_aider(
+        self,
+        task: str,
+        cwd: str,
+        entry,
+        timeout: int,
+    ) -> AgentResult:
+        resolved = self._resolve_command()
+        if not resolved:
+            raise RuntimeError("aider not installed")
+
+        api_key = "sk-local-dummy"
+        if entry.provider.api_key_env:
+            api_key = os.environ.get(entry.provider.api_key_env, "")
+            if not api_key:
+                raise RuntimeError(
+                    f"env var {entry.provider.api_key_env} not set"
+                )
+
+        command = [
+            resolved,
+            "--model", f"openai/{entry.model.id}",
+            "--openai-api-base", entry.provider.base_url,
+            "--openai-api-key", api_key,
+            "--message", task,
+            "--yes",
+            "--no-stream",
+            "--no-git",
+            "--no-check-update",
+            "--no-show-model-warnings",
+            "--no-gitignore",
+            "--map-tokens", "0",
+        ]
+
+        extra = os.environ.get("BAXX_AIDER_ARGS", "").strip()
+        if extra:
+            command.extend(shlex.split(extra))
+
+        env = os.environ.copy()
+        env["BROWSER"] = "/bin/true"
+
+        process = subprocess.Popen(
+            command,
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+            env=env,
+        )
+
+        try:
+            output, _ = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+            output, _ = process.communicate()
+            return AgentResult(
+                ok=False, agent=self.name, task=task,
+                output=output or "", data={"command": command},
+                error=f"timed out after {timeout}s",
+            )
+
+        return AgentResult(
+            ok=process.returncode == 0,
+            agent=self.name,
+            task=task,
+            output=output or "",
+            data={
+                "returncode": process.returncode,
+                "command": command,
+                "provider": entry.provider.name,
+                "model": entry.model.id,
+            },
+            error=(
+                None if process.returncode == 0
+                else f"aider exit {process.returncode}"
+            ),
+        )

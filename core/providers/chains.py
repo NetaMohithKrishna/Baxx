@@ -100,11 +100,28 @@ class ChainManager:
         self._default = str(data.get("default_chain", "default"))
 
     def _seed_defaults(self) -> None:
-        """If no chains file exists, seed with local-only."""
+        """If no chains file exists, seed with sensible defaults.
+
+        Cloud fallbacks are included but rejected by the resolver until
+        their env vars are set (e.g., export GROQ_API_KEY=...).
+        """
         self._chains = {
             "default": ["local:baxx-local-qwen2.5-7b"],
-            "coding": ["local:baxx-local-qwen2.5-7b"],
-            "reasoning": ["local:baxx-local-qwen2.5-7b"],
+            "coding": [
+                "local:baxx-local-qwen2.5-7b",
+                "groq:openai/gpt-oss-120b",
+            ],
+            "fix": [
+                "groq:openai/gpt-oss-120b",
+                "cerebras:gpt-oss-120b",
+                "local:baxx-local-qwen2.5-7b",
+            ],
+            "reasoning": [
+                "groq:openai/gpt-oss-120b",
+                "cerebras:gpt-oss-120b",
+                "gemini:gemini-2.5-flash",
+                "local:baxx-local-qwen2.5-7b",
+            ],
             "chat": ["local:baxx-local-qwen2.5-7b"],
             "cheap": ["local:baxx-local-qwen2.5-7b"],
         }
