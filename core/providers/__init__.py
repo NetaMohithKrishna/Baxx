@@ -25,6 +25,7 @@ from .chains import (
     Rejection,
 )
 from .health import HealthChecker, HealthReport
+from .commands import _cmd_providers, _cmd_chains
 
 __all__ = [
     "CAPABILITIES",
@@ -43,4 +44,6 @@ __all__ = [
     "Rejection",
     "HealthChecker",
     "HealthReport",
+    "_cmd_providers",
+    "_cmd_chains",
 ]
