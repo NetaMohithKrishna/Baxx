@@ -21,6 +21,18 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/research":   _cmd_research,
         "/nlu":        _cmd_nlu,
     }
+
+    # Lazy import so a broken providers package doesn't break all
+    # slash commands. If import fails, providers/chain commands are
+    # simply absent rather than crashing the dispatcher.
+    try:
+        from core.providers import (
+            _cmd_providers, _cmd_chains,
+        )
+        handlers["/providers"] = _cmd_providers
+        handlers["/chains"] = _cmd_chains
+    except Exception:
+        pass
     fn = handlers.get(cmd)
     if fn is None:
         return False
