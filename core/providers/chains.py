@@ -119,7 +119,7 @@ class ChainManager:
             "reasoning": [
                 "groq:openai/gpt-oss-120b",
                 "cerebras:gpt-oss-120b",
-                "gemini:gemini-2.5-flash",
+                "gemini:gemini-3.8-flash",
                 "local:baxx-local-qwen2.5-7b",
             ],
             "chat": ["local:baxx-local-qwen2.5-7b"],

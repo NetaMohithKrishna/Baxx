@@ -71,10 +71,11 @@ class AiderBackend(AgentBackend):
         task: str,
         cwd: str,
         timeout: int = 300,
+        files: list[str] | None = None,
     ) -> AgentResult:
         if self.chain:
-            return self._run_chain(task, cwd, timeout)
-        return self._run_legacy(task, cwd, timeout)
+            return self._run_chain(task, cwd, timeout, files or [])
+        return self._run_legacy(task, cwd, timeout, files or [])
 
     # ----------------------------------------------------------------
     # Legacy path (no chain) — unchanged behavior
@@ -85,6 +86,7 @@ class AiderBackend(AgentBackend):
         task: str,
         cwd: str,
         timeout: int,
+        files: list[str],
     ) -> AgentResult:
         resolved = self._resolve_command()
         if not resolved:
@@ -98,6 +100,9 @@ class AiderBackend(AgentBackend):
         extra = os.environ.get("BAXX_AIDER_ARGS", "").strip()
         if extra:
             command.extend(shlex.split(extra))
+
+        # Aider needs file paths as trailing args to have context
+        command.extend(files)
 
         try:
             process = subprocess.Popen(
@@ -150,6 +155,7 @@ class AiderBackend(AgentBackend):
         task: str,
         cwd: str,
         timeout: int,
+        files: list[str],
     ) -> AgentResult:
         resolver = self._get_resolver()
         resolution = resolver.resolve(self.chain)
@@ -180,6 +186,7 @@ class AiderBackend(AgentBackend):
             try:
                 result = self._run_single_aider(
                     task=task, cwd=cwd, entry=entry, timeout=per_timeout,
+                    files=files,
                 )
             except Exception as exc:
                 failures.append(
@@ -225,6 +232,7 @@ class AiderBackend(AgentBackend):
         cwd: str,
         entry,
         timeout: int,
+        files: list[str],
     ) -> AgentResult:
         resolved = self._resolve_command()
         if not resolved:
@@ -256,6 +264,9 @@ class AiderBackend(AgentBackend):
         extra = os.environ.get("BAXX_AIDER_ARGS", "").strip()
         if extra:
             command.extend(shlex.split(extra))
+
+        # Aider needs file paths as trailing args to have context
+        command.extend(files)
 
         env = os.environ.copy()
         env["BROWSER"] = "/bin/true"

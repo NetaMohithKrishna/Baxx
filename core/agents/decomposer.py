@@ -74,6 +74,17 @@ User: "Make it better"
 Output:
 {{"items": [{{"description": "Ask user what to improve", "kind": "ask_user"}}]}}
 
+User: "Fix the bug in calc.py so the test passes"
+Output:
+{{"items": [{{"description": "Correct calculate(a,b) in calc.py so calculate(2,3) returns 6", "kind": "fix"}}]}}
+
+CRITICAL for fix tasks:
+- Fix items must be SPECIFIC about what to change. Not "Fix bug in calc.py"
+  but "Correct calculate(a,b) in calc.py so calculate(2,3) returns 6".
+- Include: filename + function name + what the correct behavior should be.
+- Do NOT generate a separate "Run test" item — the executor runs tests
+  automatically after each fix. One fix item is enough.
+
 Now process:
 {task}
 

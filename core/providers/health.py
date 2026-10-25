@@ -59,7 +59,12 @@ class HealthChecker:
                 return report
 
         url = spec.base_url.rstrip("/") + "/models"
-        headers = {"Accept": "application/json"}
+        headers = {
+            "Accept": "application/json",
+            # Some cloud APIs (Groq, Cloudflare-fronted) block the
+            # default Python-urllib User-Agent with HTTP 403.
+            "User-Agent": "Baxx-Health/1.0 (https://github.com/NetaMohithKrishna/Baxx)",
+        }
         if spec.api_key_env:
             headers["Authorization"] = f"Bearer {os.environ[spec.api_key_env]}"
 
@@ -67,10 +72,14 @@ class HealthChecker:
         start = time.perf_counter()
         try:
             with urlopen(req, timeout=PROBE_TIMEOUT) as resp:
-                body = resp.read(2048)
+                # just check HTTP status — don't parse JSON body.
+                # Providers return wildly different payload sizes;
+                # reading a fixed byte count produces truncated JSON
+                # on providers with verbose /v1/models listings.
                 if resp.status >= 400:
                     raise RuntimeError(f"HTTP {resp.status}")
-                json.loads(body.decode("utf-8", errors="replace") or "{}")
+                # Drain small amount to keep connection clean
+                resp.read(64)
             elapsed_ms = (time.perf_counter() - start) * 1000.0
             report = HealthReport(
                 name=spec.name,
