@@ -7,6 +7,33 @@ from typing import Any
 from core.resources.capabilities import CapabilityRegistry
 
 
+_CAPABILITY_ALIASES: dict[str, str] = {
+    "calculate": "calculation",
+    "calculator": "calculation",
+    "math": "calculation",
+    "arithmetic": "calculation",
+    "remember": "memory_write",
+    "save": "memory_write",
+    "store": "memory_write",
+    "recall": "memory_recall",
+    "retrieve": "memory_recall",
+    "forget": "memory_delete",
+    "delete_memory": "memory_delete",
+    "time": "date_time",
+    "date": "date_time",
+    "facts": "factual_question",
+    "fact": "factual_question",
+    "code": "coding",
+    "code_generation": "coding",
+    "generate_code": "coding",
+    "summary": "summarization",
+    "summarize": "summarization",
+    "reasoning": "complex_reasoning",
+    "synthesize": "large_model_synthesis",
+    "synthesis": "large_model_synthesis",
+}
+
+
 class PlannerValidationError(ValueError):
     """Raised when planner output violates the Baxx planner contract."""
 
@@ -205,10 +232,12 @@ class PlannerValidator:
             properties["capabilities"]["maxItems"],
         )
 
-        if len(capabilities) != len(set(capabilities)):
-            raise PlannerValidationError(
-                "Planner capabilities must be unique"
-            )
+        normalized_capabilities: list[str] = []
+        for cap in capabilities:
+            canonical_cap = _CAPABILITY_ALIASES.get(cap.lower(), cap)
+            if canonical_cap not in normalized_capabilities:
+                normalized_capabilities.append(canonical_cap)
+        capabilities = normalized_capabilities
 
         approved_capabilities = {
             binding.capability

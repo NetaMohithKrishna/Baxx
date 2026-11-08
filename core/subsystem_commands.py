@@ -116,12 +116,34 @@ def _cmd_resources(baxx, rest):
 
 def _cmd_plan(baxx, rest):
     if not rest:
-        print("Usage: /plan <task description>"); return
+        print("Usage: /plan [-x] <task description>")
+        return
+
+    execute = False
+    tokens = rest.split(None, 1)
+    if tokens[0] in ("-x", "--execute"):
+        execute = True
+        rest = tokens[1] if len(tokens) > 1 else ""
+        if not rest:
+            print("Usage: /plan [-x] <task description>")
+            return
+
+    if hasattr(baxx, "runtime") and baxx.runtime and not baxx.runtime.is_healthy():
+        baxx.runtime.start()
+
     from core.planner.planner import Planner
-    from core.planner.validator import PlannerValidator
-    raw = Planner().plan(rest)
-    validated = PlannerValidator().validate(raw)
-    print(); print("=== PLAN ==="); print(json.dumps(validated, indent=2)); print()
+    plan = Planner().plan(rest)
+    print()
+    print("=== PLAN ===")
+    print(json.dumps(plan, indent=2))
+    print()
+
+    if execute and hasattr(baxx, "dispatcher") and baxx.dispatcher:
+        dispatched, result = baxx.dispatcher.dispatch_plan(plan, rest)
+        if dispatched and result:
+            print("=== EXECUTION ===")
+            print(result)
+            print()
 
 
 def _cmd_agents(baxx, rest):

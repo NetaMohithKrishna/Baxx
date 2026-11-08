@@ -172,6 +172,145 @@ class CapabilityDispatcher:
             )
             raise
 
+    @staticmethod
+    def is_compound(user_input: str) -> bool:
+        """Detect whether a user query contains multiple actions joined by conjunctions."""
+        s = user_input.lower().strip()
+        if not re.search(r"\b(and|then|also)\b", s):
+            return False
+
+        action_cues = [
+            r"\b(calculate|compute|\d+\s*[\+\-\*\/]\s*\d+)\b",
+            r"\b(what\s+time|time\s+is\s+it|current\s+time)\b",
+            r"\b(what\s+date|date\s+today|today's\s+date|current\s+date|is\s+the\s+date)\b",
+            r"\b(remember|save|store|retain|keep|record)\b",
+            r"\b(forget|delete\s+memory|remove\s+from\s+memory)\b",
+            r"\b(recall|what\s+do\s+you\s+remember|what\s+did\s+i\s+save)\b",
+            r"\b(what\s+is\s+(?:an?\s+)?(?:esp32|stm32|lora|uart|gpio|pwm))\b",
+        ]
+        matches = sum(1 for cue in action_cues if re.search(cue, s))
+        return matches >= 2
+
+    def dispatch_compound(self, user_input: str) -> tuple[bool, str | None]:
+        """Decompose and execute compound multi-capability queries."""
+        parts = re.split(r"\b(?:and|then|also)\b", user_input, maxsplit=1, flags=re.IGNORECASE)
+        if len(parts) != 2:
+            return False, None
+
+        part1 = parts[0].strip()
+        part2 = parts[1].strip()
+
+        # Step 1: classify & dispatch part 1
+        r1, d1 = self.baxx.router.route(part1)
+        int1 = d1.get("intent") if isinstance(d1, dict) else r1
+        ok1, res1 = self.dispatch(intent=int1, route=r1, data=d1, user_input=part1)
+        if not ok1 or not res1:
+            return False, None
+
+        # Step 2: prepare part 2, propagating result if part 2 refers to prior output
+        if re.search(r"\b(that|it|result|the\s+answer)\b", part2, re.IGNORECASE):
+            part2 = re.sub(
+                r"\bthat\s+as\s+([a-zA-Z0-9_\s]+)",
+                rf"\1 is {res1}",
+                part2,
+                flags=re.IGNORECASE,
+            )
+            part2 = re.sub(r"\b(that|it)\b", str(res1), part2, flags=re.IGNORECASE)
+
+        r2, d2 = self.baxx.router.route(part2)
+        int2 = d2.get("intent") if isinstance(d2, dict) else r2
+        ok2, res2 = self.dispatch(intent=int2, route=r2, data=d2, user_input=part2)
+        if not ok2:
+            return True, f"{res1}"
+
+        if res2 == "Remembered.":
+            return True, f"{res1}"
+
+        if res2:
+            return True, f"{res1}\n{res2}"
+        return True, f"{res1}"
+
+    def dispatch_plan(
+        self,
+        plan: dict[str, Any],
+        user_input: str,
+    ) -> tuple[bool, str | None]:
+        """Execute a validated schema plan sequentially across its capabilities."""
+        capabilities = plan.get("capabilities") or []
+        if not capabilities:
+            return False, None
+
+        results: list[str] = []
+        last_result: str | None = None
+
+        for cap in capabilities:
+            providers = self.capability_registry.providers(cap)
+            if not providers:
+                logger.warning("No provider for planned capability %s", cap)
+                continue
+
+            tool_name = providers[0].tool_name
+            allowed, reason = self.tool_gate.check(tool_name)
+            if not allowed:
+                self.integration_manager.record_usage(
+                    name=tool_name,
+                    capability=cap,
+                    workflow="plan",
+                    success=False,
+                )
+                results.append(f"[{cap}] blocked: {reason}")
+                continue
+
+            try:
+                sub_input = user_input
+                calc_expr = None
+                if cap == "calculation":
+                    if hasattr(self.baxx, "canonicalizer") and self.baxx.canonicalizer:
+                        calc_expr = self.baxx.canonicalizer._canonical_calculation(user_input)
+                    if not calc_expr:
+                        entities = plan.get("entities") or []
+                        calc_expr = " * ".join(entities) if len(entities) == 2 else (entities[0] if entities else None)
+
+                if cap == "memory_write" and last_result is not None:
+                    mem_note = re.sub(
+                        r"^(?:calculate|compute|what is|tell me)\s+.*?\s+(?:and\s+)?(?:remember|save|store)\s+(?:that\s+as\s+)?",
+                        "",
+                        user_input,
+                        flags=re.I,
+                    ).strip()
+                    if mem_note:
+                        sub_input = f"remember {mem_note}: {last_result}"
+                    else:
+                        sub_input = f"remember result is {last_result}"
+
+                res = self._execute_capability(
+                    capability=cap,
+                    tool_name=tool_name,
+                    data={"expression": calc_expr} if cap == "calculation" else {},
+                    user_input=sub_input,
+                )
+                if res is not None:
+                    last_result = res
+                    self.integration_manager.record_usage(
+                        name=tool_name,
+                        capability=cap,
+                        workflow="plan",
+                        success=True,
+                    )
+                    results.append(f"[{cap}] {res}")
+            except Exception as exc:
+                self.integration_manager.record_usage(
+                    name=tool_name,
+                    capability=cap,
+                    workflow="plan",
+                    success=False,
+                )
+                results.append(f"[{cap}] error: {exc}")
+
+        if results:
+            return True, "\n".join(results)
+        return False, None
+
     def _execute_capability(
         self,
         capability: str,
