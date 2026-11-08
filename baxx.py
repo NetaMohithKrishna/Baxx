@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from core.config import (
+    MAX_TOKENS,
     APP_NAME,
     APP_VERSION,
     SYSTEM_PROMPT_FILE,
@@ -79,6 +80,51 @@ class Baxx:
         self.management = ManagementManager(
             name=APP_NAME,
             version=APP_VERSION,
+        )
+
+        # --------------------------------------------------
+        # Dynamic Infrastructure Subsystems (Option 1 Stage 1)
+        # --------------------------------------------------
+        from core.integration.registry import IntegrationRegistry
+        from core.integration.manager import IntegrationManager
+        from core.resources.capabilities import CapabilityRegistry
+        from core.resources.manager import ResourceManager
+        from core.resources.registry import ResourceRegistry
+        from core.activation.manager import ActivationManager
+        from core.integration.tool_gate import ToolGate, resolve_mode
+        from core.dispatcher import CapabilityDispatcher
+
+        self.integration_registry = IntegrationRegistry()
+        self.integration_manager = IntegrationManager(
+            registry=self.integration_registry
+        )
+        self.capability_registry = CapabilityRegistry(
+            integration_registry=self.integration_registry
+        )
+        self.resource_registry = ResourceRegistry()
+        self.resource_manager = ResourceManager(
+            self.resource_registry,
+            self.capability_registry,
+        )
+        self.activation_manager = ActivationManager(
+            self.integration_registry,
+            self.capability_registry,
+            self.resource_manager,
+        )
+        self.tool_gate = ToolGate(
+            activation=self.activation_manager,
+            integration=self.integration_manager,
+            mode=resolve_mode(),
+        )
+        self._tool_gate = self.tool_gate
+        self._activation_manager = self.activation_manager
+        self._integration_manager = self.integration_manager
+
+        self.dispatcher = CapabilityDispatcher(
+            baxx=self,
+            capability_registry=self.capability_registry,
+            integration_manager=self.integration_manager,
+            tool_gate=self.tool_gate,
         )
 
     # ==================================================
@@ -430,6 +476,25 @@ class Baxx:
             # ------------------------------------------
 
             if route == "empty":
+                return
+
+            # ------------------------------------------
+            # DYNAMIC CAPABILITY DISPATCH (Option 1 Stage 1)
+            # Gated through CapabilityRegistry, Activation & FSM
+            # ------------------------------------------
+            dispatched, cap_result = self.dispatcher.dispatch(
+                intent=intent,
+                route=route,
+                data=data,
+                user_input=user_input,
+                previous_user=previous_user,
+                previous_intent=previous_intent,
+            )
+
+            if dispatched and cap_result is not None:
+                if route not in ("memory_write", "memory_delete"):
+                    print(f"Baxx: {cap_result}")
+                self._record_turn(user_input, cap_result)
                 return
 
             # ------------------------------------------
@@ -1011,10 +1076,21 @@ class Baxx:
         # it starts only for a real LLM request.
         self.runtime.start()
 
+        # Code-generating intents need far more than chat.
+        # The 48-token hardcoded limit truncated any code response
+        # at ~35 English words (e.g. the notepad app cut off mid-function).
+        # MAX_TOKENS (256) is the chat default; code intents get 512
+        # for headroom on full apps / explanations.
+        _intent = (intent or "").lower()
+        if _intent in ("coding", "explanation"):
+            _mt = 512
+        else:
+            _mt = MAX_TOKENS
+
         return self.llm.generate(
             prompt,
             telemetry_request=telemetry_request,
-            max_tokens=48,
+            max_tokens=_mt,
         )
 
     # ==================================================
@@ -1090,9 +1166,24 @@ class Baxx:
             "cli tool", "command line tool", "shell script",
             "bot", "game", "calculator app", "todo app",
             "api server", "server that",
+            # Desktop/GUI apps — real common requests
+            "notepad", "notepad app", "text editor",
+            "code editor", "editor app",
+            "gui app", "gui application", "desktop app",
+            "desktop application", "tkinter",
+            "pyqt", "pyqt5", "pyside", "kivy",
+            # Generic app/software asks (question prefix already excluded)
+            " app ", "application", "software", "tool that",
+            "utility that", "program that",
         )
+        # Substring match (as before) plus word-boundary regex for
+        # standalone 'app' / 'application' / 'program' anywhere.
+        # Substring ' app ' requires a trailing space, so
+        # 'write a Python app' (ends at 'app') was missed.
         if not any(ind in lower for ind in code_indicators):
-            return False
+            import re as _re
+            if not _re.search(r"\b(app|application|program)\b", lower):
+                return False
 
         return True
 

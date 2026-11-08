@@ -84,5 +84,8 @@ echo "  BAXX_ACCELERATOR=cpu    Force CPU inference (default: auto-detect GPU)"
 echo "  BAXX_TOOL_GATE=enforce  Enforce tool permissions (default: dry-run)"
 echo "  BAXX_HOME=<path>        Override project directory"
 echo "  BAXX_LLAMA_BASE=<path>  Override llama.cpp build path"
+echo "  BAXX_AGENT_WORKSPACE    Override workspace directory for coding agent"
+echo "  BAXX_PRIVACY_LEVEL      Configure privacy level (strict/default)"
+echo "  BAXX_AIDER_ARGS         Additional arguments forwarded to aider backend"
 echo
 exec "$py" baxx.py "$@"

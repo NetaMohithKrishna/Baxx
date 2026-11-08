@@ -32,7 +32,7 @@ class ResearchAnswer:
         ...
     ]
 
-    verification: RetrievedVerificationReport
+    verification: RetrievedVerificationReport | None = None
 
 
 class ResearchSynthesizer:
@@ -66,7 +66,7 @@ class ResearchSynthesizer:
         self,
         query: str,
         evidence: list[RetrievedEvidence],
-        verification: RetrievedVerificationReport,
+        verification: RetrievedVerificationReport | None = None,
     ) -> ResearchAnswer:
 
         prompt = self._build_prompt(
@@ -112,7 +112,7 @@ class ResearchSynthesizer:
         self,
         query: str,
         evidence: list[RetrievedEvidence],
-        verification: RetrievedVerificationReport,
+        verification: RetrievedVerificationReport | None = None,
     ) -> str:
 
         source_blocks = []
@@ -151,7 +151,7 @@ Evidence:
 
         verification_lines = []
 
-        if not verification.checks:
+        if not verification or not getattr(verification, "checks", None):
             verification_text = (
                 "No cross-source verification "
                 "checks were required."

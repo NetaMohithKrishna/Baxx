@@ -35,8 +35,14 @@ class ResearchManager:
 
     def __init__(
         self,
-        cache_path: str | Path = "data/research.db",
+        cache_path: str | Path | None = None,
     ):
+        if cache_path is None:
+            from core.config import BASE_DIR
+            cache_path = BASE_DIR / "data" / "research.db"
+        elif not Path(cache_path).is_absolute():
+            from core.config import BASE_DIR
+            cache_path = BASE_DIR / cache_path
         self.policy = ResearchPolicy()
 
         # Existing lightweight search/cache path remains available through

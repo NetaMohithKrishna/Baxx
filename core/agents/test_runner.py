@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 @dataclass(slots=True)
 class TestResult:
+    __test__ = False
     passed: bool
     command: str
     output: str
@@ -17,6 +18,7 @@ class TestResult:
 
 
 class TestRunner:
+    __test__ = False
     def __init__(
         self,
         default_timeout: int = 60,

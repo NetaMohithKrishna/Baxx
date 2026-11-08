@@ -79,6 +79,7 @@ class Memory:
                 ensure_ascii=False,
             )
 
+        temporary.chmod(0o600)
         temporary.replace(path)
 
     # ==================================================

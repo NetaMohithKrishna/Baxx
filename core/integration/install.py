@@ -50,13 +50,18 @@ def attach_gate(instance: Any, baxx_module: Any = None) -> None:
         logger.debug("ToolGate unavailable: %s", exc)
         return
 
-    activation, integration = _build_managers()
-    gate = ToolGate(activation=activation, integration=integration)
-    instance._tool_gate = gate
-    instance._activation_manager = activation
-    instance._integration_manager = integration
+    gate = getattr(instance, "_tool_gate", None)
+    if gate is None:
+        activation, integration = _build_managers()
+        gate = ToolGate(activation=activation, integration=integration)
+        instance._tool_gate = gate
+        instance._activation_manager = activation
+        instance._integration_manager = integration
+        _bootstrap(integration, activation)
+    else:
+        activation = getattr(instance, "_activation_manager", None)
+        integration = getattr(instance, "_integration_manager", None)
 
-    _bootstrap(integration, activation)
     _wrap_module_globals(gate, baxx_module)
     _wrap_instance_tools(instance, gate)
     _verify_coverage(gate)

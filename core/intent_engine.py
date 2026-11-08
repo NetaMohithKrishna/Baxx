@@ -770,11 +770,14 @@ def _hard_intent(
     # Memory write
     # --------------------------------------------------------
 
-    if re.search(
-        r"^\s*(?:please\s+)?(?:remember|save|store|retain|keep|record|note|add)\s+"
+    if (
+        re.search(r"^\s*(?:please\s+)?remember\s+.+", s)
+        or re.search(
+            r"^\s*(?:please\s+)?(?:save|store|retain|keep|record|note|add)\s+"
             r"(?:this\b|that\b|it\b|the\s+following\b|"
             r"to\s+memory\b|my\s+\w+|our\s+\w+)",
-        s,
+            s,
+        )
     ):
         if not re.search(
             r"\b(forget|delete|remove|erase|clear|wipe)\b",
