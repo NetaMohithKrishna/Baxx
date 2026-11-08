@@ -80,6 +80,7 @@ class CapabilityRegistry:
             ),
             encoding="utf-8",
         )
+        temporary.chmod(0o600)
 
         temporary.replace(self.path)
 

@@ -189,7 +189,7 @@ class Canonicalizer:
         value = str(text).strip()
 
         value = re.sub(
-            r"^\s*remember(?:\s+that)?\s+",
+            r"^\s*(?:please\s+)?(?:remember|save|store|retain|keep|record|note|add)(?:\s+(?:that|this|it|the\s+following|to\s+memory))?\s+",
             "",
             value,
             flags=re.IGNORECASE,

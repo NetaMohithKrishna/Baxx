@@ -22,5 +22,41 @@
     "tool_name": "baxx_qwen7b",
     "resource_name": "qwen7b",
     "priority": 100
+  },
+  {
+    "capability": "calculation",
+    "tool_name": "calculator",
+    "resource_name": "calculator",
+    "priority": 100
+  },
+  {
+    "capability": "date_time",
+    "tool_name": "date_time",
+    "resource_name": "date_time",
+    "priority": 100
+  },
+  {
+    "capability": "factual_question",
+    "tool_name": "facts",
+    "resource_name": "facts",
+    "priority": 100
+  },
+  {
+    "capability": "memory_recall",
+    "tool_name": "memory",
+    "resource_name": "memory",
+    "priority": 100
+  },
+  {
+    "capability": "memory_write",
+    "tool_name": "memory",
+    "resource_name": "memory",
+    "priority": 100
+  },
+  {
+    "capability": "memory_delete",
+    "tool_name": "memory",
+    "resource_name": "memory",
+    "priority": 100
   }
 ]
