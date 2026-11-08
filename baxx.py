@@ -479,6 +479,17 @@ class Baxx:
                 return
 
             # ------------------------------------------
+            # COMPOSITE INTENT DISPATCH (Option 1 Stage 2)
+            # Decomposes and executes multi-capability requests
+            # ------------------------------------------
+            if hasattr(self, "dispatcher") and self.dispatcher and self.dispatcher.is_compound(user_input):
+                comp_ok, comp_result = self.dispatcher.dispatch_compound(user_input)
+                if comp_ok and comp_result is not None:
+                    print(f"Baxx: {comp_result}")
+                    self._record_turn(user_input, comp_result)
+                    return
+
+            # ------------------------------------------
             # DYNAMIC CAPABILITY DISPATCH (Option 1 Stage 1)
             # Gated through CapabilityRegistry, Activation & FSM
             # ------------------------------------------

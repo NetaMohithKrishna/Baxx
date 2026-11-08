@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import json
+import os
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
 
+from core.config import LLM_SERVER_URL
 from .validator import PlannerValidator
 
 
@@ -14,16 +16,21 @@ class PlannerError(RuntimeError):
 
 
 class Planner:
-    """Qwen 1.5B planner for Baxx request classification."""
+    """Qwen planner for Baxx request classification."""
 
     def __init__(
         self,
-        endpoint: str = "http://127.0.0.1:18080/v1/chat/completions",
+        endpoint: str | None = None,
         model: str = "Qwen2.5-1.5B-Instruct-Q4_K_M",
         schema_path: str | Path = "core/planner/schema.json",
         validator: PlannerValidator | None = None,
         timeout: float = 120.0,
     ) -> None:
+        if endpoint is None:
+            endpoint = os.getenv("BAXX_PLANNER_URL")
+            if not endpoint:
+                endpoint = self._resolve_default_endpoint()
+
         self.endpoint = endpoint
         self.model = model
         self.timeout = timeout
@@ -52,12 +59,34 @@ class Planner:
             )
         )
 
+    @staticmethod
+    def _resolve_default_endpoint() -> str:
+        # Check router port 18080 first
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:18080/v1/models", timeout=0.3):
+                return "http://127.0.0.1:18080/v1/chat/completions"
+        except Exception:
+            pass
+        return f"{LLM_SERVER_URL}/v1/chat/completions"
+
     def _system_prompt(self) -> str:
         schema_text = json.dumps(
             self.schema,
             indent=2,
             ensure_ascii=False,
         )
+
+        approved_caps = sorted({
+            binding.capability
+            for binding in self.validator.capability_registry.all()
+        })
+        caps_clause = ""
+        if approved_caps:
+            caps_clause = (
+                "\nApproved capabilities to choose from:\n"
+                + ", ".join(approved_caps)
+                + "\n"
+            )
 
         return (
             "You are the Baxx request planner.\n\n"
@@ -74,7 +103,8 @@ class Planner:
             "7. If no approved capability is needed, return "
             "an empty capabilities array.\n"
             "8. Do not name concrete models, tools, resources, "
-            "or providers in the capabilities field.\n\n"
+            "or providers in the capabilities field.\n"
+            f"{caps_clause}\n"
             "JSON schema:\n"
             f"{schema_text}"
         )
