@@ -92,6 +92,7 @@ class ActivationManager:
             ),
             encoding="utf-8",
         )
+        temporary.chmod(0o600)
 
         temporary.replace(self.path)
 
@@ -206,6 +207,143 @@ class ActivationManager:
         self,
     ) -> list[ActivationRecord]:
         return list(self._records.values())
+
+    def is_active(self, target: str) -> bool:
+        """Check whether a package or tool is currently in the ACTIVE runtime state."""
+        target = (target or "").strip()
+        if not target:
+            return False
+
+        rec = self._records.get(target)
+        if rec and rec.state == ActivationState.ACTIVE:
+            return True
+
+        if self.active_packages_for_provider(target):
+            return True
+
+        return False
+
+    def activate_tool(
+        self,
+        tool_name: str,
+        capabilities: list[str] | None = None,
+    ) -> ActivationResult:
+        """Activate a registered tool provider directly.
+
+        Validates that the tool is integrated in IntegrationRegistry,
+        resolves its capabilities, acquires resources if needed,
+        and sets its state to ACTIVE.
+        """
+        tool_name = (tool_name or "").strip()
+        if not tool_name:
+            raise ValueError("tool_name cannot be empty.")
+
+        provider = self._resolve_provider(tool_name)
+
+        if capabilities is None:
+            caps_to_activate = list(provider.capabilities)
+        else:
+            caps_to_activate = sorted(set(capabilities))
+
+        record = self._records.get(tool_name)
+        if record is None:
+            record = ActivationRecord(package_id=tool_name)
+            self._records[tool_name] = record
+
+        if record.state == ActivationState.ACTIVE:
+            return ActivationResult(
+                package_id=tool_name,
+                state=ActivationState.ACTIVE,
+                success=True,
+                message=f"Tool '{tool_name}' is already active.",
+                activated_capabilities=list(record.activated_capabilities),
+                bindings=list(record.bindings),
+                resources_started=list(record.resources_started),
+            )
+
+        record.state = ActivationState.ACTIVATING
+        record.activated_capabilities.clear()
+        record.bindings.clear()
+        record.resources_started.clear()
+        record.last_error = ""
+        self._save()
+
+        try:
+            bindings: list[ActivationBinding] = []
+            for cap in caps_to_activate:
+                providers = self.capability_registry.providers(cap)
+                provider_bindings = [
+                    b for b in providers if b.tool_name == tool_name
+                ]
+                if provider_bindings:
+                    b = provider_bindings[0]
+                    bindings.append(
+                        ActivationBinding(
+                            capability=b.capability,
+                            tool_name=b.tool_name,
+                            resource_name=b.resource_name,
+                            priority=b.priority,
+                        )
+                    )
+                else:
+                    bindings.append(
+                        ActivationBinding(
+                            capability=cap,
+                            tool_name=tool_name,
+                            resource_name=tool_name,
+                            priority=100,
+                        )
+                    )
+
+            claimed_resources = []
+            if hasattr(self, "resource_manager") and self.resource_manager:
+                for b in bindings:
+                    try:
+                        res = self.resource_manager.registry.get(
+                            b.resource_name
+                        )
+                        if res:
+                            claimed_resources.append(res)
+                    except KeyError:
+                        pass
+                if claimed_resources:
+                    self.resource_manager.claim(
+                        claimed_resources, tool_name
+                    )
+
+            record.activated_capabilities = caps_to_activate
+            record.bindings = bindings
+            record.resources_started = [
+                r.spec.name for r in claimed_resources
+            ]
+            record.state = ActivationState.ACTIVE
+            record.last_error = ""
+            self._save()
+
+            return ActivationResult(
+                package_id=tool_name,
+                state=ActivationState.ACTIVE,
+                success=True,
+                message=f"Tool '{tool_name}' runtime activated.",
+                activated_capabilities=list(record.activated_capabilities),
+                bindings=list(record.bindings),
+                resources_started=list(record.resources_started),
+            )
+        except Exception as exc:
+            record.state = ActivationState.FAILED
+            record.last_error = str(exc)
+            self._save()
+            return ActivationResult(
+                package_id=tool_name,
+                state=ActivationState.FAILED,
+                success=False,
+                message=f"Tool '{tool_name}' activation failed: {exc}",
+                errors=[str(exc)],
+            )
+
+    def deactivate_tool(self, tool_name: str) -> ActivationResult:
+        """Deactivate an active tool provider."""
+        return self.deactivate(tool_name)
 
     def active_packages_for_provider(
         self,

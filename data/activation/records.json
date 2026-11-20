@@ -16,6 +16,88 @@
     "resources_started": [
       "bridge-resource"
     ],
+    "state": "inactive"
+  },
+  "calculator": {
+    "activated_capabilities": [
+      "calculation"
+    ],
+    "bindings": [
+      {
+        "capability": "calculation",
+        "priority": 100,
+        "resource_name": "calculator",
+        "tool_name": "calculator"
+      }
+    ],
+    "last_error": "",
+    "package_id": "calculator",
+    "resources_started": [],
+    "state": "active"
+  },
+  "date_time": {
+    "activated_capabilities": [
+      "date_time"
+    ],
+    "bindings": [
+      {
+        "capability": "date_time",
+        "priority": 100,
+        "resource_name": "date_time",
+        "tool_name": "date_time"
+      }
+    ],
+    "last_error": "",
+    "package_id": "date_time",
+    "resources_started": [],
+    "state": "active"
+  },
+  "facts": {
+    "activated_capabilities": [
+      "factual_question"
+    ],
+    "bindings": [
+      {
+        "capability": "factual_question",
+        "priority": 100,
+        "resource_name": "facts",
+        "tool_name": "facts"
+      }
+    ],
+    "last_error": "",
+    "package_id": "facts",
+    "resources_started": [],
+    "state": "active"
+  },
+  "memory": {
+    "activated_capabilities": [
+      "memory_delete",
+      "memory_recall",
+      "memory_write"
+    ],
+    "bindings": [
+      {
+        "capability": "memory_delete",
+        "priority": 100,
+        "resource_name": "memory",
+        "tool_name": "memory"
+      },
+      {
+        "capability": "memory_recall",
+        "priority": 100,
+        "resource_name": "memory",
+        "tool_name": "memory"
+      },
+      {
+        "capability": "memory_write",
+        "priority": 100,
+        "resource_name": "memory",
+        "tool_name": "memory"
+      }
+    ],
+    "last_error": "",
+    "package_id": "memory",
+    "resources_started": [],
     "state": "active"
   }
 }

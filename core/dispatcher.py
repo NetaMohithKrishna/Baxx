@@ -86,6 +86,13 @@ class CapabilityDispatcher:
                         )
                     except Exception:
                         pass
+
+                # Ensure tool is activated in ActivationManager
+                if hasattr(self.tool_gate, "activation") and self.tool_gate.activation:
+                    act = self.tool_gate.activation
+                    if hasattr(act, "activate_tool") and hasattr(act, "is_active"):
+                        if not act.is_active(tool):
+                            act.activate_tool(tool, caps)
             except Exception as exc:
                 logger.debug("bootstrap %s skipped: %s", tool, exc)
 

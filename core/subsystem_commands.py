@@ -16,6 +16,9 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
     handlers = {
         "/subsystems": _cmd_subsystems,
         "/resources":  _cmd_resources,
+        "/activation": _cmd_activation,
+        "/activate":   _cmd_activate,
+        "/deactivate": _cmd_deactivate,
         "/plan":       _cmd_plan,
         "/agents":     _cmd_agents,
         "/research":   _cmd_research,
@@ -57,8 +60,14 @@ def _cmd_subsystems(baxx, rest):
         print([r.spec.name for r in m.registry.all()])
 
     def _check_activation():
-        from core.activation.manager import ActivationManager  # noqa: F401
-        print("importable")
+        mgr = getattr(baxx, "activation_manager", None)
+        if mgr:
+            records = mgr.all_records()
+            active = sum(1 for r in records if r.state.value == "active")
+            print(f"{len(records)} records ({active} active)")
+        else:
+            from core.activation.manager import ActivationManager  # noqa: F401
+            print("importable")
 
     def _check_planner():
         from core.planner.validator import PlannerValidator
@@ -112,6 +121,55 @@ def _cmd_resources(baxx, rest):
     for r in mgr.registry.all():
         print(f"  {r.spec.name}: state={r.state.name} deps={r.spec.dependencies}")
     print()
+
+
+def _cmd_activation(baxx, rest):
+    mgr = getattr(baxx, "activation_manager", None)
+    if not mgr:
+        print("ActivationManager not attached to Baxx.")
+        return
+    records = mgr.all_records()
+    print()
+    print("=== ACTIVATION RECORDS ===")
+    if not records:
+        print("  No activation records.")
+    for r in records:
+        caps = ", ".join(r.activated_capabilities) if r.activated_capabilities else "none"
+        res = ", ".join(r.resources_started) if r.resources_started else "none"
+        print(f"  {r.package_id}: state={r.state.value} capabilities=[{caps}] resources=[{res}]")
+    print()
+
+
+def _cmd_activate(baxx, rest):
+    tool = rest.strip()
+    if not tool:
+        print("Usage: /activate <tool_or_package>")
+        return
+    mgr = getattr(baxx, "activation_manager", None)
+    if not mgr:
+        print("ActivationManager not attached to Baxx.")
+        return
+    try:
+        res = mgr.activate_tool(tool)
+        print(f"[{tool}] {res.message} (state={res.state.value})")
+    except Exception as exc:
+        print(f"[{tool}] activation error: {exc}")
+
+
+def _cmd_deactivate(baxx, rest):
+    tool = rest.strip()
+    if not tool:
+        print("Usage: /deactivate <tool_or_package>")
+        return
+    mgr = getattr(baxx, "activation_manager", None)
+    if not mgr:
+        print("ActivationManager not attached to Baxx.")
+        return
+    try:
+        res = mgr.deactivate(tool)
+        print(f"[{tool}] {res.message} (state={res.state.value})")
+    except Exception as exc:
+        print(f"[{tool}] deactivation error: {exc}")
 
 
 def _cmd_plan(baxx, rest):
