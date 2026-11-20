@@ -2,6 +2,7 @@
 Single-line hook in baxx.handle() → this. Nothing else changes."""
 from __future__ import annotations
 import json
+import os
 from pathlib import Path
 
 
@@ -206,17 +207,28 @@ def _cmd_plan(baxx, rest):
 
 def _cmd_agents(baxx, rest):
     if not rest or "|" not in rest:
-        print("Usage: /agents <task> | <test command>"); return
+        print("Usage: /agents <task> | <test command>")
+        return
     task, test_cmd = [p.strip() for p in rest.split("|", 1)]
+
+    ws_env = os.environ.get("BAXX_AGENT_WORKSPACE")
+    workspace = Path(ws_env) if ws_env else Path.cwd()
+
+    if hasattr(baxx, "runtime") and baxx.runtime and not baxx.runtime.is_healthy():
+        baxx.runtime.start()
+
     from core.agents.orchestrator import CodingFeedbackLoop, AgentLoopConfig
-    loop = CodingFeedbackLoop(workspace=Path.cwd(), config=AgentLoopConfig())
+    loop = CodingFeedbackLoop(workspace=workspace, config=AgentLoopConfig())
     r = loop.run(task=task, test_command=test_cmd)
-    print(); print("=== AGENT ===")
+    print()
+    print("=== AGENT ===")
     print(f"  ok         : {r.ok}")
     print(f"  iterations : {r.iterations}")
     print(f"  elapsed    : {r.elapsed_seconds:.1f}s")
-    if r.error: print(f"  error      : {r.error}")
-    if r.final_test: print(f"  test passed: {r.final_test.passed}")
+    if r.error:
+        print(f"  error      : {r.error}")
+    if r.final_test:
+        print(f"  test passed: {r.final_test.passed}")
     print()
 
 
