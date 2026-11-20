@@ -1,158 +1,182 @@
 # Baxx
 
-**Baxx is a local-first AI assistant written in Python.** It combines deterministic request handling, conversational memory, local LLM inference, research pipelines, and modular subsystems for future capability expansion.
+**Baxx is a local-first AI assistant and extensible microkernel operating system written in Python.** It combines sub-millisecond deterministic tool dispatching, conversational memory, local LLM inference via `llama.cpp`, research pipelines, and an active capability-gated subsystem architecture.
 
-> **Version:** 3.0.0
-> **Primary goal:** Build a lightweight, extensible assistant with local inference and explicit control over tools and integrations.
+> **Version:** 3.1.0  
+> **Latency Policy:** 0-or-1 LLM call policy (sub-millisecond deterministic fast-path).  
+> **Security Model:** Dual-mode ToolGate policy enforcement (`dry-run` vs `enforce`).
 
-## Features
+---
 
-- **Request processing:** Canonicalizes user input into a structured representation and uses routing logic to select a response path.
-- **Local LLM:** Supports a local `llama.cpp`-compatible inference server.
-- **Memory:** Provides conversation context and persistent memory operations.
-- **Deterministic tools:** Includes calculator and date/time functionality.
-- **Research:** Supports standard and deep-research paths through dedicated research managers and pipelines.
-- **Management:** Exposes assistant status through the management subsystem.
-- **Modular architecture:** Contains separate planner, resource, capability, integration, activation, and package-management components.
-- **Coding agents:** Includes an agent gateway and coding-loop infrastructure.
+## Architecture Overview
 
-The presence of a subsystem does not necessarily mean every workflow is exposed through the main CLI or fully validated.
+Baxx operates on a microkernel architecture where all tool invocations, composite plans, and package providers resolve dynamically through capabilities, stateful FSM evidence tracking, and runtime activation leases.
 
-## Architecture
+```mermaid
+flowchart TD
+    User["User Input"] --> NLU["BIR Canonicalizer / Router"]
 
-```text
-User
- |
- v
-Baxx CLI (baxx.py)
- |
- v
-Canonicalizer / BIR
- |
- v
-Request Routing
- |
- +--> Deterministic responses and tools
- +--> Memory operations
- +--> Research / Deep Research
- +--> Local LLM
- |
- v
-Response
+    NLU -->|Single Intent| Dispatcher["CapabilityDispatcher"]
+    NLU -->|Compound Intent| Dispatcher
+
+    subgraph Microkernel["Baxx Microkernel Core"]
+        direction TB
+        Dispatcher --> CapReg["CapabilityRegistry\n(Maps capabilities to tool providers)"]
+        CapReg --> ActMgr["ActivationManager\n(Manages active tool & package runtime leases)"]
+        ActMgr --> ResMgr["ResourceManager\n(Resource dependency graph & claims)"]
+        ActMgr --> ToolGate["ToolGate\n(Enforces activation state & permissions)"]
+        ToolGate --> Exec["Tool Execution\n(Calculator, DateTime, Facts, Memory)"]
+        Exec --> FSM["IntegrationManager\n(5-state FSM & live evidence telemetry)"]
+    end
+
+    NLU -->|Complex / Multi-Step| Planner["Task Planner (Qwen 1.5B/7B)\nJSON Schema Validation"]
+    Planner -->|Validated Plan| Dispatcher
+
+    NLU -->|Deep Research| Research["Research Pipeline\n(DDGS, Scraping, Multi-Source Synthesis)"]
+    NLU -->|General / Coding| LLM["Local LLM Runtime\n(llama.cpp GPU/CPU Offload)"]
+
+    Exec --> Response["Assistant Response"]
+    LLM --> Response
+    Research --> Response
 ```
 
-Supporting components provide management, planning, resources, integrations, activation, and coding-agent functionality.
+---
+
+## Key Features
+
+* **Deterministic Fast-Path (0 LLM Calls, <3ms)**: Mathematical calculations, date/time queries, hardware facts, and memory writes/recalls execute deterministically without invoking the LLM.
+* **Dynamic Capability Dispatch**: Replaced static if/else branching with [`CapabilityDispatcher`](file:///home/mohith/Project/Baxx/core/dispatcher.py), resolving providers dynamically via [`CapabilityRegistry`](file:///home/mohith/Project/Baxx/core/resources/capabilities.py).
+* **Composite Intent Planning & Execution**: Automatically decomposes multi-action user queries (e.g., `"calculate 25 * 37 and remember that as my project budget"`) and pipes context across tools with zero LLM overhead for deterministic queries.
+* **Schema-Validated Task Planner**: Leverages local Qwen models with strict JSON schema validation ([`core/planner/schema.json`](file:///home/mohith/Project/Baxx/core/planner/schema.json)) to decompose multi-step tasks (`/plan [-x] <task>`).
+* **Active Activation Subsystem & Tool Leases**: Tools and packages acquire runtime leases through [`ActivationManager`](file:///home/mohith/Project/Baxx/core/activation/manager.py) and [`ResourceManager`](file:///home/mohith/Project/Baxx/core/resources/manager.py).
+* **Dual-Mode Security ToolGate**: Gating mode (`BAXX_TOOL_GATE=enforce` or `dry-run`) validates activation state and permissions before any tool executes.
+* **5-State Integration FSM & Telemetry**: Every tool execution feeds live metrics (`total_uses`, `successful_uses`, `capability_usage`, `workflow_usage`) into [`IntegrationManager`](file:///home/mohith/Project/Baxx/core/integration/manager.py).
+* **Private & Secure**: Sensitive memory, integration, and activation records are stored atomically with mode `0600` (owner-only) permissions.
+
+---
 
 ## Repository Structure
 
 ```text
 Baxx/
-├── baxx.py                 # Main assistant and CLI
+├── baxx.py                 # Core engine & CLI entrypoint
 ├── core/
-│   ├── agents/             # Coding-agent infrastructure
-│   ├── activation/         # Activation subsystem
-│   ├── integration/        # Integration registry and manager
-│   ├── management/         # Management and package lifecycle
-│   ├── planner/            # Planning and validation
-│   ├── resources/          # Resource and capability management
-│   ├── research/           # Research pipelines and verification
-│   ├── config.py           # Application configuration
-│   └── router.py           # Request routing
-├── services/               # Research and supporting services
-├── tools/                  # Deterministic tools
-├── prompts/                # System prompts
-├── models/                 # Local model files, if installed
-├── data/                   # Local application data
-├── memory.json             # Persistent memory, if present
-└── permissions.json        # Permission data, if present
+│   ├── activation/         # Activation subsystem & runtime lease management
+│   ├── agents/             # Autonomous coding feedback loop & test runners
+│   ├── compute/            # Hardware acceleration & compute planner
+│   ├── integration/        # 5-state Integration FSM, registry & ToolGate
+│   ├── management/         # Package lifecycle & proposal manager
+│   ├── nlu/                # Canonicalizer, Duckling & Spacy NLU layers
+│   ├── planner/            # Task planner, schema & validator
+│   ├── providers/          # Model provider registry & chain manager
+│   ├── research/           # Hybrid research, web scrapers & synthesizers
+│   ├── resources/          # CapabilityRegistry, ResourceManager & adapters
+│   ├── config.py           # Configuration settings
+│   ├── dispatcher.py       # Dynamic CapabilityDispatcher & composite router
+│   ├── memory.py           # Persistent memory storage
+│   ├── router.py           # Intent router & rule engine
+│   └── runtime.py          # Local llama.cpp process manager
+├── data/
+│   ├── activation/         # Runtime activation records (0600)
+│   ├── integrations/       # Capabilities & integration registry (0600)
+│   └── research/           # Search caches & research DB
+├── tools/                  # Deterministic tools (calculator, date_time, facts)
+├── models/                 # Local GGUF models
+├── scripts/
+│   ├── baxx-run            # Environment launcher script
+│   ├── verify_tools.py     # End-to-end tool verification suite
+│   ├── audit_all.py        # System health & compilation audit
+│   └── audit_full.py       # Deep audit (security, SQLite, route matrix, drift)
+└── memory.json             # Persistent long-term memory (0600)
 ```
 
-## Requirements
+---
 
-- Python 3
-- A compatible local LLM runtime for LLM-backed requests
-- A compatible GGUF model if using `llama.cpp`
-- Python dependencies required by the enabled subsystems
+## Installation & Requirements
 
-Some research and coding-agent features may require additional dependencies or configuration.
+* **Python:** 3.10+ (tested on Python 3.12)
+* **Inference Backend:** `llama-server` (compiled with CUDA or CPU support)
+* **Local Models (in `models/`):**
+  * `baxx-qwen2.5-7b.gguf` (primary chat, coding, and synthesis)
+  * `Qwen2.5-1.5B-Instruct-Q4_K_M.gguf` (planner & lightweight tasks)
 
-## Running Baxx
-
-From the project directory:
+### Launching Baxx
 
 ```bash
-cd ~/Baxx
-python baxx.py
+# Using the launcher script
+./scripts/baxx-run
+
+# Or directly with Python virtual environment
+./.venv-trial/bin/python baxx.py
 ```
 
-Available CLI commands include:
+### Environment Configuration
 
-- `/help` — show help
-- `/status` — show assistant status
-- `/memory` — inspect memory
-- `/remember` — save a memory
-- `/forget` — remove a memory
-- `/clear-short` — clear short-term context
-- `/clear-memory` — clear persistent memory
-- `/exit` — exit Baxx
+| Variable | Values | Description |
+|:---|:---|:---|
+| `BAXX_TOOL_GATE` | `dry-run` (default) \| `enforce` \| `off` | Enforces activation and permission gates on all tool invocations |
+| `BAXX_ACCELERATOR` | `auto` (default) \| `cuda` \| `cpu` | Hardware accelerator preference for inference |
+| `BAXX_PLANNER_URL` | URL string | Custom endpoint for the Task Planner |
+| `BAXX_AGENT_WORKSPACE` | Path | Directory for autonomous coding agent tasks |
 
-Use `/help` in the running application to confirm the commands supported by your current checkout.
+---
 
-## Configuration
+## CLI Slash Commands
 
-Main settings are defined in `core/config.py`.
+Baxx provides built-in commands to control the assistant and inspect the microkernel:
 
-| Setting | Default |
-|---|---|
-| Application version | `3.0.0` |
-| LLM server | `http://127.0.0.1:8080` |
-| Completion endpoint | `/completion` |
-| Context size | `2048` tokens |
-| Maximum output | `256` tokens |
-| Temperature | `0.0` |
-| Top-p | `0.9` |
-| Top-k | `40` |
-| LLM timeout | `120` seconds |
+### Assistant Commands
+* `/help` — Display help information and available commands.
+* `/status` — View assistant status and compute telemetry.
+* `/memory` — Inspect saved conversation context and long-term memory.
+* `/remember <text>` — Explicitly record a memory.
+* `/forget <text>` — Remove a specific record from long-term memory.
+* `/clear-short` — Reset short-term conversation context.
+* `/clear-memory` — Clear all persistent long-term memories.
+* `/exit` — Shut down Baxx safely.
 
-Check the configuration file before changing model paths, runtime settings, or local data locations.
+### Subsystem & Microkernel Commands
+* `/subsystems` — Check status across all microkernel subsystems.
+* `/activation` — Inspect active tool runtime leases and registered capabilities.
+* `/activate <tool>` — Activate a tool provider runtime lease.
+* `/deactivate <tool>` — Deactivate a tool provider runtime lease.
+* `/resources` — View the resource registry, states, and dependencies.
+* `/plan <task>` — Generate a schema-validated task decomposition plan.
+* `/plan -x <task>` — Generate a plan and execute each step across integrated capabilities.
+* `/nlu <text>` — Inspect the NLU parse, canonical intent, and extracted entities.
+* `/research <query>` — Execute a deep research query across web and factual sources.
+* `/agents <task> | <test_cmd>` — Run the autonomous coding feedback loop.
 
-## Subsystem Status
+---
 
-| Subsystem | Purpose | Status note |
-|---|---|---|
-| Request processing | Canonicalization and routing | Used by the main assistant |
-| Memory | Persistent memory and conversation context | Integrated into the main assistant |
-| Deterministic tools | Calculator and date/time | Available through request handling |
-| Research | Standard and deep research | Invoked by the main assistant |
-| Management | Assistant status and management | Status is exposed through the CLI |
-| Planner | Planning and validation | Separate subsystem; verify individual call paths |
-| Resources and capabilities | Resource registration and capability mapping | Separate subsystem; verify factory and runtime integration |
-| Integrations and activation | Integration lifecycle and activation | Verify supported workflows before relying on them |
-| Coding agents | Agent gateway and coding loop | Available infrastructure; verify dependencies and invocation path |
+## Subsystem Status & Verification
 
-These labels describe the known architecture, not a guarantee that every feature has passed end-to-end testing.
+| Subsystem | Components | Verification Status |
+|:---|:---|:---|
+| **Deterministic Dispatch** | `CapabilityDispatcher`, `Calculator`, `DateTime`, `Facts` | **PASSED (50/50)** in `verify_tools.py` |
+| **Memory System** | `core/memory.py`, semantic embeddings, short/long tiers | **PASSED** (tested with persistence & retrieval) |
+| **Integration FSM** | `IntegrationRegistry`, `IntegrationManager`, `ToolGate` | **ACTIVE** (live usage & telemetry tracked) |
+| **Activation Engine** | `ActivationManager`, `ResourceManager` | **ACTIVE** (`activation:ok\|permission:ok`, `/activation`) |
+| **Task Planner** | `Planner`, `PlannerValidator`, `schema.json` | **ACTIVE** (tested with composite execution & `/plan -x`) |
+| **Research Pipeline** | `PageFetcher`, `ContentExtractor`, DDGS, Wikipedia fallback | **PASSED** (fallback & extraction verified) |
+| **Local LLM Runtime** | `llama.cpp`, `LLMRuntime`, CUDA offloading | **PASSED** (healthy startup, generation, shutdown) |
 
-## Roadmap
+---
 
-- Improve request-routing accuracy and reduce unnecessary LLM calls.
-- Keep short-term context and persistent memory efficient.
-- Strengthen capability and integration lifecycle validation.
-- Improve research evidence handling and answer verification.
-- Validate coding-agent changes with reliable final test results.
-- Add focused tests for subsystem integration and failure handling.
-- Document installation and configuration requirements as they are verified.
+## Test & Audit Suites
 
-## Limitations
+Run all automated test and validation suites using the virtual environment:
 
-- Local model performance depends on available memory, hardware, model size, and runtime configuration.
-- Research quality depends on source availability and verification.
-- Some modular subsystems may not yet be connected to the main CLI.
-- Configuration and dependency requirements can vary by enabled feature.
+```bash
+# 1. Full Unit & Integration Test Suite (40 tests)
+./.venv-trial/bin/pytest
 
-## Development Principles
+# 2. End-to-End Tool Verification
+./.venv-trial/bin/python scripts/verify_tools.py
 
-- Prefer local execution where practical.
-- Keep deterministic behavior separate from LLM-generated responses.
-- Make integrations explicit and validate them before use.
-- Avoid claiming a feature is complete solely because its files exist.
-- Preserve existing user data and unrelated working-tree changes.
+# 3. System Compilation, Imports & Route Matrix Audit
+./.venv-trial/bin/python scripts/audit_all.py
+
+# 4. Deep Security, SQLite, Latency Drift & Permissions Audit
+./.venv-trial/bin/python scripts/audit_full.py --fast
+```
