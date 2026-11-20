@@ -2,15 +2,16 @@
 
 ## 1. System Goal
 
-Baxx is a local-first personal assistant designed around:
+Baxx is a local-first personal assistant and modular microkernel designed around:
 
-- Minimal latency
-- 0 or 1 LLM call per request
-- Local model inference
-- Deterministic handling of simple requests
-- Conversation-aware intent handling
-- Local persistent memory
-- Controlled resource usage
+- Minimal latency (<3ms deterministic response time)
+- 0 or 1 LLM call per request policy
+- Local model inference via `llama.cpp` (GPU-offloaded)
+- Dynamic capability-based tool dispatching
+- Active runtime activation leases & policy enforcement
+- Stateful 5-state integration lifecycle with live telemetry
+- Schema-validated composite task planning
+- Local persistent memory with owner-only (0600) security
 
 ---
 
@@ -39,256 +40,178 @@ Baxx is a local-first personal assistant designed around:
                       /         \
                      /           \
                     v             v
-          Deterministic        Ambiguous
+          Single/Compound      Ambiguous /
+          Deterministic        Open-Ended
              request             request
                 |                   |
                 v                   v
-        +---------------+    +--------------+
-        | Local Handler |    | Semantic     |
-        | Calculator    |    | Router       |
-        | Memory        |    +--------------+
-        | Facts         |           |
-        +---------------+           v
-                |             +------------+
-                |             | Reranker   |
-                |             +------------+
-                |                   |
-                |                   v
-                |              1 LLM call
-                |                   |
-                |                   v
-                |            +-------------+
-                |            | llama.cpp   |
-                |            | Qwen2.5 7B  |
-                |            +-------------+
-                |                   |
-                +---------+---------+
-                          |
-                          v
-                       RESPONSE
-3. BIR
+     +--------------------+   +--------------+
+     | Capability         |   | Semantic     |
+     | Dispatcher         |   | Router       |
+     +--------------------+   +--------------+
+        |        |                  |
+        |        v                  v
+        |  +---------------+  +------------+
+        |  | ToolGate      |  | Reranker   |
+        |  | (Activation & |  +------------+
+        |  |  Permission)  |        |
+        |  +---------------+        v
+        |        |              1 LLM call
+        |        v                  |
+        |  +---------------+        v
+        |  | Integration   |  +-------------+
+        |  | FSM & Tools   |  | llama.cpp   |
+        |  | (Calc/Time/   |  | Qwen2.5 7B  |
+        |  |  Memory/Facts)|  +-------------+
+        |  +---------------+        |
+        |        |                  |
+        +--------+---------+--------+
+                           |
+                           v
+                        RESPONSE
+```
 
-BIR means Baxx Intermediate Representation.
+---
+
+## 3. Microkernel Subsystems
+
+Baxx operates on a modular microkernel design where all tools and package providers resolve dynamically through five core subsystems:
+
+```mermaid
+flowchart TD
+    UserReq["User Input"] --> BIR["BIR Canonicalizer"]
+    BIR --> Dispatcher["CapabilityDispatcher"]
+
+    subgraph Microkernel["Baxx Microkernel Core"]
+        direction TB
+        Dispatcher --> CapReg["CapabilityRegistry\n(Maps canonical capabilities to providers)"]
+        CapReg --> ActMgr["ActivationManager\n(Manages active tool & package runtime leases)"]
+        ActMgr --> ResMgr["ResourceManager\n(Resource dependency graph & claims)"]
+        ActMgr --> ToolGate["ToolGate\n(Enforces activation state & permissions)"]
+        ToolGate --> Exec["Tool Execution\n(Calculator, DateTime, Facts, Memory)"]
+        Exec --> FSM["IntegrationManager\n(5-state FSM & live evidence telemetry)"]
+    end
+
+    Dispatcher -->|Complex / Multi-Step| Planner["Task Planner (Qwen 1.5B/7B)\nJSON Schema Validation"]
+    Planner -->|Validated Plan| Dispatcher
+
+    Exec --> Output["Assistant Response"]
+```
+
+1. **`CapabilityRegistry` (`core/resources/capabilities.py`)**: Maps canonical capabilities (e.g. `calculation`, `date_time`, `factual_question`, `memory_write`, `coding`) to concrete tool providers and resources.
+2. **`ActivationManager` (`core/activation/manager.py`)**: Manages the runtime lifecycle of tools and packages (`INACTIVE` $\rightarrow$ `ACTIVATING` $\rightarrow$ `ACTIVE` $\rightarrow$ `DEACTIVATING`). Ensures resources are acquired and validated before execution.
+3. **`ResourceManager` (`core/resources/manager.py`)**: Manages the resource dependency graph, hardware adapters (`LlamaRouterAdapter`, `ProcessAdapter`), and resource consumer ownership (`claim`/`release`).
+4. **`ToolGate` (`core/integration/tool_gate.py`)**: Policy enforcement layer supporting `dry-run` and `enforce` modes (`BAXX_TOOL_GATE=enforce`). Evaluates `activation:ok` and `permission:ok` before invoking any capability.
+5. **`IntegrationManager` (`core/integration/manager.py`)**: 5-state Finite State Machine (`DISCOVERED` $\rightarrow$ `PROPOSAL` $\rightarrow$ `APPROVED` $\rightarrow$ `INTEGRATED` $\rightarrow$ `DEGRADED`) with persistent, thread-safe telemetry (`total_uses`, `successful_uses`, `capability_usage`, `workflow_usage`).
+
+---
+
+## 4. BIR (Baxx Intermediate Representation)
 
 Every input is converted into a canonical request containing:
 
-Raw text
-Normalized text
-Route
-Intent
-Operation
-Entities
-Optional extracted data
-Confidence
-Classification sources
+- Raw text
+- Normalized text
+- Route
+- Intent
+- Operation
+- Entities
+- Optional extracted data
+- Confidence
+- Classification sources
 
 Example:
-
+```text
 Input:
 25 times 37
 
 BIR:
-route     = calculator
-intent    = calculation
-operation = calculate
+route      = calculator
+intent     = calculation
+operation  = calculate
 expression = 25 * 37
+```
 
-This separates language understanding from execution.
-4. Intent Routing
+This strictly decouples language understanding from execution.
 
-The intent system uses multiple layers.
+---
 
-Layer 1: Hard rules
+## 5. Intent Routing & Composite Planning
 
-High-confidence deterministic patterns handle requests such as:
+Baxx combines deterministic rule-matching, local embeddings, and schema-driven planning:
 
-Greetings
-Thanks
-Calculations
-Date/time
-Memory operations
-Coding requests
-Comparisons
-Strong follow-ups
-Clarifications
-General chat
+### Layer 1: Hard Rules (<1ms)
+High-confidence deterministic regex patterns handle:
+- Greetings, thanks, and general chat
+- Calculations and arithmetic
+- Current date and time
+- Explicit memory operations (`remember`, `recall`, `forget`)
+- Hardware and tech facts
 
-These are extremely fast and avoid unnecessary model inference.
+### Layer 2: Composite Intent Decomposition (<3ms)
+When a user provides a compound query with multiple actions (e.g., `"calculate 25 * 37 and remember that as my project cost"`), [`CapabilityDispatcher`](file:///home/mohith/Project/Baxx/core/dispatcher.py) automatically decomposes the clauses, passes context across stages, and executes both capabilities through `ToolGate` with 0 LLM calls.
 
-Layer 2: Semantic Router
+### Layer 3: Schema-Driven Task Planner (`core/planner/`)
+For complex, multi-step requests or explicit `/plan [-x]` commands, Baxx invokes the local Qwen Task Planner with JSON Schema enforcement ([`core/planner/schema.json`](file:///home/mohith/Project/Baxx/core/planner/schema.json)), ensuring all requested capabilities are validated against `CapabilityRegistry`.
 
-Requests that cannot be confidently classified by hard rules can use semantic routing.
+### Layer 4: Semantic Router & Reranker
+Ambiguous queries use local sentence embeddings (`sentence-transformers/all-MiniLM-L6-v2`) with steady-state reranking latency of 13–17 ms.
 
-The semantic router provides a broader classification fallback using local embeddings.
+---
 
-Layer 3: Reranker
+## 6. Memory System
 
-Ambiguous classifications can be reranked with:
+Baxx uses a tiered local persistent memory system:
 
-sentence-transformers/all-MiniLM-L6-v2
+- **Conversation Memory**: Short-term and turn context.
+- **Long-Term Memory**: Categorized persistent records stored in `memory.json`.
+- **Security**: Atomically written with `0600` permissions.
+- **Latency**: Fully deterministic local operations requiring 0 LLM calls.
 
-The model is loaded lazily.
+---
 
-Steady-state reranking is approximately 13–17 ms in the current environment.
-5. Entity Extraction
+## 7. LLM Runtime & Call Policy
 
-The original implementation used spaCy.
+Baxx uses `llama.cpp` (`llama-server`) with local GGUF models:
 
-The production implementation uses a lightweight deterministic entity layer because Baxx currently requires only a small controlled vocabulary.
+- **Primary Model:** `baxx-qwen2.5-7b.gguf` (Q4_K_M)
+- **Planner Model:** `Qwen2.5-1.5B-Instruct-Q4_K_M.gguf`
+- **GPU Acceleration:** NVIDIA RTX 3050 Laptop GPU (22 layers offloaded to CUDA, ~18 tokens/sec).
+- **Latency Policy:**
+  - Simple / Deterministic requests $\rightarrow$ **0 LLM calls** (<3ms).
+  - Natural language generation / Research $\rightarrow$ **1 LLM call**.
+  - No blind multi-agent LLM chains on simple queries.
+- **Lazy Runtime Management:** `llama-server` is started on demand and stopped cleanly, releasing GPU VRAM when idle.
 
-Examples:
+---
 
-ESP32
-STM32
-UART
-SPI
-CAN
-I2C
-LoRa
-Bluetooth
-Python
-C
-C++
-Raspberry Pi
-Buildroot
-Linux
-WSL
-Termux
-robot
-swarm robot
-music player
+## 8. CLI Command Surface
 
-The deterministic layer avoids the approximately 1.9 second spaCy cold-start penalty observed during profiling.
+| Command | Subsystem | Description |
+|:---|:---|:---|
+| `/help` | Core | Show available commands |
+| `/status` | Core | Display assistant and compute status |
+| `/memory` | Memory | Inspect stored conversation and persistent records |
+| `/remember <text>` | Memory | Store a new record in persistent memory |
+| `/forget <text>` | Memory | Remove a record from persistent memory |
+| `/clear-short` | Memory | Clear short-term conversation context |
+| `/clear-memory` | Memory | Clear all persistent memory |
+| `/subsystems` | Microkernel | Report health of all 9 core subsystems |
+| `/activation` | Activation | View active tool runtime leases and capabilities |
+| `/activate <tool>` | Activation | Activate a tool provider runtime lease |
+| `/deactivate <tool>` | Activation | Deactivate a tool provider runtime lease |
+| `/resources` | Resources | View resource registry, states, and dependencies |
+| `/plan [-x] <task>` | Planner | Generate schema plan; `-x` executes across capabilities |
+| `/nlu <text>` | NLU | Inspect canonical BIR parse and extracted entities |
+| `/research <query>`| Research | Execute deep research query with neural synthesis |
+| `/agents <task> \| <cmd>` | Agents | Run autonomous coding feedback loop in workspace |
+| `/exit` | Core | Safely stop runtimes and exit |
 
-Observed entity extraction time is approximately:
+---
 
-0.03 ms
+## 9. Validation & Test Suites
 
-for the tested request.
-6. Memory
-
-Baxx uses local persistent memory.
-
-Memory is divided into:
-
-Long-term memory
-Short memory
-Very-short memory
-Conversation turns
-
-Memory operations are handled locally and do not require an LLM call.
-
-Examples:
-
-remember that my board is an STM32
-
-and:
-
-what do you remember about my robot?
-
-are deterministic memory operations.
-7. LLM Runtime
-
-Baxx uses llama.cpp with a local GGUF model.
-
-Current model:
-
-Qwen2.5-7B-Instruct
-Q4_K_M
-
-Current runtime configuration:
-
-Context       : 2048
-Threads       : 6
-GPU layers    : 22
-Flash Attention: enabled
-
-The runtime is lazy-started.
-
-The server is not kept permanently alive when Baxx is idle.
-8. GPU Configuration
-
-The current environment uses:
-
-NVIDIA RTX 3050 Laptop GPU
-
-The selected configuration offloads:
-
-22 / 29
-
-repeating transformer layers to the GPU.
-
-Observed generation performance:
-
-~17–18 tokens/sec
-9. LLM Call Policy
-
-The core policy is:
-
-Simple deterministic request
-        -> 0 LLM calls
-
-Natural-language generation request
-        -> 1 LLM call
-
-Baxx does not use a planner -> executor -> responder chain.
-
-This keeps latency and compute usage bounded.
-10. Runtime Lifecycle
-Baxx starts
-     |
-     v
-No LLM server
-     |
-     v
-User asks deterministic request
-     |
-     +----> Answer locally
-     |
-     v
-User asks generation request
-     |
-     v
-Start llama-server
-     |
-     v
-Generate response
-     |
-     v
-User exits Baxx
-     |
-     v
-Stop llama-server
-     |
-     v
-GPU memory released
-11. Current Validation
-
-Production intent evaluation:
-
-Training cases : 51
-Unseen cases   : 102
-Total cases    : 153
-
-Correct        : 153
-Accuracy       : 100%
-
-Observed steady-state routing performance:
-
-Deterministic BIR   : approximately 0–2 ms
-Warm reranking      : approximately 13–17 ms
-
-The first semantic/reranker request includes model initialization and should be measured separately from steady-state latency.
-
-12. Design Principle
-
-Baxx does not attempt to compete with large hosted assistants by model size.
-
-Its focus is:
-
-Local
-Fast
-Predictable
-Resource-aware
-Minimal inference
-
+- **Unit & Integration Suite (`pytest`):** 40 passed, 1 skipped.
+- **Tool Verification (`scripts/verify_tools.py`):** 50 / 50 passed (`gate.check` evaluates to `activation:ok|permission:ok`).
+- **Compilation & Layout Audit (`scripts/audit_all.py`):** 122 files compile, AST clean, 0 bare excepts, 0 mutable defaults.
+- **Full Deep Audit (`scripts/audit_full.py --fast`):** 0 HIGH, 0 MED, 0 LOW, SQLite verified, latency drift -0.2 ms.
