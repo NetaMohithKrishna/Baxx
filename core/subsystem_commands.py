@@ -222,10 +222,18 @@ def _cmd_agents(baxx, rest):
 
 def _cmd_research(baxx, rest):
     if not rest:
-        print("Usage: /research <query>"); return
+        print("Usage: /research <query>")
+        return
+
+    if hasattr(baxx, "runtime") and baxx.runtime and not baxx.runtime.is_healthy():
+        baxx.runtime.start()
+
     from core.research.manager import ResearchManager
     r = ResearchManager().research(rest)
-    print(); print("=== RESEARCH ==="); print(r.answer); print()
+    print()
+    print("=== RESEARCH ===")
+    print(r.answer)
+    print()
 
 
 def _cmd_nlu(baxx, rest):
