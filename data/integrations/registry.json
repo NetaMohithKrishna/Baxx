@@ -28,14 +28,14 @@
       "calculation"
     ],
     "evidence": {
-      "total_uses": 145,
-      "successful_uses": 145,
-      "failed_uses": 0,
+      "total_uses": 199,
+      "successful_uses": 198,
+      "failed_uses": 1,
       "capability_usage": {
-        "calculation": 145
+        "calculation": 199
       },
       "workflow_usage": {
-        "interactive": 142,
+        "interactive": 196,
         "plan": 3
       }
     },
@@ -50,14 +50,14 @@
       "date_time"
     ],
     "evidence": {
-      "total_uses": 29,
-      "successful_uses": 29,
+      "total_uses": 40,
+      "successful_uses": 40,
       "failed_uses": 0,
       "capability_usage": {
-        "date_time": 29
+        "date_time": 40
       },
       "workflow_usage": {
-        "interactive": 29
+        "interactive": 40
       }
     },
     "confidence": 0.0
@@ -73,16 +73,16 @@
       "memory_write"
     ],
     "evidence": {
-      "total_uses": 35,
-      "successful_uses": 35,
+      "total_uses": 44,
+      "successful_uses": 44,
       "failed_uses": 0,
       "capability_usage": {
-        "memory_write": 13,
-        "memory_recall": 15,
-        "memory_delete": 7
+        "memory_write": 16,
+        "memory_recall": 19,
+        "memory_delete": 9
       },
       "workflow_usage": {
-        "interactive": 34,
+        "interactive": 43,
         "plan": 1
       }
     },
@@ -97,14 +97,14 @@
       "factual_question"
     ],
     "evidence": {
-      "total_uses": 14,
-      "successful_uses": 14,
+      "total_uses": 19,
+      "successful_uses": 19,
       "failed_uses": 0,
       "capability_usage": {
-        "factual_question": 14
+        "factual_question": 19
       },
       "workflow_usage": {
-        "interactive": 14
+        "interactive": 19
       }
     },
     "confidence": 0.0
