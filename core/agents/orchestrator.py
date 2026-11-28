@@ -295,17 +295,28 @@ This is a repair iteration.
             # REVIEW
             # ----------------------------------------------
 
-            review = self.reviewer.review(
-                task=task,
-                cwd=self.workspace,
-                test_output=(
-                    test.output[-12000:]
-                ),
-                timeout=min(
-                    self.config.review_timeout,
-                    self._remaining(deadline),
-                ),
-            )
+            if self.reviewer.available():
+                review = self.reviewer.review(
+                    task=task,
+                    cwd=self.workspace,
+                    test_output=(
+                        test.output[-12000:]
+                    ),
+                    timeout=min(
+                        self.config.review_timeout,
+                        self._remaining(deadline),
+                    ),
+                )
+            else:
+                review = AgentResult(
+                    ok=True,
+                    agent="diagnostic_fallback",
+                    task=task,
+                    output=(
+                        "Mini-SWE reviewer not installed; providing direct test failure diagnostics:\n"
+                        f"{test.output[-8000:]}"
+                    ),
+                )
 
             history.append(
                 {

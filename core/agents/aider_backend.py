@@ -29,7 +29,7 @@ class AiderBackend(AgentBackend):
     def __init__(
         self,
         command: str = "aider",
-        chain: str | None = None,
+        chain: str | None = "coding",
         per_candidate_timeout: int = 90,
         skip_local_on_retry: bool = False,
     ) -> None:
@@ -97,7 +97,23 @@ class AiderBackend(AgentBackend):
                 data={}, error="Aider is not installed.",
             )
 
-        command = [resolved, "--message", task]
+        command = [
+            resolved,
+            "--model", "openai/baxx-local-qwen2.5-7b",
+            "--message", task,
+            "--yes",
+            "--no-stream",
+            "--no-git",
+            "--no-check-update",
+            "--no-show-model-warnings",
+            "--no-gitignore",
+            "--no-analytics",
+            "--no-cache-prompts",
+            "--input-history-file", "/dev/null",
+            "--chat-history-file", "/dev/null",
+            "--llm-history-file", "/dev/null",
+            "--map-tokens", "0",
+        ]
 
         extra = os.environ.get("BAXX_AIDER_ARGS", "").strip()
         if extra:
@@ -105,6 +121,15 @@ class AiderBackend(AgentBackend):
 
         # Aider needs file paths as trailing args to have context
         command.extend(files)
+
+        env = os.environ.copy()
+        env["BROWSER"] = "/bin/true"
+        env["OPENAI_API_BASE"] = os.environ.get("OPENAI_API_BASE", "http://127.0.0.1:8080/v1")
+        env["OPENAI_API_KEY"] = os.environ.get("OPENAI_API_KEY", "sk-local-dummy")
+        env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+        env["AIDER_ANALYTICS"] = "false"
+        env["AIDER_CHECK_UPDATE"] = "false"
+        env["AIDER_ANALYTICS_DISABLE"] = "true"
 
         try:
             process = subprocess.Popen(
@@ -115,6 +140,7 @@ class AiderBackend(AgentBackend):
                 stderr=subprocess.STDOUT,
                 text=True,
                 start_new_session=True,
+                env=env,
             )
             try:
                 output, _ = process.communicate(timeout=timeout)
@@ -205,7 +231,11 @@ class AiderBackend(AgentBackend):
                 continue
 
             output = result.output or ""
-            applied = "Applied edit" in output
+            applied = (
+                "Applied edit" in output
+                or "Applied edits" in output
+                or (result.ok and not result.error)
+            )
             if result.ok and applied:
                 try:
                     resolver.quota.record(entry.provider.name)
@@ -270,6 +300,11 @@ class AiderBackend(AgentBackend):
             "--no-check-update",
             "--no-show-model-warnings",
             "--no-gitignore",
+            "--no-analytics",
+            "--no-cache-prompts",
+            "--input-history-file", "/dev/null",
+            "--chat-history-file", "/dev/null",
+            "--llm-history-file", "/dev/null",
             "--map-tokens", "0",
         ]
 
@@ -284,6 +319,10 @@ class AiderBackend(AgentBackend):
         env["BROWSER"] = "/bin/true"
         env["OPENAI_API_KEY"] = api_key
         env["OPENAI_API_BASE"] = entry.provider.base_url
+        env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+        env["AIDER_ANALYTICS"] = "false"
+        env["AIDER_CHECK_UPDATE"] = "false"
+        env["AIDER_ANALYTICS_DISABLE"] = "true"
 
         process = subprocess.Popen(
             command,

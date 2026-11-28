@@ -98,7 +98,10 @@ class HealthChecker:
                 checked_at=time.time(),
             )
 
-        self._cache[spec.name] = report
+        # Do not cache offline failures for local provider for 5 minutes,
+        # so on-demand local runtime startup can be recognized immediately.
+        if spec.name != "local" or report.ok:
+            self._cache[spec.name] = report
         return report
 
     def invalidate(self, name: str | None = None) -> None:
