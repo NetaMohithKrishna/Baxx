@@ -9,6 +9,10 @@ __pycache__/
 venv/
 env/
 
+# Agent workspace
+workspace/
+aider/
+
 # Secrets
 .env
 .env.*

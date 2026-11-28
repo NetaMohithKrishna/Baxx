@@ -39,6 +39,20 @@ class AiderBackend(AgentBackend):
         self.skip_local_on_retry = skip_local_on_retry
         self._resolver = None
 
+    def _validate_workspace(self, cwd: str, files: list[str]) -> Path:
+        """Ensure all target files are strictly located within the designated workspace."""
+        ws = Path(cwd).resolve()
+        ws.mkdir(parents=True, exist_ok=True)
+        for f in files:
+            target = (ws / f).resolve() if not Path(f).is_absolute() else Path(f).resolve()
+            try:
+                target.relative_to(ws)
+            except ValueError:
+                raise PermissionError(
+                    f"Aider write restricted: file {f!r} is outside workspace {ws}"
+                )
+        return ws
+
     def _resolve_command(self) -> str | None:
         if shutil.which(self.command) is not None:
             return self.command
@@ -75,9 +89,18 @@ class AiderBackend(AgentBackend):
         timeout: int = 300,
         files: list[str] | None = None,
     ) -> AgentResult:
+        files = files or []
+        try:
+            ws_path = self._validate_workspace(cwd, files)
+            cwd = str(ws_path)
+        except PermissionError as exc:
+            return AgentResult(
+                ok=False, agent=self.name, task=task,
+                data={}, error=str(exc),
+            )
         if self.chain:
-            return self._run_chain(task, cwd, timeout, files or [])
-        return self._run_legacy(task, cwd, timeout, files or [])
+            return self._run_chain(task, cwd, timeout, files)
+        return self._run_legacy(task, cwd, timeout, files)
 
     # ----------------------------------------------------------------
     # Legacy path (no chain) — unchanged behavior
@@ -95,6 +118,15 @@ class AiderBackend(AgentBackend):
             return AgentResult(
                 ok=False, agent=self.name, task=task,
                 data={}, error="Aider is not installed.",
+            )
+
+        try:
+            ws_path = self._validate_workspace(cwd, files)
+            cwd = str(ws_path)
+        except PermissionError as exc:
+            return AgentResult(
+                ok=False, agent=self.name, task=task,
+                data={}, error=str(exc),
             )
 
         command = [
@@ -276,6 +308,15 @@ class AiderBackend(AgentBackend):
         resolved = self._resolve_command()
         if not resolved:
             raise RuntimeError("aider not installed")
+
+        try:
+            ws_path = self._validate_workspace(cwd, files)
+            cwd = str(ws_path)
+        except PermissionError as exc:
+            return AgentResult(
+                ok=False, agent=self.name, task=task,
+                data={}, error=str(exc),
+            )
 
         api_key = "sk-local-dummy"
         if entry.provider.api_key_env:

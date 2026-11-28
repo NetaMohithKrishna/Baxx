@@ -213,7 +213,8 @@ def _cmd_agents(baxx, rest):
     task, test_cmd = [p.strip() for p in rest.split("|", 1)]
 
     ws_env = os.environ.get("BAXX_AGENT_WORKSPACE")
-    workspace = Path(ws_env) if ws_env else Path.cwd()
+    workspace = Path(ws_env) if ws_env else (Path.cwd() / "workspace" / "aider")
+    workspace.mkdir(parents=True, exist_ok=True)
 
     if hasattr(baxx, "runtime") and baxx.runtime and not baxx.runtime.is_healthy():
         baxx.runtime.start()
