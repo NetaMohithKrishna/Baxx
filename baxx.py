@@ -420,7 +420,7 @@ class Baxx:
                 # BIR identifies a deterministic trusted-fact request.
                 # The executor obtains the actual answer from facts.py.
                 if route == "respond":
-                    direct_text = get_direct_answer(user_input)
+                    direct_text = data.get("text") or get_direct_answer(user_input)
                     data["text"] = direct_text or ""
 
             except Exception as exc:
@@ -1478,6 +1478,19 @@ class Baxx:
         print()
         management_status = self.management.status()
 
+        # ---- microkernel state ----
+        gate    = getattr(self, "tool_gate", None)
+        cap_reg = getattr(self, "capability_registry", None)
+        act_mgr = getattr(self, "activation_manager", None)
+
+        gate_mode    = gate.mode if gate else "unavailable"
+        cap_count    = len(cap_reg.all()) if cap_reg else 0
+        active_tools: list[str] = []
+        if act_mgr:
+            for rec in act_mgr.all_records():
+                if rec.state.value == "active":
+                    active_tools.append(rec.package_id)
+
         print("===== BAXX STATUS =====")
         print(
             f"Version        : {management_status.version}"
@@ -1509,6 +1522,20 @@ class Baxx:
             f"LLM endpoint   : "
             f"{self.llm.endpoint}"
         )
+        print(
+            f"ToolGate mode  : {gate_mode}"
+        )
+        print(
+            f"Capabilities   : {cap_count} registered"
+        )
+        if active_tools:
+            print(
+                f"Active tools   : {', '.join(sorted(active_tools))}"
+            )
+        else:
+            print(
+                "Active tools   : (none bootstrapped yet)"
+            )
         print(
             "=======================\n"
         )
@@ -1635,18 +1662,37 @@ class Baxx:
         print("""
 Baxx commands:
 
-/help
-/status
-/integration discover <name> [description]
-/integration propose <name>
-/integration approve <name> <capability> [capability ...]
-/integration status <name>
-/memory
-/remember <text>
-/forget <text>
-/clear-short
-/clear-memory
-/exit
+System & Subsystems:
+  /help                             Show this help message
+  /status                           System & microkernel status
+  /tools                            List registered capabilities and gate status
+  /subsystems                       Inspect status of all 8 microkernel subsystems
+  /resources                        Inspect resource manager DAG & states
+  /activation                       List activation records & lease status
+  /activate <tool>                  Activate a tool/integration
+  /deactivate <tool>                Deactivate a tool/integration
+
+Execution & Planning:
+  /plan [-x] <task>                 Decompose request into executable plan (-x to execute)
+  /agents <task> | <test_cmd>       Run autonomous coding feedback loop
+  /research <query>                 Run iterative local deep research
+  /nlu <text>                       Inspect NLU parsing & canonicalization
+
+Integrations & Management:
+  /integration discover <name> [desc]
+  /integration propose <name>
+  /integration approve <name> <cap...>
+  /integration status <name>
+
+Memory:
+  /memory                           Show current memory state
+  /remember <text>                  Store long-term memory
+  /forget <text>                    Remove long-term memory
+  /clear-short                      Clear short-term context
+  /clear-memory                     Clear all memories
+
+Lifecycle:
+  /exit                             Shutdown Baxx
 """)
 
     # ==================================================

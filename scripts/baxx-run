@@ -79,6 +79,9 @@ fi
 
 echo "python       : $py"
 echo
+# Prevent sentence-transformers from hitting HuggingFace Hub on cold start;
+# the MiniLM model is already cached locally.
+export HF_HUB_OFFLINE=1
 echo "Environment:"
 echo "  BAXX_ACCELERATOR=cpu    Force CPU inference (default: auto-detect GPU)"
 echo "  BAXX_TOOL_GATE=enforce  Enforce tool permissions (default: dry-run)"

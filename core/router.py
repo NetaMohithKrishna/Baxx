@@ -73,6 +73,35 @@ class Router:
                 "intent": "general_chat",
             }
 
+        capabilities_patterns = (
+            r"^what tools do you have\??$",
+            r"^what tools (?:do you|can i) use\??$",
+            r"^what are your tools\??$",
+            r"^list (?:your )?tools\??$",
+            r"^what capabilities do you have\??$",
+            r"^what are your capabilities\??$",
+            r"^list (?:your )?capabilities\??$",
+            r"^what can you do\??$",
+            r"^what can baxx do\??$",
+        )
+
+        if any(re.search(pat, lower) for pat in capabilities_patterns):
+            capabilities_text = (
+                "I have the following built-in capabilities and tools:\n"
+                "• Calculator: math calculations and expressions\n"
+                "• Date & Time: current time and calendar date\n"
+                "• Memory: remember, recall, and forget information\n"
+                "• Hardware Facts: knowledge on ESP32, LoRa, STM32\n"
+                "• Planner: multi-step compound intent planning (/plan)\n"
+                "• Agents: autonomous coding feedback loop (/agents)\n"
+                "• Research: iterative local deep research (/research)\n"
+                "Use /tools to view registered capabilities and /status for system state."
+            )
+            return "respond", {
+                "text": capabilities_text,
+                "intent": "factual_question",
+            }
+
         # --------------------------------------------------
         # Deterministic date/time aliases
         # --------------------------------------------------

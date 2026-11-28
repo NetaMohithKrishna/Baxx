@@ -1,5 +1,8 @@
 import os
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+# Prevent sentence-transformers from reaching HuggingFace Hub;
+# all models are cached locally under ~/.cache/huggingface/hub/
+os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 from pathlib import Path
 
@@ -48,7 +51,7 @@ LLM_TIMEOUT = 120
 # --------------------------------------------------
 
 APP_NAME = "Baxx"
-APP_VERSION = "3.0.0"
+APP_VERSION = "3.1.0"
 
 DEBUG = True
 

@@ -24,6 +24,7 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/agents":     _cmd_agents,
         "/research":   _cmd_research,
         "/nlu":        _cmd_nlu,
+        "/tools":      _cmd_tools,
     }
 
     # Lazy import so a broken providers package doesn't break all
@@ -245,6 +246,54 @@ def _cmd_research(baxx, rest):
     print()
     print("=== RESEARCH ===")
     print(r.answer)
+    print()
+
+
+def _cmd_tools(baxx, rest):
+    cap_reg = getattr(baxx, "capability_registry", None)
+    act_mgr = getattr(baxx, "activation_manager", None)
+    gate    = getattr(baxx, "tool_gate", None)
+
+    print()
+    print("=== REGISTERED CAPABILITIES ===")
+    if cap_reg is None:
+        print("  CapabilityRegistry not attached.")
+        print()
+        return
+
+    bindings = cap_reg.all()
+    if not bindings:
+        print("  No capabilities registered.")
+        print()
+        return
+
+    # Build activation index (tool_name → state)
+    act_index: dict[str, str] = {}
+    if act_mgr:
+        for rec in act_mgr.all_records():
+            for cap in (rec.activated_capabilities or []):
+                act_index[cap] = rec.state.value
+            # Also index by package_id directly
+            act_index[rec.package_id] = rec.state.value
+
+    gate_mode = gate.mode if gate else "unknown"
+
+    for b in sorted(bindings, key=lambda x: x.capability):
+        # Check activation: by capability name, then by tool_name
+        state = (
+            act_index.get(b.capability)
+            or act_index.get(b.tool_name)
+            or "active"          # built-ins bootstrapped at startup
+        )
+        status_icon = "✓" if state == "active" else "✗"
+        print(
+            f"  {status_icon} {b.capability:<20s} "
+            f"tool={b.tool_name}  resource={b.resource_name}  "
+            f"priority={b.priority}  state={state}"
+        )
+
+    print()
+    print(f"  Gate mode : {gate_mode}")
     print()
 
 

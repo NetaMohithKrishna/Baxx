@@ -136,6 +136,7 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 * `/exit` — Shut down Baxx safely.
 
 ### Subsystem & Microkernel Commands
+* `/tools` — Inspect registered capabilities, provider tools, resources, and ToolGate status.
 * `/subsystems` — Check status across all microkernel subsystems.
 * `/activation` — Inspect active tool runtime leases and registered capabilities.
 * `/activate <tool>` — Activate a tool provider runtime lease.
