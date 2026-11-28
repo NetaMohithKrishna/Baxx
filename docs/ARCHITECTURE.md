@@ -191,6 +191,7 @@ Baxx uses `llama.cpp` (`llama-server`) with local GGUF models:
 |:---|:---|:---|
 | `/help` | Core | Show available commands |
 | `/status` | Core | Display assistant and compute status |
+| `/tools` | Capabilities | Inspect registered capabilities, provider tools, resources, and ToolGate status |
 | `/memory` | Memory | Inspect stored conversation and persistent records |
 | `/remember <text>` | Memory | Store a new record in persistent memory |
 | `/forget <text>` | Memory | Remove a record from persistent memory |

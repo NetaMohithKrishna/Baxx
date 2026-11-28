@@ -21,6 +21,19 @@ FACTS = {
 }
 
 
+BAXX_CAPABILITIES_INFO = (
+    "I have the following built-in capabilities and tools:\n"
+    "• Calculator: math calculations and expressions\n"
+    "• Date & Time: current time and calendar date\n"
+    "• Memory: remember, recall, and forget information\n"
+    "• Hardware Facts: knowledge on ESP32, LoRa, STM32\n"
+    "• Planner: multi-step compound intent planning (/plan)\n"
+    "• Agents: autonomous coding feedback loop (/agents)\n"
+    "• Research: iterative local deep research (/research)\n"
+    "Use /tools to view registered capabilities and /status for system state."
+)
+
+
 def get_reference(text: str) -> str:
     lowered = text.lower()
     matches = []
@@ -44,11 +57,27 @@ def get_direct_answer(text: str):
         text.lower().strip().rstrip("?!.").split()
     )
 
-    # Explicit overrides for misspellings / idiosyncratic phrasings
+    # Explicit overrides for misspellings / idiosyncratic phrasings / self-awareness
     explicit = {
         "what is lo-ra":
             "LoRa is a long-range, low-power wireless communication technology. "
             "LoRa radios are used for long-distance data communication.",
+        "what tools do you have": BAXX_CAPABILITIES_INFO,
+        "what tools do you have?": BAXX_CAPABILITIES_INFO,
+        "what are your tools": BAXX_CAPABILITIES_INFO,
+        "what are your tools?": BAXX_CAPABILITIES_INFO,
+        "list your tools": BAXX_CAPABILITIES_INFO,
+        "list tools": BAXX_CAPABILITIES_INFO,
+        "what can you do": BAXX_CAPABILITIES_INFO,
+        "what can you do?": BAXX_CAPABILITIES_INFO,
+        "what can baxx do": BAXX_CAPABILITIES_INFO,
+        "what can baxx do?": BAXX_CAPABILITIES_INFO,
+        "what capabilities do you have": BAXX_CAPABILITIES_INFO,
+        "what capabilities do you have?": BAXX_CAPABILITIES_INFO,
+        "what are your capabilities": BAXX_CAPABILITIES_INFO,
+        "what are your capabilities?": BAXX_CAPABILITIES_INFO,
+        "list your capabilities": BAXX_CAPABILITIES_INFO,
+        "list capabilities": BAXX_CAPABILITIES_INFO,
     }
     if normalized in explicit:
         return explicit[normalized]
