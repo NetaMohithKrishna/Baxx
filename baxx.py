@@ -286,6 +286,7 @@ class Baxx:
 
             from core.subsystem_commands import handle_subsystem_command
             if handle_subsystem_command(self, user_input):
+                request.route = "command"
                 return
 
             # ------------------------------------------
