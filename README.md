@@ -92,32 +92,70 @@ Baxx/
 
 ---
 
-## Installation & Requirements
+## Installation & Quickstart
 
-* **Python:** 3.10+ (tested on Python 3.12)
-* **Inference Backend:** `llama-server` (compiled with CUDA or CPU support)
-* **Local Models (in `models/`):**
-  * `baxx-qwen2.5-7b.gguf` (primary chat, coding, and synthesis)
-  * `Qwen2.5-1.5B-Instruct-Q4_K_M.gguf` (planner & lightweight tasks)
+### 1. One-Step Setup
+Clone the repository and run the automated setup script:
+```bash
+git clone https://github.com/your-username/Baxx.git
+cd Baxx
+./setup.sh
+```
+The setup script will:
+- Check Python 3.10+ and hardware (CUDA GPU vs CPU fallback).
+- Create `.venv` and install core runtime dependencies (`requirements.txt`).
+- Initialize local directories (`data/vault`, `data/rag`, `models/`, `workspace/aider/`).
+- Set secure `0600` permissions on `.env` and `permissions.json`.
+- Bootstrap the 6 basic built-in tools (`calculator`, `date_time`, `memory`, `facts`, `obsidian`, `rag`).
+- Detect `llama-server` and report system readiness.
 
-### Launching Baxx
+### 2. Launching Baxx
 
 ```bash
 # Using the launcher script
 ./scripts/baxx-run
 
-# Or directly with Python virtual environment
-./.venv-trial/bin/python baxx.py
+# Or directly with Python
+source .venv/bin/activate
+python baxx.py
 ```
+
+### 3. Local LLM Engine (for chat & reasoning)
+
+Baxx's calculator, memory, date/time, facts, Obsidian notes, and RAG all work **without any model**. For general conversation and coding assistance you need:
+
+1. **Build `llama.cpp`** (one time):
+   ```bash
+   git clone https://github.com/ggml-org/llama.cpp.git
+   cmake -B llama.cpp/build llama.cpp && cmake --build llama.cpp/build -j
+   ```
+2. **Download a GGUF model** into `models/`:
+   ```bash
+   # 8 GB RAM (recommended entry point)
+   huggingface-cli download Qwen/Qwen2.5-3B-Instruct-GGUF qwen2.5-3b-instruct-q4_k_m.gguf --local-dir models
+
+   # 16 GB RAM (better quality)
+   huggingface-cli download Qwen/Qwen2.5-7B-Instruct-GGUF qwen2.5-7b-instruct-q4_k_m.gguf --local-dir models
+   ```
+3. Baxx auto-starts and auto-stops `llama-server` on demand — no manual management needed.
 
 ### Environment Configuration
 
-| Variable | Values | Description |
+Copy `.env.example` to `.env` and edit as needed:
+
+```bash
+cp .env.example .env
+```
+
+| Variable | Default | Description |
 |:---|:---|:---|
-| `BAXX_TOOL_GATE` | `dry-run` (default) \| `enforce` \| `off` | Enforces activation and permission gates on all tool invocations |
-| `BAXX_ACCELERATOR` | `auto` (default) \| `cuda` \| `cpu` | Hardware accelerator preference for inference |
-| `BAXX_PLANNER_URL` | URL string | Custom endpoint for the Task Planner |
-| `BAXX_AGENT_WORKSPACE` | Path | Directory for autonomous coding agent tasks |
+| `BAXX_TOOL_GATE` | `dry-run` | Permission gate: `dry-run` or `enforce` |
+| `BAXX_ACCELERATOR` | `auto` | Compute: `auto` / `cuda` / `cpu` |
+| `BAXX_OBSIDIAN_VAULT` | `data/vault` | Path to Obsidian notes directory |
+| `BAXX_AGENT_WORKSPACE` | `workspace/aider` | Sandbox for autonomous coding agent |
+| `HF_HUB_OFFLINE` | `1` | Keep embeddings offline (no HuggingFace network calls) |
+| `GROQ_API_KEY` | _(blank)_ | Optional cloud API fallback (Groq) |
+| `CEREBRAS_API_KEY` | _(blank)_ | Optional cloud API fallback (Cerebras) |
 
 ---
 

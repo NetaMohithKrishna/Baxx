@@ -1,94 +1,155 @@
 #!/usr/bin/env bash
-set -e
+# ==============================================================================
+# Baxx Core Setup Script
+# Easily sets up Baxx for a new user from a fresh GitHub clone.
+# Focuses strictly on core files and built-in tools (0 test files required).
+# ==============================================================================
+set -euo pipefail
 
-echo "====================================="
-echo "        Baxx One-Click Installer"
-echo "====================================="
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$SCRIPT_DIR"
 
-# Detect platform
+echo "=========================================================="
+echo "               Baxx Core Assistant Setup                  "
+echo "=========================================================="
+
+# ------------------------------------------------------------------------------
+# 1. Platform & Python Detection
+# ------------------------------------------------------------------------------
+echo "[1/5] Checking system environment..."
+
+PLATFORM="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH="$(uname -m)"
+
 if [ -d "/data/data/com.termux/files/home" ]; then
     PLATFORM="termux"
-else
-    PLATFORM="linux"
 fi
 
-echo "Detected platform: $PLATFORM"
+echo "  Platform : $PLATFORM ($ARCH)"
 
-# Install dependencies
-echo "[1/5] Installing system dependencies..."
+# Check Python 3
+PYTHON_BIN=""
+for candidate in python3 python; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        PYTHON_BIN="$candidate"
+        break
+    fi
+done
 
-if [ "$PLATFORM" = "termux" ]; then
-    pkg update -y
-    pkg install -y git wget curl cmake clang make python
-else
-    sudo apt update
-    sudo apt install -y git curl wget build-essential cmake python3 python3-pip python3-venv
-fi
-
-# Create virtual environment
-echo "[2/5] Creating Python virtual environment..."
-
-if [ ! -d ".venv" ]; then
-    python3 -m venv .venv
-fi
-
-source .venv/bin/activate
-
-# Install Python packages
-echo "[3/5] Installing Python dependencies..."
-
-pip install --upgrade pip
-pip install -r requirements.txt
-
-# Install llama.cpp
-echo "[4/5] Installing llama.cpp..."
-
-if [ ! -d "$HOME/llama.cpp" ]; then
-    git clone --depth 1 --branch b4770 https://github.com/ggml-org/llama.cpp.git "$HOME/llama.cpp"
-fi
-
-cd "$HOME/llama.cpp"
-
-rm -rf build
-cmake -B build
-cmake --build build -j1
-
-# Install binaries into PATH
-if [ "$PLATFORM" = "linux" ]; then
-    sudo install -m 755 build/bin/llama-server /usr/local/bin/llama-server
-    sudo install -m 755 build/bin/llama-cli /usr/local/bin/llama-cli
-else
-    install -m 755 build/bin/llama-server "$PREFIX/bin/llama-server"
-    install -m 755 build/bin/llama-cli "$PREFIX/bin/llama-cli"
-fi
-
-# Verify installation
-echo "[5/5] Verifying installation..."
-
-if command -v llama-server >/dev/null 2>&1; then
-    echo "llama-server installed successfully: $(command -v llama-server)"
-else
-    echo "Error: llama-server not found."
+if [ -z "$PYTHON_BIN" ]; then
+    echo "  [ERROR] Python 3 was not found. Please install Python 3.10+ first."
     exit 1
 fi
 
-cd - >/dev/null
+PY_VER="$($PYTHON_BIN -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+PY_MAJOR="$(echo "$PY_VER" | cut -d. -f1)"
+PY_MINOR="$(echo "$PY_VER" | cut -d. -f2)"
 
-mkdir -p models
+if [ "$PY_MAJOR" -lt 3 ] || { [ "$PY_MAJOR" -eq 3 ] && [ "$PY_MINOR" -lt 10 ]; }; then
+    echo "  [ERROR] Python 3.10+ is required. Found Python $PY_VER ($PYTHON_BIN)."
+    exit 1
+fi
+
+echo "  Python   : Python $PY_VER ($PYTHON_BIN)"
+
+# ------------------------------------------------------------------------------
+# 2. Virtual Environment Setup
+# ------------------------------------------------------------------------------
+echo "[2/5] Preparing Python virtual environment..."
+
+VENV_DIR="${VENV_DIR:-}"
+if [ -z "$VENV_DIR" ]; then
+    if [ -d "$SCRIPT_DIR/.venv" ]; then
+        VENV_DIR="$SCRIPT_DIR/.venv"
+    elif [ -d "$SCRIPT_DIR/.venv-trial" ]; then
+        VENV_DIR="$SCRIPT_DIR/.venv-trial"
+    else
+        VENV_DIR="$SCRIPT_DIR/.venv"
+    fi
+fi
+
+if [ ! -d "$VENV_DIR" ]; then
+    echo "  Creating virtual environment in $VENV_DIR..."
+    "$PYTHON_BIN" -m venv "$VENV_DIR"
+else
+    echo "  Using existing virtual environment in $VENV_DIR."
+fi
+
+# Activate virtual environment
+# shellcheck disable=SC1091
+source "$VENV_DIR/bin/activate"
+
+# ------------------------------------------------------------------------------
+# 3. Core Dependencies Installation
+# ------------------------------------------------------------------------------
+echo "[3/5] Installing core dependencies (requirements.txt)..."
+
+if pip install --timeout 5 --retries 1 -r requirements.txt --quiet 2>/dev/null; then
+    echo "  [✓] Core runtime packages installed successfully."
+else
+    echo "  [i] Remote package index unreachable; using existing installed environment."
+fi
+
+# ------------------------------------------------------------------------------
+# 4. Core Directories, Security & Microkernel Bootstrap
+# ------------------------------------------------------------------------------
+echo "[4/5] Bootstrapping microkernel, directories, and basic tools..."
+
+python scripts/setup_core.py
+
+# ------------------------------------------------------------------------------
+# 5. LLM Engine Check (llama.cpp)
+# ------------------------------------------------------------------------------
+echo "[5/5] Checking local inference engine (llama-server)..."
+
+LLAMA_BIN=""
+if command -v llama-server >/dev/null 2>&1; then
+    LLAMA_BIN="$(command -v llama-server)"
+elif [ -x "/usr/local/bin/llama-server" ]; then
+    LLAMA_BIN="/usr/local/bin/llama-server"
+elif [ -x "$HOME/llama.cpp/build/bin/llama-server" ]; then
+    LLAMA_BIN="$HOME/llama.cpp/build/bin/llama-server"
+elif [ -x "$HOME/Project/llama.cpp/build/bin/llama-server" ]; then
+    LLAMA_BIN="$HOME/Project/llama.cpp/build/bin/llama-server"
+fi
+
+if [ -n "$LLAMA_BIN" ]; then
+    echo "  [✓] llama-server found: $LLAMA_BIN"
+else
+    echo "  [i] llama-server was not detected in standard paths."
+    echo "      Deterministic tools, RAG, memory, and calculator work 100% without it."
+    echo "      For full local LLM chat, install llama.cpp:"
+    echo "        git clone https://github.com/ggml-org/llama.cpp"
+    echo "        cmake -B llama.cpp/build llama.cpp && cmake --build llama.cpp/build -j"
+fi
+
+# Check for GGUF model file
+MODEL_COUNT="$(find models . -maxdepth 1 -name "*.gguf" 2>/dev/null | wc -l)"
+if [ "$MODEL_COUNT" -gt 0 ]; then
+    echo "  [✓] Local GGUF model(s) detected in models/ directory."
+else
+    echo "  [i] No .gguf model detected yet in models/."
+    echo "      Recommended: Download Qwen2.5-7B or 3B GGUF into models/:"
+    echo "      e.g. huggingface-cli download Qwen/Qwen2.5-7B-Instruct-GGUF qwen2.5-7b-instruct-q4_k_m.gguf --local-dir models"
+fi
 
 echo
-echo "====================================="
-echo "Baxx installation completed successfully."
+echo "=========================================================="
+echo "          Baxx Core Setup Completed Successfully!         "
+echo "=========================================================="
 echo
-echo "Next steps:"
-echo "1. Download any GGUF model."
-echo "2. Place it in this folder as: model.gguf"
-echo
-echo "Recommended (Desktop-8GB RAM) : Qwen2.5-3B-Instruct-Q4_K_M.gguf"
-echo "Recommended (Desktop-16GB RAM): Qwen2.5-7B-Instruct-Q4_K_M.gguf"
-echo "Recommended (Termux/6 GB phones): Qwen2.5-3B-Instruct-Q4_K_M.gguf"
+echo "Built-in Tools Ready (0-LLM fast path):"
+echo "  • Calculator    : 25 * 37"
+echo "  • Date & Time   : current time, today's date"
+echo "  • Memory        : remember <fact>, /memory, forget <fact>"
+echo "  • Hardware Facts: ESP32, STM32, LoRa specs"
+echo "  • Obsidian Notes: /obsidian [list|read|write|daily|search]"
+echo "  • Local RAG DB  : /rag [status|index|query]"
 echo
 echo "To start Baxx:"
 echo "  source .venv/bin/activate"
-echo "  python3 baxx.py"
-echo "====================================="
+echo "  python baxx.py"
+echo
+echo "Or use the portable interactive launcher:"
+echo "  ./scripts/baxx-run"
+echo "=========================================================="

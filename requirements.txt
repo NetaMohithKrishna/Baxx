@@ -1,2 +1,22 @@
-requests>=2.34.0
-sympy>=1.14.0
+# Baxx Core Runtime Dependencies
+
+# Math & Calculation Engine
+sympy>=1.13.0
+
+# Local Embeddings & Vector RAG (MiniLM)
+sentence-transformers>=2.2.0
+torch>=2.0.0
+numpy>=1.24.0
+
+# HTTP & Local Web Research
+requests>=2.31.0
+duckduckgo-search>=6.0.0
+beautifulsoup4>=4.12.0
+lxml>=5.0.0
+
+# Schema & Plan Validation
+pydantic>=2.0.0
+jsonschema>=4.20.0
+
+# Autonomous Coding Feedback Loop
+aider-chat>=0.80.0

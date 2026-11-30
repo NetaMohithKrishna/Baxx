@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-BASE="${BAXX_HOME:-$HOME/Project/Baxx}"
-LLAMA_BASE="${BAXX_LLAMA_BASE:-$HOME/Project/llama.cpp}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BASE="${BAXX_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+LLAMA_BASE="${BAXX_LLAMA_BASE:-$HOME/llama.cpp}"
+if [ ! -d "$LLAMA_BASE" ] && [ -d "$HOME/Project/llama.cpp" ]; then
+    LLAMA_BASE="$HOME/Project/llama.cpp"
+fi
 
 [ -d "$BASE" ] || { echo "Baxx dir not found: $BASE" >&2; exit 1; }
 cd "$BASE" || exit 1
