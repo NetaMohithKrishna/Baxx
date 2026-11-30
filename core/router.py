@@ -146,6 +146,8 @@ class Router:
             r"^tell me the time\??$",
             r"^time now\??$",
             r"^time right now\??$",
+            r"^(?:current )?time and date\??$",
+            r"^(?:current )?date and time\??$",
         )
 
         date_patterns = (
@@ -155,11 +157,17 @@ class Router:
             r"^what is today date\??$",
             r"^what date is it\??$",
             r"^what day is today\??$",
+            r"^what day is it\??$",
+            r"^what year is this\??$",
+            r"^what year is it\??$",
+            r"^what month is it\??$",
+            r"^what month is this\??$",
             r"^today'?s date\??$",
             r"^today date\??$",
             r"^date today\??$",
             r"^current date\??$",
             r"^tell me today'?s date\??$",
+            r"^today\??$",
         )
 
         if any(
@@ -348,8 +356,16 @@ class Router:
             r"\bcurrent date\b",
             r"\bwhat date is it\b",
             r"\bwhat day is it\b",
+            r"\bwhat day is today\b",
+            r"\bwhat year is (?:it|this)\b",
+            r"\bwhat month is (?:it|this)\b",
             r"\btoday's date\b",
             r"\btodays date\b",
+            r"\bdate\b",
+            r"\bday\b",
+            r"\btoday\b",
+            r"\byear\b",
+            r"\bmonth\b",
         )
 
         return any(
@@ -386,6 +402,7 @@ class Router:
             (r"\bdivide\s+by\b", "/"),
             (r"\bplus\b", "+"),
             (r"\bminus\b", "-"),
+            (r"\^", "**"),
         )
 
         for pattern, replacement in replacements:
@@ -395,6 +412,20 @@ class Router:
                 expression,
                 flags=re.IGNORECASE,
             )
+
+        expression = re.sub(
+            r"(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(\d+(?:\.\d+)?)",
+            r"((\1 / 100) * \2)",
+            expression,
+            flags=re.IGNORECASE,
+        )
+
+        expression = re.sub(
+            r"\bsqrt\s*\(\s*([^()]+)\s*\)",
+            r"((\1)**0.5)",
+            expression,
+            flags=re.IGNORECASE,
+        )
 
         expression = re.sub(
             r"^\s*(calculate|compute|solve)\s+",
@@ -426,14 +457,14 @@ class Router:
             return False
 
         if not re.search(
-            r"[+\-*/]",
+            r"[+\-*/^]",
             expression,
         ):
             return False
 
         return bool(
             re.fullmatch(
-                r"[0-9\s.+\-*/()]+",
+                r"[0-9\s.+\-*/()eE^]+",
                 expression,
             )
         )

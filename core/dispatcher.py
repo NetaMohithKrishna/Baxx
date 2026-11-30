@@ -193,17 +193,26 @@ class CapabilityDispatcher:
         if not re.search(r"\b(and|then|also)\b", s):
             return False
 
+        parts = re.split(r"\b(?:and|then|also)\b", s, maxsplit=1)
+        if len(parts) != 2:
+            return False
+
+        p1, p2 = parts[0].strip(), parts[1].strip()
+        if not p1 or not p2:
+            return False
+
         action_cues = [
             r"\b(calculate|compute|\d+\s*[\+\-\*\/]\s*\d+)\b",
-            r"\b(what\s+time|time\s+is\s+it|current\s+time)\b",
-            r"\b(what\s+date|date\s+today|today's\s+date|current\s+date|is\s+the\s+date)\b",
+            r"\b(what\s+time|time\s+is\s+it|current\s+time|\btime\b)\b",
+            r"\b(what\s+date|date\s+today|today's\s+date|current\s+date|is\s+the\s+date|\bdate\b)\b",
             r"\b(remember|save|store|retain|keep|record)\b",
             r"\b(forget|delete\s+memory|remove\s+from\s+memory)\b",
             r"\b(recall|what\s+do\s+you\s+remember|what\s+did\s+i\s+save)\b",
-            r"\b(what\s+is\s+(?:an?\s+)?(?:esp32|stm32|lora|uart|gpio|pwm))\b",
+            r"\b(what\s+is\s+(?:an?\s+)?(?:esp32|stm32|lora|uart|gpio|pwm)|(?:esp32|stm32|lora)\b)\b",
         ]
-        matches = sum(1 for cue in action_cues if re.search(cue, s))
-        return matches >= 2
+        has_cue_1 = any(re.search(cue, p1) for cue in action_cues)
+        has_cue_2 = any(re.search(cue, p2) for cue in action_cues)
+        return has_cue_1 and has_cue_2
 
     def dispatch_compound(self, user_input: str) -> tuple[bool, str | None]:
         """Decompose and execute compound multi-capability queries."""
@@ -344,9 +353,9 @@ class CapabilityDispatcher:
 
         if capability == "date_time":
             from tools.date_time import get_date, get_time
-            lower = user_input.lower()
-            wants_both = ("date" in lower) and ("time" in lower)
-            wants_date = ("date" in lower) and not wants_both
+            lower = (user_input or "").lower()
+            wants_both = (("date" in lower) or ("day" in lower)) and ("time" in lower)
+            wants_date = (("date" in lower) or ("day" in lower) or ("today" in lower) or ("year" in lower) or ("month" in lower)) and not wants_both
             if wants_both:
                 return f"{get_date()} {get_time()}"
             elif wants_date:

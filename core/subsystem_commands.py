@@ -43,6 +43,18 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
     fn = handlers.get(cmd)
     if fn is None:
         return False
+
+    tool_mappings = {
+        "/obsidian": "obsidian",
+        "/rag": "rag",
+    }
+    tool_name = tool_mappings.get(cmd)
+    if tool_name and hasattr(baxx, "tool_gate") and baxx.tool_gate:
+        allowed, reason = baxx.tool_gate.check(tool_name)
+        if not allowed:
+            print(f"Baxx: Execution blocked: {tool_name} ({reason})")
+            return True
+
     try:
         fn(baxx, rest)
     except Exception as exc:

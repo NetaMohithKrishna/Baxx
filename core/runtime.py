@@ -262,6 +262,10 @@ class LLMRuntime:
         finally:
             self.process = None
 
+    @property
+    def is_running(self) -> bool:
+        return self.process is not None and self.process.poll() is None
+
     def __enter__(self):
         self.start()
         return self

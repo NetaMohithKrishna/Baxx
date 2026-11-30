@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
@@ -30,9 +31,25 @@ class ObsidianVault:
     def _resolve_note(self, name: str) -> Path:
         """Resolve note path ensuring it does not escape vault root."""
         clean = name.strip()
-        if not clean.endswith(".md"):
-            clean += ".md"
-        target = (self.root / clean).resolve()
+        if "\x00" in clean:
+            raise ValueError(f"Invalid note path: null byte detected in {name!r}")
+        unquoted = urllib.parse.unquote(clean)
+        if "\x00" in unquoted:
+            raise ValueError(f"Invalid note path: null byte detected in {name!r}")
+        normalized = unquoted.replace("\\", "/").strip()
+        if (
+            normalized.startswith("~/")
+            or normalized == "~"
+            or ".." in normalized.split("/")
+            or ".." in normalized
+        ):
+            raise PermissionError(f"Access denied: note path {name!r} escapes vault root")
+        if not normalized.endswith(".md"):
+            normalized += ".md"
+        if normalized.startswith("/"):
+            target = Path(normalized).resolve()
+        else:
+            target = (self.root / normalized).resolve()
         try:
             target.relative_to(self.root)
         except ValueError:
@@ -41,7 +58,14 @@ class ObsidianVault:
 
     def list_notes(self, folder: str = "") -> list[str]:
         """List markdown notes relative to the vault root."""
-        target_dir = (self.root / folder.strip()).resolve()
+        clean = folder.strip()
+        if ".." in clean or clean.startswith("~") or "\x00" in clean:
+            return []
+        target_dir = (self.root / clean).resolve()
+        try:
+            target_dir.relative_to(self.root)
+        except ValueError:
+            return []
         if not target_dir.exists() or not target_dir.is_dir():
             return []
         notes = []

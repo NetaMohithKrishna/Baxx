@@ -204,7 +204,7 @@ def _contains_any(text: str, phrases: tuple[str, ...]) -> bool:
 def _looks_like_expression(text: str) -> bool:
     return bool(
         re.fullmatch(
-            r"[\d\s()+\-*/%.×÷]+",
+            r"[\d\s()+\-*/%.×÷^eE]+",
             text,
         )
     )
@@ -329,12 +329,17 @@ def _hard_intent(
             (r"\bminus\b", "-"),
             (r"\bdivided\s+by\b", "/"),
             (r"\bdivide\s+by\b", "/"),
+            (r"\^", "**"),
         ):
             _norm_math = re.sub(_w, _sym, _norm_math)
+        if re.search(r"\bsqrt\s*\([^)]+\)", _norm_math):
+            return IntentResult("calculation", "hard", 0.99)
+        if re.search(r"\b\d+(?:\.\d+)?\s*(?:%|percent)\s+of\s+\d+", _norm_math):
+            return IntentResult("calculation", "hard", 0.99)
         if (
             re.search(r"\d", _norm_math)
-            and re.search(r"[+\-*/]", _norm_math)
-            and re.fullmatch(r"[0-9\s.+\-*/()]+", _norm_math)
+            and re.search(r"[+\-*/^]", _norm_math)
+            and re.fullmatch(r"[0-9\s.+\-*/()eE^]+", _norm_math)
         ):
             return IntentResult("calculation", "hard", 0.99)
 
@@ -395,6 +400,10 @@ def _hard_intent(
     memory_recall_phrases = (
         "do you remember",
         "what do you remember",
+        "what do i remember",
+        "what do i know about",
+        "what did i tell you",
+        "what did i say about",
         "what information did i ask you to keep",
         "what information did i ask you to remember",
         "what did i ask you to keep",
@@ -404,6 +413,9 @@ def _hard_intent(
         "what have you kept",
         "remind me what you know about",
         "remind me what you remember about",
+        "what is my ",
+        "what's my ",
+        "what was my ",
     )
 
     if any(
@@ -619,6 +631,15 @@ def _hard_intent(
     if _looks_like_expression(s):
         return IntentResult("calculation", "hard", 0.99)
 
+    if re.search(r"\bsqrt\s*\([^)]+\)", s):
+        return IntentResult("calculation", "hard", 0.99)
+
+    if re.search(r"\b\d+(?:\.\d+)?\s*(?:%|percent)\s+of\s+\d+", s):
+        return IntentResult("calculation", "hard", 0.99)
+
+    if re.search(r"\b\d+\s*\^\s*\d+\b", s):
+        return IntentResult("calculation", "hard", 0.99)
+
     if re.search(
         r"\b\d+\s*(times|plus|minus|divided by|multiplied by|modulo)\s*\d+\b",
         s,
@@ -640,6 +661,11 @@ def _hard_intent(
             "what day is today",
             "current date",
             "day and date",
+            "time and date",
+            "what year is this",
+            "what year is it",
+            "what month is it",
+            "what month is this",
             "what's the time",
             "whats the time",
             "time now",
@@ -672,7 +698,10 @@ def _hard_intent(
     for _pat in (
         r"(?:the\s+)?today[?.!]*",
         r"what\s+day\s+is\s+it[?.!]*",
+        r"what\s+day\s+is\s+today[?.!]*",
         r"what\s+is\s+today[?.!]*",
+        r"what\s+year\s+is\s+(?:it|this)[?.!]*",
+        r"what\s+month\s+is\s+(?:it|this)[?.!]*",
     ):
         if re.fullmatch(_pat, s.strip(), re.IGNORECASE):
             return IntentResult("date_time", "hard", 0.99)
@@ -680,7 +709,7 @@ def _hard_intent(
     # Bare "date" / "time" / "the date" / "time now" as a complete query.
     # Substring matching would catch "update" and "sometimes", so fullmatch is required.
     if re.fullmatch(
-        r"(the\s+)?(date|time)(\s+(now|today|please))?[?.!]*",
+        r"(the\s+)?(date|time|time and date|date and time)(\s+(now|today|please))?[?.!]*",
         s.strip(),
     ):
         return IntentResult("date_time", "hard", 0.99)
@@ -814,9 +843,9 @@ def _hard_intent(
     # --------------------------------------------------------
 
     if re.search(
-        r"\b(write|generate|implement|program|code|"
+        r"\b(write|generate|implement|program|"
         r"create.*code|show.*code|"
-        r"how would i code|how do i implement)\b",
+        r"how would i code|how do i implement|code\s+(?:for|to|a|an|in))\b",
         s,
     ):
         if _contains_any(

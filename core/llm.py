@@ -121,6 +121,9 @@ class LLM:
             "stream": False,
         }
 
+        if telemetry_request is None:
+            telemetry_request = telemetry.get_current()
+
         if telemetry_request is not None:
             telemetry_request.llm_calls += 1
 
@@ -206,7 +209,7 @@ class LLM:
             )
 
         if telemetry_request is None:
-            telemetry_request = telemetry.start_request()
+            telemetry_request = telemetry.get_current() or telemetry.start_request()
 
         telemetry_request.llm_calls += 1
 

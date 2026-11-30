@@ -89,6 +89,8 @@ def get_direct_answer(text: str):
     for prefix in (
         "what is ", "what's ", "whats ",
         "tell me about ", "define ", "explain ",
+        "specifications of ", "specifications for ",
+        "specs of ", "specs for ", "info about ", "info on ",
     ):
         if stripped.startswith(prefix):
             stripped = stripped[len(prefix):].strip()
@@ -101,5 +103,14 @@ def get_direct_answer(text: str):
         stripped = stripped[2:]
 
     stripped = stripped.strip()
+
+    # Strip suffix keywords
+    for suffix in (
+        " specifications", " specs", " specification",
+        " features", " info", " information", " overview", " details",
+    ):
+        if stripped.endswith(suffix):
+            stripped = stripped[:-len(suffix)].strip()
+            break
 
     return FACTS.get(stripped)
