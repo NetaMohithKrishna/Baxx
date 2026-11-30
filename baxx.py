@@ -193,6 +193,17 @@ class Baxx:
 
         return text
 
+    @staticmethod
+    def _clean_search_query(text: str) -> str:
+        text = text.strip()
+        cleaned = re.sub(
+            r"^(?:search\s+(?:about|for|on)?|research\s+(?:about|on|for)?|look\s+up|lookup|find\s+(?:information\s+(?:about|on)|info\s+(?:about|on)|about)?)\s+",
+            "",
+            text,
+            flags=re.IGNORECASE,
+        ).strip()
+        return cleaned if cleaned else text
+
     def _get_research_manager(self):
         if self._research_manager is None:
             from core.research.manager import ResearchManager
@@ -819,10 +830,15 @@ class Baxx:
             if intent == "search_request":
 
                 try:
-                    research_query = (
+                    normalized = (
                         self._normalize_self_research_query(
                             user_input
                         )
+                    )
+                    research_query = (
+                        normalized
+                        if normalized != user_input
+                        else self._clean_search_query(user_input)
                     )
 
                     if self._is_deep_research_request(user_input):
@@ -837,7 +853,7 @@ class Baxx:
                         request.route = "research"
 
                         research_result = self._get_research_manager().research(
-                            user_input
+                            research_query
                         )
 
                         result = research_result.answer

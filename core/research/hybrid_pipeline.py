@@ -108,6 +108,8 @@ class HybridResearchPipeline:
         self.client = HybridResearchClient(
             endpoint=endpoint
         )
+        self.last_search_results: list | None = None
+        self.last_ranked_sources: list | None = None
 
     def _official_search_queries(
         self,
@@ -341,6 +343,8 @@ class HybridResearchPipeline:
         max_sources: int = 5,
         top_k: int = 5,
     ) -> HybridResearchResult:
+        self.last_search_results = None
+        self.last_ranked_sources = None
 
         # -----------------------------------------------------
         # 1. Search
@@ -352,6 +356,7 @@ class HybridResearchPipeline:
                 max_sources,
             )
         )
+        self.last_search_results = search_results
 
         if not search_results:
             raise RuntimeError(
@@ -375,6 +380,7 @@ class HybridResearchPipeline:
             ranked_sources,
             max_sources,
         )
+        self.last_ranked_sources = ranked_sources
 
         # -----------------------------------------------------
         # 3. Convert SearchResult objects into service payload

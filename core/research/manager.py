@@ -147,42 +147,66 @@ class ResearchManager:
                 "Research query cannot be empty."
             )
 
-        # Primary path: hybrid pipeline (needs retrieval service on :8091)
+        # Primary path: hybrid pipeline + LLM synthesis.
+        # Falls back to lightweight search digest when:
+        #   - The web search returns no results (DDGS down)
+        #   - Page fetching fails for all sources
+        #   - The LLM server is offline (Connection refused on :8080)
+        hybrid_result = None
         try:
-            result = self.hybrid.research(
+            hybrid_result = self.hybrid.research(
                 query=query,
                 max_sources=max_sources,
                 top_k=top_k,
             )
 
-            self.last_hybrid_result = result
+            self.last_hybrid_result = hybrid_result
 
             answer = self.synthesizer.synthesize(
                 query=query,
-                evidence=result.evidence,
-                verification=result.verification,
+                evidence=hybrid_result.evidence,
+                verification=hybrid_result.verification,
             )
 
             self.last_answer = answer
             return answer
         except Exception as exc:
-            logger.warning(
-                "Hybrid research unavailable (%s); falling back to "
-                "lightweight search digest",
-                exc,
+            _msg = str(exc)
+            if "LLM server unavailable" in _msg or "Connection refused" in _msg:
+                logger.warning(
+                    "Hybrid research unavailable (%s); falling back to "
+                    "lightweight search digest",
+                    exc,
+                )
+            else:
+                logger.warning(
+                    "Hybrid research unavailable (%s); falling back to "
+                    "lightweight search digest",
+                    exc,
+                )
+
+        # Fallback: lightweight search digest directly.
+        # Reuse already collected sources from hybrid research if available
+        # to avoid slow duplicate web searches.
+        results = []
+        if hybrid_result is not None:
+            results = list(
+                getattr(hybrid_result, "ranked_sources", None)
+                or getattr(hybrid_result, "search_results", None)
+                or []
             )
+        elif getattr(self.hybrid, "last_ranked_sources", None):
+            results = list(self.hybrid.last_ranked_sources)
+        elif getattr(self.hybrid, "last_search_results", None):
+            results = list(self.hybrid.last_search_results)
 
-        # Fallback: lightweight search, then build a digest answer directly.
-        # The synthesizer expects a verification object with `.checks` and
-        # fully-populated RetrievedEvidence. Without the hybrid retrieval
-        # service those invariants can't be guaranteed, so skip the
-        # synthesizer and construct ResearchAnswer reflectively.
-        bundle = self.search(
-            query,
-            max_results=max_sources,
-        )
-
-        results = list(bundle.results)
+        # Only perform a separate web search if hybrid research didn't already run one
+        if not results and getattr(self.hybrid, "last_search_results", None) is None:
+            bundle = self.search(
+                query,
+                max_results=max_sources,
+            )
+            results = list(bundle.results)
 
         if not results:
             raise RuntimeError(

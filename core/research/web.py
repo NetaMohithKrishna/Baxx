@@ -24,11 +24,11 @@ from .types import SearchResult
 logger = logging.getLogger(__name__)
 
 
-# Request-scoped DDGS circuit breaker. Once 3 searches in a row fail,
-# skip DDGS for the rest of the process to avoid burning ~15s per
+# Request-scoped DDGS circuit breaker. Once 2 searches in a row fail,
+# skip DDGS for the rest of the process to avoid burning time per
 # query when DDGS is rate-limited. Reset on any successful DDGS call.
 _ddgs_failure_count = 0
-_DDGS_FAILURE_THRESHOLD = 3
+_DDGS_FAILURE_THRESHOLD = 2
 
 
 _STOPWORDS = frozenset({
@@ -39,6 +39,8 @@ _STOPWORDS = frozenset({
     "into", "from", "that", "this", "these", "those",
     "can", "will", "would", "should", "could",
     "decide", "balance", "explain", "describe",
+    "search", "find", "lookup", "look", "show", "tell",
+    "information", "info", "browse", "google",
 })
 
 
@@ -61,7 +63,7 @@ class WebSearchProvider:
     )
 
     def __init__(self) -> None:
-        self.timeout = 10
+        self.timeout = 4
 
     # ------------------------------------------------------------------
     # DDGS layer (unchanged behavior)
@@ -81,30 +83,57 @@ class WebSearchProvider:
         query: str,
         max_results: int,
     ) -> list[dict]:
-        last_error: Exception | None = None
+        """Try DDGS backends in parallel; return first successful result.
 
-        for backend in self.BACKENDS:
+        Uses daemon threads so slow/unresponsive sockets never block Python
+        exit. Latency is capped at the fastest successful backend rather
+        than the sum of sequential failures.
+        """
+        import queue
+        import threading
+        import time as _time
+
+        results_queue: queue.Queue[tuple[str, list[dict] | Exception]] = queue.Queue()
+
+        def _worker(backend: str):
             try:
-                logger.info("DDGS search: backend=%s query=%r", backend, query)
-                raw_results = self._search_backend(backend, query, max_results)
-                if raw_results:
-                    logger.info(
-                        "DDGS search succeeded: backend=%s results=%d",
-                        backend, len(raw_results),
-                    )
-                    return raw_results
-                logger.warning("DDGS backend returned no results: %s", backend)
-            except TimeoutException as exc:
-                last_error = exc
-                logger.warning("DDGS backend timed out: %s: %s", backend, exc)
-            except DDGSException as exc:
-                last_error = exc
-                logger.warning("DDGS backend failed: %s: %s", backend, exc)
-            except Exception as exc:
-                last_error = exc
+                res = self._search_backend(backend, query, max_results)
+                results_queue.put((backend, res or []))
+            except (TimeoutException, DDGSException, Exception) as exc:
+                results_queue.put((backend, exc))
+
+        for b in self.BACKENDS:
+            threading.Thread(target=_worker, args=(b,), daemon=True).start()
+
+        deadline = _time.monotonic() + self.timeout + 0.5
+        last_error: Exception | None = None
+        collected = 0
+
+        while collected < len(self.BACKENDS):
+            remaining = max(0.0, deadline - _time.monotonic())
+            if remaining <= 0:
                 logger.warning(
-                    "Unexpected DDGS backend error: %s: %s", backend, exc,
+                    "DDGS parallel search timed out after %.1fs",
+                    self.timeout + 0.5,
                 )
+                break
+            try:
+                backend, outcome = results_queue.get(timeout=remaining)
+                collected += 1
+            except queue.Empty:
+                break
+
+            if isinstance(outcome, Exception):
+                last_error = outcome
+                logger.warning("DDGS backend failed: %s: %s", backend, outcome)
+            elif outcome:
+                logger.info(
+                    "DDGS search succeeded: backend=%s results=%d",
+                    backend, len(outcome),
+                )
+                return outcome
+            else:
+                logger.warning("DDGS backend returned no results: %s", backend)
 
         if last_error is not None:
             raise last_error

@@ -639,23 +639,32 @@ Hard rules:
             method="POST",
         )
 
+        import urllib.error as _urlerr
+
         started = time.perf_counter()
 
         current_telemetry = telemetry.get_current()
 
+        try:
+            with urlopen(
+                request,
+                timeout=self.timeout,
+            ) as response:
+                result = json.loads(
+                    response.read().decode(
+                        "utf-8"
+                    )
+                )
+        except _urlerr.URLError as exc:
+            # LLM server is offline or refused the connection.
+            # Do NOT count this as an LLM call in telemetry.
+            raise RuntimeError(
+                f"LLM server unavailable for synthesis: {exc.reason}"
+            ) from exc
+
+        # Only count the call after a successful response.
         if current_telemetry is not None:
             current_telemetry.llm_calls += 1
-
-        with urlopen(
-            request,
-            timeout=self.timeout,
-        ) as response:
-
-            result = json.loads(
-                response.read().decode(
-                    "utf-8"
-                )
-            )
 
         elapsed_ms = (
             time.perf_counter() - started
