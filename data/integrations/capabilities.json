@@ -58,5 +58,35 @@
     "tool_name": "memory",
     "resource_name": "memory",
     "priority": 100
+  },
+  {
+    "capability": "obsidian_read",
+    "tool_name": "obsidian",
+    "resource_name": "obsidian",
+    "priority": 100
+  },
+  {
+    "capability": "obsidian_write",
+    "tool_name": "obsidian",
+    "resource_name": "obsidian",
+    "priority": 100
+  },
+  {
+    "capability": "obsidian_list",
+    "tool_name": "obsidian",
+    "resource_name": "obsidian",
+    "priority": 100
+  },
+  {
+    "capability": "rag_query",
+    "tool_name": "rag",
+    "resource_name": "rag",
+    "priority": 100
+  },
+  {
+    "capability": "rag_index",
+    "tool_name": "rag",
+    "resource_name": "rag",
+    "priority": 100
   }
 ]

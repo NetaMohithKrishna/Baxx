@@ -1,0 +1,129 @@
+"""Local Obsidian Vault manager for Baxx.
+
+Provides local-first note management for personal knowledge bases:
+- List notes
+- Read notes
+- Write/append notes (atomic write, 0600 permissions)
+- Append daily journal entries
+- Keyword search across notes
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+
+DEFAULT_VAULT_DIR = "data/vault"
+
+
+class ObsidianVault:
+    def __init__(self, vault_path: str | Path | None = None) -> None:
+        if vault_path is None:
+            vault_env = os.environ.get("BAXX_OBSIDIAN_VAULT")
+            vault_path = vault_env if vault_env else DEFAULT_VAULT_DIR
+        self.root = Path(vault_path).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _resolve_note(self, name: str) -> Path:
+        """Resolve note path ensuring it does not escape vault root."""
+        clean = name.strip()
+        if not clean.endswith(".md"):
+            clean += ".md"
+        target = (self.root / clean).resolve()
+        try:
+            target.relative_to(self.root)
+        except ValueError:
+            raise PermissionError(f"Access denied: note path {name!r} escapes vault root")
+        return target
+
+    def list_notes(self, folder: str = "") -> list[str]:
+        """List markdown notes relative to the vault root."""
+        target_dir = (self.root / folder.strip()).resolve()
+        if not target_dir.exists() or not target_dir.is_dir():
+            return []
+        notes = []
+        for p in sorted(target_dir.rglob("*.md")):
+            notes.append(str(p.relative_to(self.root)))
+        return notes
+
+    def read_note(self, name: str) -> str:
+        """Read note contents."""
+        path = self._resolve_note(name)
+        if not path.exists():
+            # Try case-insensitive lookup
+            candidates = [p for p in self.root.rglob("*.md") if p.stem.lower() == name.lower()]
+            if candidates:
+                path = candidates[0]
+            else:
+                return f"Error: Note {name!r} not found in vault."
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError as exc:
+            return f"Error reading {name!r}: {exc}"
+
+    def write_note(self, name: str, content: str, append: bool = False) -> str:
+        """Create or append to a note using atomic writes with 0600 permissions."""
+        path = self._resolve_note(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        existing = ""
+        if append and path.exists():
+            try:
+                existing = path.read_text(encoding="utf-8")
+                if existing and not existing.endswith("\n"):
+                    existing += "\n"
+            except OSError:
+                existing = ""
+
+        full_content = (existing + content).encode("utf-8")
+
+        # Atomic write
+        tmp_fd, tmp_path = tempfile.mkstemp(dir=str(path.parent), prefix=".obsidian_tmp_")
+        try:
+            os.write(tmp_fd, full_content)
+            os.close(tmp_fd)
+            os.chmod(tmp_path, 0o600)
+            os.replace(tmp_path, str(path))
+        except Exception as exc:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            return f"Error writing note {name!r}: {exc}"
+
+        action = "Appended to" if append else "Saved"
+        return f"{action} note {str(path.relative_to(self.root))!r} ({len(full_content)} bytes)."
+
+    def daily_note(self, content: str) -> str:
+        """Append a timestamped entry to today's daily note under daily/YYYY-MM-DD.md."""
+        today = datetime.now().strftime("%Y-%m-%d")
+        now_time = datetime.now().strftime("%I:%M %p")
+        daily_rel = f"daily/{today}.md"
+        entry = f"\n### {now_time}\n{content.strip()}\n"
+        return self.write_note(daily_rel, entry, append=True)
+
+    def search_notes(self, keyword: str) -> list[dict[str, str]]:
+        """Search all notes for a substring or keyword."""
+        kw = keyword.lower().strip()
+        if not kw:
+            return []
+        matches = []
+        for path in self.root.rglob("*.md"):
+            try:
+                text = path.read_text(encoding="utf-8")
+                if kw in text.lower():
+                    # Extract a snippet
+                    idx = text.lower().find(kw)
+                    start = max(0, idx - 40)
+                    end = min(len(text), idx + 80)
+                    snippet = text[start:end].replace("\n", " ").strip()
+                    matches.append({
+                        "note": str(path.relative_to(self.root)),
+                        "snippet": f"...{snippet}...",
+                    })
+            except OSError:
+                continue
+        return matches

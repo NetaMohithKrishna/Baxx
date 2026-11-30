@@ -25,6 +25,8 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/research":   _cmd_research,
         "/nlu":        _cmd_nlu,
         "/tools":      _cmd_tools,
+        "/obsidian":   _cmd_obsidian,
+        "/rag":        _cmd_rag,
     }
 
     # Lazy import so a broken providers package doesn't break all
@@ -308,4 +310,107 @@ def _cmd_nlu(baxx, rest):
     print(f"  intent     : {bir.intent}")
     print(f"  confidence : {bir.confidence}")
     print(f"  entities   : {bir.entities}")
+    print()
+
+
+def _cmd_obsidian(baxx, rest: str):
+    from tools.obsidian import ObsidianVault
+    vault = ObsidianVault()
+    parts = rest.strip().split(maxsplit=2)
+    action = parts[0].lower() if parts else "list"
+
+    print()
+    print("=== OBSIDIAN VAULT ===")
+    if action in ("list", "ls"):
+        folder = parts[1] if len(parts) > 1 else ""
+        notes = vault.list_notes(folder)
+        if not notes:
+            print(f"  No notes found in {vault.root}")
+        else:
+            print(f"  Vault: {vault.root} ({len(notes)} notes):")
+            for n in notes:
+                print(f"  • {n}")
+    elif action in ("read", "cat"):
+        if len(parts) < 2:
+            print("Usage: /obsidian read <note_name>")
+            print()
+            return
+        content = vault.read_note(parts[1])
+        print(f"--- {parts[1]} ---")
+        print(content)
+        print("------------------")
+    elif action in ("write", "create"):
+        if len(parts) < 3:
+            print("Usage: /obsidian write <note_name> <content>")
+            print()
+            return
+        res = vault.write_note(parts[1], parts[2])
+        print(f"  {res}")
+    elif action in ("daily", "journal"):
+        if len(parts) < 2:
+            print("Usage: /obsidian daily <entry text>")
+            print()
+            return
+        entry_text = rest.strip()[len(action):].strip()
+        res = vault.daily_note(entry_text)
+        print(f"  {res}")
+    elif action in ("search", "find"):
+        if len(parts) < 2:
+            print("Usage: /obsidian search <keyword>")
+            print()
+            return
+        kw = parts[1]
+        matches = vault.search_notes(kw)
+        if not matches:
+            print(f"  No matches found for {kw!r}")
+        else:
+            print(f"  Found {len(matches)} match(es) for {kw!r}:")
+            for m in matches:
+                print(f"  • {m['note']}: {m['snippet']}")
+    else:
+        print("Usage: /obsidian [list|read|write|daily|search] [args]")
+    print()
+
+
+def _cmd_rag(baxx, rest: str):
+    from tools.rag import LocalRAG
+    rag = LocalRAG()
+    parts = rest.strip().split(maxsplit=1)
+    action = parts[0].lower() if parts else "status"
+
+    print()
+    print("=== LOCAL RAG & DATABASE ===")
+    if action == "status":
+        stat = rag.status()
+        print(f"  Database : {rag.db_path}")
+        print(f"  Documents: {stat['documents']}")
+        print(f"  Chunks   : {stat['chunks']}")
+    elif action in ("index", "add"):
+        target = parts[1] if len(parts) > 1 else "data/vault"
+        p = Path(target).resolve()
+        if p.is_dir():
+            res = rag.index_directory(p)
+            print(f"  Indexed directory {p}: {res['indexed_files']} file(s), {res['total_chunks']} chunks.")
+        elif p.is_file():
+            count = rag.index_file(p)
+            print(f"  Indexed file {p}: {count} chunks.")
+        else:
+            print(f"  Target path does not exist: {target}")
+    elif action in ("query", "search", "ask"):
+        if len(parts) < 2:
+            print("Usage: /rag query <question_or_query>")
+            print()
+            return
+        q = parts[1]
+        results = rag.query(q, top_k=3)
+        if not results:
+            print(f"  No relevant knowledge found for {q!r}")
+        else:
+            print(f"  Query: {q!r}")
+            print(f"  Top {len(results)} grounded chunk(s):")
+            for idx, r in enumerate(results, 1):
+                print(f"  [{idx}] {r['title']} (score: {r['score']}):")
+                print(f"      {r['content'][:280]}...")
+    else:
+        print("Usage: /rag [status|index|query] [args]")
     print()

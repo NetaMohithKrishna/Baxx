@@ -48,6 +48,8 @@ Thumbs.db
 
 # Local research/cache data
 data/*.db
+data/rag/
+data/vault/
 agent-sandbox/
 mini-review-test/
 .venv-trial/

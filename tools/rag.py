@@ -1,0 +1,193 @@
+"""Local SQLite-backed Vector & Hybrid RAG Engine for Baxx.
+
+Stores documents and chunk embeddings locally in SQLite (data/rag/baxx_rag.db).
+Embeddings are computed with all-MiniLM-L6-v2 (cached locally).
+Zero external network calls; 100% private.
+"""
+
+from __future__ import annotations
+
+import array
+import math
+import os
+import sqlite3
+import time
+from pathlib import Path
+
+
+DEFAULT_DB_PATH = "data/rag/baxx_rag.db"
+
+
+def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
+    dot = 0.0
+    norm_a = 0.0
+    norm_b = 0.0
+    for a, b in zip(vec_a, vec_b):
+        dot += a * b
+        norm_a += a * a
+        norm_b += b * b
+    if norm_a <= 0.0 or norm_b <= 0.0:
+        return 0.0
+    return dot / (math.sqrt(norm_a) * math.sqrt(norm_b))
+
+
+class LocalRAG:
+    def __init__(self, db_path: str | Path | None = None) -> None:
+        self.db_path = Path(db_path or DEFAULT_DB_PATH).resolve()
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._model = None
+        self._init_db()
+
+    def _get_model(self):
+        if self._model is None:
+            os.environ.setdefault("HF_HUB_OFFLINE", "1")
+            from sentence_transformers import SentenceTransformer
+            self._model = SentenceTransformer("all-MiniLM-L6-v2")
+        return self._model
+
+    def _init_db(self) -> None:
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS documents (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT UNIQUE NOT NULL,
+                    title TEXT,
+                    char_count INTEGER,
+                    created_at REAL
+                );
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS chunks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    doc_id INTEGER NOT NULL,
+                    chunk_index INTEGER NOT NULL,
+                    content TEXT NOT NULL,
+                    embedding BLOB,
+                    FOREIGN KEY(doc_id) REFERENCES documents(id) ON DELETE CASCADE
+                );
+            """)
+            conn.commit()
+        # Ensure 0600 permissions
+        try:
+            os.chmod(self.db_path, 0o600)
+        except OSError:
+            pass
+
+    def _embed(self, texts: list[str]) -> list[list[float]]:
+        model = self._get_model()
+        vectors = model.encode(texts, convert_to_numpy=True, show_progress_bar=False)
+        return [v.tolist() for v in vectors]
+
+    def _chunk_text(self, text: str, chunk_size: int = 500, overlap: int = 50) -> list[str]:
+        words = text.split()
+        if not words:
+            return []
+        chunks = []
+        i = 0
+        while i < len(words):
+            chunk = " ".join(words[i:i + chunk_size])
+            chunks.append(chunk)
+            i += (chunk_size - overlap)
+        return chunks
+
+    def index_text(self, text: str, source: str, title: str = "") -> int:
+        """Index a text body under a source identifier."""
+        clean_text = text.strip()
+        if not clean_text:
+            return 0
+        chunks = self._chunk_text(clean_text)
+        if not chunks:
+            return 0
+
+        embeddings = self._embed(chunks)
+
+        with sqlite3.connect(self.db_path) as conn:
+            # Delete old doc if re-indexing
+            conn.execute("DELETE FROM documents WHERE source = ?", (source,))
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO documents (source, title, char_count, created_at) VALUES (?, ?, ?, ?)",
+                (source, title or source, len(clean_text), time.time()),
+            )
+            doc_id = cursor.lastrowid
+
+            for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
+                emb_blob = array.array("f", emb).tobytes()
+                cursor.execute(
+                    "INSERT INTO chunks (doc_id, chunk_index, content, embedding) VALUES (?, ?, ?, ?)",
+                    (doc_id, idx, chunk, emb_blob),
+                )
+            conn.commit()
+        return len(chunks)
+
+    def index_file(self, file_path: str | Path) -> int:
+        """Read and index a single document file."""
+        p = Path(file_path).resolve()
+        if not p.exists() or not p.is_file():
+            return 0
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return 0
+        return self.index_text(text, source=str(p), title=p.name)
+
+    def index_directory(self, dir_path: str | Path, extensions: tuple = (".md", ".txt")) -> dict[str, int]:
+        """Index all matching files in a directory."""
+        root = Path(dir_path).resolve()
+        if not root.exists() or not root.is_dir():
+            return {"indexed_files": 0, "total_chunks": 0}
+
+        indexed = 0
+        total_chunks = 0
+        for ext in extensions:
+            for f in root.rglob(f"*{ext}"):
+                c = self.index_file(f)
+                if c > 0:
+                    indexed += 1
+                    total_chunks += c
+        return {"indexed_files": indexed, "total_chunks": total_chunks}
+
+    def query(self, query_text: str, top_k: int = 3) -> list[dict]:
+        """Perform semantic vector retrieval over indexed chunks."""
+        q = query_text.strip()
+        if not q:
+            return []
+
+        q_emb = self._embed([q])[0]
+
+        results = []
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT c.id, c.content, c.embedding, d.source, d.title
+                FROM chunks c
+                JOIN documents d ON c.doc_id = d.id
+            """)
+            rows = cursor.fetchall()
+
+            for chunk_id, content, emb_blob, source, title in rows:
+                if not emb_blob:
+                    continue
+                emb_arr = array.array("f")
+                emb_arr.frombytes(emb_blob)
+                score = _cosine_similarity(q_emb, emb_arr.tolist())
+                results.append({
+                    "chunk_id": chunk_id,
+                    "content": content,
+                    "score": round(score, 4),
+                    "source": source,
+                    "title": title,
+                })
+
+        results.sort(key=lambda x: x["score"], reverse=True)
+        return results[:top_k]
+
+    def status(self) -> dict[str, int]:
+        """Return counts of indexed documents and chunks."""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT COUNT(*) FROM documents")
+            docs = cursor.fetchone()[0]
+            cursor.execute("SELECT COUNT(*) FROM chunks")
+            chunks = cursor.fetchone()[0]
+        return {"documents": docs, "chunks": chunks}

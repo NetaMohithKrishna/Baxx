@@ -1678,6 +1678,10 @@ Execution & Planning:
   /research <query>                 Run iterative local deep research
   /nlu <text>                       Inspect NLU parsing & canonicalization
 
+Knowledge & Notes:
+  /obsidian [list|read|write|daily|search]  Obsidian markdown vault manager
+  /rag [status|index|query]                 Local vector RAG & document database
+
 Integrations & Management:
   /integration discover <name> [desc]
   /integration propose <name>

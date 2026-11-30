@@ -1,0 +1,9 @@
+{
+  "name": "rag",
+  "version": "1.0.0",
+  "description": "Local SQLite vector embedding and document RAG engine",
+  "capabilities": ["rag_query", "rag_index"],
+  "entry_point": "tools.rag:LocalRAG",
+  "provenance": "builtin",
+  "permissions": ["rag"]
+}

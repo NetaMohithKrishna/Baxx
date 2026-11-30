@@ -99,5 +99,60 @@
     "package_id": "memory",
     "resources_started": [],
     "state": "active"
+  },
+  "obsidian": {
+    "activated_capabilities": [
+      "obsidian_list",
+      "obsidian_read",
+      "obsidian_write"
+    ],
+    "bindings": [
+      {
+        "capability": "obsidian_list",
+        "priority": 100,
+        "resource_name": "obsidian",
+        "tool_name": "obsidian"
+      },
+      {
+        "capability": "obsidian_read",
+        "priority": 100,
+        "resource_name": "obsidian",
+        "tool_name": "obsidian"
+      },
+      {
+        "capability": "obsidian_write",
+        "priority": 100,
+        "resource_name": "obsidian",
+        "tool_name": "obsidian"
+      }
+    ],
+    "last_error": "",
+    "package_id": "obsidian",
+    "resources_started": [],
+    "state": "active"
+  },
+  "rag": {
+    "activated_capabilities": [
+      "rag_index",
+      "rag_query"
+    ],
+    "bindings": [
+      {
+        "capability": "rag_index",
+        "priority": 100,
+        "resource_name": "rag",
+        "tool_name": "rag"
+      },
+      {
+        "capability": "rag_query",
+        "priority": 100,
+        "resource_name": "rag",
+        "tool_name": "rag"
+      }
+    ],
+    "last_error": "",
+    "package_id": "rag",
+    "resources_started": [],
+    "state": "active"
   }
 }

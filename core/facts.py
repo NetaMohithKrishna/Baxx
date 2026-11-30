@@ -30,6 +30,8 @@ BAXX_CAPABILITIES_INFO = (
     "• Planner: multi-step compound intent planning (/plan)\n"
     "• Agents: autonomous coding feedback loop (/agents)\n"
     "• Research: iterative local deep research (/research)\n"
+    "• Obsidian: personal markdown notes & daily journal (/obsidian)\n"
+    "• Local RAG: local SQLite vector database & document search (/rag)\n"
     "Use /tools to view registered capabilities and /status for system state."
 )
 

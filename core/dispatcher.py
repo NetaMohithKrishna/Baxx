@@ -28,6 +28,11 @@ INTENT_CAPABILITY_MAP: dict[str, str] = {
     "memory_recall": "memory_recall",
     "memory_write": "memory_write",
     "memory_delete": "memory_delete",
+    "obsidian_read": "obsidian_read",
+    "obsidian_write": "obsidian_write",
+    "obsidian_list": "obsidian_list",
+    "rag_query": "rag_query",
+    "rag_index": "rag_index",
 }
 
 _STOPWORDS = {
@@ -60,6 +65,8 @@ class CapabilityDispatcher:
             "date_time": ["date_time"],
             "facts": ["factual_question"],
             "memory": ["memory_recall", "memory_write", "memory_delete"],
+            "obsidian": ["obsidian_read", "obsidian_write", "obsidian_list"],
+            "rag": ["rag_query", "rag_index"],
         }
         for tool, caps in tools_caps.items():
             try:
@@ -368,6 +375,39 @@ class CapabilityDispatcher:
                 self.baxx.last_memory_write,
             )
             return self.baxx._forget(query)
+
+        if capability in ("obsidian_read", "obsidian_write", "obsidian_list"):
+            from tools.obsidian import ObsidianVault
+            vault = ObsidianVault()
+            if capability == "obsidian_list":
+                notes = vault.list_notes()
+                if not notes:
+                    return "No notes found in Obsidian vault."
+                return "Obsidian notes:\n" + "\n".join(f"• {n}" for n in notes)
+            elif capability == "obsidian_read":
+                note_name = data.get("note") or user_input
+                return vault.read_note(note_name)
+            elif capability == "obsidian_write":
+                note_name = data.get("note", "quick_note.md")
+                content = data.get("content", user_input)
+                return vault.write_note(note_name, content)
+
+        if capability in ("rag_query", "rag_index"):
+            from tools.rag import LocalRAG
+            rag = LocalRAG()
+            if capability == "rag_query":
+                q = data.get("query") or user_input
+                chunks = rag.query(q, top_k=3)
+                if not chunks:
+                    return "No relevant knowledge found in local database."
+                out = [f"Found {len(chunks)} relevant excerpt(s):"]
+                for c in chunks:
+                    out.append(f"• [{c['title']} | score={c['score']}]: {c['content'][:250]}...")
+                return "\n".join(out)
+            elif capability == "rag_index":
+                target = data.get("path") or "data/vault"
+                res = rag.index_directory(target)
+                return f"Indexed {res['indexed_files']} file(s) ({res['total_chunks']} chunks) from {target}."
 
         return None
 

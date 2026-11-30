@@ -24,6 +24,8 @@ CAPABILITIES = {
     "date_time": ["date_time"],
     "memory": ["memory_recall", "memory_write", "memory_delete"],
     "facts": ["factual_question"],
+    "obsidian": ["obsidian_read", "obsidian_write", "obsidian_list"],
+    "rag": ["rag_query", "rag_index"],
 }
 
 

@@ -1,0 +1,9 @@
+{
+  "name": "obsidian",
+  "version": "1.0.0",
+  "description": "Local Obsidian markdown vault note manager",
+  "capabilities": ["obsidian_read", "obsidian_write", "obsidian_list"],
+  "entry_point": "tools.obsidian:ObsidianVault",
+  "provenance": "builtin",
+  "permissions": ["obsidian"]
+}

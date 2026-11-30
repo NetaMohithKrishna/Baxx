@@ -147,6 +147,8 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 * `/nlu <text>` — Inspect the NLU parse, canonical intent, and extracted entities.
 * `/research <query>` — Execute a deep research query across web and factual sources.
 * `/agents <task> | <test_cmd>` — Run the autonomous coding feedback loop.
+* `/obsidian [list|read|write|daily|search]` — Manage personal Obsidian markdown vault notes and daily journals.
+* `/rag [status|index|query]` — Local SQLite vector database & document RAG search.
 
 ---
 
@@ -155,6 +157,8 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 | Subsystem | Components | Verification Status |
 |:---|:---|:---|
 | **Deterministic Dispatch** | `CapabilityDispatcher`, `Calculator`, `DateTime`, `Facts` | **PASSED (50/50)** in `verify_tools.py` |
+| **Obsidian Vault** | `tools/obsidian.py`, markdown vault notes & daily log | **PASSED** (atomic 0600 writes & path isolation) |
+| **Local Vector RAG** | `tools/rag.py`, SQLite database, MiniLM embeddings | **PASSED** (vector cosine similarity & auto-chunking) |
 | **Memory System** | `core/memory.py`, semantic embeddings, short/long tiers | **PASSED** (tested with persistence & retrieval) |
 | **Integration FSM** | `IntegrationRegistry`, `IntegrationManager`, `ToolGate` | **ACTIVE** (live usage & telemetry tracked) |
 | **Activation Engine** | `ActivationManager`, `ResourceManager` | **ACTIVE** (`activation:ok\|permission:ok`, `/activation`) |

@@ -95,11 +95,43 @@ class Router:
                 "• Planner: multi-step compound intent planning (/plan)\n"
                 "• Agents: autonomous coding feedback loop (/agents)\n"
                 "• Research: iterative local deep research (/research)\n"
+                "• Obsidian: personal markdown notes & daily journal (/obsidian)\n"
+                "• Local RAG: local SQLite vector database & document search (/rag)\n"
                 "Use /tools to view registered capabilities and /status for system state."
             )
             return "respond", {
                 "text": capabilities_text,
                 "intent": "factual_question",
+            }
+
+        # --------------------------------------------------
+        # Obsidian & Local RAG deterministic patterns
+        # --------------------------------------------------
+        if re.match(r"^(?:list|show|view) (?:my )?(?:obsidian )?notes\??$", lower):
+            return "obsidian_list", {
+                "intent": "obsidian_list",
+                "source": "hard",
+                "confidence": 1.0,
+            }
+
+        read_note_match = re.match(r"^read (?:my )?(?:obsidian )?note (?:titled |called )?['\"]?([^'\"]+)['\"]?\??$", lower)
+        if read_note_match:
+            note_name = read_note_match.group(1).strip()
+            return "obsidian_read", {
+                "intent": "obsidian_read",
+                "note": note_name,
+                "source": "hard",
+                "confidence": 1.0,
+            }
+
+        rag_search_match = re.match(r"^(?:search|query) (?:my )?(?:knowledge base|local database|rag|documents) (?:for |about )?['\"]?([^'\"]+)['\"]?\??$", lower)
+        if rag_search_match:
+            q = rag_search_match.group(1).strip()
+            return "rag_query", {
+                "intent": "rag_query",
+                "query": q,
+                "source": "hard",
+                "confidence": 1.0,
             }
 
         # --------------------------------------------------

@@ -206,6 +206,8 @@ Baxx uses `llama.cpp` (`llama-server`) with local GGUF models:
 | `/nlu <text>` | NLU | Inspect canonical BIR parse and extracted entities |
 | `/research <query>`| Research | Execute deep research query with neural synthesis |
 | `/agents <task> \| <cmd>` | Agents | Run autonomous coding feedback loop in workspace |
+| `/obsidian [cmd]` | Notes | Personal Obsidian markdown vault manager |
+| `/rag [cmd]` | Knowledge | Local SQLite vector database & semantic document search |
 | `/exit` | Core | Safely stop runtimes and exit |
 
 ---
