@@ -504,6 +504,46 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
             self.assertIn("setuptools", cmds[0])
             self.assertIn("--no-build-isolation", cmds[1])
 
+    def test_web_search_news_url_normalization_and_deep_research_topic(self):
+        from core.research.deep_research import DeepResearchManager
+        from core.research.hybrid_client import RetrievedEvidence
+        from core.research.storm_planner import DeepResearchPlan
+        from core.research.synthesizer import ResearchAnswer
+        from core.research.web import WebSearchProvider
+
+        fake_client = SimpleNamespace(
+            news=lambda q, max_results=5: [
+                {"title": "NVIDIA Q3 News", "url": "https://news.example.com/nv", "snippet": "Breaking update"}
+            ],
+            text=lambda q, max_results=5, backend="bing": [],
+        )
+        wp = WebSearchProvider()
+        with patch("core.research.web.DDGS", return_value=fake_client):
+            res = wp.search("nvidia newest news", max_results=3)
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0].url, "https://news.example.com/nv")
+        self.assertEqual(res[0].snippet, "Breaking update")
+
+        seen_queries: list[str] = []
+        fake_ev = RetrievedEvidence(
+            rank=1, score=0.9, final_score=0.9, retrieval_score=0.9, authority_score=0.9,
+            source_index=1, source_rank=1, title="NVIDIA Update", url="https://news.example.com/nv",
+            domain="news.example.com", evidence_level="high", header=None, parent_headers=[],
+            content="Vera Rubin debut",
+        )
+        drm = DeepResearchManager()
+        drm.planner = SimpleNamespace(
+            plan=lambda t: DeepResearchPlan(topic=t, personas=("Journalist",), questions=("What changed in GPUs?",))
+        )
+        drm.pipeline = SimpleNamespace(
+            research=lambda query, **kw: (seen_queries.append(query) or SimpleNamespace(evidence=[fake_ev]))
+        )
+        drm.verifier = SimpleNamespace(verify=lambda **kw: None)
+        drm.synthesizer = SimpleNamespace(synthesize=lambda **kw: ResearchAnswer(answer="Done", evidence=(fake_ev,)))
+        drm.research("nvidia newest news")
+        self.assertEqual(seen_queries[0], "nvidia newest news")
+        self.assertIn("What changed in GPUs?", seen_queries)
+
 
 if __name__ == "__main__":
     unittest.main()

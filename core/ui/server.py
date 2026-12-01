@@ -695,7 +695,7 @@ def make_handler(app: BaxxUIApp):
                             continue
                         if u:
                             seen_urls.add(u)
-                        snip = getattr(s, "snippet", None) or getattr(s, "text", None) or ""
+                        snip = getattr(s, "snippet", None) or getattr(s, "text", None) or getattr(s, "content", None) or ""
                         sources.append({
                             "title": str(getattr(s, "title", "") or u),
                             "url": u,

@@ -69,6 +69,11 @@ class WebSearchProvider:
     # DDGS layer (unchanged behavior)
     # ------------------------------------------------------------------
 
+    _NEWS_QUERY_RE = re.compile(
+        r"\b(?:news|newest|latest|breaking|recent|today|headline|headlines|updates?)\b",
+        re.IGNORECASE,
+    )
+
     def _search_backend(
         self,
         backend: str,
@@ -76,6 +81,13 @@ class WebSearchProvider:
         max_results: int,
     ) -> list[dict]:
         client = DDGS(timeout=self.timeout)
+        if backend == self.BACKENDS[0] and self._NEWS_QUERY_RE.search(query) and hasattr(client, "news"):
+            try:
+                news_res = client.news(query, max_results=max_results)
+                if news_res:
+                    return news_res
+            except Exception:
+                pass
         return client.text(query, max_results=max_results, backend=backend)
 
     def _search_with_fallback(
@@ -349,8 +361,8 @@ class WebSearchProvider:
         results: list[SearchResult] = []
         for item in raw_results:
             title = str(item.get("title") or "").strip()
-            url = str(item.get("href") or "").strip()
-            snippet = str(item.get("body") or "").strip()
+            url = str(item.get("href") or item.get("url") or "").strip()
+            snippet = str(item.get("body") or item.get("snippet") or "").strip()
             if not title or not url:
                 continue
             source = "wikipedia" if "wikipedia.org" in url else "ddgs"

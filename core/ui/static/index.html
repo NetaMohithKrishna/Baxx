@@ -929,44 +929,51 @@ async function refreshTools() {
     };
     actions.appendChild(sel);
 
-    const smokeBtn = document.createElement("button");
-    smokeBtn.type = "button";
-    smokeBtn.className = "btn";
-    smokeBtn.textContent = "Test Tool";
-    smokeBtn.onclick = async () => {
-      const res = await apiPost("/api/tools/smoke-test", { tool: t.name });
-      const count = (res.discovered_tools || []).length;
-      banner(res.ok ? (t.name + " test passed: " + count + " capability(s) ready") : (res.error || "Test failed"), res.ok ? "ok" : "err");
-    };
-    actions.appendChild(smokeBtn);
-
-    if (t.installed_from_repo && !t.isolated_venv) {
-      const envBtn = document.createElement("button");
-      envBtn.type = "button";
-      envBtn.className = "btn primary";
-      envBtn.textContent = "Install Deps (.venv)";
-      envBtn.onclick = async () => {
-        envBtn.disabled = true;
-        try {
-          const res = await apiPost("/api/tools/provision-env", { tool: t.name });
-          banner("Private .venv ready for " + t.name + " (" + (res.installed_packages || []).length + " packages)");
-          await refreshTools();
-        } catch (err) { banner(err.message, "err"); }
-        finally { envBtn.disabled = false; }
+    if (t.installed_from_repo || String(t.name || "").startsWith("mcp:")) {
+      const smokeBtn = document.createElement("button");
+      smokeBtn.type = "button";
+      smokeBtn.className = "btn";
+      smokeBtn.textContent = "Test Tool";
+      smokeBtn.onclick = async () => {
+        const res = await apiPost("/api/tools/smoke-test", { tool: t.name });
+        const count = (res.discovered_tools || []).length;
+        banner(res.ok ? (t.name + " test passed: " + count + " capability(s) ready") : (res.error || "Test failed"), res.ok ? "ok" : "err");
       };
-      actions.appendChild(envBtn);
-    }
+      actions.appendChild(smokeBtn);
 
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "btn danger";
-    delBtn.textContent = "Uninstall";
-    delBtn.onclick = async () => {
-      await apiPost("/api/tools/uninstall", { tool: t.name });
-      banner("Uninstalled " + t.name);
-      await refreshTools();
-    };
-    actions.appendChild(delBtn);
+      if (t.installed_from_repo && !t.isolated_venv) {
+        const envBtn = document.createElement("button");
+        envBtn.type = "button";
+        envBtn.className = "btn primary";
+        envBtn.textContent = "Install Deps (.venv)";
+        envBtn.onclick = async () => {
+          envBtn.disabled = true;
+          try {
+            const res = await apiPost("/api/tools/provision-env", { tool: t.name });
+            banner("Private .venv ready for " + t.name + " (" + (res.installed_packages || []).length + " packages)");
+            await refreshTools();
+          } catch (err) { banner(err.message, "err"); }
+          finally { envBtn.disabled = false; }
+        };
+        actions.appendChild(envBtn);
+      }
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn danger";
+      delBtn.textContent = "Uninstall";
+      delBtn.onclick = async () => {
+        await apiPost("/api/tools/uninstall", { tool: t.name });
+        banner("Uninstalled " + t.name);
+        await refreshTools();
+      };
+      actions.appendChild(delBtn);
+    } else {
+      const bi = document.createElement("span");
+      bi.className = "pill";
+      bi.textContent = "Built-in";
+      actions.appendChild(bi);
+    }
 
     top.appendChild(left);
     top.appendChild(actions);

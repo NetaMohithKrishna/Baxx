@@ -251,13 +251,19 @@ class DeepResearchManager:
         # -------------------------------------------------
 
         question_results = []
+        queries_to_run = list(plan.questions)
+        norm_topic = topic.lower().strip(" ?.!\"'")
+        if norm_topic and all(
+            q.lower().strip(" ?.!\"'") != norm_topic for q in queries_to_run
+        ):
+            queries_to_run.insert(0, topic)
 
         for question_index, question in enumerate(
-            plan.questions,
+            queries_to_run,
             start=1,
         ):
             print(
-                f"[deep] research question {question_index}/{len(plan.questions)}: {question}"
+                f"[deep] research question {question_index}/{len(queries_to_run)}: {question}"
             )
 
             try:
