@@ -226,7 +226,7 @@ class Baxx:
             flags=re.IGNORECASE,
         ).strip()
         cleaned = re.sub(
-            r"^(?:(?:and\s+)?(?:tell\s+me|explain|summarize|compare|list|show\s+me|give\s+me)|(?:about|for|on))\s+",
+            r"^(?:(?:and\s+)?(?:tell\s+me|explain|summarize|compare|list|show\s+me|give\s+me)|(?:(?:information|info|details|facts|articles|results)\s+)?(?:about|for|on|regarding))\s+",
             "",
             cleaned,
             flags=re.IGNORECASE,

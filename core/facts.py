@@ -47,7 +47,7 @@ def is_capabilities_query(text: str) -> bool:
         return False
 
     direct_patterns = (
-        r"^(?:what|which) tools (?:do you have|do you|can i|can you use|can you|are associated with you|are integrated(?: right now)?|are active)\??$",
+        r"^(?:what|which) tools (?:do you have|have you(?: got)?|do you|can i|can you use|can you|are associated with you|are integrated(?: right now)?|are active|are installed|do you support)\??$",
         r"^what (?:are )?tools (?:are )?(?:associated with|available to) you\??$",
         r"^what are your (?:tools|capabilities|plugins|integrations)\??$",
         r"^(?:list|show me|tell me) (?:your )?(?:tools|capabilities|plugins|integrations)\??$",

@@ -381,7 +381,7 @@ for attack in traversal_attacks:
 
 # Verify offline and safe flags in Aider source
 import inspect
-src = inspect.getsource(ab._run_single_aider)
+src = inspect.getsource(ab._run_single_aider) + "\n" + inspect.getsource(ab._execute_aider)
 assert_test("7. Coding Agent", "Aider has --no-check-update flag", "--no-check-update" in src)
 assert_test("7. Coding Agent", "Aider uses /dev/null for input history", "--input-history-file" in src and "/dev/null" in src)
 assert_test("7. Coding Agent", "Aider sets LITELLM_LOCAL_MODEL_COST_MAP=True", "LITELLM_LOCAL_MODEL_COST_MAP" in src)

@@ -55,6 +55,8 @@ _CONTRACTIONS = {
 _SYMBOLS = str.maketrans(
     {
         "×": "*",
+        "✕": "*",
+        "✖": "*",
         "÷": "/",
         "−": "-",
         "–": "-",
@@ -94,18 +96,44 @@ def normalize(text: str) -> str:
 
 
 def normalize_math(text: str) -> str:
+    """Normalize unicode operators and math phrasing using word boundaries."""
     value = normalize(text)
 
-    value = value.replace("plus", "+")
-    value = value.replace("minus", "-")
-    value = value.replace("times", "*")
-    value = value.replace("multiplied by", "*")
-    value = value.replace("divided by", "/")
+    # Multi-argument phrasing before inline operator words
+    phrasing_rules = (
+        (r"\b(?:please\s+)?multiply\s+(-?\d+(?:\.\d+)?)\s+(?:by|times)\s+(-?\d+(?:\.\d+)?)\b", r"\1 * \2"),
+        (r"\b(?:please\s+)?divide\s+(-?\d+(?:\.\d+)?)\s+by\s+(-?\d+(?:\.\d+)?)\b", r"\1 / \2"),
+        (r"\b(?:please\s+)?add\s+(-?\d+(?:\.\d+)?)\s+(?:and|to)\s+(-?\d+(?:\.\d+)?)\b", r"\1 + \2"),
+        (r"\b(?:please\s+)?subtract\s+(-?\d+(?:\.\d+)?)\s+from\s+(-?\d+(?:\.\d+)?)\b", r"\2 - \1"),
+    )
+    for pat, repl in phrasing_rules:
+        value = re.sub(pat, repl, value, flags=re.IGNORECASE)
+
+    inline_rules = (
+        (r"\bmultiplied\s+by\b", "*"),
+        (r"\bmultiply\s+by\b", "*"),
+        (r"\bdivided\s+by\b", "/"),
+        (r"\bdivide\s+by\b", "/"),
+        (r"\btimes\b", "*"),
+        (r"\bplus\b", "+"),
+        (r"\bminus\b", "-"),
+        (r"\bmodulo\b", "%"),
+        (r"\^", "**"),
+    )
+    for pat, repl in inline_rules:
+        value = re.sub(pat, repl, value, flags=re.IGNORECASE)
 
     value = re.sub(
-        r"\s+",
-        " ",
+        r"(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(\d+(?:\.\d+)?)",
+        r"((\1 / 100) * \2)",
         value,
+        flags=re.IGNORECASE,
     )
-
+    value = re.sub(
+        r"\bsqrt\s*\(\s*([^()]+)\s*\)",
+        r"((\1)**0.5)",
+        value,
+        flags=re.IGNORECASE,
+    )
+    value = re.sub(r"\s+", " ", value)
     return value.strip()

@@ -50,7 +50,6 @@ Thumbs.db
 data/*.db
 data/rag/
 data/vault/
-data/test_results/
 agent-sandbox/
 mini-review-test/
 .venv-trial/

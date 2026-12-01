@@ -333,5 +333,65 @@ class AgentAndBwrapSandboxIsolationTests(unittest.TestCase):
             self.assertNotIn("--bind", mini_argv)
 
 
+class CanonicalNLUAllScenariosTests(unittest.TestCase):
+    def test_canonicalizer_all_scenario_families(self):
+        from core.nlu.canonicalizer import Canonicalizer
+        from core.nlu.normalizer import normalize_math
+
+        c = Canonicalizer()
+
+        # Math normalizer preserves words containing operator substrings and handles ^
+        self.assertEqual(normalize_math("sometimes surplus"), "sometimes surplus")
+        self.assertEqual(normalize_math("2 ^ 8"), "2 ** 8")
+        self.assertEqual(normalize_math("multiply 6 by 7"), "6 * 7")
+        self.assertEqual(normalize_math("divide 100 by 4"), "100 / 4")
+
+        cases = [
+            ("hi", "", None, "respond", "greeting"),
+            ("thanks!", "", None, "respond", "thanks"),
+            ("what tools have you", "", None, "respond", "factual_question"),
+            ("what tools are installed?", "", None, "respond", "factual_question"),
+            ("what time is it?", "", None, "time", "date_time"),
+            ("what's today's date?", "", None, "date", "date_time"),
+            ("today is my birthday", "", None, "llm", None),
+            ("sometimes i wonder", "", None, "llm", None),
+            ("multiply 6 by 7", "", None, "calculator", "calculation"),
+            ("divide 100 by 4", "", None, "calculator", "calculation"),
+            ("２５ × ３７", "", None, "calculator", "calculation"),
+            ("what is an esp32?", "", None, "respond", "factual_question"),
+            ("compare UART and SPI", "", None, "llm", "comparison"),
+            ("how does PWM work?", "", None, "llm", "explanation"),
+            ("remember that my robot uses LoRa", "", None, "memory_write", "memory_write"),
+            ("what do you remember about my robot?", "", None, "memory_recall", "memory_recall"),
+            ("forget that", "remember that my robot uses LoRa", "memory_write", "memory_delete", "memory_delete"),
+            ("list my obsidian notes", "", None, "obsidian_list", "obsidian_list"),
+            ("search my knowledge base for SQLite", "", None, "rag_query", "rag_query"),
+            ("find information about ESP32 pinout", "", None, "llm", "search_request"),
+            ("write Python code for a UART parser", "", None, "llm", "coding"),
+            ("what about SPI?", "write C code for UART", "coding", "llm", "follow_up"),
+            ("can you clarify that?", "explain UART", "explanation", "llm", "clarification"),
+            ("   \t\n ", "", None, "empty", "empty"),
+            ("calculate __import__('os').system('id')", "", None, "llm", None),
+        ]
+        for text, prev_u, prev_i, exp_route, exp_intent in cases:
+            with self.subTest(text=text):
+                bir = c.parse(text, previous_user=prev_u, previous_intent=prev_i)
+                self.assertEqual(bir.route, exp_route)
+                if exp_intent is not None:
+                    self.assertEqual(bir.intent, exp_intent)
+
+    def test_compound_dispatch_uses_canonical_math_and_search_cleaner(self):
+        self.assertEqual(Baxx._clean_search_query("find information about ESP32 pinout"), "ESP32 pinout")
+        self.assertEqual(Baxx._clean_search_query("find info on ESP32"), "ESP32")
+
+        b = Baxx()
+        try:
+            ok, out = b.dispatcher.dispatch_compound("multiply 6 by 7 and what time is it")
+            self.assertTrue(ok)
+            self.assertIn("42", out or "")
+        finally:
+            b.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()
