@@ -2,7 +2,7 @@
 
 **Baxx is a local-first AI assistant and extensible microkernel operating system written in Python.** It combines sub-millisecond deterministic tool dispatching, conversational memory, local LLM inference via `llama.cpp`, research pipelines, and an active capability-gated subsystem architecture.
 
-> **Version:** 3.1.0  
+> **Version:** 4.0.0  
 > **Latency Policy:** 0-or-1 LLM call policy (sub-millisecond deterministic fast-path).  
 > **Security Model:** Fail-closed `ToolGate` (`enforce` default) + `permissions.json` (`default_policy: deny`) + child-env secret stripping.
 

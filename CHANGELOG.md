@@ -2,7 +2,7 @@
 
 All notable changes to Baxx are documented in this file.
 
-## [3.1.0] - 2026-12-01
+## [4.0.0] - 2026-12-01
 
 ### Security & Isolation
 - **Zero-trust `ToolGate` (`enforce`) + `PermissionPolicy` (`default_policy=deny`):** Every built-in tool, MCP tool, and coding agent invocation is gated, audited in `data/audit.jsonl`, and protected with interactive `[y/N]` prompts for `ask` policies.
