@@ -555,6 +555,22 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
         self.assertEqual(_extract_baxx_reply(noisy), "### Hello\n- **Point 1**")
         self.assertEqual(_extract_baxx_reply("Baxx:\n  /|\\\n  _|_"), "  /|\\\n  _|_")
 
+        from core.llm import _format_chatml_if_raw
+        raw_single = "You are Baxx.\n\nUser: give me a math problem\n\nAssistant:"
+        chatml_single = _format_chatml_if_raw(raw_single)
+        self.assertIn("<|im_start|>system\nYou are Baxx.<|im_end|>", chatml_single)
+        self.assertIn("<|im_start|>user\ngive me a math problem<|im_end|>", chatml_single)
+        self.assertTrue(chatml_single.endswith("<|im_start|>assistant\n"))
+
+        raw_multi = (
+            "You are Baxx.\n\nPrevious exchange:\nUser: hi\nAssistant: hello\n\n"
+            "User: harder?\n\nAssistant:"
+        )
+        chatml_multi = _format_chatml_if_raw(raw_multi)
+        self.assertIn("<|im_start|>user\nhi<|im_end|>\n<|im_start|>assistant\nhello<|im_end|>", chatml_multi)
+        self.assertIn("<|im_start|>user\nharder?<|im_end|>", chatml_multi)
+        self.assertEqual(_format_chatml_if_raw("Pick tool.\nDecision:"), "Pick tool.\nDecision:")
+
         # DeepResearchManager._merge_evidence must NOT drop high-relevance secondary news/web
         sec_ev = RetrievedEvidence(
             rank=1, score=0.95, final_score=0.95, retrieval_score=0.95, authority_score=0.5,

@@ -22,6 +22,51 @@ class LLMError(Exception):
     """Raised when the local LLM server cannot process a request."""
 
 
+def _format_chatml_if_raw(prompt: str) -> str:
+    """Wrap raw User:/Assistant: prompts in ChatML tags so Instruct GGUF models stop cleanly at <|im_end|>."""
+    p = (prompt or "").rstrip()
+    if "<|im_start|>" in p or not p.endswith("Assistant:"):
+        return prompt
+
+    body = p[: -len("Assistant:")].rstrip()
+    marker = "\n\nUser: "
+    idx = body.rfind(marker)
+    if idx == -1:
+        if body.startswith("User: "):
+            user_msg = body[len("User: ") :].strip()
+            return (
+                f"<|im_start|>user\n{user_msg}<|im_end|>\n"
+                f"<|im_start|>assistant\n"
+            )
+        return prompt
+
+    head = body[:idx].strip()
+    cur_user = body[idx + len(marker) :].strip()
+
+    prev_turn_blocks = ""
+    prev_marker = "\n\nPrevious exchange:\nUser: "
+    pidx = head.rfind(prev_marker)
+    if pidx != -1:
+        sys_block = head[:pidx].strip()
+        prev_rest = head[pidx + len(prev_marker) :]
+        if "\nAssistant: " in prev_rest:
+            pu, pa = prev_rest.split("\nAssistant: ", 1)
+            prev_turn_blocks = (
+                f"<|im_start|>user\n{pu.strip()}<|im_end|>\n"
+                f"<|im_start|>assistant\n{pa.strip()}<|im_end|>\n"
+            )
+    else:
+        sys_block = head
+
+    parts = []
+    if sys_block:
+        parts.append(f"<|im_start|>system\n{sys_block}<|im_end|>\n")
+    if prev_turn_blocks:
+        parts.append(prev_turn_blocks)
+    parts.append(f"<|im_start|>user\n{cur_user}<|im_end|>\n<|im_start|>assistant\n")
+    return "".join(parts)
+
+
 class LLM:
 
     def __init__(self, chain: str | None = None):
@@ -221,9 +266,10 @@ class LLM:
         telemetry_request.record_ai_usage("local", "local-llama.cpp", "baxx-local-qwen2.5-7b")
 
         generation_limit = max_tokens or MAX_TOKENS
+        formatted_prompt = _format_chatml_if_raw(prompt)
 
         payload = {
-            "prompt": prompt,
+            "prompt": formatted_prompt,
             "n_predict": generation_limit,
             "temperature": (
                 temperature if temperature is not None

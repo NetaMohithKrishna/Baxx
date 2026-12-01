@@ -565,8 +565,17 @@ function makeCopyButton(getText, label = "Copy") {
   return b;
 }
 
+function formatReadableMath(tex) {
+  return String(tex || "")
+    .replace(/\\geq\b/g, "≥").replace(/\\leq\b/g, "≤").replace(/\\neq\b/g, "≠")
+    .replace(/\\approx\b/g, "≈").replace(/\\times\b/g, "×").replace(/\\cdot\b/g, "·")
+    .replace(/\\infty\b/g, "∞").replace(/\\pi\b/g, "π").replace(/\\sqrt\b/g, "√")
+    .replace(/\\sum\b/g, "∑").replace(/\\prod\b/g, "∏").replace(/\\in\b/g, "∈")
+    .replace(/\s+/g, " ").trim();
+}
+
 function appendInlineMarkdown(parent, text) {
-  const tokenRe = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\[S\d+\])/g;
+  const tokenRe = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|\\\([^)\n]+\\\)|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\[S\d+\])/g;
   let last = 0;
   let m;
   while ((m = tokenRe.exec(text)) !== null) {
@@ -586,6 +595,11 @@ function appendInlineMarkdown(parent, text) {
       const cd = document.createElement("code");
       cd.className = "inline-code";
       cd.textContent = tok.slice(1, -1);
+      parent.appendChild(cd);
+    } else if (tok.startsWith("\\(") && tok.endsWith("\\)")) {
+      const cd = document.createElement("code");
+      cd.className = "inline-code";
+      cd.textContent = formatReadableMath(tok.slice(2, -2));
       parent.appendChild(cd);
     } else if (tok.startsWith("[S") && tok.endsWith("]")) {
       const sp = document.createElement("span");
