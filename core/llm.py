@@ -236,12 +236,16 @@ class LLM:
             "n_ctx": CONTEXT_SIZE,
             "stream": False,
             "stop": [
+                "<|im_end|>",
+                "<|endoftext|>",
+                "\nUser:",
+                "\nAssistant:",
+                "\nBaxx:",
                 "User:",
                 "user:",
                 "Assistant:",
                 "assistant:",
                 "Baxx:",
-                "###",
             ],
         }
 

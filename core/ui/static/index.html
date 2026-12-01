@@ -623,7 +623,12 @@ function looksLikeAsciiArt(text) {
 function renderMarkdownSafe(text) {
   const wrap = document.createElement("div");
   wrap.className = "md-body";
-  const raw = String(text || "").replace(/\r\n/g, "\n");
+  let raw = String(text || "").replace(/\r\n/g, "\n");
+  // Normalize accidental inline code fences emitted by small local models (e.g. "done! ```python def f():")
+  raw = raw
+    .replace(/([^\n])```/g, "$1\n```")
+    .replace(/```([A-Za-z0-9_+-]+)[ \t]+(?=[^\n])/g, "```$1\n")
+    .replace(/(^|\n)```\s+([^\n]+)/g, "$1```\n$2");
   if (looksLikeAsciiArt(raw)) {
     const pre = document.createElement("pre");
     pre.className = "ascii-art";
