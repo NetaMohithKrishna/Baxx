@@ -41,6 +41,8 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/rag":        _cmd_rag,
         "/mcp":        _cmd_mcp,
         "/ui":         _cmd_ui,
+        "/profile":    _cmd_profile,
+        "/profiles":   _cmd_profile,
     }
 
     # Lazy import so a broken providers package doesn't break all
@@ -454,7 +456,9 @@ def _cmd_rag(baxx, rest: str):
         q = parts[1]
         if not _check_gate(baxx, "rag", capability="rag_query", detail=q[:80]):
             return
-        results = rag.query(q, top_k=3)
+        pm = getattr(baxx, "profile_manager", None)
+        ns = (pm.get_active().rag_namespace or None) if pm else None
+        results = rag.query(q, top_k=3, source_prefix=ns)
         if not results:
             print(f"  No relevant knowledge found for {q!r}")
         else:
@@ -728,4 +732,60 @@ def _cmd_ui(baxx, rest):
         print("  (Closes automatically on your next prompt, /ui stop, /exit, or 'Close & Lock UI' in browser. Use '/ui keep' to keep it open.)\n")
     else:
         print("  (Running in keep-open mode until '/ui stop' or '/exit'.)\n")
+
+
+def _cmd_profile(baxx, rest: str):
+    """List, switch, create, or delete AI Profiles (/profile [list|use <id>|create <goal>|delete <id>])."""
+    from core.profiles import ProfileManager
+
+    pm = getattr(baxx, "profile_manager", None)
+    if pm is None:
+        pm = ProfileManager()
+        baxx.profile_manager = pm
+
+    text = (rest or "").strip()
+    parts = text.split(maxsplit=1) if text else ["list"]
+    action = parts[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    print()
+    if action in ("list", "ls", "status"):
+        active = pm.get_active()
+        print(f"  Active AI Profile: {active.name} ({active.id})")
+        for p in pm.list_profiles():
+            marker = "*" if p.id == active.id else " "
+            tools = ", ".join(p.allowed_tools) if p.allowed_tools else "all approved tools"
+            ns = p.rag_namespace or "all docs"
+            print(f"  [{marker}] {p.id}: {p.name} — {p.description}")
+            print(f"      Tools: {tools} | Docs: {ns}")
+    elif action in ("use", "switch", "activate"):
+        if not arg:
+            print("Usage: /profile use <profile_id>")
+        else:
+            try:
+                p = pm.set_active(arg)
+                print(f"  Switched AI Profile to: {p.name} ({p.id})")
+            except KeyError as exc:
+                print(f"  {exc}")
+    elif action in ("create", "new"):
+        if not arg:
+            print("Usage: /profile create <describe the AI you want, e.g. 'Study Tutor using PDFs'>")
+        else:
+            mgr = getattr(baxx, "mcp_manager", None)
+            avail = [t.server for t in mgr.all_tools()] if mgr else []
+            p = pm.create_from_prompt(arg, available_tools=sorted(set(avail)))
+            print(f"  Created & activated AI Profile: {p.name} ({p.id})")
+            print(f"  Docs folder: {pm.docs_dir(p.id)}")
+    elif action in ("delete", "rm"):
+        if not arg:
+            print("Usage: /profile delete <profile_id>")
+        else:
+            try:
+                ok = pm.delete_profile(arg)
+                print(f"  Deleted profile {arg!r}." if ok else f"  Profile {arg!r} not found.")
+            except ValueError as exc:
+                print(f"  {exc}")
+    else:
+        print("Usage: /profile [list|use <id>|create <goal>|delete <id>]")
+    print()
 

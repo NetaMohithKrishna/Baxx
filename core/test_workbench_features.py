@@ -1,0 +1,424 @@
+"""Tests for Baxx v4.0.0 non-technical workbench features."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from core.installer import (
+    CURATED_CATALOG,
+    RepoInstaller,
+    classify_trust_tier,
+    get_catalog_entry,
+    normalize_github_archive_urls,
+    search_catalog,
+    translate_warning,
+)
+from core.activation.manager import ActivationManager
+from core.integration.manager import IntegrationManager
+from core.integration.registry import IntegrationRegistry
+from core.integration.security import safe_stream_download
+from core.integration.tool_gate import ToolGate
+from core.mcp import MCPManager
+from core.profiles import ProfileManager
+from core.resources.capabilities import CapabilityRegistry
+from core.resources.manager import ResourceManager
+from core.resources.registry import ResourceRegistry
+from core.setup_wizard import (
+    download_recommended_model,
+    get_hardware_profile,
+    recommend_model,
+    setup_status,
+)
+from core.ui.server import BaxxUIApp, make_handler
+from tools.rag import LocalRAG
+
+
+def _zip_bytes(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for rel, content in files.items():
+            zf.writestr(rel, content)
+    return buf.getvalue()
+
+
+def _make_installer_stack(ws: Path):
+    ir = IntegrationRegistry(path=str(ws / "integrations.json"))
+    im = IntegrationManager(registry=ir)
+    cr = CapabilityRegistry(path=str(ws / "caps.json"), integration_registry=ir)
+    rm = ResourceManager(ResourceRegistry(), cr)
+    am = ActivationManager(ir, cr, rm, path=str(ws / "act.json"))
+    audit_path = ws / "audit.jsonl"
+    gate = ToolGate(
+        activation=am,
+        integration=im,
+        mode="enforce",
+        permissions_path=ws / "permissions.json",
+        audit_path=audit_path,
+    )
+    mcp = MCPManager(config_path=ws / "mcp.json")
+    installer = RepoInstaller(
+        install_dir=ws / "installed_tools",
+        staging_dir=ws / "staging",
+        audit_path=audit_path,
+    )
+    return ir, im, cr, am, gate, mcp, installer
+
+
+class TestCatalogAndGitHubFetch(unittest.TestCase):
+    def test_curated_catalog_search_and_lookup(self):
+        self.assertGreaterEqual(len(CURATED_CATALOG), 8)
+        pdfs = search_catalog(query="pdf")
+        self.assertTrue(any(e["id"] == "pypdf" for e in pdfs))
+        docs = search_catalog(category="documents")
+        self.assertTrue(docs and all(d["category"] == "documents" for d in docs))
+        art = get_catalog_entry("art")
+        self.assertIsNotNone(art)
+        self.assertEqual(art["trust_tier"], "offline_ro")
+
+    def test_github_url_normalization_and_ssrf_blocks(self):
+        base_repo, urls = normalize_github_archive_urls("https://github.com/sepandhaghighi/art.git")
+        self.assertEqual(base_repo, "https://github.com/sepandhaghighi/art")
+        self.assertEqual(
+            urls[0],
+            "https://github.com/sepandhaghighi/art/archive/refs/heads/main.zip",
+        )
+        self.assertIn("https://github.com/sepandhaghighi/art/archive/refs/heads/master.zip", urls)
+
+        with self.assertRaises(ValueError):
+            normalize_github_archive_urls("https://evil.example.com/foo/bar")
+        with self.assertRaises(PermissionError):
+            safe_stream_download("http://127.0.0.1:8080/secret", Path("/tmp/nope"))
+        with self.assertRaises(PermissionError):
+            safe_stream_download("http://169.254.169.254/latest/meta-data", Path("/tmp/nope"))
+
+    def test_inspect_github_repo_mocked_download(self):
+        zb = _zip_bytes({
+            "demo-main/hello.py": (
+                "def greet(name: str) -> str:\n"
+                "    '''Return a friendly greeting.'''\n"
+                "    return f'Hello {name}!'\n"
+            ),
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            _, _, _, _, gate, _, installer = _make_installer_stack(ws)
+
+            def _fake_download(url, dest_path, **kwargs):
+                Path(dest_path).write_bytes(zb)
+                return len(zb)
+
+            with patch("core.installer.repo_installer.safe_stream_download", side_effect=_fake_download):
+                prop = installer.inspect_github_repo("https://github.com/example/demo")
+
+            self.assertEqual(prop.tool_name, "demo")
+            self.assertEqual(prop.trust_tier, "offline_ro")
+            self.assertTrue(prop.proposed_capabilities)
+
+
+class TestClassAndCLIWrappingAndTrust(unittest.TestCase):
+    def test_trust_tier_and_warning_translation(self):
+        t1 = classify_trust_tier([], allow_network=False)
+        self.assertEqual(t1["trust_tier"], "offline_ro")
+        self.assertEqual(t1["trust_label"], "Offline & Read-Only")
+
+        t2 = classify_trust_tier(["mod.py imports 'subprocess' (check before allowing)"])
+        self.assertEqual(t2["trust_tier"], "workspace_rw")
+        self.assertEqual(t2["trust_label"], "Needs Workspace Access")
+        plain = translate_warning("mod.py imports 'subprocess' (check before allowing)")
+        self.assertNotIn("imports 'subprocess'", plain)
+        self.assertIn("external system programs", plain)
+
+        t3 = classify_trust_tier(["mod.py uses outbound network / socket calls"])
+        self.assertEqual(t3["trust_tier"], "network")
+        self.assertEqual(t3["trust_label"], "Needs Internet Access")
+
+    def test_class_method_wrapping_and_smoke_test(self):
+        zb = _zip_bytes({
+            "flashcards-main/cards.py": (
+                "class FlashcardDeck:\n"
+                "    def __init__(self):\n"
+                "        self.prefix = 'CARD'\n"
+                "    def format_card(self, front: str, back: str) -> str:\n"
+                "        '''Format a study flashcard.'''\n"
+                "        return f'{self.prefix}: {front} -> {back}'\n"
+            ),
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            zp = ws / "flashcards.zip"
+            zp.write_bytes(zb)
+            ir, im, cr, am, gate, mcp, installer = _make_installer_stack(ws)
+            prop = installer.inspect_archive(zp, archive_filename="flashcards.zip")
+            self.assertEqual(prop.detected_kind, "python_library")
+            fn_names = [f["name"] for f in prop.exported_functions]
+            self.assertIn("FlashcardDeck.format_card", fn_names)
+
+            inst = installer.verify_and_install(
+                prop.staging_id,
+                {"tool_name": "flashcards", "run_smoke_test": True},
+                integration_manager=im,
+                mcp_manager=mcp,
+                permission_policy=gate.policy,
+            )
+            self.assertTrue(inst["smoke_test"]["ok"])
+            self.assertEqual(len(inst["smoke_test"]["discovered_tools"]), 1)
+
+            installer.grant_permission(
+                "mcp:flashcards",
+                policy="allow",
+                integration_manager=im,
+                capability_registry=cr,
+                activation_manager=am,
+                mcp_manager=mcp,
+                permission_policy=gate.policy,
+            )
+            res = mcp.call_tool(
+                "flashcards",
+                "FlashcardDeck.format_card",
+                {"front": "H2O", "back": "Water"},
+                tool_gate=gate,
+                integration_manager=im,
+            )
+            self.assertTrue(res.ok, res.error)
+            self.assertIn("CARD: H2O -> Water", res.text)
+
+    def test_cli_entrypoint_detection_and_smoke_test(self):
+        zb = _zip_bytes({
+            "mycli-main/pyproject.toml": (
+                "[project]\nname = \"mycli\"\n"
+                "[project.scripts]\n"
+                "sayhi = \"sayhi_mod:main\"\n"
+            ),
+            "mycli-main/sayhi_mod.py": (
+                "import sys\n"
+                "def main():\n"
+                "    print('CLI_OK:' + ' '.join(sys.argv[1:]))\n"
+            ),
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            zp = ws / "mycli.zip"
+            zp.write_bytes(zb)
+            ir, im, cr, am, gate, mcp, installer = _make_installer_stack(ws)
+            prop = installer.inspect_archive(zp, archive_filename="mycli.zip")
+            self.assertEqual(prop.detected_kind, "python_cli")
+            self.assertEqual(prop.exported_functions[0]["kind"], "cli")
+
+            inst = installer.verify_and_install(
+                prop.staging_id,
+                {"tool_name": "sayhi", "run_smoke_test": True},
+                integration_manager=im,
+                mcp_manager=mcp,
+                permission_policy=gate.policy,
+            )
+            self.assertTrue(inst["smoke_test"]["ok"], inst["smoke_test"])
+
+            installer.grant_permission(
+                "mcp:sayhi",
+                policy="allow",
+                integration_manager=im,
+                capability_registry=cr,
+                activation_manager=am,
+                mcp_manager=mcp,
+                permission_policy=gate.policy,
+            )
+            res = mcp.call_tool(
+                "sayhi",
+                "cli_sayhi",
+                {"args": "world"},
+                tool_gate=gate,
+                integration_manager=im,
+            )
+            self.assertTrue(res.ok, res.error)
+            self.assertIn("CLI_OK:world", res.text)
+
+
+class TestProfilesAndScopedRAG(unittest.TestCase):
+    def test_profile_manager_and_scoped_rag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            pm = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+            self.assertEqual(pm.get_active().id, "general")
+
+            prof = pm.create_from_prompt(
+                "Create a Study Tutor using my PDFs and art",
+                available_tools=["art", "pypdf", "other_tool"],
+            )
+            mode = os.stat(ws / "profiles.json").st_mode & 0o777
+            self.assertEqual(mode, 0o600)
+            self.assertEqual(pm.get_active().id, prof.id)
+            self.assertIn("pypdf", prof.allowed_tools)
+            self.assertIn("art", prof.allowed_tools)
+            self.assertTrue(pm.tool_allowed_for_active("pypdf"))
+            self.assertFalse(pm.tool_allowed_for_active("other_tool"))
+            self.assertTrue(prof.rag_namespace.endswith("/"))
+
+            self.assertFalse(pm.delete_profile("general"))
+
+            rag = LocalRAG(db_path=ws / "rag.db")
+            rag.index_text("Mitochondria produces ATP energy.", source=f"{prof.rag_namespace}bio.txt", title="Bio")
+            rag.index_text("Q4 revenue exceeded target by 12 percent.", source="analyst/q4.txt", title="Q4")
+
+            scoped = rag.query("energy revenue", top_k=5, source_prefix=prof.rag_namespace)
+            self.assertEqual(len(scoped), 1)
+            self.assertEqual(scoped[0]["title"], "Bio")
+            all_hits = rag.query("energy revenue", top_k=5)
+            self.assertEqual(len(all_hits), 2)
+            listed = rag.list_documents(source_prefix=prof.rag_namespace)
+            self.assertEqual(len(listed), 1)
+
+    def test_baxx_profile_prompt_and_quiet_telemetry(self):
+        import contextlib
+        from baxx import Baxx
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            b = Baxx()
+            try:
+                b.profile_manager = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+                b.profile_manager.set_active("tutor")
+                prompt = b._build_llm_prompt("Explain derivatives cleanly")
+                self.assertIn("Active AI Profile: Study Tutor", prompt)
+
+                b.quiet_telemetry = True
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    b.handle("/help")
+                self.assertNotIn("[TELEMETRY]", buf.getvalue())
+            finally:
+                b.shutdown()
+
+
+class TestSetupWizard(unittest.TestCase):
+    def test_hardware_recommendation_and_mocked_download(self):
+        hw = get_hardware_profile()
+        self.assertGreater(hw["ram_gb"], 0)
+        small = recommend_model({"ram_gb": 4.0, "vram_gb": 0.0})
+        big = recommend_model({"ram_gb": 32.0, "vram_gb": 12.0, "gpu_name": "RTX"})
+        self.assertIn("1.5b", small["id"])
+        self.assertIn("14b", big["id"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mdir = Path(tmp) / "models"
+            st = setup_status(models_dir=mdir)
+            self.assertFalse(st["models_installed"])
+
+            def _fake_dl(url, dest, **kwargs):
+                Path(dest).write_bytes(b"GGUF_MOCK_DATA" * 200)
+                return 2800
+
+            with patch("core.setup_wizard.safe_stream_download", side_effect=_fake_dl):
+                res = download_recommended_model("qwen2.5-1.5b-instruct-q4_k_m", dest_dir=mdir)
+            self.assertTrue(res["ok"])
+            self.assertTrue(Path(res["path"]).is_file())
+            with self.assertRaises(ValueError):
+                download_recommended_model("does-not-exist", dest_dir=mdir)
+
+
+class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
+    def test_workbench_http_endpoints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            ir, im, cr, am, gate, mcp, installer = _make_installer_stack(ws)
+            pm = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+            rag = LocalRAG(db_path=ws / "rag.db")
+
+            def _fake_handle(text: str):
+                if text == "need-ask":
+                    ok = gate.policy.confirm_interactive("demo_ask", capability="run", detail="hello")
+                    print("Baxx: " + ("APPROVED_RUN" if ok else "WAITING_APPROVAL"))
+                    return
+                print("Baxx: Echo " + text)
+
+            fake_baxx = SimpleNamespace(
+                integration_manager=im,
+                capability_registry=cr,
+                activation_manager=am,
+                tool_gate=gate,
+                mcp_manager=mcp,
+                profile_manager=pm,
+                quiet_telemetry=False,
+                runtime=None,
+                handle=_fake_handle,
+            )
+            app = BaxxUIApp(baxx=fake_baxx, installer=installer)
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+            port = httpd.server_address[1]
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                with urllib.request.urlopen(f"{base}/") as resp:
+                    html = resp.read().decode("utf-8")
+                    csrf = re.search(r'<meta name="baxx-csrf" content="([^"]+)">', html).group(1)
+
+                def post(path: str, obj: dict):
+                    req = urllib.request.Request(
+                        f"{base}{path}",
+                        data=json.dumps(obj).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "X-Baxx-CSRF": csrf},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req) as r:
+                        return json.loads(r.read().decode("utf-8"))
+
+                def get(path: str):
+                    with urllib.request.urlopen(f"{base}{path}") as r:
+                        return json.loads(r.read().decode("utf-8"))
+
+                cat = get("/api/catalog?q=art")
+                self.assertTrue(any(e["id"] == "art" for e in cat["entries"]))
+
+                st = get("/api/setup/status")
+                self.assertIn("recommended_model", st)
+
+                # Profile creation & activation
+                created = post("/api/profiles", {"mode": "from_prompt", "prompt": "Study Tutor for biology"})
+                pid = created["profile"]["id"]
+                self.assertEqual(created["active_id"], pid)
+
+                # Scoped RAG via API (isolated via patched LocalRAG default path)
+                with patch("tools.rag.LocalRAG", return_value=rag):
+                    idx = post("/api/rag/index", {"title": "cell.txt", "text": "Cells divide by mitosis."})
+                    self.assertTrue(idx["ok"])
+                    qres = post("/api/rag/query", {"query": "mitosis"})
+                    self.assertEqual(len(qres["results"]), 1)
+
+                # In-browser chat + approval flow
+                c1 = post("/api/chat", {"message": "hello workbench"})
+                self.assertEqual(c1["reply"], "Echo hello workbench")
+                c2 = post("/api/chat", {"message": "need-ask"})
+                self.assertIsNotNone(c2["approval_needed"])
+                self.assertEqual(c2["approval_needed"]["tool"], "demo_ask")
+                c3 = post("/api/chat", {"message": "need-ask", "approved_tools": ["demo_ask"]})
+                self.assertIsNone(c3["approval_needed"])
+                self.assertEqual(c3["reply"], "APPROVED_RUN")
+
+                # Research blocked when denied by ToolGate
+                req_res = urllib.request.Request(
+                    f"{base}/api/research",
+                    data=json.dumps({"query": "test"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": csrf},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req_res)
+                self.assertEqual(ctx.exception.code, 403)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -415,9 +415,12 @@ class CapabilityDispatcher:
         if capability in ("rag_query", "rag_index"):
             from tools.rag import LocalRAG
             rag = LocalRAG()
+            pm = getattr(self.baxx, "profile_manager", None)
+            active_prof = pm.get_active() if pm else None
+            ns = (active_prof.rag_namespace or None) if active_prof else None
             if capability == "rag_query":
                 q = data.get("query") or user_input
-                chunks = rag.query(q, top_k=3)
+                chunks = rag.query(q, top_k=3, source_prefix=ns)
                 if not chunks:
                     return "No relevant knowledge found in local database."
                 out = [f"Found {len(chunks)} relevant excerpt(s):"]
@@ -425,7 +428,8 @@ class CapabilityDispatcher:
                     out.append(f"• [{c['title']} | score={c['score']}]: {c['content'][:250]}...")
                 return "\n".join(out)
             elif capability == "rag_index":
-                target = data.get("path") or "data/vault"
+                default_target = str(pm.docs_dir(active_prof.id)) if (pm and ns) else "data/vault"
+                target = data.get("path") or default_target
                 res = rag.index_directory(target)
                 return f"Indexed {res['indexed_files']} file(s) ({res['total_chunks']} chunks) from {target}."
 

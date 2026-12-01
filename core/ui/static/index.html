@@ -2,652 +2,1033 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="baxx-csrf" content="__BAXX_CSRF__">
-<title>Baxx — Git Tool Installer &amp; Permission Gate</title>
+<title>Baxx AI Workbench</title>
 <style>
   :root {
-    --bg: #0d1117; --card: #161b22; --card-alt: #12171e; --border: #30363d;
-    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
-    --green: #3fb950; --amber: #d29922; --red: #f85149;
+    --bg: #0b1020;
+    --panel: #131a2f;
+    --panel-2: #19233e;
+    --border: #283558;
+    --text: #eef2ff;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-2: #818cf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #f87171;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.5;
+  }
   header {
-    padding: 16px 28px; border-bottom: 1px solid var(--border); display: flex;
-    justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
-    background: #0b0f14; position: sticky; top: 0; z-index: 10;
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+    padding: 14px 22px; background: var(--panel); border-bottom: 1px solid var(--border);
   }
-  header h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
-  .badges { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); display: inline-block; white-space: nowrap; }
-  .pill.green { color: var(--green); border-color: rgba(63,185,80,.4); background: rgba(63,185,80,.1); }
-  .pill.amber { color: var(--amber); border-color: rgba(210,153,34,.4); background: rgba(210,153,34,.1); }
-  .pill.red { color: var(--red); border-color: rgba(248,81,73,.4); background: rgba(248,81,73,.1); }
-  .pill.blue { color: var(--accent); border-color: rgba(88,166,255,.4); background: rgba(88,166,255,.1); }
-  main { max-width: 1180px; margin: 24px auto 48px; padding: 0 20px; display: grid; gap: 20px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; }
-  .card h2 { margin: 0 0 6px; font-size: 16px; }
-  .sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
-  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .03em; }
-  input[type=text], input[type=url], input[type=search], textarea, select {
-    width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
-    background: #0d1117; color: var(--text); font-size: 14px; transition: border-color .15s;
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand h1 { margin: 0; font-size: 1.15rem; letter-spacing: .01em; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
   }
-  input:focus, textarea:focus { outline: none; border-color: var(--accent); }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
-  .dropzone {
-    border: 1.5px dashed var(--border); border-radius: 10px; padding: 14px 16px;
-    background: var(--card-alt); cursor: pointer; transition: border-color .15s, background .15s;
+  .pill.ok { border-color: rgba(52,211,153,.4); color: var(--green); }
+  .pill.warn { border-color: rgba(251,191,36,.4); color: var(--amber); }
+  .pill.net { border-color: rgba(56,189,248,.4); color: var(--accent); }
+  .pill.bad { border-color: rgba(248,113,113,.4); color: var(--red); }
+
+  nav.tabs {
+    display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 22px;
+    background: #0f1629; border-bottom: 1px solid var(--border);
   }
-  .dropzone.dragover { border-color: var(--accent); background: rgba(88,166,255,.08); }
-  .dropzone input[type=file] { width: 100%; color: var(--text); font-size: 13px; cursor: pointer; }
-  .filemeta { font-size: 12px; color: var(--accent); margin-top: 6px; min-height: 18px; }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
-  button {
-    padding: 7px 13px; border-radius: 8px; border: 1px solid var(--border); cursor: pointer;
-    font-size: 12.5px; font-weight: 600; background: #21262d; color: var(--text);
-    transition: opacity .15s, filter .15s;
+  nav.tabs button {
+    background: transparent; border: 1px solid transparent; color: var(--muted);
+    padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.9rem;
   }
-  button:hover:not(:disabled) { filter: brightness(1.12); }
-  button.primary { background: var(--accent); color: #081018; border-color: var(--accent); }
-  button.good { background: rgba(63,185,80,.18); color: var(--green); border-color: rgba(63,185,80,.45); }
-  button.warn { background: rgba(210,153,34,.18); color: var(--amber); border-color: rgba(210,153,34,.45); }
-  button.danger { background: rgba(248,81,73,.16); color: var(--red); border-color: rgba(248,81,73,.4); }
-  button.tab { background: transparent; color: var(--muted); }
-  button.tab.active { background: rgba(88,166,255,.15); color: var(--accent); border-color: rgba(88,166,255,.45); }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  .banner { padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-top: 12px; display: none; }
-  .banner.show { display: block; }
-  .banner.ok { background: rgba(63,185,80,.12); border: 1px solid rgba(63,185,80,.4); color: var(--green); }
-  .banner.err { background: rgba(248,81,73,.12); border: 1px solid rgba(248,81,73,.4); color: var(--red); }
-  .warnbox { background: rgba(210,153,34,.1); border: 1px solid rgba(210,153,34,.35); border-radius: 8px; padding: 12px; margin-top: 12px; font-size: 13px; }
-  .warnbox ul { margin: 6px 0 0 18px; padding: 0; }
-  .fn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 8px; }
-  .fn-item {
-    display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
-    border: 1px solid var(--border); border-radius: 8px; background: #0d1117; font-size: 12.5px; cursor: pointer;
+  nav.tabs button.active {
+    background: var(--panel-2); border-color: var(--accent); color: var(--text);
   }
-  .fn-item input { margin-top: 3px; }
-  .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
-  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
-  .searchwrap { width: 240px; max-width: 100%; }
-  .tablewrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 11px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
-  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
-  code { background: #0d1117; padding: 2px 6px; border-radius: 5px; font-size: 12px; }
-  .cap-list { display: flex; flex-wrap: wrap; gap: 4px; }
-  .cap-chip { background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-size: 11.5px; font-family: ui-monospace, monospace; }
-  .dryrun-box { margin-top: 12px; background: #0d1117; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 12.5px; }
-  .hidden { display: none; }
+  main { max-width: 1120px; margin: 0 auto; padding: 20px; }
+  .view { display: none; }
+  .view.active { display: block; }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 18px; margin-bottom: 16px;
+  }
+  .card h2 { margin: 0 0 8px; font-size: 1.05rem; }
+  .card h3 { margin: 0 0 8px; font-size: 0.96rem; color: var(--accent); }
+  .muted { color: var(--muted); font-size: 0.88rem; }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+
+  input[type="text"], input[type="url"], select, textarea {
+    width: 100%; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px;
+    font: inherit; font-size: 0.92rem;
+  }
+  textarea { min-height: 92px; resize: vertical; }
+  .btn {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.88rem;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .btn.good { background: #065f46; border-color: #34d399; color: #ecfdf5; }
+  .btn.danger { background: #7f1d1d; border-color: #f87171; color: #fef2f2; }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  .chat-log {
+    height: 390px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 10px; padding: 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .msg { max-width: 85%; padding: 10px 14px; border-radius: 10px; white-space: pre-wrap; font-size: 0.94rem; }
+  .msg.user { align-self: flex-end; background: #1e3a5f; border: 1px solid #2563eb; }
+  .msg.baxx { align-self: flex-start; background: var(--panel-2); border: 1px solid var(--border); }
+  .approval-box {
+    background: #271f0e; border: 1px solid var(--amber); border-radius: 10px;
+    padding: 12px 14px; margin-bottom: 12px;
+  }
+  .status-banner {
+    display: none; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 0.9rem;
+  }
+  .status-banner.show { display: block; }
+  .status-banner.ok { background: rgba(6,95,70,.35); border: 1px solid var(--green); }
+  .status-banner.err { background: rgba(127,29,29,.45); border: 1px solid var(--red); }
+  .cap-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+  .cap-item { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  pre.out {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px; white-space: pre-wrap; font-size: 0.85rem; max-height: 220px; overflow-y: auto;
+  }
 </style>
 </head>
 <body>
 <header>
-  <div>
-    <h1>Baxx — Tool Installer &amp; Permission Gate</h1>
+  <div class="brand">
+    <h1>Baxx AI Workbench</h1>
+    <span id="hdr-profile" class="pill net">Profile: General Assistant</span>
+    <span id="hdr-sandbox" class="pill ok">Sandbox: Checking…</span>
+    <span id="hdr-setup" class="pill warn">Setup: Checking…</span>
   </div>
-  <div class="badges">
-    <span class="pill" id="gateBadge">Gate: loading...</span>
-    <span class="pill" id="defaultPolBadge">Default: deny</span>
-    <span class="pill" id="sandboxBadge">Sandbox: checking...</span>
-    <button type="button" class="danger" id="closeUiBtn" title="Shut down local UI server and release port">Close &amp; Lock UI</button>
+  <div class="row">
+    <button class="btn danger" id="btn-shutdown" type="button">Close &amp; Lock UI</button>
   </div>
 </header>
 
+<nav class="tabs" id="tab-bar">
+  <button type="button" class="active" data-tab="chat">Chat</button>
+  <button type="button" data-tab="profiles">AI Profiles</button>
+  <button type="button" data-tab="knowledge">Documents &amp; Notes</button>
+  <button type="button" data-tab="tools">Tools &amp; Store</button>
+  <button type="button" data-tab="setup">Engine &amp; Setup</button>
+</nav>
+
 <main>
-  <!-- Step 1: Upload -->
-  <section class="card">
-    <h2>1. Upload Git Repo Archive (.zip or .tar.gz) &amp; Repo Link</h2>
-    <p class="sub">Upload a Git repository source archive. Inspection runs static AST/metadata checks only—no uploaded code is ever executed.</p>
-    <form id="uploadForm">
-      <div class="grid2">
+  <div id="banner" class="status-banner"></div>
+
+  <!-- CHAT -->
+  <section id="tab-chat" class="view active">
+    <div class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
         <div>
-          <label for="archiveInput">Source Archive (.zip, .tar.gz, .tgz)</label>
-          <div class="dropzone" id="dropzone">
-            <input id="archiveInput" name="archive" type="file" accept=".zip,.tar.gz,.tgz" required>
-            <div class="filemeta" id="fileMeta">Drop archive here or choose a file (max 50 MB)</div>
+          <strong id="chat-profile-name">General Assistant</strong>
+          <div class="muted" id="chat-profile-desc">Everyday local assistant with your approved tools.</div>
+        </div>
+        <select id="chat-profile-select" style="width: auto; min-width: 200px;"></select>
+      </div>
+      <div id="chat-log" class="chat-log">
+        <div class="msg baxx">Welcome to Baxx! Ask a question, switch AI Profiles above, or open "Tools &amp; Store" to add new capabilities safely.</div>
+      </div>
+      <div id="chat-approval" class="approval-box" style="display:none;"></div>
+      <form id="chat-form" class="row">
+        <input id="chat-input" type="text" placeholder="Ask Baxx anything…" style="flex:1; min-width:220px;">
+        <button class="btn primary" type="submit" id="chat-send">Send</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- PROFILES -->
+  <section id="tab-profiles" class="view">
+    <div class="card">
+      <h2>Create an AI Persona in One Sentence</h2>
+      <p class="muted">Describe the AI you want (for example: "Create a Study Tutor using my PDFs and flashcard tools"). Baxx sets up its role prompt, matching tools, and private document folder.</p>
+      <form id="profile-prompt-form" class="row">
+        <input id="profile-goal" type="text" placeholder="Describe the AI role you want…" style="flex:1; min-width:240px;">
+        <button class="btn primary" type="submit">Create AI Profile</button>
+      </form>
+      <details style="margin-top: 12px;">
+        <summary class="muted" style="cursor:pointer;">Custom profile options (manual prompt &amp; tool selection)</summary>
+        <form id="profile-manual-form" style="margin-top:10px; display:grid; gap:10px;">
+          <input id="prof-name" type="text" placeholder="Profile name (e.g. Budget Coach)">
+          <input id="prof-desc" type="text" placeholder="Short description (optional)">
+          <textarea id="prof-sys" placeholder="System instructions for how this AI should behave…"></textarea>
+          <input id="prof-tools" type="text" placeholder="Allowed tool names comma-separated (leave blank for all approved tools)">
+          <button class="btn good" type="submit" style="width:fit-content;">Save Custom Profile</button>
+        </form>
+      </details>
+    </div>
+    <div class="card">
+      <h2>Available AI Profiles</h2>
+      <div id="profiles-grid" class="grid"></div>
+    </div>
+  </section>
+
+  <!-- KNOWLEDGE: RAG + OBSIDIAN + RESEARCH -->
+  <section id="tab-knowledge" class="view">
+    <div class="grid">
+      <div class="card">
+        <h2>Documents (Scoped to Active Profile)</h2>
+        <p class="muted">Docs indexed here stay organized under <code id="rag-ns-label">(global)</code>.</p>
+        <form id="rag-index-form" style="display:grid; gap:8px;">
+          <input id="rag-title" type="text" placeholder="Document title (e.g. biology_ch1.txt)">
+          <textarea id="rag-text" placeholder="Paste study notes, specs, or reference text to index…"></textarea>
+          <button class="btn good" type="submit">Save to Document Memory</button>
+        </form>
+        <hr style="border:0; border-top:1px solid var(--border); margin:14px 0;">
+        <form id="rag-query-form" class="row">
+          <input id="rag-q" type="text" placeholder="Search your documents…" style="flex:1;">
+          <button class="btn primary" type="submit">Search Docs</button>
+        </form>
+        <div id="rag-results" style="margin-top:10px;"></div>
+        <div id="rag-docs-list" class="muted" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="card">
+        <h2>Personal Notes Vault</h2>
+        <p class="muted">Save plain Markdown notes in your local vault.</p>
+        <form id="note-save-form" style="display:grid; gap:8px;">
+          <input id="note-name" type="text" placeholder="Note name (e.g. project_ideas.md)">
+          <textarea id="note-content" placeholder="Write your note…"></textarea>
+          <div class="row">
+            <label class="muted"><input id="note-append" type="checkbox"> Append to existing note</label>
+            <button class="btn good" type="submit">Save Note</button>
           </div>
+        </form>
+        <hr style="border:0; border-top:1px solid var(--border); margin:14px 0;">
+        <div class="row">
+          <input id="note-search-q" type="text" placeholder="Search notes…" style="flex:1;">
+          <button class="btn" id="btn-note-search" type="button">Find</button>
         </div>
-        <div>
-          <label for="repoUrlInput">Git Repository Link (https://...)</label>
-          <input id="repoUrlInput" name="repo_url" type="url" placeholder="https://github.com/owner/repo">
-          <div style="font-size:12px;color:var(--muted);margin-top:6px;">Public http/https URLs only (private/local SSRF links are blocked).</div>
-        </div>
+        <div id="notes-list" style="margin-top:10px;"></div>
+        <pre id="note-viewer" class="out" style="display:none; margin-top:8px;"></pre>
       </div>
-      <div class="row">
-        <button type="submit" class="primary" id="analyzeBtn">Inspect Repo Archive</button>
-      </div>
-    </form>
-    <div id="uploadMsg" class="banner"></div>
+    </div>
+
+    <div class="card">
+      <h2>Web Research</h2>
+      <p class="muted">Gather and summarize live sources when Research permission allows internet access.</p>
+      <form id="research-form" class="row">
+        <input id="research-q" type="text" placeholder="What would you like Baxx to research online?" style="flex:1; min-width:240px;">
+        <label class="muted"><input id="research-deep" type="checkbox"> Deep research</label>
+        <button class="btn primary" type="submit">Run Research</button>
+      </form>
+      <div id="research-out" style="margin-top:12px;"></div>
+    </div>
   </section>
 
-  <!-- Step 2: Verify Extracted Details -->
-  <section class="card hidden" id="verifyCard">
-    <h2>2. Verify Detected Repo Details</h2>
-    <p class="sub">Confirm or edit extracted details before installing. After installation, the tool remains <strong>locked</strong> until you grant permission in Step 3.</p>
+  <!-- TOOLS & STORE -->
+  <section id="tab-tools" class="view">
+    <div class="card">
+      <h2>Curated Tool Directory (1-Click Install)</h2>
+      <p class="muted">Pre-vetted open-source packages wrapped automatically into sandboxed tools.</p>
+      <div class="row" style="margin-bottom:12px;">
+        <input id="catalog-search" type="text" placeholder="Search tools (e.g. pdf, chart, qr, csv)…" style="flex:1; min-width:200px;">
+        <select id="catalog-cat" style="width:auto;">
+          <option value="">All Categories</option>
+          <option value="documents">Documents</option>
+          <option value="data">Data &amp; Tables</option>
+          <option value="creative">Creative</option>
+          <option value="dev">Developer</option>
+          <option value="web">Media &amp; Web</option>
+        </select>
+      </div>
+      <div id="catalog-grid" class="grid"></div>
+    </div>
 
-    <div class="grid2">
-      <div>
-        <label for="vName">Tool Name</label>
-        <input id="vName" type="text">
-      </div>
-      <div>
-        <label for="vVersion">Version</label>
-        <input id="vVersion" type="text">
-      </div>
-      <div>
-        <label for="vKind">Detected Type</label>
-        <input id="vKind" type="text" readonly>
-      </div>
-      <div>
-        <label for="vEntrypoint">Entrypoint</label>
-        <input id="vEntrypoint" type="text">
-      </div>
+    <div class="card">
+      <h2>Install From Any GitHub Link</h2>
+      <p class="muted">Paste a GitHub repository URL. Baxx downloads the archive safely, inspects what functions/classes/commands it exposes, and translates permissions into plain English before installing.</p>
+      <form id="github-form" class="row">
+        <input id="github-url" type="url" placeholder="https://github.com/owner/repository" style="flex:1; min-width:240px;">
+        <button class="btn primary" type="submit">Fetch &amp; Inspect</button>
+      </form>
+      <details style="margin-top: 12px;">
+        <summary class="muted" style="cursor:pointer;">Or upload a local .zip / .tar.gz archive</summary>
+        <form id="upload-form" class="row" style="margin-top:10px;">
+          <input id="upload-file" type="file" accept=".zip,.tar.gz,.tgz" style="width:auto;">
+          <button class="btn" type="submit">Inspect Archive</button>
+        </form>
+      </details>
     </div>
-    <div style="margin-top:12px;">
-      <label for="vRepoUrl">Git Repo Link</label>
-      <input id="vRepoUrl" type="url">
-    </div>
-    <div style="margin-top:12px;">
-      <label for="vDesc">Description</label>
-      <textarea id="vDesc" rows="2"></textarea>
-    </div>
-    <div style="margin-top:12px;">
-      <label>Detected Capabilities &amp; Dependencies</label>
-      <div id="vCaps" style="font-size:13px;color:var(--muted)"></div>
-    </div>
-    <div id="vFuncSelectorWrap" class="hidden" style="margin-top:12px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
-        <label style="margin:0;">Select Functions to Expose as Baxx Tools</label>
-        <div style="display:flex;gap:6px;">
-          <button type="button" id="selectAllFuncsBtn">Select All</button>
-          <button type="button" id="selectNoneFuncsBtn">Clear</button>
-        </div>
-      </div>
-      <div id="vFuncList" class="fn-grid"></div>
-    </div>
-    <div id="vWarnings" class="warnbox hidden"></div>
 
-    <div class="row">
-      <button type="button" class="primary" id="confirmInstallBtn">Yes, Details Are Correct — Install (Keep Locked)</button>
-      <button type="button" class="danger" id="cancelInstallBtn">No / Cancel</button>
+    <div id="proposal-card" class="card" style="display:none; border-color:var(--accent);"></div>
+
+    <div class="card">
+      <h2>Installed Tools &amp; Plain-English Permissions</h2>
+      <p class="muted">Every tool stays isolated inside Baxx's OS sandbox unless you grant broader access.</p>
+      <div id="installed-tools"></div>
+      <details style="margin-top:14px;">
+        <summary class="muted" style="cursor:pointer;">Recent Security Activity Log</summary>
+        <div id="audit-list" style="margin-top:8px;"></div>
+      </details>
     </div>
-    <div id="verifyMsg" class="banner"></div>
   </section>
 
-  <!-- Step 3: Lifecycle, Capabilities Registry & Permission Cycle -->
-  <section class="card">
-    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-      <div>
-        <h2>3. Tool Lifecycle, Capabilities Registry &amp; Permissions</h2>
-        <p class="sub">A tool enters Baxx's cycle only when verified, granted permission (<code>ask</code> or <code>allow</code>), registered in <code>CapabilityRegistry</code>, and active.</p>
+  <!-- ENGINE & SETUP -->
+  <section id="tab-setup" class="view">
+    <div class="card">
+      <h2>Your Hardware &amp; Local AI Readiness</h2>
+      <div id="setup-summary" style="margin-bottom:12px;"></div>
+      <div class="row" style="margin-bottom:14px;">
+        <button class="btn primary" id="btn-install-engine" type="button">Install Local Engine (llama-server)</button>
+        <select id="model-select" style="width:auto; min-width:260px;"></select>
+        <button class="btn good" id="btn-download-model" type="button">Download Selected Model</button>
       </div>
-      <button type="button" id="refreshBtn">Refresh</button>
-    </div>
-
-    <div class="toolbar">
-      <div class="tabs" id="filterTabs">
-        <button type="button" class="tab active" data-filter="all">All (<span id="cntAll">0</span>)</button>
-        <button type="button" class="tab" data-filter="repo">Installed / MCP (<span id="cntRepo">0</span>)</button>
-        <button type="button" class="tab" data-filter="pending">Awaiting Approval (<span id="cntPending">0</span>)</button>
-        <button type="button" class="tab" data-filter="builtin">Built-in (<span id="cntBuiltin">0</span>)</button>
-      </div>
-      <div class="searchwrap">
-        <input id="toolSearch" type="search" placeholder="Search tools or capabilities...">
-      </div>
-    </div>
-
-    <div class="tablewrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Tool</th>
-            <th>State &amp; Registry</th>
-            <th>Permission</th>
-            <th>Capabilities / Warnings</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody id="toolsBody"></tbody>
-      </table>
-    </div>
-    <div id="toolsMsg" class="banner"></div>
-    <div id="dryRunResult" class="dryrun-box hidden"></div>
-  </section>
-
-  <!-- Step 4: Security Audit Log -->
-  <section class="card">
-    <h2>4. Security Audit Log (<code>data/audit.jsonl</code>)</h2>
-    <p class="sub">Most recent 50 verification, approval, dry-run, allow, and deny decisions.</p>
-    <div class="tablewrap">
-      <table>
-        <thead>
-          <tr><th>Time</th><th>Event</th><th>Tool</th><th>Decision</th><th>Reason / Detail</th></tr>
-        </thead>
-        <tbody id="auditBody"></tbody>
-      </table>
+      <div id="setup-models-list"></div>
     </div>
   </section>
 </main>
 
 <script>
+const CSRF = (document.querySelector('meta[name="baxx-csrf"]') || {}).content || "";
 let currentProposal = null;
-let allToolsCache = [];
-let activeFilter = "all";
-let expandedCapsTools = new Set();
+let lastPromptMessage = "";
 
-const CSRF_TOKEN = (document.querySelector('meta[name="baxx-csrf"]') || {}).content || "";
-
-function postHeaders(extra = {}) {
-  return Object.assign({"X-Baxx-CSRF": CSRF_TOKEN}, extra);
+function esc(v) {
+  return String(v == null ? "" : v)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
-function showBanner(id, text, isErr = false) {
-  const el = document.getElementById(id);
-  el.textContent = text;
-  el.className = "banner show " + (isErr ? "err" : "ok");
+function banner(msg, kind = "ok") {
+  const el = document.getElementById("banner");
+  el.textContent = msg;
+  el.className = "status-banner show " + (kind === "err" ? "err" : "ok");
+  setTimeout(() => { el.className = "status-banner"; }, 7000);
 }
 
-function hideBanner(id) {
-  const el = document.getElementById(id);
-  el.className = "banner";
-  el.textContent = "";
+async function apiGet(url) {
+  const res = await fetch(url, { credentials: "same-origin" });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
 }
 
-function esc(s) {
-  return String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function apiPost(url, payload) {
+  const res = await fetch(url, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", "X-Baxx-CSRF": CSRF },
+    body: JSON.stringify(payload || {})
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
 }
 
-function formatBytes(bytes) {
-  if (!bytes && bytes !== 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+function tierBadgeClass(tier) {
+  if (tier === "offline_ro") return "pill ok";
+  if (tier === "network") return "pill net";
+  return "pill warn";
 }
 
-// Drag & Drop + File Preview
-const archiveInput = document.getElementById("archiveInput");
-const dropzone = document.getElementById("dropzone");
-const fileMeta = document.getElementById("fileMeta");
-
-function updateFileMeta() {
-  const f = archiveInput.files && archiveInput.files[0];
-  fileMeta.textContent = f
-    ? `Selected: ${f.name} (${formatBytes(f.size)})`
-    : "Drop archive here or choose a file (max 50 MB)";
+function activateTab(tabName) {
+  document.querySelectorAll("#tab-bar button").forEach(b => {
+    b.classList.toggle("active", b.dataset.tab === tabName);
+  });
+  document.querySelectorAll("main > section.view").forEach(v => {
+    v.classList.toggle("active", v.id === "tab-" + tabName);
+  });
 }
 
-archiveInput.addEventListener("change", updateFileMeta);
-dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
-dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
-dropzone.addEventListener("drop", (e) => {
-  e.preventDefault();
-  dropzone.classList.remove("dragover");
-  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-    archiveInput.files = e.dataTransfer.files;
-    updateFileMeta();
-  }
+document.getElementById("tab-bar").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-tab]");
+  if (!btn) return;
+  activateTab(btn.dataset.tab);
 });
 
-// Step 1: Inspect Archive
-document.getElementById("uploadForm").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const file = archiveInput.files[0];
-  if (!file) return;
-  hideBanner("uploadMsg");
-  hideBanner("verifyMsg");
-
-  const fd = new FormData();
-  fd.append("archive", file);
-  fd.append("repo_url", document.getElementById("repoUrlInput").value.trim());
-
-  const btn = document.getElementById("analyzeBtn");
-  const origTxt = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = "Inspecting (static AST)...";
+async function refreshHealthAndSetup() {
   try {
-    const r = await fetch("/api/repo/inspect", { method: "POST", headers: postHeaders(), body: fd });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || "Inspect failed");
-    currentProposal = j.proposal;
-
-    document.getElementById("vName").value = currentProposal.tool_name;
-    document.getElementById("vVersion").value = currentProposal.version;
-    document.getElementById("vKind").value = currentProposal.detected_kind;
-    document.getElementById("vEntrypoint").value = currentProposal.entrypoint;
-    document.getElementById("vRepoUrl").value = currentProposal.repo_url || "";
-    document.getElementById("vDesc").value = currentProposal.description;
-    document.getElementById("vCaps").innerHTML =
-      "<strong>Dependencies:</strong> " + esc((currentProposal.dependencies || []).join(", ") || "(none)") +
-      "<br><strong>Files scanned:</strong> " + esc(currentProposal.files_count);
-
-    // Function checkboxes for python_library
-    const fnWrap = document.getElementById("vFuncSelectorWrap");
-    const fnList = document.getElementById("vFuncList");
-    const fns = currentProposal.exported_functions || [];
-    if (currentProposal.detected_kind === "python_library" && fns.length) {
-      fnList.innerHTML = fns.map(fn => {
-        const args = (fn.args || []).join(", ");
-        return `<label class="fn-item">
-          <input type="checkbox" class="fn-check" value="${esc(fn.name)}" checked>
-          <span><strong>${esc(fn.name)}</strong><code>(${esc(args)})</code><br>
-          <span style="color:var(--muted);font-size:11.5px;">${esc(fn.doc || "")}</span></span>
-        </label>`;
-      }).join("");
-      fnWrap.classList.remove("hidden");
-    } else {
-      fnList.innerHTML = "";
-      fnWrap.classList.add("hidden");
-    }
-
-    const warnBox = document.getElementById("vWarnings");
-    if (currentProposal.security_warnings && currentProposal.security_warnings.length) {
-      warnBox.innerHTML = "<strong>Static Security Warnings:</strong><ul>" +
-        currentProposal.security_warnings.map(w => "<li>" + esc(w) + "</li>").join("") + "</ul>";
-      warnBox.classList.remove("hidden");
-    } else {
-      warnBox.classList.add("hidden");
-    }
-
-    document.getElementById("verifyCard").classList.remove("hidden");
-    document.getElementById("verifyCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
-    showBanner("uploadMsg", "Archive staged and inspected cleanly. Verify details in Step 2.");
-  } catch (err) {
-    showBanner("uploadMsg", err.message, true);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = origTxt;
-  }
-});
-
-document.getElementById("selectAllFuncsBtn").addEventListener("click", () => {
-  document.querySelectorAll(".fn-check").forEach(cb => { cb.checked = true; });
-});
-document.getElementById("selectNoneFuncsBtn").addEventListener("click", () => {
-  document.querySelectorAll(".fn-check").forEach(cb => { cb.checked = false; });
-});
-
-// Step 2: Verify & Install (keeps locked!)
-document.getElementById("confirmInstallBtn").addEventListener("click", async () => {
-  if (!currentProposal) return;
-  hideBanner("verifyMsg");
-  const btn = document.getElementById("confirmInstallBtn");
-  const orig = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = "Installing (locked)...";
-
-  const payload = {
-    staging_id: currentProposal.staging_id,
-    tool_name: document.getElementById("vName").value.trim(),
-    version: document.getElementById("vVersion").value.trim(),
-    detected_kind: document.getElementById("vKind").value.trim(),
-    entrypoint: document.getElementById("vEntrypoint").value.trim(),
-    repo_url: document.getElementById("vRepoUrl").value.trim(),
-    description: document.getElementById("vDesc").value.trim(),
-  };
-
-  const fnChecks = Array.from(document.querySelectorAll(".fn-check"));
-  if (fnChecks.length) {
-    payload.selected_functions = fnChecks.filter(cb => cb.checked).map(cb => cb.value);
-  }
+    const h = await apiGet("/api/health");
+    const sb = document.getElementById("hdr-sandbox");
+    sb.textContent = h.bwrap_active ? "Sandbox: OS Isolated (bwrap)" : ("Sandbox: " + (h.sandbox_mode || "auto"));
+    sb.className = h.bwrap_active ? "pill ok" : "pill warn";
+  } catch (e) {}
 
   try {
-    const r = await fetch("/api/repo/verify-install", {
-      method: "POST", headers: postHeaders({"Content-Type": "application/json"}), body: JSON.stringify(payload)
+    const s = await apiGet("/api/setup/status");
+    const hdr = document.getElementById("hdr-setup");
+    hdr.textContent = s.ready ? "AI Engine: Ready" : "AI Engine: Setup Needed";
+    hdr.className = s.ready ? "pill ok" : "pill warn";
+
+    const box = document.getElementById("setup-summary");
+    box.innerHTML = "";
+    const p1 = document.createElement("p");
+    p1.textContent = s.summary;
+    const hw = s.hardware || {};
+    const p2 = document.createElement("p");
+    p2.className = "muted";
+    p2.textContent = "Detected hardware: " + (hw.ram_gb || "?") + " GB RAM"
+      + (hw.gpu_name ? (" • GPU: " + hw.gpu_name + " (" + hw.vram_gb + " GB VRAM)") : " • CPU mode")
+      + " • Recommended: " + ((s.recommended_model || {}).name || "") + " (" + ((s.recommended_model || {}).reason || "") + ")";
+    box.appendChild(p1);
+    box.appendChild(p2);
+
+    const sel = document.getElementById("model-select");
+    sel.innerHTML = "";
+    const recId = (s.recommended_model || {}).id;
+    (s.available_models || []).forEach(m => {
+      const opt = document.createElement("option");
+      opt.value = m.id;
+      opt.textContent = m.name + (m.id === recId ? " (Recommended)" : "");
+      if (m.id === recId) opt.selected = true;
+      sel.appendChild(opt);
     });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || "Install failed");
-    currentProposal = null;
-    document.getElementById("verifyCard").classList.add("hidden");
-    document.getElementById("uploadForm").reset();
-    updateFileMeta();
-    showBanner("uploadMsg", `Installed ${j.tool} (state=${j.state}). Still waiting for permission in Step 3 before Baxx can use it.`);
-    await refreshAll();
-  } catch (err) {
-    showBanner("verifyMsg", err.message, true);
-  } finally {
-    btn.disabled = false;
-    btn.textContent = orig;
-  }
+
+    const ml = document.getElementById("setup-models-list");
+    ml.innerHTML = "";
+    const installed = s.models_installed || [];
+    const info = document.createElement("p");
+    info.className = "muted";
+    info.textContent = installed.length
+      ? ("Local models ready: " + installed.map(x => x.name + " (" + x.size_mb + " MB)").join(", "))
+      : "No local .gguf model files downloaded yet.";
+    ml.appendChild(info);
+  } catch (e) {}
+}
+
+async function refreshProfiles() {
+  const data = await apiGet("/api/profiles");
+  const active = data.active || { id: data.active_id, name: data.active_id, description: "" };
+  document.getElementById("hdr-profile").textContent = "Profile: " + active.name;
+  document.getElementById("chat-profile-name").textContent = active.name;
+  document.getElementById("chat-profile-desc").textContent = active.description || "";
+  document.getElementById("rag-ns-label").textContent = active.rag_namespace || "(all documents)";
+
+  const sel = document.getElementById("chat-profile-select");
+  sel.innerHTML = "";
+  const grid = document.getElementById("profiles-grid");
+  grid.innerHTML = "";
+
+  (data.profiles || []).forEach(p => {
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = p.name;
+    if (p.id === data.active_id) opt.selected = true;
+    sel.appendChild(opt);
+
+    const card = document.createElement("div");
+    card.className = "cap-item";
+    const h = document.createElement("strong");
+    h.textContent = p.name + (p.id === data.active_id ? " (Active)" : "");
+    const desc = document.createElement("p");
+    desc.className = "muted";
+    desc.textContent = p.description || p.system_prompt;
+    const meta = document.createElement("p");
+    meta.className = "muted";
+    meta.textContent = "Tools: " + ((p.allowed_tools && p.allowed_tools.length) ? p.allowed_tools.join(", ") : "All approved tools")
+      + " • Docs: " + (p.rag_namespace || "shared");
+    const actions = document.createElement("div");
+    actions.className = "row";
+
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.className = p.id === data.active_id ? "btn good" : "btn primary";
+    useBtn.textContent = p.id === data.active_id ? "Active" : "Switch To AI";
+    useBtn.disabled = p.id === data.active_id;
+    useBtn.onclick = async () => {
+      await apiPost("/api/profiles/activate", { id: p.id });
+      banner("Switched active AI profile to " + p.name);
+      await refreshProfiles();
+      await refreshRagDocs();
+    };
+    actions.appendChild(useBtn);
+
+    if (!p.is_builtin) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn danger";
+      delBtn.textContent = "Delete";
+      delBtn.onclick = async () => {
+        await apiPost("/api/profiles/delete", { id: p.id });
+        banner("Deleted profile " + p.name);
+        await refreshProfiles();
+      };
+      actions.appendChild(delBtn);
+    }
+
+    card.appendChild(h);
+    card.appendChild(desc);
+    card.appendChild(meta);
+    card.appendChild(actions);
+    grid.appendChild(card);
+  });
+}
+
+document.getElementById("chat-profile-select").addEventListener("change", async (e) => {
+  try {
+    const res = await apiPost("/api/profiles/activate", { id: e.target.value });
+    banner("Switched profile to " + res.profile.name);
+    await refreshProfiles();
+    await refreshRagDocs();
+  } catch (err) { banner(err.message, "err"); }
 });
 
-document.getElementById("cancelInstallBtn").addEventListener("click", async () => {
+function appendChatBubble(text, who) {
+  const log = document.getElementById("chat-log");
+  const div = document.createElement("div");
+  div.className = "msg " + (who === "user" ? "user" : "baxx");
+  div.textContent = text;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+}
+
+async function sendChat(msg, approvedTools = []) {
+  const approvalBox = document.getElementById("chat-approval");
+  approvalBox.style.display = "none";
+  lastPromptMessage = msg;
+  const res = await apiPost("/api/chat", { message: msg, approved_tools: approvedTools });
+  if (res.reply) appendChatBubble(res.reply, "baxx");
+  if (res.approval_needed) {
+    const ap = res.approval_needed;
+    approvalBox.innerHTML = "";
+    const txt = document.createElement("div");
+    txt.textContent = "Permission requested: Baxx wants to run \"" + ap.tool + "\"" + (ap.detail ? (" (" + ap.detail + ")") : "") + ".";
+    const row = document.createElement("div");
+    row.className = "row";
+    row.style.marginTop = "8px";
+    const onceBtn = document.createElement("button");
+    onceBtn.type = "button";
+    onceBtn.className = "btn primary";
+    onceBtn.textContent = "Allow Once";
+    onceBtn.onclick = async () => {
+      await sendChat(lastPromptMessage, [ap.tool, ap.capability].filter(Boolean));
+    };
+    const alwaysBtn = document.createElement("button");
+    alwaysBtn.type = "button";
+    alwaysBtn.className = "btn good";
+    alwaysBtn.textContent = "Always Allow";
+    alwaysBtn.onclick = async () => {
+      await apiPost("/api/tools/approve", { tool: ap.tool, policy: "allow" });
+      await sendChat(lastPromptMessage, [ap.tool]);
+      await refreshTools();
+    };
+    const denyBtn = document.createElement("button");
+    denyBtn.type = "button";
+    denyBtn.className = "btn danger";
+    denyBtn.textContent = "Keep Blocked";
+    denyBtn.onclick = () => { approvalBox.style.display = "none"; };
+    row.appendChild(onceBtn);
+    row.appendChild(alwaysBtn);
+    row.appendChild(denyBtn);
+    approvalBox.appendChild(txt);
+    approvalBox.appendChild(row);
+    approvalBox.style.display = "block";
+  }
+}
+
+document.getElementById("chat-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const inp = document.getElementById("chat-input");
+  const msg = inp.value.trim();
+  if (!msg) return;
+  inp.value = "";
+  appendChatBubble(msg, "user");
+  const btn = document.getElementById("chat-send");
+  btn.disabled = true;
+  try { await sendChat(msg, []); }
+  catch (err) { appendChatBubble("Error: " + err.message, "baxx"); }
+  finally { btn.disabled = false; }
+});
+
+document.getElementById("profile-prompt-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const goal = document.getElementById("profile-goal").value.trim();
+  if (!goal) return;
   try {
-    if (currentProposal) {
-      await fetch("/api/repo/cancel", {
-        method: "POST", headers: postHeaders({"Content-Type": "application/json"}),
-        body: JSON.stringify({ staging_id: currentProposal.staging_id })
+    const res = await apiPost("/api/profiles", { mode: "from_prompt", prompt: goal });
+    document.getElementById("profile-goal").value = "";
+    banner("Created & activated AI Profile: " + res.profile.name);
+    await refreshProfiles();
+    await refreshRagDocs();
+  } catch (err) { banner(err.message, "err"); }
+});
+
+document.getElementById("profile-manual-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const tools = document.getElementById("prof-tools").value.split(",").map(s => s.trim()).filter(Boolean);
+    const res = await apiPost("/api/profiles", {
+      name: document.getElementById("prof-name").value.trim(),
+      description: document.getElementById("prof-desc").value.trim(),
+      system_prompt: document.getElementById("prof-sys").value.trim(),
+      allowed_tools: tools,
+      activate: true,
+    });
+    banner("Saved AI Profile: " + res.profile.name);
+    await refreshProfiles();
+  } catch (err) { banner(err.message, "err"); }
+});
+
+async function refreshRagDocs() {
+  try {
+    const data = await apiGet("/api/rag");
+    const box = document.getElementById("rag-docs-list");
+    const docs = data.documents || [];
+    box.textContent = docs.length
+      ? ("Indexed in active profile (" + docs.length + "): " + docs.map(d => d.title + " (" + d.chunks + " chunks)").join(", "))
+      : "No documents indexed in this profile yet.";
+  } catch (e) {}
+}
+
+document.getElementById("rag-index-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const res = await apiPost("/api/rag/index", {
+      title: document.getElementById("rag-title").value.trim(),
+      text: document.getElementById("rag-text").value,
+    });
+    banner("Indexed " + res.chunks + " chunk(s) into " + res.source);
+    document.getElementById("rag-title").value = "";
+    document.getElementById("rag-text").value = "";
+    await refreshRagDocs();
+  } catch (err) { banner(err.message, "err"); }
+});
+
+document.getElementById("rag-query-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const q = document.getElementById("rag-q").value.trim();
+    const res = await apiPost("/api/rag/query", { query: q });
+    const box = document.getElementById("rag-results");
+    box.innerHTML = "";
+    if (!(res.results || []).length) {
+      box.textContent = "No matching passages found in active profile documents.";
+      return;
+    }
+    res.results.forEach(r => {
+      const d = document.createElement("div");
+      d.className = "cap-item";
+      const h = document.createElement("strong");
+      h.textContent = r.title + " (score " + r.score + ")";
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = r.content;
+      d.appendChild(h);
+      d.appendChild(p);
+      box.appendChild(d);
+    });
+  } catch (err) { banner(err.message, "err"); }
+});
+
+async function refreshNotes() {
+  try {
+    const data = await apiGet("/api/notes");
+    const box = document.getElementById("notes-list");
+    box.innerHTML = "";
+    (data.notes || []).forEach(n => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn";
+      b.style.margin = "0 6px 6px 0";
+      b.textContent = n;
+      b.onclick = async () => {
+        const nd = await apiGet("/api/notes?name=" + encodeURIComponent(n));
+        const v = document.getElementById("note-viewer");
+        v.style.display = "block";
+        v.textContent = nd.content || "";
+      };
+      box.appendChild(b);
+    });
+  } catch (e) {}
+}
+
+document.getElementById("note-save-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const res = await apiPost("/api/notes", {
+      name: document.getElementById("note-name").value.trim(),
+      content: document.getElementById("note-content").value,
+      append: document.getElementById("note-append").checked,
+    });
+    banner(res.message || "Note saved.");
+    await refreshNotes();
+  } catch (err) { banner(err.message, "err"); }
+});
+
+document.getElementById("btn-note-search").addEventListener("click", async () => {
+  try {
+    const q = document.getElementById("note-search-q").value.trim();
+    const res = await apiGet("/api/notes?q=" + encodeURIComponent(q));
+    const v = document.getElementById("note-viewer");
+    v.style.display = "block";
+    v.textContent = (res.matches || []).length
+      ? res.matches.map(m => m.note + ": " + m.snippet).join("\n")
+      : "No matching notes found.";
+  } catch (err) { banner(err.message, "err"); }
+});
+
+document.getElementById("research-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = document.getElementById("research-q").value.trim();
+  if (!q) return;
+  const out = document.getElementById("research-out");
+  out.textContent = "Searching & synthesizing…";
+  try {
+    const res = await apiPost("/api/research", {
+      query: q,
+      deep: document.getElementById("research-deep").checked,
+    });
+    out.innerHTML = "";
+    const pre = document.createElement("pre");
+    pre.className = "out";
+    pre.textContent = res.answer || "(no answer)";
+    out.appendChild(pre);
+    (res.sources || []).forEach(s => {
+      if (s.url && /^https?:\/\//i.test(s.url)) {
+        const a = document.createElement("a");
+        a.href = s.url;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.style.display = "block";
+        a.style.color = "var(--accent)";
+        a.textContent = (s.title || s.url);
+        out.appendChild(a);
+      }
+    });
+  } catch (err) { out.textContent = "Error: " + err.message; }
+});
+
+function renderProposal(prop) {
+  currentProposal = prop;
+  const card = document.getElementById("proposal-card");
+  card.innerHTML = "";
+  card.style.display = "block";
+
+  const h = document.createElement("h2");
+  h.textContent = "Review Before Installing: " + (prop.tool_name || prop.baxx_tool || "tool");
+  const badge = document.createElement("span");
+  badge.className = tierBadgeClass(prop.trust_tier);
+  badge.textContent = (prop.trust_label || "Offline & Read-Only") + " — " + (prop.trust_summary || "");
+
+  const pDesc = document.createElement("p");
+  pDesc.className = "muted";
+  pDesc.textContent = "Type: " + (prop.detected_kind || "python") + " • " + (prop.description || "");
+
+  const nameRow = document.createElement("div");
+  nameRow.style.margin = "10px 0";
+  const nameInp = document.createElement("input");
+  nameInp.id = "prop-name";
+  nameInp.type = "text";
+  nameInp.value = prop.tool_name || "";
+  nameRow.appendChild(nameInp);
+
+  card.appendChild(h);
+  card.appendChild(badge);
+  card.appendChild(pDesc);
+
+  const warns = (prop.plain_warnings && prop.plain_warnings.length) ? prop.plain_warnings : (prop.security_warnings || []);
+  if (warns.length) {
+    const wBox = document.createElement("div");
+    wBox.className = "cap-item";
+    wBox.style.borderColor = "var(--amber)";
+    wBox.textContent = "Safety summary: " + warns.join(" • ");
+    card.appendChild(wBox);
+  }
+
+  const caps = document.createElement("div");
+  caps.className = "cap-list";
+  const funcs = prop.exported_functions && prop.exported_functions.length
+    ? prop.exported_functions
+    : (prop.proposed_capabilities || []).map(n => ({ name: n, args: [], doc: "" }));
+  funcs.forEach(c => {
+    const item = document.createElement("div");
+    item.className = "cap-item";
+    item.textContent = c.name + " (" + (c.args || []).join(", ") + ")" + (c.doc ? (" — " + c.doc) : "");
+    caps.appendChild(item);
+  });
+  card.appendChild(caps);
+
+  card.appendChild(nameRow);
+
+  const opts = document.createElement("div");
+  opts.className = "row";
+  opts.style.marginBottom = "10px";
+  opts.innerHTML = '<label class="muted"><input id="prop-deps" type="checkbox" checked> Install dependencies in private .venv</label>'
+    + '<label class="muted"><input id="prop-smoke" type="checkbox" checked> Run automatic sandboxed startup check</label>';
+  card.appendChild(opts);
+  if (prop.dependencies && prop.dependencies.length) {
+    const depNote = document.createElement("p");
+    depNote.className = "muted";
+    depNote.textContent = "Packages to install privately: " + prop.dependencies.slice(0, 8).join(", ");
+    card.appendChild(depNote);
+  }
+
+  const btns = document.createElement("div");
+  btns.className = "row";
+  const installBtn = document.createElement("button");
+  installBtn.type = "button";
+  installBtn.className = "btn good";
+  installBtn.textContent = "Install Safely (Blocked Until Approved)";
+  installBtn.onclick = async () => {
+    installBtn.disabled = true;
+    try {
+      const res = await apiPost("/api/repo/verify-install", {
+        staging_id: prop.staging_id,
+        tool_name: document.getElementById("prop-name").value.trim() || prop.tool_name,
+        description: prop.description,
+        install_deps: document.getElementById("prop-deps").checked,
+        run_smoke_test: document.getElementById("prop-smoke").checked,
       });
-    }
-  } catch (_) {}
-  currentProposal = null;
-  document.getElementById("verifyCard").classList.add("hidden");
-  document.getElementById("uploadForm").reset();
-  updateFileMeta();
-  showBanner("uploadMsg", "Staged upload discarded.");
-});
-
-// Step 3 Actions (safe event delegation)
-async function toolAction(endpoint, body, btnEl = null) {
-  if (endpoint === "/api/tools/uninstall" && !confirm(`Uninstall ${body.tool}? This removes its files, MCP config, and CapabilityRegistry entries.`)) {
-    return;
-  }
-  if (endpoint === "/api/tools/deny" && !confirm(`Deny and deactivate ${body.tool}?`)) {
-    return;
-  }
-  const origText = btnEl ? btnEl.textContent : "";
-  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "Working..."; }
-  try {
-    const r = await fetch(endpoint, {
-      method: "POST", headers: postHeaders({"Content-Type": "application/json"}), body: JSON.stringify(body)
-    });
-    const j = await r.json();
-    if (!r.ok) throw new Error(j.error || "Action failed");
-
-    const dryBox = document.getElementById("dryRunResult");
-    if (endpoint === "/api/tools/test") {
-      const list = (j.discovered_tools || []).map(dt => {
-        const props = Object.keys((dt.input_schema && dt.input_schema.properties) || {}).join(", ");
-        return `<li><code>${esc(dt.name)}(${esc(props)})</code> — ${esc(dt.description || "")}</li>`;
-      }).join("");
-      dryBox.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong>Dry-Run Discovery for <code>${esc(body.tool)}</code> (still locked: ${esc(j.still_locked)})</strong>
-        <button type="button" id="closeDryRunBtn">Dismiss</button>
-      </div><ul style="margin:8px 0 0 18px;">${list || "<li>No tools reported</li>"}</ul>`;
-      dryBox.classList.remove("hidden");
-      showBanner("toolsMsg", `Dry-run tested ${body.tool}: ${(j.discovered_tools || []).length} tool(s) discovered.`);
-    } else if (endpoint === "/api/tools/provision-env") {
-      showBanner("toolsMsg", `Provisioned isolated environment for ${body.tool}: ${j.env_path}`);
-    } else if (endpoint === "/api/tools/uninstall") {
-      dryBox.classList.add("hidden");
-      showBanner("toolsMsg", `Uninstalled ${body.tool}.`);
-    } else {
-      showBanner("toolsMsg", `Updated ${body.tool}.`);
-    }
-    await refreshAll();
-  } catch (err) {
-    showBanner("toolsMsg", err.message, true);
-  } finally {
-    if (btnEl) { btnEl.disabled = false; btnEl.textContent = origText; }
-  }
+      card.style.display = "none";
+      currentProposal = null;
+      banner("Installed " + res.tool + " (" + (res.smoke_test && res.smoke_test.ok ? "smoke test passed" : "ready for permission") + "). Choose 'Ask before running' or 'Always allowed' below.");
+      await refreshTools();
+    } catch (err) { banner(err.message, "err"); }
+    finally { installBtn.disabled = false; }
+  };
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "btn";
+  cancelBtn.textContent = "Cancel";
+  cancelBtn.onclick = async () => {
+    await apiPost("/api/repo/cancel", { staging_id: prop.staging_id });
+    card.style.display = "none";
+    currentProposal = null;
+  };
+  btns.appendChild(installBtn);
+  btns.appendChild(cancelBtn);
+  card.appendChild(btns);
 }
 
-function renderToolsTable() {
-  const q = (document.getElementById("toolSearch").value || "").trim().toLowerCase();
-  const isRepo = t => t.installed_from_repo || String(t.name || "").startsWith("mcp:");
-  const isPending = t => t.state !== "integrated" || t.permission === "deny";
+async function refreshCatalog() {
+  const q = document.getElementById("catalog-search").value.trim();
+  const cat = document.getElementById("catalog-cat").value;
+  const data = await apiGet("/api/catalog?q=" + encodeURIComponent(q) + "&category=" + encodeURIComponent(cat));
+  const grid = document.getElementById("catalog-grid");
+  grid.innerHTML = "";
+  (data.entries || []).forEach(item => {
+    const card = document.createElement("div");
+    card.className = "cap-item";
+    const h = document.createElement("strong");
+    h.textContent = item.name + " [" + item.category + "]";
+    const b = document.createElement("span");
+    b.className = tierBadgeClass(item.trust_tier);
+    b.style.marginLeft = "8px";
+    b.textContent = item.trust_label;
+    const d = document.createElement("p");
+    d.className = "muted";
+    d.textContent = item.description;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn primary";
+    btn.textContent = "Fetch & Review";
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const res = await apiPost("/api/repo/fetch-url", { catalog_id: item.id });
+        renderProposal(res.proposal);
+        document.getElementById("proposal-card").scrollIntoView({ behavior: "smooth" });
+      } catch (err) { banner(err.message, "err"); }
+      finally { btn.disabled = false; }
+    };
+    card.appendChild(h);
+    card.appendChild(b);
+    card.appendChild(d);
+    card.appendChild(btn);
+    grid.appendChild(card);
+  });
+}
 
-  document.getElementById("cntAll").textContent = allToolsCache.length;
-  document.getElementById("cntRepo").textContent = allToolsCache.filter(isRepo).length;
-  document.getElementById("cntPending").textContent = allToolsCache.filter(isPending).length;
-  document.getElementById("cntBuiltin").textContent = allToolsCache.filter(t => !isRepo(t)).length;
+document.getElementById("catalog-search").addEventListener("input", () => { refreshCatalog(); });
+document.getElementById("catalog-cat").addEventListener("change", () => { refreshCatalog(); });
 
-  const filtered = allToolsCache.filter(t => {
-    if (activeFilter === "repo" && !isRepo(t)) return false;
-    if (activeFilter === "pending" && !isPending(t)) return false;
-    if (activeFilter === "builtin" && isRepo(t)) return false;
-    if (q) {
-      const hay = [t.name, t.description, t.repo_url, ...(t.capabilities || [])].join(" ").toLowerCase();
-      if (!hay.includes(q)) return false;
+document.getElementById("github-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const url = document.getElementById("github-url").value.trim();
+  if (!url) return;
+  try {
+    banner("Fetching repository archive cleanly…");
+    const res = await apiPost("/api/repo/fetch-url", { url });
+    renderProposal(res.proposal);
+  } catch (err) { banner(err.message, "err"); }
+});
+
+document.getElementById("upload-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = document.getElementById("upload-file").files[0];
+  if (!f) { banner("Please choose a .zip or .tar.gz file first.", "err"); return; }
+  const fd = new FormData();
+  fd.append("archive", f);
+  try {
+    const res = await fetch("/api/repo/inspect", {
+      method: "POST", credentials: "same-origin",
+      headers: { "X-Baxx-CSRF": CSRF }, body: fd,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Upload failed");
+    renderProposal(data.proposal);
+  } catch (err) { banner(err.message, "err"); }
+});
+
+async function refreshTools() {
+  const data = await apiGet("/api/tools");
+  const list = document.getElementById("installed-tools");
+  list.innerHTML = "";
+  const tools = data.tools || [];
+  if (!tools.length) {
+    list.innerHTML = '<p class="muted">No custom tools installed yet. Pick one from the directory above!</p>';
+  }
+  tools.forEach(t => {
+    const box = document.createElement("div");
+    box.className = "cap-item";
+    const top = document.createElement("div");
+    top.className = "row";
+    top.style.justifyContent = "space-between";
+    const left = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = t.name;
+    const badge = document.createElement("span");
+    badge.className = tierBadgeClass(t.trust_tier);
+    badge.style.marginLeft = "8px";
+    badge.textContent = t.trust_label || "Offline & Read-Only";
+    const perm = document.createElement("span");
+    perm.className = "pill";
+    perm.style.marginLeft = "6px";
+    perm.textContent = t.permission_label || t.permission || "deny";
+    left.appendChild(title);
+    left.appendChild(badge);
+    left.appendChild(perm);
+
+    const actions = document.createElement("div");
+    actions.className = "row";
+
+    const sel = document.createElement("select");
+    sel.style.width = "auto";
+    [["deny", "Blocked (off)"], ["ask", "Ask before running"], ["allow", "Always allowed"]].forEach(([val, lbl]) => {
+      const o = document.createElement("option");
+      o.value = val; o.textContent = lbl;
+      if ((t.permission || "deny") === val) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.onchange = async () => {
+      if (sel.value === "deny") {
+        await apiPost("/api/tools/deny", { tool: t.name });
+      } else {
+        await apiPost("/api/tools/approve", { tool: t.name, policy: sel.value });
+      }
+      banner("Updated permission for " + t.name);
+      await refreshTools();
+    };
+    actions.appendChild(sel);
+
+    const smokeBtn = document.createElement("button");
+    smokeBtn.type = "button";
+    smokeBtn.className = "btn";
+    smokeBtn.textContent = "Test Tool";
+    smokeBtn.onclick = async () => {
+      const res = await apiPost("/api/tools/smoke-test", { tool: t.name });
+      const count = (res.discovered_tools || []).length;
+      banner(res.ok ? (t.name + " test passed: " + count + " capability(s) ready") : (res.error || "Test failed"), res.ok ? "ok" : "err");
+    };
+    actions.appendChild(smokeBtn);
+
+    if (t.installed_from_repo && !t.isolated_venv) {
+      const envBtn = document.createElement("button");
+      envBtn.type = "button";
+      envBtn.className = "btn primary";
+      envBtn.textContent = "Install Deps (.venv)";
+      envBtn.onclick = async () => {
+        envBtn.disabled = true;
+        try {
+          const res = await apiPost("/api/tools/provision-env", { tool: t.name });
+          banner("Private .venv ready for " + t.name + " (" + (res.installed_packages || []).length + " packages)");
+          await refreshTools();
+        } catch (err) { banner(err.message, "err"); }
+        finally { envBtn.disabled = false; }
+      };
+      actions.appendChild(envBtn);
     }
-    return true;
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn danger";
+    delBtn.textContent = "Uninstall";
+    delBtn.onclick = async () => {
+      await apiPost("/api/tools/uninstall", { tool: t.name });
+      banner("Uninstalled " + t.name);
+      await refreshTools();
+    };
+    actions.appendChild(delBtn);
+
+    top.appendChild(left);
+    top.appendChild(actions);
+    box.appendChild(top);
+    list.appendChild(box);
   });
 
-  const tb = document.getElementById("toolsBody");
-  if (!filtered.length) {
-    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);text-align:center;padding:18px;">No matching tools.</td></tr>`;
-    return;
-  }
-
-  tb.innerHTML = filtered.map(t => {
-    const stateBadge = t.state === "integrated"
-      ? `<span class="pill green">integrated</span>`
-      : `<span class="pill amber">${esc(t.state)} (waiting)</span>`;
-    const regBadge = t.in_capability_registry
-      ? `<span class="pill green">in CapabilityRegistry</span>`
-      : `<span class="pill red">not in registry</span>`;
-    const actBadge = t.active
-      ? `<span class="pill green">active</span>`
-      : `<span class="pill">inactive</span>`;
-    const polCls = t.permission === "allow" ? "green" : (t.permission === "ask" ? "amber" : "red");
-    const polBadge = `<span class="pill ${polCls}">${esc(t.permission)}</span>`;
-
-    const warns = (t.security_warnings || []).length
-      ? `<div style="color:var(--amber);font-size:12px;margin-top:4px;">&#9888; ${esc(t.security_warnings.slice(0, 2).join("; "))}</div>` : "";
-    const repoLink = t.repo_url ? `<div style="font-size:12px;color:var(--muted);">${esc(t.repo_url)}</div>` : "";
-
-    const caps = t.capabilities || [];
-    const expanded = expandedCapsTools.has(t.name);
-    const shownCaps = expanded ? caps : caps.slice(0, 4);
-    const capHtml = `<div class="cap-list">${shownCaps.map(c => `<span class="cap-chip">${esc(c)}</span>`).join("")}` +
-      (caps.length > 4
-        ? `<button type="button" class="tab" data-toggle-caps="${esc(t.name)}">${expanded ? "Show less" : `+${caps.length - 4} more`}</button>`
-        : "") + `</div>`;
-
-    const actions = [];
-    if (t.state !== "integrated" || t.permission === "deny") {
-      actions.push(`<button type="button" class="warn" data-ep="/api/tools/approve" data-tool="${esc(t.name)}" data-policy="ask">Approve (ask)</button>`);
-      actions.push(`<button type="button" class="good" data-ep="/api/tools/approve" data-tool="${esc(t.name)}" data-policy="allow">Approve (allow)</button>`);
-    } else {
-      if (t.permission === "allow") {
-        actions.push(`<button type="button" class="warn" data-ep="/api/tools/approve" data-tool="${esc(t.name)}" data-policy="ask">Set ask</button>`);
-      } else {
-        actions.push(`<button type="button" class="good" data-ep="/api/tools/approve" data-tool="${esc(t.name)}" data-policy="allow">Set allow</button>`);
-      }
-      actions.push(`<button type="button" data-ep="/api/tools/activate" data-tool="${esc(t.name)}" data-active="${!t.active}">${t.active ? "Deactivate" : "Activate"}</button>`);
-      actions.push(`<button type="button" class="danger" data-ep="/api/tools/deny" data-tool="${esc(t.name)}">Deny</button>`);
-    }
-    if (t.installed_from_repo) {
-      actions.push(`<button type="button" data-ep="/api/tools/test" data-tool="${esc(t.name)}">Test Tools</button>`);
-      actions.push(`<button type="button" data-ep="/api/tools/provision-env" data-tool="${esc(t.name)}">Isolate Env</button>`);
-      actions.push(`<button type="button" class="danger" data-ep="/api/tools/uninstall" data-tool="${esc(t.name)}">Uninstall</button>`);
-    }
-
-    return `<tr>
-      <td><strong>${esc(t.name)}</strong> <span style="color:var(--muted)">${esc(t.version)}</span>
-          <div style="font-size:12px;color:var(--muted)">${esc(t.description)}</div>${repoLink}
-          <div style="font-size:11px;color:var(--muted);margin-top:3px;">uses: ${t.uses} (ok: ${t.successes}, fail: ${t.failures})</div></td>
-      <td><div style="display:grid;gap:4px;justify-items:start;">${stateBadge}${regBadge}${actBadge}</div></td>
-      <td>${polBadge}</td>
-      <td>${capHtml}${warns}</td>
-      <td><div class="row" style="margin-top:0">${actions.join("")}</div></td>
-    </tr>`;
-  }).join("");
+  try {
+    const aud = await apiGet("/api/audit");
+    const abox = document.getElementById("audit-list");
+    abox.innerHTML = "";
+    (aud.events || []).slice(0, 12).forEach(ev => {
+      const row = document.createElement("div");
+      row.className = "muted";
+      row.textContent = (ev.event || "") + " • " + (ev.tool || "") + " • " + (ev.outcome || "") + " (" + (ev.reason || "") + ")";
+      abox.appendChild(row);
+    });
+  } catch (e) {}
 }
 
-document.getElementById("toolsBody").addEventListener("click", (e) => {
-  const capBtn = e.target.closest("button[data-toggle-caps]");
-  if (capBtn) {
-    const name = capBtn.getAttribute("data-toggle-caps");
-    if (expandedCapsTools.has(name)) expandedCapsTools.delete(name);
-    else expandedCapsTools.add(name);
-    renderToolsTable();
-    return;
-  }
-  const actBtn = e.target.closest("button[data-ep]");
-  if (!actBtn) return;
-  const ep = actBtn.getAttribute("data-ep");
-  const tool = actBtn.getAttribute("data-tool");
-  const body = { tool };
-  if (actBtn.hasAttribute("data-policy")) body.policy = actBtn.getAttribute("data-policy");
-  if (actBtn.hasAttribute("data-active")) body.active = actBtn.getAttribute("data-active") === "true";
-  toolAction(ep, body, actBtn);
-});
-
-document.getElementById("dryRunResult").addEventListener("click", (e) => {
-  if (e.target.id === "closeDryRunBtn") {
-    document.getElementById("dryRunResult").classList.add("hidden");
-  }
-});
-
-document.getElementById("filterTabs").addEventListener("click", (e) => {
-  const tab = e.target.closest("button[data-filter]");
-  if (!tab) return;
-  activeFilter = tab.getAttribute("data-filter");
-  document.querySelectorAll("#filterTabs .tab").forEach(b => b.classList.toggle("active", b === tab));
-  renderToolsTable();
-});
-
-document.getElementById("toolSearch").addEventListener("input", renderToolsTable);
-document.getElementById("refreshBtn").addEventListener("click", refreshAll);
-
-document.getElementById("closeUiBtn").addEventListener("click", async () => {
-  const btn = document.getElementById("closeUiBtn");
-  btn.disabled = true;
-  btn.textContent = "Closing...";
+document.getElementById("btn-install-engine").addEventListener("click", async () => {
+  const b = document.getElementById("btn-install-engine");
+  b.disabled = true;
   try {
-    await fetch("/api/ui/shutdown", { method: "POST", headers: postHeaders({"Content-Type": "application/json"}), body: "{}" });
-  } catch (_) {}
-  document.querySelectorAll("button, input, textarea").forEach(el => { el.disabled = true; });
-  showBanner("uploadMsg", "Web UI shut down and local port released. You can close this tab now.");
+    banner("Downloading prebuilt llama-server engine…");
+    const res = await apiPost("/api/setup/install-engine", {});
+    banner(res.already_installed ? ("Engine already installed at " + res.path) : ("Engine installed at " + res.path));
+    await refreshHealthAndSetup();
+  } catch (err) { banner(err.message, "err"); }
+  finally { b.disabled = false; }
 });
 
-async function refreshAll() {
+document.getElementById("btn-download-model").addEventListener("click", async () => {
+  const b = document.getElementById("btn-download-model");
+  const modelId = document.getElementById("model-select").value;
+  b.disabled = true;
   try {
-    const [tr, ar] = await Promise.all([fetch("/api/tools"), fetch("/api/audit")]);
-    const tj = await tr.json();
-    const aj = await ar.json();
+    banner("Downloading local AI model (this may take a few minutes)…");
+    const res = await apiPost("/api/setup/download-model", { model_id: modelId });
+    banner("Model ready: " + res.path);
+    await refreshHealthAndSetup();
+  } catch (err) { banner(err.message, "err"); }
+  finally { b.disabled = false; }
+});
 
-    const gateEl = document.getElementById("gateBadge");
-    gateEl.textContent = "Gate: " + tj.gate_mode;
-    gateEl.className = "pill " + (tj.gate_mode === "enforce" ? "green" : "amber");
+document.getElementById("btn-shutdown").addEventListener("click", async () => {
+  try {
+    await apiPost("/api/ui/shutdown", {});
+    document.body.innerHTML = '<div style="padding:40px; text-align:center;"><h2>Baxx Web UI Locked &amp; Closed</h2><p>You can close this browser tab.</p></div>';
+  } catch (err) { banner(err.message, "err"); }
+});
 
-    const defEl = document.getElementById("defaultPolBadge");
-    defEl.textContent = "Default: " + tj.default_policy;
-    defEl.className = "pill " + (tj.default_policy === "deny" ? "green" : "amber");
-
-    const sbEl = document.getElementById("sandboxBadge");
-    sbEl.textContent = `Sandbox: ${tj.sandbox_mode} (${tj.bwrap_active ? "bwrap ready" : "env-strip"})`;
-    sbEl.className = "pill " + (tj.bwrap_active ? "blue" : "");
-
-    allToolsCache = tj.tools || [];
-    renderToolsTable();
-
-    const ab = document.getElementById("auditBody");
-    const evs = aj.events || [];
-    ab.innerHTML = evs.length
-      ? evs.map(ev => {
-          const dt = new Date((ev.ts || 0) * 1000).toLocaleTimeString();
-          const dec = String(ev.decision || "");
-          const decCls = dec.includes("deny") ? "red" : (dec.includes("ask") || dec.includes("await") ? "amber" : "green");
-          return `<tr>
-            <td>${esc(dt)}</td>
-            <td>${esc(ev.event)}</td>
-            <td><code>${esc(ev.tool)}</code></td>
-            <td><span class="pill ${decCls}">${esc(dec)}</span></td>
-            <td>${esc(ev.reason)} ${esc(ev.detail)}</td>
-          </tr>`;
-        }).join("")
-      : `<tr><td colspan="5" style="color:var(--muted);text-align:center;">No audit events recorded yet.</td></tr>`;
-  } catch (err) {
-    showBanner("toolsMsg", "Failed to load UI state: " + err.message, true);
-  }
-}
-
-refreshAll();
+(async function init() {
+  await Promise.allSettled([
+    refreshHealthAndSetup(),
+    refreshProfiles(),
+    refreshCatalog(),
+    refreshTools(),
+    refreshRagDocs(),
+    refreshNotes(),
+  ]);
+})();
 </script>
 </body>
 </html>

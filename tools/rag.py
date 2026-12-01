@@ -163,8 +163,8 @@ class LocalRAG:
                     total_chunks += c
         return {"indexed_files": indexed, "total_chunks": total_chunks}
 
-    def query(self, query_text: str, top_k: int = 3) -> list[dict]:
-        """Perform semantic vector retrieval over indexed chunks."""
+    def query(self, query_text: str, top_k: int = 3, source_prefix: str | None = None) -> list[dict]:
+        """Perform semantic vector retrieval over indexed chunks (optionally scoped by source prefix)."""
         q = query_text.strip()
         if not q:
             return []
@@ -174,11 +174,22 @@ class LocalRAG:
         results = []
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
-            cursor.execute("""
-                SELECT c.id, c.content, c.embedding, d.source, d.title
-                FROM chunks c
-                JOIN documents d ON c.doc_id = d.id
-            """)
+            if source_prefix:
+                cursor.execute(
+                    """
+                    SELECT c.id, c.content, c.embedding, d.source, d.title
+                    FROM chunks c
+                    JOIN documents d ON c.doc_id = d.id
+                    WHERE d.source LIKE ?
+                    """,
+                    (f"{source_prefix}%",),
+                )
+            else:
+                cursor.execute("""
+                    SELECT c.id, c.content, c.embedding, d.source, d.title
+                    FROM chunks c
+                    JOIN documents d ON c.doc_id = d.id
+                """)
             rows = cursor.fetchall()
 
             for chunk_id, content, emb_blob, source, title in rows:
@@ -197,6 +208,23 @@ class LocalRAG:
 
         results.sort(key=lambda x: x["score"], reverse=True)
         return results[:top_k]
+
+    def list_documents(self, source_prefix: str | None = None) -> list[dict]:
+        """List indexed documents (optionally filtered by source prefix)."""
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+            if source_prefix:
+                cursor.execute(
+                    "SELECT source, title, char_count, created_at FROM documents WHERE source LIKE ? ORDER BY created_at DESC",
+                    (f"{source_prefix}%",),
+                )
+            else:
+                cursor.execute("SELECT source, title, char_count, created_at FROM documents ORDER BY created_at DESC")
+            rows = cursor.fetchall()
+        return [
+            {"source": s, "title": t, "char_count": c, "created_at": ts}
+            for s, t, c, ts in rows
+        ]
 
     def status(self) -> dict[str, int]:
         """Return counts of indexed documents and chunks."""

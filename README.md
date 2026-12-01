@@ -50,7 +50,9 @@ flowchart TD
 * **Schema-Validated Task Planner**: Leverages local Qwen models with strict JSON schema validation ([`core/planner/schema.json`](file:///home/mohith/Project/Baxx/core/planner/schema.json)) to decompose multi-step tasks (`/plan [-x] <task>`).
 * **Active Activation Subsystem & Tool Leases**: Tools and packages acquire runtime leases through [`ActivationManager`](file:///home/mohith/Project/Baxx/core/activation/manager.py) and [`ResourceManager`](file:///home/mohith/Project/Baxx/core/resources/manager.py).
 * **Zero-Trust Security & Isolation**: `BAXX_TOOL_GATE=enforce` and `default_policy=deny` gate all tools, MCP servers, and coding agents; SSRF/path/secret filters protect files and memory; external MCP and test runner subprocesses receive a stripped environment with no API keys or `.env` secrets.
-* **MCP & Safe Git Repo Tool Installer (`/mcp`, `/ui`)**: Connect external `stdio`/HTTP MCP servers or upload `.zip`/`.tar.gz` Git repos through a local CSRF-protected `127.0.0.1` Web UI (`http://127.0.0.1:8765`). Uploaded repos are inspected statically without execution, verified by the user, and kept locked (`deny`, outside `CapabilityRegistry`) until explicit permission (`ask` or `allow`) is granted.
+* **MCP & Safe Tool Store / GitHub Installer (`/mcp`, `/ui`, `--ui`)**: Browse a curated directory of ready-to-install open-source tools, paste any public GitHub repository URL (`https://github.com/owner/repo`), or upload `.zip`/`.tar.gz` archives through the local `127.0.0.1` Web Workbench (`http://127.0.0.1:8765`). Supports Python top-level functions, class methods, and CLI `console_scripts`, isolated per-tool `.venv` provisioning, automatic sandboxed smoke tests, and plain-English Trust Tiers (`Offline & Read-Only`, `Needs Workspace Access`, `Needs Internet Access`) backed by strict `deny`-by-default locking.
+* **AI Profiles & Scoped RAG (`/profile`)**: Switch personas (`Research Assistant`, `Study Tutor`, `Data Analyst`, `Code Helper`) or describe a new AI in one sentence—each profile bundles a role prompt, scoped tools, and its own isolated RAG document namespace.
+* **Zero-Config Hardware-Matched Setup**: Detects system RAM and GPU VRAM to recommend and download a matching GGUF model and `llama-server` directly inside the Workbench UI.
 * **5-State Integration FSM & Telemetry**: Every tool execution feeds live metrics (`total_uses`, `successful_uses`, `capability_usage`, `workflow_usage`) into [`IntegrationManager`](file:///home/mohith/Project/Baxx/core/integration/manager.py).
 * **Private & Secure**: Sensitive memory, permissions, integration, audit logs, and activation records are stored atomically with mode `0600` (owner-only) permissions.
 
@@ -128,7 +130,9 @@ The setup script will:
 
 # Or directly with Python
 source .venv/bin/activate
-python baxx.py
+python baxx.py                  # Interactive CLI
+python baxx.py --ui             # 5-tab Unified Web Workbench (http://127.0.0.1:8765)
+python baxx.py --quiet          # CLI without per-turn telemetry output
 ```
 
 ### 3. Isolated Deployment on Any New Device (Linux / macOS / Windows)
@@ -217,9 +221,10 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 * `/research <query>` — Execute a deep research query across web and factual sources.
 * `/agents <task> | <test_cmd>` — Run the autonomous coding feedback loop.
 * `/obsidian [list|read|write|daily|search]` — Manage personal Obsidian markdown vault notes and daily journals.
-* `/rag [status|index|query]` — Local SQLite vector database & document RAG search.
+* `/rag [status|index|query]` — Local SQLite vector database & document RAG search (automatically scoped when an AI Profile namespace is active).
+* `/profile [list|use <id>|create <goal>|delete <id>]` — List, switch, or build persona AI Profiles with scoped tools and documents.
 * `/mcp [list|add|add-http|import|connect|approve|deny|tools|call|remove]` — Manage and authorize external MCP servers.
-* `/ui [port|keep|stop]` — Launch/stop the local `127.0.0.1` Web UI to inspect/install repo archives and grant permissions (auto-closes on next prompt unless `keep` is passed).
+* `/ui [port|keep|stop]` — Launch/stop the local `127.0.0.1` Web Workbench (`python baxx.py --ui` launches standalone without CLI prompts).
 
 ---
 
@@ -244,7 +249,7 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 Run all automated test and validation suites using the virtual environment:
 
 ```bash
-# 1. Core Unit & Integration Test Suite (77 tests)
+# 1. Core Unit & Integration Test Suite
 ./.venv-trial/bin/pytest core
 
 # 2. 110-Scenario End-to-End Suite

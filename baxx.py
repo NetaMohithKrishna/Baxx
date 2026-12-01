@@ -144,6 +144,10 @@ class Baxx:
             permission_policy=self.tool_gate.policy,
         )
 
+        from core.profiles import ProfileManager
+        self.profile_manager = ProfileManager()
+        self.quiet_telemetry = False
+
     # ==================================================
     # SYSTEM PROMPT
     # ==================================================
@@ -1089,7 +1093,8 @@ class Baxx:
 
             telemetry.finish_request()
 
-            request.print_summary()
+            if not getattr(self, "quiet_telemetry", False):
+                request.print_summary()
 
     # ==================================================
     # BUILD LLM PROMPT
@@ -1155,12 +1160,26 @@ class Baxx:
                 "Assistant:"
             )
 
-        system = (getattr(self, "system_prompt", None) or (
+        base_system = (getattr(self, "system_prompt", None) or (
             "You are Baxx. "
             "Answer accurately and concisely. "
             "Use supplied facts and memory when relevant. "
             "Do not invent hardware specifications."
         ))
+        pm = getattr(self, "profile_manager", None)
+        active_profile = pm.get_active() if pm else None
+        if (
+            active_profile is not None
+            and active_profile.id != "general"
+            and (active_profile.system_prompt or "").strip()
+        ):
+            system = (
+                f"{base_system}\n\n"
+                f"[Active AI Profile: {active_profile.name}]\n"
+                f"{active_profile.system_prompt.strip()}"
+            )
+        else:
+            system = base_system
 
         parts = [system]
 
@@ -1414,6 +1433,19 @@ class Baxx:
             return False, "", ""
         if mgr.resolve_tool(f"{server_name}:{tool_name}") is None:
             return False, "", ""
+
+        pm = getattr(self, "profile_manager", None)
+        if pm is not None:
+            prof = pm.get_active()
+            if prof.allowed_tools and not (
+                pm.tool_allowed_for_active(server_name)
+                or pm.tool_allowed_for_active(f"mcp:{server_name}")
+            ):
+                return (
+                    True,
+                    f"Tool {server_name!r} is not enabled for the active AI profile ({prof.name}).",
+                    f"mcp:{server_name}",
+                )
 
         # Step budget cap to prevent runaway MCP loops
         if telemetry_request is not None:
@@ -2142,15 +2174,73 @@ _install_tool_gate()
 
 
 def main(argv: list[str] | None = None) -> None:
-    """CLI entrypoint for launching Baxx or printing subsystem status."""
+    """CLI entrypoint for launching Baxx, the Web Workbench, or printing status."""
+    import errno
     import sys
+    import time
 
-    args = argv if argv is not None else sys.argv[1:]
-    if args and args[0].lower() == "status":
+    args = list(argv if argv is not None else sys.argv[1:])
+    quiet = "--quiet" in args or "-q" in args
+    clean_args = [a for a in args if a not in ("--quiet", "-q")]
+
+    if clean_args and clean_args[0].lower() == "status":
         baxx = Baxx()
+        baxx.quiet_telemetry = quiet
         baxx._status()
-    else:
-        Baxx().start()
+        return
+
+    if clean_args and clean_args[0].lower() in ("--ui", "ui"):
+        from core.ui.server import start_ui_server
+
+        explicit_port = None
+        if len(clean_args) > 1:
+            try:
+                explicit_port = int(clean_args[1])
+            except ValueError:
+                print("Usage: python3 baxx.py --ui [port] [--quiet]")
+                return
+            if not (1024 <= explicit_port <= 65535):
+                print("Port must be between 1024 and 65535.")
+                return
+
+        baxx = Baxx()
+        baxx.quiet_telemetry = True
+        ports = [explicit_port] if explicit_port else [8765] + list(range(8766, 8776))
+        srv = None
+        url = ""
+        for cand in ports:
+            try:
+                srv, url = start_ui_server(
+                    baxx=baxx,
+                    port=cand,
+                    background=True,
+                    idle_timeout=0,
+                )
+                break
+            except OSError as exc:
+                if exc.errno != errno.EADDRINUSE:
+                    raise
+        if srv is None:
+            print("Could not start Web UI: requested port(s) already in use.")
+            baxx.shutdown()
+            return
+        baxx._ui_server = srv
+        baxx._ui_url = url
+        baxx._ui_keep = True
+        print(f"Baxx Workbench running at: {url}")
+        print("Press Ctrl+C to stop.")
+        try:
+            while getattr(baxx, "_ui_server", None) is not None:
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            print()
+        finally:
+            baxx.shutdown()
+        return
+
+    baxx = Baxx()
+    baxx.quiet_telemetry = quiet
+    baxx.start()
 
 
 if __name__ == "__main__":

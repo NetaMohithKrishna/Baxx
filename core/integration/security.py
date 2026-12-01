@@ -13,6 +13,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+import urllib.error
+import urllib.request
 from typing import Any
 from urllib.parse import urlparse
 
@@ -137,6 +139,58 @@ def validate_public_url(url: str) -> str:
             )
 
     return raw
+
+
+def safe_stream_download(
+    url: str,
+    dest_path: str | Path,
+    *,
+    max_bytes: int = 50 * 1024 * 1024,
+    timeout: float = 30.0,
+    allowed_hosts: tuple[str, ...] | None = None,
+    headers: dict[str, str] | None = None,
+    progress_cb: Any = None,
+) -> Path:
+    """Download a public HTTP(S) resource with SSRF validation on initial URL & every redirect."""
+    clean_url = validate_public_url(url)
+    if allowed_hosts:
+        h0 = (urlparse(clean_url).hostname or "").lower()
+        if not any(h0 == ah or h0.endswith("." + ah) for ah in allowed_hosts):
+            raise PermissionError(f"Blocked download host {h0!r}: allowed hosts {allowed_hosts}")
+
+    class _SSRFCheckedRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+            validate_public_url(newurl)
+            return super().redirect_request(req, fp, code, msg, hdrs, newurl)
+
+    opener = urllib.request.build_opener(_SSRFCheckedRedirect)
+    req_hdrs = {"User-Agent": "Baxx-SafeDownloader/4.0"}
+    if headers:
+        req_hdrs.update(headers)
+    req = urllib.request.Request(clean_url, headers=req_hdrs)
+
+    dest = Path(dest_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    downloaded = 0
+    with opener.open(req, timeout=timeout) as resp:
+        cl_raw = resp.headers.get("Content-Length")
+        total = int(cl_raw) if cl_raw and cl_raw.isdigit() else 0
+        if total and total > max_bytes:
+            raise PermissionError(f"Download size ({total} bytes) exceeds limit ({max_bytes} bytes).")
+        with tmp.open("wb") as out:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                downloaded += len(chunk)
+                if downloaded > max_bytes:
+                    raise PermissionError(f"Download exceeded {max_bytes} byte safety limit.")
+                out.write(chunk)
+                if progress_cb is not None:
+                    progress_cb(downloaded, total)
+    tmp.replace(dest)
+    return dest
 
 
 def validate_safe_read_path(

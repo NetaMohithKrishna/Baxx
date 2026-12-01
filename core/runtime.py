@@ -54,7 +54,9 @@ class LLMRuntime:
         else:
             self.server_path = shutil.which("llama-server")
             if not self.server_path:
+                exe_name = "llama-server.exe" if os.name == "nt" else "llama-server"
                 candidates = [
+                    BASE_DIR / "models" / "bin" / exe_name,
                     BASE_DIR.parent / "llama.cpp" / "build" / "bin" / "llama-server",
                     BASE_DIR.parent / "llama.cpp" / "build-popos-cuda" / "bin" / "llama-server",
                     BASE_DIR.parent / "llama.cpp" / "build-popos" / "bin" / "llama-server",

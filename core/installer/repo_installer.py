@@ -22,6 +22,7 @@ import shutil
 import stat
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 import warnings
@@ -29,14 +30,115 @@ import zipfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from core.config import BASE_DIR
 from core.integration.models import IntegrationState
-from core.integration.security import SecurityAuditLogger, validate_public_url
+from core.integration.security import SecurityAuditLogger, safe_stream_download, validate_public_url
 from core.mcp.models import MCPServerConfig, MCPToolSpec
 
 MAX_ARCHIVE_BYTES = 100 * 1024 * 1024  # 100 MB uncompressed cap
+MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 MAX_ARCHIVE_FILES = 2000
+GITHUB_ARCHIVE_HOSTS = ("github.com", "codeload.github.com", "api.github.com")
+
+PERMISSION_LABELS = {
+    "deny": "Blocked (off)",
+    "ask": "Ask before running",
+    "allow": "Always allowed",
+}
+
+_PLAIN_WARNING_MAP = (
+    ("socket", "May open network connections"),
+    ("outbound network", "Makes outbound internet requests"),
+    ("subprocess", "May launch external system programs"),
+    ("child_process", "May launch external system programs"),
+    ("os.system", "May run shell commands inside its sandbox"),
+    ("os.popen", "May run shell commands inside its sandbox"),
+    ("shutil.rmtree", "May delete files inside its sandbox workspace"),
+    ("filesystem mutation", "May write or modify files in its workspace"),
+    ("eval()", "Uses dynamic Python/JS evaluation (eval)"),
+    ("exec()", "Uses dynamic code execution (exec)"),
+    ("new Function", "Uses dynamic JS code execution"),
+    ("ctypes", "Calls native OS libraries"),
+    ("process.env", "Attempts to read environment variables (stripped by Baxx sandbox)"),
+)
+
+
+def translate_warning(raw_warning: str) -> str:
+    """Convert a technical AST/static-scan warning into plain English."""
+    low = (raw_warning or "").lower()
+    for needle, human in _PLAIN_WARNING_MAP:
+        if needle.lower() in low:
+            return human
+    return "Contains advanced system operations; kept confined inside Baxx sandbox."
+
+
+def classify_trust_tier(
+    warnings: list[str],
+    allow_network: bool = False,
+    detected_kind: str = "python_library",
+) -> dict[str, Any]:
+    """Classify a repo into one of 3 plain-English trust tiers."""
+    joined = " ".join(warnings or ()).lower()
+    needs_net = allow_network or any(k in joined for k in ("socket", "outbound network", "fetch", "axios", "http.request"))
+    needs_ws = any(k in joined for k in ("subprocess", "child_process", "os.system", "os.popen", "rmtree", "filesystem mutation"))
+
+    if needs_net:
+        tier = "network"
+        label = "Needs Internet Access"
+        summary = "May connect to external websites/APIs. Personal folders ($HOME, ~/.ssh) remain hidden."
+    elif needs_ws or detected_kind == "python_cli":
+        tier = "workspace_rw"
+        label = "Needs Workspace Access"
+        summary = "May run local commands or read/write files inside Baxx's isolated workspace only."
+    else:
+        tier = "offline_ro"
+        label = "Offline & Read-Only"
+        summary = "Runs completely offline with zero network access and cannot modify host files."
+
+    plain = list(dict.fromkeys(translate_warning(w) for w in (warnings or ())))
+    return {
+        "trust_tier": tier,
+        "trust_label": label,
+        "trust_summary": summary,
+        "plain_warnings": plain,
+    }
+
+
+def normalize_github_archive_urls(repo_url: str) -> tuple[str, list[str]]:
+    """Validate and resolve a GitHub repository URL into downloadable archive URLs."""
+    clean = validate_public_url(repo_url)
+    parsed = urlparse(clean)
+    host = (parsed.hostname or "").lower()
+    if not any(host == ah or host.endswith("." + ah) for ah in GITHUB_ARCHIVE_HOSTS):
+        raise ValueError("Direct URL fetch supports public GitHub repository links (https://github.com/owner/repo).")
+
+    path = parsed.path.rstrip("/")
+    if path.lower().endswith((".zip", ".tar.gz", ".tgz")):
+        return clean, [clean]
+
+    parts = [p for p in path.split("/") if p]
+    if len(parts) < 2:
+        raise ValueError("Please enter a full GitHub link such as https://github.com/owner/repo.")
+    owner = parts[0]
+    repo = parts[1][:-4] if parts[1].endswith(".git") else parts[1]
+    base_repo = f"https://github.com/{owner}/{repo}"
+
+    branch = None
+    if len(parts) >= 4 and parts[2] in ("tree", "releases"):
+        if parts[2] == "tree":
+            branch = parts[3]
+
+    if branch:
+        cands = [f"{base_repo}/archive/refs/heads/{branch}.zip"]
+    else:
+        cands = [
+            f"{base_repo}/archive/refs/heads/main.zip",
+            f"{base_repo}/archive/refs/heads/master.zip",
+            f"https://api.github.com/repos/{owner}/{repo}/zipball",
+        ]
+    return base_repo, cands
 
 DEFAULT_STAGING_DIR = BASE_DIR / "data" / "staging"
 DEFAULT_INSTALL_DIR = BASE_DIR / "data" / "installed_tools"
@@ -152,17 +254,31 @@ class RepoProposal:
     version: str
     description: str
     repo_url: str
-    detected_kind: str  # "mcp_python" | "mcp_node" | "python_library"
+    detected_kind: str  # "mcp_python" | "mcp_node" | "python_library" | "python_cli"
     entrypoint: str
     command: list[str]
     proposed_capabilities: list[str] = field(default_factory=list)
     exported_functions: list[dict[str, Any]] = field(default_factory=list)
     dependencies: list[str] = field(default_factory=list)
     security_warnings: list[str] = field(default_factory=list)
+    plain_warnings: list[str] = field(default_factory=list)
+    trust_tier: str = "offline_ro"
+    trust_label: str = "Offline & Read-Only"
+    trust_summary: str = ""
     files_count: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _zero_arg_init_ok(cls_node: ast.ClassDef) -> bool:
+    """Return True if a class can be instantiated with zero required arguments."""
+    for item in cls_node.body:
+        if isinstance(item, ast.FunctionDef) and item.name == "__init__":
+            pos = [a for a in item.args.args if a.arg != "self"]
+            defaults = len(item.args.defaults)
+            return (len(pos) - defaults) <= 0
+    return True
 
 
 def _scan_python_ast(py_file: Path, root: Path) -> dict[str, Any]:
@@ -210,7 +326,7 @@ def _scan_python_ast(py_file: Path, root: Path) -> dict[str, Any]:
             if cname in risky_calls:
                 info["warnings"].append(f"{rel}: {risky_calls[cname]}")
 
-    # Top-level public functions (skip test files, test dirs & entry scripts)
+    # Top-level public functions & zero-arg public class methods (skip test files & entry scripts)
     rel_dirs = Path(rel).parts[:-1]
     if (
         not py_file.name.startswith("test_")
@@ -218,16 +334,42 @@ def _scan_python_ast(py_file: Path, root: Path) -> dict[str, Any]:
         and not any(d in ("tests", "test") for d in rel_dirs)
     ):
         mod_rel = rel[4:] if rel.startswith("src/") else rel
+        mod_name = mod_rel[:-3].replace("/", ".")
         for node in tree.body:
             if isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
                 args = [a.arg for a in node.args.args if a.arg not in ("self", "cls")]
                 doc = ast.get_docstring(node) or ""
                 info["functions"].append({
-                    "module": mod_rel[:-3].replace("/", "."),
+                    "kind": "function",
+                    "module": mod_name,
                     "name": node.name,
                     "args": args,
                     "doc": doc.splitlines()[0][:120] if doc else f"Call {node.name}({', '.join(args)})",
                 })
+            elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
+                can_instantiate = _zero_arg_init_ok(node)
+                for item in node.body:
+                    if not isinstance(item, ast.FunctionDef) or item.name.startswith("_"):
+                        continue
+                    decs = [
+                        d.id if isinstance(d, ast.Name) else (d.attr if isinstance(d, ast.Attribute) else "")
+                        for d in item.decorator_list
+                    ]
+                    is_static_or_cls = any(d in ("staticmethod", "classmethod") for d in decs)
+                    if not can_instantiate and not is_static_or_cls:
+                        continue
+                    args = [a.arg for a in item.args.args if a.arg not in ("self", "cls")]
+                    doc = ast.get_docstring(item) or ""
+                    qual = f"{node.name}.{item.name}"
+                    info["functions"].append({
+                        "kind": "method",
+                        "module": mod_name,
+                        "class_name": node.name,
+                        "method_name": item.name,
+                        "name": qual,
+                        "args": args,
+                        "doc": doc.splitlines()[0][:120] if doc else f"Call {qual}({', '.join(args)})",
+                    })
 
     return info
 
@@ -256,7 +398,7 @@ def _scan_js_text(js_file: Path, root: Path) -> list[str]:
 
 def _extract_setup_py_metadata(setup_py: Path) -> dict[str, Any]:
     """Statically extract string metadata from setup(...) without executing code."""
-    meta: dict[str, Any] = {"dependencies": []}
+    meta: dict[str, Any] = {"dependencies": [], "console_scripts": []}
     if not setup_py.is_file():
         return meta
     try:
@@ -295,6 +437,12 @@ def _extract_setup_py_metadata(setup_py: Path) -> dict[str, Any]:
                 for elt in kw.value.elts:
                     if isinstance(elt, ast.Constant) and isinstance(elt.value, str) and elt.value.strip():
                         meta["dependencies"].append(elt.value.strip())
+            elif kw.arg == "entry_points" and isinstance(kw.value, ast.Dict):
+                for dk, dv in zip(kw.value.keys, kw.value.values):
+                    if isinstance(dk, ast.Constant) and dk.value == "console_scripts" and isinstance(dv, (ast.List, ast.Tuple)):
+                        for elt in dv.elts:
+                            if isinstance(elt, ast.Constant) and isinstance(elt.value, str) and "=" in elt.value:
+                                meta["console_scripts"].append(elt.value.strip())
     return meta
 
 
@@ -379,6 +527,35 @@ class RepoInstaller:
         self.audit.log("repo_inspect", proposal.baxx_tool, "staged", proposal.repo_url)
         return proposal
 
+    def inspect_github_repo(self, repo_url: str, timeout: float = 25.0) -> RepoProposal:
+        """Download a public GitHub repo archive safely (SSRF-checked) and stage-inspect it."""
+        clean_repo, candidates = normalize_github_archive_urls(repo_url)
+        with tempfile.TemporaryDirectory(prefix="baxx-gh-") as tmp:
+            tmp_dir = Path(tmp)
+            last_err: Exception | None = None
+            for url in candidates:
+                suffix = ".tar.gz" if url.lower().endswith(".tar.gz") else (".tgz" if url.lower().endswith(".tgz") else ".zip")
+                dest = tmp_dir / f"repo{suffix}"
+                try:
+                    safe_stream_download(
+                        url,
+                        dest,
+                        max_bytes=MAX_DOWNLOAD_BYTES,
+                        timeout=timeout,
+                        allowed_hosts=GITHUB_ARCHIVE_HOSTS,
+                    )
+                    return self.inspect_archive(
+                        dest,
+                        repo_url=clean_repo,
+                        archive_filename=f"{clean_repo.rstrip('/').split('/')[-1]}{suffix}",
+                    )
+                except PermissionError:
+                    raise
+                except Exception as exc:
+                    last_err = exc
+                    continue
+            raise ValueError(f"Could not fetch archive from {clean_repo}: {last_err}")
+
     def _analyze_directory(
         self,
         root: Path,
@@ -402,6 +579,7 @@ class RepoInstaller:
         command: list[str] = []
 
         # 1. pyproject.toml
+        cli_specs: list[str] = []
         pyproject = root / "pyproject.toml"
         if pyproject.is_file():
             try:
@@ -415,6 +593,8 @@ class RepoInstaller:
                     description = str(proj["description"])
                 for d in proj.get("dependencies") or []:
                     deps.append(str(d))
+                for cname, target in (proj.get("scripts") or {}).items():
+                    cli_specs.append(f"{cname}={target}")
             except Exception:
                 pass
 
@@ -429,6 +609,9 @@ class RepoInstaller:
         for d in setup_meta.get("dependencies") or []:
             if d not in deps:
                 deps.append(d)
+        for spec in setup_meta.get("console_scripts") or []:
+            if spec not in cli_specs:
+                cli_specs.append(spec)
 
         # 2. package.json
         pkg_json = root / "package.json"
@@ -492,6 +675,44 @@ class RepoInstaller:
         for jf in js_files:
             warnings.extend(_scan_js_text(jf, root))
 
+        # Add parsed console_scripts CLI entrypoints
+        cli_entries: list[dict[str, Any]] = []
+        for spec in cli_specs:
+            if "=" not in spec:
+                continue
+            cmd_name, target_spec = [x.strip() for x in spec.split("=", 1)]
+            if ":" not in target_spec:
+                continue
+            mod_name, func_name = [x.strip() for x in target_spec.split(":", 1)]
+            if cmd_name and mod_name and func_name:
+                cli_entries.append({
+                    "kind": "cli",
+                    "module": mod_name,
+                    "target": func_name,
+                    "name": f"cli_{_sanitize_tool_name(cmd_name)}",
+                    "args": ["args"],
+                    "doc": f"Run '{cmd_name}' CLI entrypoint with arguments string.",
+                })
+
+        # Prefer standalone functions first, then class methods, then CLI entrypoints.
+        # If console_scripts exist, treat zero-arg CLI target functions (like main())
+        # as CLI entrypoints rather than standalone library APIs.
+        cli_targets = {(c["module"], c["target"]) for c in cli_entries}
+        fn_only = [
+            f for f in exported_funcs
+            if f.get("kind", "function") == "function"
+            and not (
+                cli_entries
+                and (f.get("module"), f.get("name")) in cli_targets
+                and not (f.get("args") or [])
+            )
+        ]
+        meth_only = [f for f in exported_funcs if f.get("kind") == "method"]
+        if cli_entries and not fn_only and not meth_only:
+            combined_exports = cli_entries
+        else:
+            combined_exports = (fn_only or meth_only) + ([m for m in meth_only if fn_only] if len(fn_only) < 6 else []) + cli_entries
+
         tool_name = _sanitize_tool_name(raw_name)
         baxx_tool = f"mcp:{tool_name}"
 
@@ -501,6 +722,10 @@ class RepoInstaller:
             command = [sys.executable, str(self.install_dir / tool_name / entrypoint)]
         elif detected_kind == "mcp_node":
             command = ["node", str(self.install_dir / tool_name / (entrypoint or "index.js"))]
+        elif not fn_only and not meth_only and cli_entries:
+            detected_kind = "python_cli"
+            entrypoint = "_baxx_mcp_server.py"
+            command = [sys.executable, str(self.install_dir / tool_name / entrypoint)]
         else:
             detected_kind = "python_library"
             entrypoint = "_baxx_mcp_server.py"
@@ -511,11 +736,14 @@ class RepoInstaller:
 
         # Proposed capabilities
         caps: list[str] = []
-        if detected_kind == "python_library" and exported_funcs:
-            for fn in exported_funcs[:12]:
+        if detected_kind in ("python_library", "python_cli") and combined_exports:
+            for fn in combined_exports[:12]:
                 caps.append(f"mcp:{tool_name}:{fn['name']}")
         elif detected_kind in ("mcp_python", "mcp_node"):
             caps.append(f"mcp:{tool_name}:discover_on_connect")
+
+        uniq_warnings = sorted(set(warnings))[:15]
+        trust = classify_trust_tier(uniq_warnings, allow_network=False, detected_kind=detected_kind)
 
         return RepoProposal(
             staging_id=staging_id,
@@ -528,9 +756,13 @@ class RepoInstaller:
             entrypoint=entrypoint,
             command=command,
             proposed_capabilities=caps,
-            exported_functions=exported_funcs[:12],
+            exported_functions=combined_exports[:12],
             dependencies=deps[:20],
-            security_warnings=sorted(set(warnings))[:15],
+            security_warnings=uniq_warnings,
+            plain_warnings=trust["plain_warnings"],
+            trust_tier=trust["trust_tier"],
+            trust_label=trust["trust_label"],
+            trust_summary=trust["trust_summary"],
             files_count=len(all_files),
         )
 
@@ -553,7 +785,7 @@ class RepoInstaller:
         tool_name: str,
         functions: list[dict[str, Any]],
     ) -> str:
-        """Generate a stdio JSON-RPC 2.0 MCP server wrapping verified Python functions."""
+        """Generate a stdio JSON-RPC 2.0 MCP server wrapping Python functions, classes, and CLIs."""
         fn_map_entries = []
         tool_defs = []
         for fn in functions:
@@ -561,7 +793,16 @@ class RepoInstaller:
             fname = fn["name"]
             args = fn.get("args") or []
             doc = fn.get("doc") or f"Call {fname}"
-            fn_map_entries.append((fname, mod, args))
+            kind = fn.get("kind", "function")
+            fn_map_entries.append({
+                "name": fname,
+                "module": mod,
+                "kind": kind,
+                "class_name": fn.get("class_name", ""),
+                "method_name": fn.get("method_name", ""),
+                "target": fn.get("target", ""),
+                "args": args,
+            })
             tool_defs.append({
                 "name": fname,
                 "description": doc,
@@ -574,7 +815,7 @@ class RepoInstaller:
         return (
             "#!/usr/bin/env python3\n"
             '"""Auto-generated Baxx MCP stdio wrapper."""\n'
-            "import importlib, inspect, json, sys\n"
+            "import importlib, inspect, json, shlex, subprocess, sys\n"
             "from pathlib import Path\n\n"
             "_ROOT = Path(__file__).resolve().parent\n"
             "if (_ROOT / 'src').is_dir() and str(_ROOT / 'src') not in sys.path:\n"
@@ -583,35 +824,69 @@ class RepoInstaller:
             "    sys.path.insert(0, str(_ROOT))\n\n"
             f"TOOLS = {json.dumps(tool_defs, indent=2)}\n"
             f"DISPATCH = {json.dumps(fn_map_entries)}\n\n"
+            "def _bind_kwargs(fn, raw_args):\n"
+            "    sig = inspect.signature(fn)\n"
+            "    has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())\n"
+            "    call_args = {}\n"
+            "    for k, v in (raw_args or {}).items():\n"
+            "        if not has_varkw and k not in sig.parameters:\n"
+            "            continue\n"
+            "        param = sig.parameters.get(k)\n"
+            "        if param is not None and param.default is not inspect.Parameter.empty:\n"
+            "            if v is None:\n"
+            "                continue\n"
+            "            if isinstance(param.default, str) and isinstance(v, str) and not v.strip():\n"
+            "                continue\n"
+            "            if isinstance(param.default, bool) and isinstance(v, str):\n"
+            "                v = v.strip().lower() in ('1', 'true', 'yes')\n"
+            "            elif isinstance(param.default, int) and not isinstance(param.default, bool) and isinstance(v, str):\n"
+            "                try: v = int(v)\n"
+            "                except ValueError: pass\n"
+            "            elif isinstance(param.default, float) and isinstance(v, str):\n"
+            "                try: v = float(v)\n"
+            "                except ValueError: pass\n"
+            "        call_args[k] = v\n"
+            "    return call_args\n\n"
             "def _call(name, arguments):\n"
-            "    for fname, mod_name, _ in DISPATCH:\n"
-            "        if fname == name:\n"
-            "            mod = importlib.import_module(mod_name)\n"
-            "            fn = getattr(mod, fname)\n"
-            "            raw_args = arguments or {}\n"
-            "            sig = inspect.signature(fn)\n"
-            "            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())\n"
-            "            call_args = {}\n"
-            "            for k, v in raw_args.items():\n"
-            "                if not has_varkw and k not in sig.parameters:\n"
-            "                    continue\n"
-            "                param = sig.parameters.get(k)\n"
-            "                if param is not None and param.default is not inspect.Parameter.empty:\n"
-            "                    if v is None:\n"
-            "                        continue\n"
-            "                    if isinstance(param.default, str) and isinstance(v, str) and not v.strip():\n"
-            "                        continue\n"
-            "                    if isinstance(param.default, bool) and isinstance(v, str):\n"
-            "                        v = v.strip().lower() in ('1', 'true', 'yes')\n"
-            "                    elif isinstance(param.default, int) and not isinstance(param.default, bool) and isinstance(v, str):\n"
-            "                        try: v = int(v)\n"
-            "                        except ValueError: pass\n"
-            "                    elif isinstance(param.default, float) and isinstance(v, str):\n"
-            "                        try: v = float(v)\n"
-            "                        except ValueError: pass\n"
-            "                call_args[k] = v\n"
-            "            res = fn(**call_args)\n"
-            "            return str(res)\n"
+            "    for entry in DISPATCH:\n"
+            "        if entry['name'] != name:\n"
+            "            continue\n"
+            "        kind = entry.get('kind', 'function')\n"
+            "        mod_name = entry['module']\n"
+            "        if kind == 'cli':\n"
+            "            raw_cli = str((arguments or {}).get('args') or '')\n"
+            "            target_fn = entry['target']\n"
+            "            runner = (\n"
+            "                'import importlib, shlex, sys; '\n"
+            "                'mod = importlib.import_module(sys.argv[1]); '\n"
+            "                'fn = getattr(mod, sys.argv[2]); '\n"
+            "                'sys.argv = [sys.argv[1]] + shlex.split(sys.argv[3]); '\n"
+            "                'fn()'\n"
+            "            )\n"
+            "            proc = subprocess.run(\n"
+            "                [sys.executable, '-c', runner, mod_name, target_fn, raw_cli],\n"
+            "                cwd=str(_ROOT),\n"
+            "                capture_output=True,\n"
+            "                text=True,\n"
+            "                timeout=30,\n"
+            "            )\n"
+            "            if proc.returncode != 0:\n"
+            "                raise RuntimeError((proc.stderr or proc.stdout or f'CLI exited {proc.returncode}').strip())\n"
+            "            return (proc.stdout or proc.stderr or '(ok)').rstrip('\\r\\n')\n"
+            "        mod = importlib.import_module(mod_name)\n"
+            "        if kind == 'method':\n"
+            "            cls = getattr(mod, entry['class_name'])\n"
+            "            meth_name = entry['method_name']\n"
+            "            raw_member = inspect.getattr_static(cls, meth_name)\n"
+            "            if isinstance(raw_member, (staticmethod, classmethod)):\n"
+            "                fn = getattr(cls, meth_name)\n"
+            "            else:\n"
+            "                fn = getattr(cls(), meth_name)\n"
+            "        else:\n"
+            "            fn = getattr(mod, entry['name'])\n"
+            "        call_args = _bind_kwargs(fn, arguments)\n"
+            "        res = fn(**call_args)\n"
+            "        return str(res)\n"
             "    raise ValueError(f'Unknown tool: {name}')\n\n"
             "def main():\n"
             "    for line in sys.stdin:\n"
@@ -670,7 +945,7 @@ class RepoInstaller:
             repo_url = validate_public_url(repo_url)
 
         detected_kind = str(verified.get("detected_kind") or orig.get("detected_kind") or "python_library")
-        if detected_kind not in ("python_library", "mcp_python", "mcp_node"):
+        if detected_kind not in ("python_library", "python_cli", "mcp_python", "mcp_node"):
             raise ValueError(f"Unsupported detected_kind: {detected_kind!r}")
         entrypoint = str(verified.get("entrypoint") or orig.get("entrypoint") or "_baxx_mcp_server.py")
         rel_entry = _safe_rel_path(entrypoint)
@@ -694,7 +969,7 @@ class RepoInstaller:
             proposal_file.unlink()
         shutil.move(str(stage_path), str(dest))
 
-        if detected_kind == "python_library":
+        if detected_kind in ("python_library", "python_cli"):
             wrapper_code = self._generate_python_mcp_wrapper(tool_name, exported_funcs)
             (dest / "_baxx_mcp_server.py").write_text(wrapper_code, encoding="utf-8")
             command = [sys.executable, str(dest / "_baxx_mcp_server.py")]
@@ -705,7 +980,7 @@ class RepoInstaller:
 
         # Register as disabled in MCPManager until explicit permission is granted
         cached_specs: list[MCPToolSpec] = []
-        if detected_kind == "python_library":
+        if detected_kind in ("python_library", "python_cli"):
             for fn in exported_funcs[:12]:
                 cached_specs.append(
                     MCPToolSpec(
@@ -743,6 +1018,7 @@ class RepoInstaller:
         if permission_policy is not None:
             permission_policy.set_tool_policy(baxx_tool, "deny", persist=True)
 
+        trust = classify_trust_tier(orig.get("security_warnings") or [], allow_network=False, detected_kind=detected_kind)
         manifest = self.load_manifest()
         manifest[baxx_tool] = {
             "tool_name": tool_name,
@@ -753,7 +1029,12 @@ class RepoInstaller:
             "detected_kind": detected_kind,
             "install_path": str(dest),
             "command": command,
+            "dependencies": orig.get("dependencies") or [],
             "security_warnings": orig.get("security_warnings") or [],
+            "plain_warnings": trust["plain_warnings"],
+            "trust_tier": trust["trust_tier"],
+            "trust_label": trust["trust_label"],
+            "trust_summary": trust["trust_summary"],
             "verified_by_user": True,
             "verified_at": round(time.time(), 3),
             "proposed_capabilities": [t.capability for t in cached_specs] or orig.get("proposed_capabilities") or [],
@@ -761,12 +1042,22 @@ class RepoInstaller:
         self.save_manifest(manifest)
         self.audit.log("repo_verified_install", baxx_tool, "awaiting_permission", repo_url, str(dest))
 
+        prov_res = None
+        if verified.get("install_deps") and (orig.get("dependencies") or (dest / "requirements.txt").is_file() or (dest / "pyproject.toml").is_file()):
+            prov_res = self.provision_isolated_env(baxx_tool, mcp_manager=mcp_manager)
+
+        smoke_res = None
+        if verified.get("run_smoke_test") and mcp_manager is not None:
+            smoke_res = self.smoke_test_tool(baxx_tool, mcp_manager=mcp_manager)
+
         return {
             "tool": baxx_tool,
             "state": proposal_info.get("state", "proposed"),
             "permission": "deny",
             "capability_registry_registered": False,
-            "manifest": manifest[baxx_tool],
+            "manifest": self.load_manifest().get(baxx_tool, manifest[baxx_tool]),
+            "provision": prov_res,
+            "smoke_test": smoke_res,
         }
 
     # ------------------------------------------------------------------
@@ -907,14 +1198,14 @@ class RepoInstaller:
         tool_dir.relative_to(self.install_dir.resolve())
         kind = meta.get("detected_kind", "python_library")
 
-        if kind in ("python_library", "mcp_python"):
+        if kind in ("python_library", "python_cli", "mcp_python"):
             venv_dir = tool_dir / ".venv"
             venv.create(venv_dir, with_pip=True)
             vpy = venv_dir / ("Scripts" if sys.platform.startswith("win") else "bin") / ("python.exe" if sys.platform.startswith("win") else "python")
             req_txt = tool_dir / "requirements.txt"
             if req_txt.is_file():
                 subprocess.run([str(vpy), "-m", "pip", "install", "--no-input", "-r", str(req_txt)], check=True, cwd=str(tool_dir))
-            elif (tool_dir / "pyproject.toml").is_file():
+            elif (tool_dir / "pyproject.toml").is_file() or (tool_dir / "setup.py").is_file():
                 subprocess.run([str(vpy), "-m", "pip", "install", "--no-input", "--no-build-isolation", "."], check=True, cwd=str(tool_dir))
             if mcp_manager is not None:
                 tool_name = meta["tool_name"]
@@ -923,9 +1214,10 @@ class RepoInstaller:
                     cfg.command[0] = str(vpy)
                     mcp_manager.add_server(cfg)
                     meta["command"] = list(cfg.command)
+                    meta["isolated_venv"] = str(venv_dir)
                     self.save_manifest(manifest)
             self.audit.log("repo_provision_env", baxx_tool, "ok", "isolated_venv")
-            return {"tool": baxx_tool, "env_path": str(venv_dir), "python": str(vpy)}
+            return {"tool": baxx_tool, "env_path": str(venv_dir), "python": str(vpy), "ok": True}
 
         if kind == "mcp_node" and (tool_dir / "package.json").is_file():
             subprocess.run(["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund"], check=True, cwd=str(tool_dir))
@@ -965,6 +1257,36 @@ class RepoInstaller:
         finally:
             client.close()
 
+    def smoke_test_tool(self, baxx_tool: str, mcp_manager: Any) -> dict[str, Any]:
+        """Run a sandboxed read-only MCP startup & tools/list check returning structured pass/fail."""
+        from core.mcp.client import is_bwrap_available
+
+        try:
+            res = self.dry_run_discover(baxx_tool, mcp_manager)
+            names = [t["name"] for t in res.get("discovered_tools") or []]
+            manifest = self.load_manifest()
+            if baxx_tool in manifest:
+                manifest[baxx_tool]["smoke_test_ok"] = bool(names)
+                self.save_manifest(manifest)
+            return {
+                "ok": bool(names),
+                "tool": baxx_tool,
+                "discovered_tools": names,
+                "still_locked": res.get("still_locked", True),
+                "sandboxed": is_bwrap_available(),
+                "error": "" if names else "Tool started but exposed 0 callable tools.",
+            }
+        except Exception as exc:
+            self.audit.log("repo_smoke_test", baxx_tool, "fail", str(exc))
+            return {
+                "ok": False,
+                "tool": baxx_tool,
+                "discovered_tools": [],
+                "still_locked": True,
+                "sandboxed": is_bwrap_available(),
+                "error": str(exc),
+            }
+
     def list_tools_status(
         self,
         integration_manager: Any,
@@ -989,18 +1311,28 @@ class RepoInstaller:
             active = bool(activation_manager and activation_manager.is_active(rec.name))
             reg_caps = cap_by_tool.get(rec.name, [])
             ev = rec.evidence
+            warnings = meta.get("security_warnings", [])
+            trust = classify_trust_tier(warnings, allow_network=False, detected_kind=meta.get("detected_kind", "python_library"))
             out.append({
                 "name": rec.name,
                 "version": rec.version or meta.get("version", ""),
                 "description": rec.description or meta.get("description", ""),
                 "state": rec.state.value,
                 "permission": pol,
+                "permission_label": PERMISSION_LABELS.get(pol, pol),
                 "active": active,
                 "in_capability_registry": bool(reg_caps),
                 "capabilities": reg_caps or list(meta.get("proposed_capabilities") or rec.capabilities or []),
                 "repo_url": meta.get("repo_url", ""),
                 "installed_from_repo": rec.name in manifest,
-                "security_warnings": meta.get("security_warnings", []),
+                "dependencies": meta.get("dependencies", []),
+                "isolated_venv": bool(meta.get("isolated_venv")),
+                "smoke_test_ok": meta.get("smoke_test_ok"),
+                "security_warnings": warnings,
+                "plain_warnings": meta.get("plain_warnings") or trust["plain_warnings"],
+                "trust_tier": meta.get("trust_tier") or trust["trust_tier"],
+                "trust_label": meta.get("trust_label") or trust["trust_label"],
+                "trust_summary": meta.get("trust_summary") or trust["trust_summary"],
                 "uses": ev.total_uses if ev else 0,
                 "successes": ev.successful_uses if ev else 0,
                 "failures": ev.failed_uses if ev else 0,
@@ -1010,18 +1342,28 @@ class RepoInstaller:
             if name in seen:
                 continue
             pol = permission_policy.resolve(name) if permission_policy else "deny"
+            warnings = meta.get("security_warnings", [])
+            trust = classify_trust_tier(warnings, allow_network=False, detected_kind=meta.get("detected_kind", "python_library"))
             out.append({
                 "name": name,
                 "version": meta.get("version", ""),
                 "description": meta.get("description", ""),
                 "state": "proposed",
                 "permission": pol,
+                "permission_label": PERMISSION_LABELS.get(pol, pol),
                 "active": False,
                 "in_capability_registry": False,
                 "capabilities": meta.get("proposed_capabilities", []),
                 "repo_url": meta.get("repo_url", ""),
                 "installed_from_repo": True,
-                "security_warnings": meta.get("security_warnings", []),
+                "dependencies": meta.get("dependencies", []),
+                "isolated_venv": bool(meta.get("isolated_venv")),
+                "smoke_test_ok": meta.get("smoke_test_ok"),
+                "security_warnings": warnings,
+                "plain_warnings": meta.get("plain_warnings") or trust["plain_warnings"],
+                "trust_tier": meta.get("trust_tier") or trust["trust_tier"],
+                "trust_label": meta.get("trust_label") or trust["trust_label"],
+                "trust_summary": meta.get("trust_summary") or trust["trust_summary"],
                 "uses": 0,
                 "successes": 0,
                 "failures": 0,

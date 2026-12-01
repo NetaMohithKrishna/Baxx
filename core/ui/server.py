@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import secrets
 import tempfile
 import threading
 import time
+from dataclasses import asdict
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
-from core.installer import RepoInstaller
+from core.installer import RepoInstaller, get_catalog_entry, search_catalog
 from core.integration.security import redact_secrets
 
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
@@ -69,6 +72,7 @@ class BaxxUIApp:
         self.last_activity = time.monotonic()
         self.httpd: ThreadingHTTPServer | None = None
         self._closed = threading.Event()
+        self._chat_lock = threading.Lock()
 
     def touch(self) -> None:
         self.last_activity = time.monotonic()
@@ -120,6 +124,21 @@ class BaxxUIApp:
     @property
     def mcp(self):
         return getattr(self.baxx, "mcp_manager", None)
+
+    @property
+    def profiles(self):
+        pm = getattr(self.baxx, "profile_manager", None)
+        if pm is None:
+            from core.profiles import ProfileManager
+            pm = ProfileManager()
+            if self.baxx is not None:
+                self.baxx.profile_manager = pm
+        return pm
+
+    def _serialize_profile(self, prof) -> dict[str, Any]:
+        d = asdict(prof)
+        d["docs_dir"] = str(self.profiles.docs_dir(prof.id))
+        return d
 
     def read_audit_tail(self, limit: int = 50) -> list[dict[str, Any]]:
         audit_path = getattr(getattr(self.gate, "audit", None), "path", None) or self.installer.audit.path
@@ -276,6 +295,61 @@ def make_handler(app: BaxxUIApp):
                     self._send_json({"events": app.read_audit_tail(50)})
                     return
 
+                if path == "/api/catalog":
+                    qs = parse_qs(urlparse(self.path).query)
+                    q = (qs.get("q") or [""])[0]
+                    category = (qs.get("category") or [""])[0]
+                    self._send_json({"entries": search_catalog(query=q, category=category)})
+                    return
+
+                if path == "/api/profiles":
+                    pm = app.profiles
+                    active = pm.get_active()
+                    self._send_json({
+                        "active_id": active.id,
+                        "active": app._serialize_profile(active),
+                        "profiles": [app._serialize_profile(p) for p in pm.list_profiles()],
+                    })
+                    return
+
+                if path == "/api/notes":
+                    from tools.obsidian import ObsidianVault
+                    qs = parse_qs(urlparse(self.path).query)
+                    name = (qs.get("name") or [""])[0].strip()
+                    q = (qs.get("q") or [""])[0].strip()
+                    folder = (qs.get("folder") or [""])[0].strip()
+                    vault = ObsidianVault()
+                    if name:
+                        self._send_json({"name": name, "content": vault.read_note(name)})
+                    elif q:
+                        self._send_json({"query": q, "matches": vault.search_notes(q)})
+                    else:
+                        self._send_json({
+                            "notes": vault.list_notes(folder),
+                            "vault_root": str(vault.root),
+                        })
+                    return
+
+                if path == "/api/rag":
+                    from tools.rag import LocalRAG
+                    rag = LocalRAG()
+                    active = app.profiles.get_active()
+                    ns = active.rag_namespace or None
+                    self._send_json({
+                        "status": rag.status(),
+                        "active_profile_id": active.id,
+                        "active_namespace": ns or "",
+                        "documents": rag.list_documents(source_prefix=ns),
+                        "all_documents": rag.list_documents(),
+                    })
+                    return
+
+                if path == "/api/setup/status":
+                    from core.setup_wizard import setup_status
+                    rt = getattr(app.baxx, "runtime", None) if app.baxx else None
+                    self._send_json(setup_status(runtime=rt))
+                    return
+
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             except Exception as exc:
                 self._send_json({"error": f"{type(exc).__name__}: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -318,6 +392,26 @@ def make_handler(app: BaxxUIApp):
 
                 data = self._read_json()
 
+                if path == "/api/repo/fetch-url":
+                    catalog_id = str(data.get("catalog_id") or "").strip()
+                    repo_url = str(data.get("url") or "").strip()
+                    entry = None
+                    if catalog_id and not repo_url:
+                        entry = get_catalog_entry(catalog_id)
+                        if entry is None:
+                            self._send_json({"error": f"Unknown catalog item: {catalog_id!r}"}, HTTPStatus.BAD_REQUEST)
+                            return
+                        repo_url = entry["repo_url"]
+                    if not repo_url:
+                        self._send_json({"error": "Please provide a GitHub repository URL or catalog_id."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    proposal = app.installer.inspect_github_repo(repo_url)
+                    payload: dict[str, Any] = {"proposal": proposal.to_dict()}
+                    if entry:
+                        payload["catalog_entry"] = entry
+                    self._send_json(payload)
+                    return
+
                 if path == "/api/repo/verify-install":
                     staging_id = str(data.get("staging_id") or "")
                     res = app.installer.verify_and_install(
@@ -350,7 +444,7 @@ def make_handler(app: BaxxUIApp):
                     self._send_json(res)
                     return
 
-                if path == "/api/tools/deny":
+                if path in ("/api/tools/deny", "/api/tools/revoke"):
                     tool = str(data.get("tool") or "").strip()
                     res = app.installer.revoke_permission(
                         baxx_tool=tool,
@@ -385,9 +479,15 @@ def make_handler(app: BaxxUIApp):
                     self._send_json(res)
                     return
 
-                if path == "/api/tools/provision-env":
+                if path in ("/api/tools/provision-env", "/api/tools/provision"):
                     tool = str(data.get("tool") or "").strip()
                     res = app.installer.provision_isolated_env(baxx_tool=tool, mcp_manager=app.mcp)
+                    self._send_json(res)
+                    return
+
+                if path == "/api/tools/smoke-test":
+                    tool = str(data.get("tool") or "").strip()
+                    res = app.installer.smoke_test_tool(baxx_tool=tool, mcp_manager=app.mcp)
                     self._send_json(res)
                     return
 
@@ -402,6 +502,200 @@ def make_handler(app: BaxxUIApp):
                         integration_manager=app.im,
                     )
                     self._send_json({"removed": removed, "tool": tool})
+                    return
+
+                if path == "/api/chat":
+                    msg = str(data.get("message") or "").strip()
+                    if not msg:
+                        self._send_json({"error": "Message cannot be empty."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    approved_once = {
+                        str(t).strip()
+                        for t in (data.get("approved_tools") or [])
+                        if str(t).strip()
+                    }
+                    pending_approval: dict[str, Any] | None = None
+                    buf = io.StringIO()
+                    with app._chat_lock:
+                        prev_quiet = getattr(app.baxx, "quiet_telemetry", False)
+                        pol = app.pol
+                        prev_confirm = getattr(pol, "confirm_interactive", None) if pol else None
+
+                        def _web_confirm(tool: str, capability: str | None = None, detail: str = "") -> bool:
+                            nonlocal pending_approval
+                            if tool in approved_once or (capability and capability in approved_once):
+                                return True
+                            if pending_approval is None:
+                                pending_approval = {
+                                    "tool": tool,
+                                    "capability": capability or "",
+                                    "detail": detail,
+                                }
+                            return False
+
+                        try:
+                            app.baxx.quiet_telemetry = True
+                            if pol is not None and prev_confirm is not None:
+                                pol.confirm_interactive = _web_confirm
+                            with contextlib.redirect_stdout(buf):
+                                app.baxx.handle(msg)
+                        finally:
+                            app.baxx.quiet_telemetry = prev_quiet
+                            if pol is not None and prev_confirm is not None:
+                                pol.confirm_interactive = prev_confirm
+
+                    raw_reply = buf.getvalue().strip()
+                    if raw_reply.startswith("Baxx: "):
+                        raw_reply = raw_reply[6:].strip()
+                    active = app.profiles.get_active()
+                    self._send_json({
+                        "ok": True,
+                        "reply": raw_reply or "(done)",
+                        "approval_needed": pending_approval,
+                        "active_profile": app._serialize_profile(active),
+                    })
+                    return
+
+                if path == "/api/profiles":
+                    pm = app.profiles
+                    prompt = str(data.get("prompt") or data.get("system_prompt") or "").strip()
+                    name = str(data.get("name") or "").strip()
+                    mode = str(data.get("mode") or "").strip().lower()
+                    if mode == "from_prompt" or (not name and prompt):
+                        avail = [t.server for t in app.mcp.all_tools()] if app.mcp else []
+                        prof = pm.create_from_prompt(prompt, available_tools=sorted(set(avail)))
+                    else:
+                        if not name:
+                            self._send_json({"error": "Profile name or goal prompt is required."}, HTTPStatus.BAD_REQUEST)
+                            return
+                        allowed = data.get("allowed_tools") or []
+                        prof = pm.create_profile(
+                            name=name,
+                            system_prompt=prompt or f"You are {name}, a helpful local AI assistant.",
+                            description=str(data.get("description") or "").strip(),
+                            allowed_tools=[str(x).strip() for x in allowed if str(x).strip()],
+                            rag_namespace=data.get("rag_namespace"),
+                            activate=bool(data.get("activate", True)),
+                        )
+                    self._send_json({
+                        "ok": True,
+                        "active_id": pm.get_active().id,
+                        "profile": app._serialize_profile(prof),
+                    })
+                    return
+
+                if path == "/api/profiles/activate":
+                    pid = str(data.get("id") or "").strip()
+                    prof = app.profiles.set_active(pid)
+                    self._send_json({"ok": True, "active_id": prof.id, "profile": app._serialize_profile(prof)})
+                    return
+
+                if path == "/api/profiles/delete":
+                    pid = str(data.get("id") or "").strip()
+                    deleted = app.profiles.delete_profile(pid)
+                    self._send_json({"ok": True, "deleted": deleted, "active_id": app.profiles.get_active().id})
+                    return
+
+                if path == "/api/notes":
+                    from tools.obsidian import ObsidianVault
+                    name = str(data.get("name") or "").strip()
+                    content = str(data.get("content") or "")
+                    if not name:
+                        self._send_json({"error": "Note name is required."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    msg = ObsidianVault().write_note(name, content, append=bool(data.get("append", False)))
+                    self._send_json({"ok": True, "message": msg, "name": name})
+                    return
+
+                if path == "/api/rag/index":
+                    from tools.rag import LocalRAG
+                    rag = LocalRAG()
+                    active = app.profiles.get_active()
+                    ns = str(data.get("namespace") if "namespace" in data else (active.rag_namespace or "")).strip()
+                    directory = str(data.get("directory") or "").strip()
+                    if directory:
+                        res = rag.index_directory(directory)
+                        self._send_json({"ok": True, **res})
+                        return
+                    title = str(data.get("title") or "").strip()
+                    text = str(data.get("text") or "")
+                    if not title or not text.strip():
+                        self._send_json({"error": "Provide both document title and text (or directory)."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    safe_name = Path(title.replace("\\", "/")).name
+                    source = f"{ns}{safe_name}" if ns else safe_name
+                    chunks = rag.index_text(text=text, source=source, title=title)
+                    self._send_json({"ok": True, "source": source, "chunks": chunks})
+                    return
+
+                if path == "/api/rag/query":
+                    from tools.rag import LocalRAG
+                    rag = LocalRAG()
+                    query = str(data.get("query") or "").strip()
+                    if not query:
+                        self._send_json({"error": "Query cannot be empty."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    active = app.profiles.get_active()
+                    ns = data.get("namespace") if "namespace" in data else (active.rag_namespace or None)
+                    top_k = max(1, min(10, int(data.get("top_k") or 4)))
+                    results = rag.query(query, top_k=top_k, source_prefix=ns or None)
+                    self._send_json({"ok": True, "query": query, "namespace": ns or "", "results": results})
+                    return
+
+                if path == "/api/research":
+                    query = str(data.get("query") or "").strip()
+                    deep = bool(data.get("deep", False))
+                    if not query:
+                        self._send_json({"error": "Research query cannot be empty."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                        allowed, reason = app.gate.check("research", detail=query[:80])
+                        if not allowed:
+                            self._send_json(
+                                {"error": f"Research blocked by permissions: {reason}"},
+                                HTTPStatus.FORBIDDEN,
+                            )
+                            return
+                    rt = getattr(app.baxx, "runtime", None)
+                    if rt is not None and not rt.is_healthy():
+                        if getattr(rt, "server_path", None) and getattr(rt, "model_path", None) and Path(rt.model_path).is_file():
+                            rt.start()
+                    if deep:
+                        r = app.baxx._get_deep_research_manager().research(query)
+                    else:
+                        r = app.baxx._get_research_manager().research(query)
+                    sources = []
+                    for s in getattr(r, "sources", ()) or ():
+                        sources.append({
+                            "title": getattr(s, "title", ""),
+                            "url": getattr(s, "url", ""),
+                            "snippet": getattr(s, "snippet", "")[:240],
+                        })
+                    self._send_json({
+                        "ok": True,
+                        "query": query,
+                        "answer": getattr(r, "answer", str(r)),
+                        "sources": sources,
+                    })
+                    return
+
+                if path == "/api/setup/download-model":
+                    from core.setup_wizard import download_recommended_model
+                    model_id = str(data.get("model_id") or "").strip() or None
+                    res = download_recommended_model(model_id=model_id)
+                    rt = getattr(app.baxx, "runtime", None)
+                    if rt is not None and res.get("path"):
+                        rt.model_path = Path(res["path"])
+                    self._send_json(res)
+                    return
+
+                if path == "/api/setup/install-engine":
+                    from core.setup_wizard import download_llama_server
+                    res = download_llama_server()
+                    rt = getattr(app.baxx, "runtime", None)
+                    if rt is not None and res.get("path"):
+                        rt.server_path = str(res["path"])
+                    self._send_json(res)
                     return
 
                 if path == "/api/ui/shutdown":
