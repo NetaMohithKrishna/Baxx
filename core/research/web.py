@@ -63,7 +63,7 @@ class WebSearchProvider:
     )
 
     def __init__(self) -> None:
-        self.timeout = 4
+        self.timeout = 6
 
     # ------------------------------------------------------------------
     # DDGS layer (unchanged behavior)
@@ -174,15 +174,16 @@ class WebSearchProvider:
         terms = cls._significant_terms(query)
         if not terms:
             return True
+        needed = min(2, len(terms))
         for r in results:
             haystack = (
                 str(r.get("title") or "")
                 + " "
                 + str(r.get("body") or "")
             ).lower()
-            for term in terms:
-                if term in haystack:
-                    return True
+            matched = sum(1 for term in terms if term in haystack)
+            if matched >= needed:
+                return True
         return False
 
     @classmethod

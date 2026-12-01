@@ -544,6 +544,36 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
         self.assertEqual(seen_queries[0], "nvidia newest news")
         self.assertIn("What changed in GPUs?", seen_queries)
 
+        # DeepResearchManager._merge_evidence must NOT drop high-relevance secondary news/web
+        sec_ev = RetrievedEvidence(
+            rank=1, score=0.95, final_score=0.95, retrieval_score=0.95, authority_score=0.5,
+            source_index=1, source_rank=1, title="Repocharts Top Repos", url="https://repocharts.com/",
+            domain="repocharts.com", evidence_level="secondary", header=None, parent_headers=[],
+            content="build-your-own-x 566,543 stars",
+        )
+        weak_hi_1 = RetrievedEvidence(
+            rank=1, score=0.15, final_score=0.15, retrieval_score=0.15, authority_score=0.9,
+            source_index=1, source_rank=1, title="Paper 1", url="https://arxiv.org/abs/1",
+            domain="arxiv.org", evidence_level="research", header=None, parent_headers=[], content="paper1",
+        )
+        weak_hi_2 = RetrievedEvidence(
+            rank=2, score=0.10, final_score=0.10, retrieval_score=0.10, authority_score=0.9,
+            source_index=2, source_rank=2, title="Paper 2", url="https://arxiv.org/abs/2",
+            domain="arxiv.org", evidence_level="research", header=None, parent_headers=[], content="paper2",
+        )
+        merged = drm._merge_evidence([
+            SimpleNamespace(evidence=[sec_ev, weak_hi_1, weak_hi_2]),
+        ])
+        self.assertEqual(merged[0].url, "https://repocharts.com/")
+
+        # Wikipedia fallback rejects shallow 1-term off-topic hits like PHPMailer for popular repo queries
+        self.assertFalse(
+            WebSearchProvider._wikipedia_results_are_relevant(
+                "github's most popular repo and why?",
+                [{"title": "PHPMailer", "body": "PHPMailer is hosted on GitHub as a mail library."}],
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

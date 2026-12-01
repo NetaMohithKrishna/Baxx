@@ -106,7 +106,7 @@ class DeepResearchManager:
     @staticmethod
     def _evidence_quality(
         item: RetrievedEvidence,
-    ) -> tuple:
+    ) -> float:
         level_weight = {
             "primary_or_official": 4,
             "research": 3,
@@ -133,10 +133,10 @@ class DeepResearchManager:
         if score is None:
             score = 0.0
 
-        return (
-            authority,
-            float(score),
-        )
+        # Prioritize actual semantic relevance (score) while giving a modest
+        # tie-break nudge to higher-authority sources rather than letting
+        # off-topic high-authority pages crowd out relevant news/web answers.
+        return float(score) + 0.08 * authority
 
     def _merge_evidence(
         self,
@@ -169,32 +169,7 @@ class DeepResearchManager:
             unique.values()
         )
 
-        # Quality floor: if we have 2+ high-authority sources, drop
-        # secondary/wiki-only results. They add noise to the synthesis
-        # prompt without adding support, and dilute the effective
-        # research quality.
-        _HIGH_QUALITY_LEVELS = {
-            "primary_or_official",
-            "research",
-            "vendor_or_primary",
-        }
-        high_count = sum(
-            1 for c in candidates
-            if c.evidence_level in _HIGH_QUALITY_LEVELS
-        )
-        if high_count >= 2:
-            candidates = [
-                c for c in candidates
-                if c.evidence_level in _HIGH_QUALITY_LEVELS
-            ]
-            logger.info(
-                "Quality floor applied: kept %d high-authority sources, "
-                "dropped %d secondary sources.",
-                len(candidates),
-                len(unique) - len(candidates),
-            )
-
-        # Authority-first global ordering.
+        # Relevance-weighted global ordering (keeps relevant secondary/news sources).
         candidates.sort(
             key=self._evidence_quality,
             reverse=True,

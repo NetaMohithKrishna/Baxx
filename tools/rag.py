@@ -44,7 +44,13 @@ class LocalRAG:
         if self._model is None:
             os.environ.setdefault("HF_HUB_OFFLINE", "1")
             from sentence_transformers import SentenceTransformer
-            self._model = SentenceTransformer("all-MiniLM-L6-v2")
+            try:
+                self._model = SentenceTransformer("all-MiniLM-L6-v2")
+            except RuntimeError as exc:
+                if "out of memory" in str(exc).lower() or "cuda" in str(exc).lower():
+                    self._model = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
+                else:
+                    raise
         return self._model
 
     def _init_db(self) -> None:
