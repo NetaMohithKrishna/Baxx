@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to Baxx are documented in this file.
+
+## [3.1.0] - 2026-12-01
+
+### Security & Isolation
+- **Zero-trust `ToolGate` (`enforce`) + `PermissionPolicy` (`default_policy=deny`):** Every built-in tool, MCP tool, and coding agent invocation is gated, audited in `data/audit.jsonl`, and protected with interactive `[y/N]` prompts for `ask` policies.
+- **Layered OS sandboxing (`bubblewrap`):** Shared `build_bwrap_command` / `wrap_sandbox_command` in `core/integration/security.py` isolates MCP stdio servers, `TestRunner`, `AiderBackend`, and `MiniSWEBackend` (read-only `review_dir`), stripping host secrets via `build_safe_child_env` and hiding `$HOME` with `--tmpfs`.
+- **Whole-system wrappers:** Added `scripts/baxx-sandbox` (with read-only sibling `llama.cpp` + CUDA `/dev/nvidia*` binding), `Dockerfile` (non-root `uid=1000`, CPU-PyTorch layer caching), `docker-compose.yml` (`read_only: true`, `cap_drop: ALL`, `no-new-privileges:true`), and `setup.sh --isolated`.
+- **SSRF, path & `0600` protections:** Private/loopback IP & redirect guards on web research and MCP HTTP clients, symlink checks on Obsidian notes, and atomic `0600` file permissions across memory, permissions, integration records, RAG SQLite DB, staging proposals, and installed tool manifests.
+
+### Web UI & Safe Git Repo Installer (`/ui`)
+- Added local-only (`127.0.0.1`) CSRF-protected Web UI (`core/ui/server.py`, `core/ui/static/index.html`) for inspecting `.zip` / `.tar.gz` / `.tgz` Git repo archives statically (AST only, zero execution).
+- Added `setup.py` / `pyproject.toml` / `package.json` metadata extraction, Markdown/RST separator filtering for README descriptions, per-function selection checkboxes for Python libraries, and locked installs (`deny`) requiring explicit user approval before entering `CapabilityRegistry`.
+- Fixed `/ui` HTTP/1.1 port lifecycle with `Connection: close`, `daemon_threads = True`, `allow_reuse_address = True`, `/ui [port|keep|stop]`, `Close & Lock UI` browser button, idle auto-shutdown, and automatic shutdown on prompt transitions, `/exit`, `atexit`, `SIGTERM`, and `SIGHUP`.
+
+### Canonical NLU, Routing & Developer Experience
+- Unified math normalization (`core/nlu/normalizer.py`) with word boundaries, `^` → `**`, and `multiply`/`divide`/`add`/`subtract` phrasings across `Router`, `Canonicalizer`, `IntentEngine`, and `CapabilityDispatcher.dispatch_compound`.
+- Preserved leading indentation on multiline MCP outputs (e.g., ASCII art) in CLI responses.
+- Improved capability query detection, search query cleaning, Windows launcher helpers (`scripts/setup.ps1`, `scripts/baxx-win.bat`), and full test/audit coverage.

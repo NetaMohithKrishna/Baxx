@@ -33,7 +33,7 @@ ENV BAXX_TOOL_GATE=enforce \
     BAXX_UI_PORT=8765
 
 # Copy Baxx runtime code (no host user files or secrets included)
-COPY baxx.py permissions.json pytest.ini /app/
+COPY baxx.py verify_all.py pyproject.toml permissions.json pytest.ini LICENSE README.md /app/
 COPY core/ /app/core/
 COPY tools/ /app/tools/
 COPY scripts/ /app/scripts/

@@ -150,24 +150,44 @@ def run_tier1_core_subsystems():
         harness.assert_test("tier1_gate", "off_mode", f"off_always_allows_{i}", ok and "off" in reason)
 
     for i in range(10):
-        ok, reason = gate_dry.check(f"tool_{i}")
-        harness.assert_test("tier1_gate", "dry_mode", f"dry_always_allows_{i}", ok)
+        res = gate_dry.invoke(f"tool_{i}", lambda: "ok")
+        harness.assert_test("tier1_gate", "dry_mode", f"dry_always_allows_{i}", res == "ok")
 
-    # Enforce mode mock tests
+    # Enforce mode mock tests (isolated temp permissions allowing active_tool_1/2)
     class MockActivation:
         def __init__(self, active_set):
             self._active = set(active_set)
         def is_active(self, tool):
             return tool in self._active
 
+    class MockIntegration:
+        def __init__(self, allowed_set):
+            self._allowed = set(allowed_set)
+        def is_integrated(self, tool):
+            return tool in self._allowed
+
+    gate_perm_tmp = tempfile.TemporaryDirectory()
+    gate_perm_path = Path(gate_perm_tmp.name) / "permissions.json"
+    gate_perm_path.write_text(
+        json.dumps({"version": 1, "default_policy": "deny", "tools": {"active_tool_1": "allow", "active_tool_2": "allow"}}),
+        encoding="utf-8",
+    )
     mock_act = MockActivation(["active_tool_1", "active_tool_2"])
-    gate_mock_enforce = ToolGate(activation=mock_act, mode="enforce")
+    mock_int = MockIntegration(["active_tool_1", "active_tool_2"])
+    gate_mock_enforce = ToolGate(
+        activation=mock_act,
+        integration=mock_int,
+        mode="enforce",
+        permissions_path=gate_perm_path,
+        audit_path=Path(gate_perm_tmp.name) / "audit.jsonl",
+    )
 
     for t_name, exp_allowed in [("active_tool_1", True), ("active_tool_2", True), ("inactive_tool_1", False), ("inactive_tool_2", False)]:
         ok, reason = gate_mock_enforce.check(t_name)
         harness.assert_test("tier1_gate", "enforce_mode", f"enforce_{t_name}", ok == exp_allowed)
+    gate_perm_tmp.cleanup()
 
-    # Fail-open resilience tests
+    # Fail-closed resilience tests on activation/policy exceptions in enforce mode
     class BrokenActivation:
         def is_active(self, tool):
             raise RuntimeError("Database disconnected!")
@@ -175,7 +195,7 @@ def run_tier1_core_subsystems():
     broken_gate = ToolGate(activation=BrokenActivation(), mode="enforce")
     for i in range(6):
         ok, reason = broken_gate.check(f"resilient_{i}")
-        harness.assert_test("tier1_gate", "fail_open", f"fail_open_on_exception_{i}", ok)
+        harness.assert_test("tier1_gate", "fail_closed", f"fail_closed_on_exception_{i}", (not ok) and "activation:error:" in reason)
 
     for i in range(10):
         harness.assert_test("tier1_gate", "resolve_mode", f"resolve_{i}", ToolGate(mode="dry-run").mode == "dry-run")

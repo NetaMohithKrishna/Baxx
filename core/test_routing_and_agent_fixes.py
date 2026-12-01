@@ -383,6 +383,7 @@ class CanonicalNLUAllScenariosTests(unittest.TestCase):
     def test_compound_dispatch_uses_canonical_math_and_search_cleaner(self):
         self.assertEqual(Baxx._clean_search_query("find information about ESP32 pinout"), "ESP32 pinout")
         self.assertEqual(Baxx._clean_search_query("find info on ESP32"), "ESP32")
+        self.assertEqual(Baxx._clean_search_query("find information about baxx"), "baxx")
 
         b = Baxx()
         try:
