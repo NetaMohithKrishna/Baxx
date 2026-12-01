@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -11,7 +12,7 @@ from typing import Any
 
 from core.config import BASE_DIR
 
-DEFAULT_PROFILES_PATH = BASE_DIR / "data" / "profiles.json"
+DEFAULT_PROFILES_PATH = Path(os.environ.get("BAXX_PROFILES_FILE", str(BASE_DIR / "data" / "profiles.json")))
 DEFAULT_PROFILES_DOCS_ROOT = BASE_DIR / "data" / "profiles"
 
 

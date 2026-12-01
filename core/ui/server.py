@@ -676,17 +676,35 @@ def make_handler(app: BaxxUIApp):
                         r = app.baxx._get_deep_research_manager().research(query)
                     else:
                         r = app.baxx._get_research_manager().research(query)
+                    raw_ans = getattr(r, "answer", r)
+                    if hasattr(raw_ans, "answer"):
+                        answer_text = str(getattr(raw_ans, "answer") or "")
+                    else:
+                        answer_text = str(raw_ans or "")
+                    raw_items = (
+                        getattr(r, "sources", None)
+                        or getattr(r, "evidence", None)
+                        or getattr(raw_ans, "evidence", None)
+                        or ()
+                    )
                     sources = []
-                    for s in getattr(r, "sources", ()) or ():
+                    seen_urls: set[str] = set()
+                    for s in raw_items:
+                        u = str(getattr(s, "url", "") or "")
+                        if u and u in seen_urls:
+                            continue
+                        if u:
+                            seen_urls.add(u)
+                        snip = getattr(s, "snippet", None) or getattr(s, "text", None) or ""
                         sources.append({
-                            "title": getattr(s, "title", ""),
-                            "url": getattr(s, "url", ""),
-                            "snippet": getattr(s, "snippet", "")[:240],
+                            "title": str(getattr(s, "title", "") or u),
+                            "url": u,
+                            "snippet": str(snip)[:240],
                         })
                     self._send_json({
                         "ok": True,
                         "query": query,
-                        "answer": getattr(r, "answer", str(r)),
+                        "answer": answer_text,
                         "sources": sources,
                     })
                     return

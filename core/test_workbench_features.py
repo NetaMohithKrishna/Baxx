@@ -416,12 +416,24 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
                 self.assertIsNone(c3["approval_needed"])
                 self.assertEqual(c3["reply"], "APPROVED_RUN")
 
-                # Research works out-of-the-box when not explicitly denied, and 403 when denied
+                # Research works out-of-the-box when not explicitly denied (normal & deep), and 403 when denied
+                from core.research.synthesizer import ResearchAnswer
+                fake_ev = (SimpleNamespace(title="Example", url="https://example.com", text="Demo snippet"),)
                 fake_baxx._get_research_manager = lambda: SimpleNamespace(
-                    research=lambda q: SimpleNamespace(answer=f"Answer:{q}", sources=[])
+                    research=lambda q: ResearchAnswer(answer=f"Answer:{q}", evidence=fake_ev)
+                )
+                fake_baxx._get_deep_research_manager = lambda: SimpleNamespace(
+                    research=lambda q: SimpleNamespace(
+                        answer=ResearchAnswer(answer=f"Deep:{q}", evidence=fake_ev),
+                        evidence=fake_ev,
+                    )
                 )
                 r_ok = post("/api/research", {"query": "test"})
                 self.assertEqual(r_ok["answer"], "Answer:test")
+                self.assertEqual(r_ok["sources"][0]["url"], "https://example.com")
+                r_deep = post("/api/research", {"query": "test", "deep": True})
+                self.assertEqual(r_deep["answer"], "Deep:test")
+                self.assertEqual(r_deep["sources"][0]["url"], "https://example.com")
 
                 gate.policy.set_tool_policy("research", "deny", persist=True)
                 req_res = urllib.request.Request(

@@ -273,12 +273,14 @@ class MCPManagerAndBaxxIntegrationTests(unittest.TestCase):
             am.activate_tool("mcp:demo", [t.capability for t in tools])
 
             from baxx import Baxx
+            from core.profiles import ProfileManager
             b = Baxx()
             b.mcp_manager = mgr
             b.integration_manager = im
             b.capability_registry = cr
             b.activation_manager = am
             b.tool_gate = gate
+            b.profile_manager = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
 
             try:
                 self.assertTrue(handle_subsystem_command(b, "/mcp list"))
