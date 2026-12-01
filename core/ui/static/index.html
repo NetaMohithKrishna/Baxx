@@ -82,12 +82,80 @@
   .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
   .chat-log {
-    height: 390px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border);
-    border-radius: 10px; padding: 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px;
+    height: 470px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 14px;
   }
-  .msg { max-width: 85%; padding: 10px 14px; border-radius: 10px; white-space: pre-wrap; font-size: 0.94rem; }
-  .msg.user { align-self: flex-end; background: #1e3a5f; border: 1px solid #2563eb; }
-  .msg.baxx { align-self: flex-start; background: var(--panel-2); border: 1px solid var(--border); }
+  .msg {
+    max-width: 88%; padding: 12px 16px; border-radius: 12px; font-size: 0.95rem;
+    line-height: 1.62; animation: fadeIn .16s ease-out;
+  }
+  .msg.user {
+    align-self: flex-end; background: #1e3a5f; border: 1px solid #2563eb;
+    white-space: pre-wrap; color: #f8fafc;
+  }
+  .msg.baxx {
+    align-self: flex-start; width: 100%; max-width: 96%;
+    background: var(--panel-2); border: 1px solid var(--border);
+  }
+  .msg-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-bottom: 6px; font-size: 0.78rem; color: var(--muted); font-weight: 600;
+  }
+  .msg-role { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); }
+  .copy-btn {
+    background: transparent; border: 1px solid var(--border); color: var(--muted);
+    padding: 2px 8px; border-radius: 6px; font-size: 0.74rem; cursor: pointer;
+  }
+  .copy-btn:hover { color: var(--text); border-color: var(--accent); }
+  .md-body p { margin: 0 0 8px; }
+  .md-body p:last-child { margin-bottom: 0; }
+  .md-body h3, .md-body h4 { margin: 10px 0 6px; color: #f8fafc; font-size: 0.98rem; }
+  .md-body ul, .md-body ol { margin: 6px 0 10px; padding-left: 22px; }
+  .md-body li { margin-bottom: 4px; }
+  .md-body code.inline-code {
+    background: rgba(15, 23, 42, 0.9); border: 1px solid var(--border);
+    padding: 1px 5px; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.87em; color: #93c5fd;
+  }
+  .code-wrap {
+    margin: 8px 0 10px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: #070b16;
+  }
+  .code-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 5px 10px; background: #0f172a; border-bottom: 1px solid var(--border);
+    font-size: 0.75rem; color: var(--muted); font-family: ui-monospace, monospace;
+  }
+  .code-wrap pre {
+    margin: 0; padding: 11px 13px; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.86rem; line-height: 1.5; color: #e2e8f0;
+  }
+  pre.ascii-art {
+    margin: 4px 0 0; padding: 10px 12px; background: #070b16; border: 1px solid var(--border);
+    border-radius: 8px; overflow-x: auto; font-family: ui-monospace, monospace; font-size: 0.86rem; line-height: 1.25;
+  }
+  .cite-badge {
+    display: inline-block; padding: 0 5px; margin: 0 2px; border-radius: 5px;
+    background: rgba(56,189,248,.16); border: 1px solid rgba(56,189,248,.35);
+    color: var(--accent); font-size: 0.75rem; font-weight: 600; vertical-align: baseline;
+  }
+  .source-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); margin-top: 12px; }
+  .source-card {
+    display: block; text-decoration: none; color: var(--text); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px;
+  }
+  .source-card:hover { border-color: var(--accent); }
+  .starter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .chip-btn {
+    background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+    padding: 6px 11px; border-radius: 999px; font-size: 0.82rem; cursor: pointer;
+  }
+  .chip-btn:hover { color: var(--text); border-color: var(--accent); }
+  .thinking-dots { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); font-size: 0.88rem; }
+  .thinking-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulseDot 1.1s infinite ease-in-out; }
+  .thinking-dots span:nth-child(2) { animation-delay: .18s; }
+  .thinking-dots span:nth-child(3) { animation-delay: .36s; }
+  @keyframes pulseDot { 0%, 80%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: scale(1); } }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+  #chat-input { min-height: 42px; max-height: 150px; resize: none; line-height: 1.45; }
   .approval-box {
     background: #271f0e; border: 1px solid var(--amber); border-radius: 10px;
     padding: 12px 14px; margin-bottom: 12px;
@@ -138,14 +206,15 @@
           <strong id="chat-profile-name">General Assistant</strong>
           <div class="muted" id="chat-profile-desc">Everyday local assistant with your approved tools.</div>
         </div>
-        <select id="chat-profile-select" style="width: auto; min-width: 200px;"></select>
+        <div class="row">
+          <select id="chat-profile-select" style="width: auto; min-width: 200px;"></select>
+          <button class="btn" id="btn-new-chat" type="button">New Chat</button>
+        </div>
       </div>
-      <div id="chat-log" class="chat-log">
-        <div class="msg baxx">Welcome to Baxx! Ask a question, switch AI Profiles above, or open "Tools &amp; Store" to add new capabilities safely.</div>
-      </div>
+      <div id="chat-log" class="chat-log"></div>
       <div id="chat-approval" class="approval-box" style="display:none;"></div>
-      <form id="chat-form" class="row">
-        <input id="chat-input" type="text" placeholder="Ask Baxx anything…" style="flex:1; min-width:220px;">
+      <form id="chat-form" class="row" style="align-items: flex-end;">
+        <textarea id="chat-input" rows="1" placeholder="Message Baxx… (Enter to send, Shift+Enter for new line)" style="flex:1; min-width:220px;"></textarea>
         <button class="btn primary" type="submit" id="chat-send">Send</button>
       </form>
     </div>
@@ -481,20 +550,272 @@ document.getElementById("chat-profile-select").addEventListener("change", async 
   } catch (err) { banner(err.message, "err"); }
 });
 
+function makeCopyButton(getText, label = "Copy") {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "copy-btn";
+  b.textContent = label;
+  b.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(getText());
+      b.textContent = "Copied!";
+      setTimeout(() => { b.textContent = label; }, 1400);
+    } catch (e) {}
+  };
+  return b;
+}
+
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /(\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`\n]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|\[S\d+\])/g;
+  let last = 0;
+  let m;
+  while ((m = tokenRe.exec(text)) !== null) {
+    if (m.index > last) {
+      parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+    }
+    const tok = m[0];
+    if (tok.startsWith("**") && tok.endsWith("**")) {
+      const st = document.createElement("strong");
+      st.textContent = tok.slice(2, -2);
+      parent.appendChild(st);
+    } else if (tok.startsWith("*") && tok.endsWith("*")) {
+      const em = document.createElement("em");
+      em.textContent = tok.slice(1, -1);
+      parent.appendChild(em);
+    } else if (tok.startsWith("`") && tok.endsWith("`")) {
+      const cd = document.createElement("code");
+      cd.className = "inline-code";
+      cd.textContent = tok.slice(1, -1);
+      parent.appendChild(cd);
+    } else if (tok.startsWith("[S") && tok.endsWith("]")) {
+      const sp = document.createElement("span");
+      sp.className = "cite-badge";
+      sp.textContent = tok;
+      parent.appendChild(sp);
+    } else {
+      const lm = tok.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
+      if (lm) {
+        const a = document.createElement("a");
+        a.href = lm[2];
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.style.color = "var(--accent)";
+        a.textContent = lm[1];
+        parent.appendChild(a);
+      } else {
+        parent.appendChild(document.createTextNode(tok));
+      }
+    }
+    last = m.index + tok.length;
+  }
+  if (last < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+}
+
+function looksLikeAsciiArt(text) {
+  const lines = String(text || "").split("\n");
+  if (lines.length < 3 || text.includes("```")) return false;
+  const indentedOrSymbol = lines.filter(l => (/^\s{2,}\S/.test(l) || /[|_\/\\]{3,}/.test(l))).length;
+  return indentedOrSymbol >= 2 && !lines.some(l => /^#{1,4}\s/.test(l));
+}
+
+function renderMarkdownSafe(text) {
+  const wrap = document.createElement("div");
+  wrap.className = "md-body";
+  const raw = String(text || "").replace(/\r\n/g, "\n");
+  if (looksLikeAsciiArt(raw)) {
+    const pre = document.createElement("pre");
+    pre.className = "ascii-art";
+    pre.textContent = raw;
+    wrap.appendChild(pre);
+    return wrap;
+  }
+
+  const lines = raw.split("\n");
+  let i = 0;
+  let listEl = null;
+  let listTag = "";
+  let paraLines = [];
+
+  function flushPara() {
+    if (!paraLines.length) return;
+    const p = document.createElement("p");
+    paraLines.forEach((ln, idx) => {
+      if (idx > 0) p.appendChild(document.createElement("br"));
+      appendInlineMarkdown(p, ln);
+    });
+    wrap.appendChild(p);
+    paraLines = [];
+  }
+  function flushList() {
+    if (listEl) { wrap.appendChild(listEl); listEl = null; listTag = ""; }
+  }
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = line.match(/^```([A-Za-z0-9_+-]*)\s*$/);
+    if (fence) {
+      flushPara(); flushList();
+      const lang = fence[1] || "code";
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      const codeText = codeLines.join("\n");
+      const box = document.createElement("div");
+      box.className = "code-wrap";
+      const bar = document.createElement("div");
+      bar.className = "code-bar";
+      const lspan = document.createElement("span");
+      lspan.textContent = lang;
+      bar.appendChild(lspan);
+      bar.appendChild(makeCopyButton(() => codeText, "Copy code"));
+      const pre = document.createElement("pre");
+      const codeEl = document.createElement("code");
+      codeEl.textContent = codeText;
+      pre.appendChild(codeEl);
+      box.appendChild(bar);
+      box.appendChild(pre);
+      wrap.appendChild(box);
+      i++;
+      continue;
+    }
+
+    const trim = line.trim();
+    if (!trim) {
+      flushPara(); flushList();
+      i++;
+      continue;
+    }
+
+    const hm = trim.match(/^(#{1,4})\s+(.+)$/);
+    if (hm) {
+      flushPara(); flushList();
+      const h = document.createElement(hm[1].length <= 2 ? "h3" : "h4");
+      appendInlineMarkdown(h, hm[2]);
+      wrap.appendChild(h);
+      i++;
+      continue;
+    }
+
+    const ulm = trim.match(/^(?:[-*•])\s+(.+)$/);
+    if (ulm) {
+      flushPara();
+      if (listTag !== "ul") { flushList(); listTag = "ul"; listEl = document.createElement("ul"); }
+      const li = document.createElement("li");
+      appendInlineMarkdown(li, ulm[1]);
+      listEl.appendChild(li);
+      i++;
+      continue;
+    }
+
+    const olm = trim.match(/^\d+(?:\.|(?:\s*[-—]))\s+(.+)$/);
+    if (olm) {
+      flushPara();
+      if (listTag !== "ol") { flushList(); listTag = "ol"; listEl = document.createElement("ol"); }
+      const li = document.createElement("li");
+      appendInlineMarkdown(li, olm[1]);
+      listEl.appendChild(li);
+      i++;
+      continue;
+    }
+
+    flushList();
+    paraLines.push(line);
+    i++;
+  }
+  flushPara();
+  flushList();
+  return wrap;
+}
+
+function renderChatWelcome() {
+  const log = document.getElementById("chat-log");
+  log.innerHTML = "";
+  const div = document.createElement("div");
+  div.className = "msg baxx";
+  const head = document.createElement("div");
+  head.className = "msg-head";
+  const r = document.createElement("span");
+  r.className = "msg-role";
+  r.textContent = "Baxx Assistant";
+  head.appendChild(r);
+  div.appendChild(head);
+  div.appendChild(renderMarkdownSafe("Ask me anything, write code, query your **AI Profile** documents, or switch tools in **Tools & Store**."));
+  const chips = document.createElement("div");
+  chips.className = "starter-chips";
+  ["What can you do?", "Calculate 18% tip on 2450", "Write a Python function to parse CSV cleanly", "Explain how local RAG works"].forEach(prompt => {
+    const cb = document.createElement("button");
+    cb.type = "button";
+    cb.className = "chip-btn";
+    cb.textContent = prompt;
+    cb.onclick = () => {
+      document.getElementById("chat-input").value = prompt;
+      document.getElementById("chat-form").requestSubmit();
+    };
+    chips.appendChild(cb);
+  });
+  div.appendChild(chips);
+  log.appendChild(div);
+}
+
 function appendChatBubble(text, who) {
   const log = document.getElementById("chat-log");
   const div = document.createElement("div");
   div.className = "msg " + (who === "user" ? "user" : "baxx");
-  div.textContent = text;
+  if (who === "user") {
+    div.textContent = text;
+  } else {
+    const head = document.createElement("div");
+    head.className = "msg-head";
+    const role = document.createElement("span");
+    role.className = "msg-role";
+    const pname = (document.getElementById("chat-profile-name") || {}).textContent || "Baxx";
+    role.textContent = "Baxx • " + pname;
+    head.appendChild(role);
+    head.appendChild(makeCopyButton(() => text, "Copy"));
+    div.appendChild(head);
+    div.appendChild(renderMarkdownSafe(text));
+  }
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
+  return div;
+}
+
+function showThinkingIndicator() {
+  const log = document.getElementById("chat-log");
+  const div = document.createElement("div");
+  div.className = "msg baxx";
+  const row = document.createElement("div");
+  row.className = "thinking-dots";
+  row.innerHTML = "<span></span><span></span><span></span>";
+  const lbl = document.createElement("span");
+  lbl.style.marginLeft = "8px";
+  lbl.style.background = "transparent";
+  lbl.style.width = "auto";
+  lbl.style.height = "auto";
+  lbl.textContent = "Baxx is thinking…";
+  row.appendChild(lbl);
+  div.appendChild(row);
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+  return div;
 }
 
 async function sendChat(msg, approvedTools = []) {
   const approvalBox = document.getElementById("chat-approval");
   approvalBox.style.display = "none";
   lastPromptMessage = msg;
-  const res = await apiPost("/api/chat", { message: msg, approved_tools: approvedTools });
+  const loader = showThinkingIndicator();
+  let res;
+  try {
+    res = await apiPost("/api/chat", { message: msg, approved_tools: approvedTools });
+  } finally {
+    if (loader && loader.parentNode) loader.parentNode.removeChild(loader);
+  }
   if (res.reply) appendChatBubble(res.reply, "baxx");
   if (res.approval_needed) {
     const ap = res.approval_needed;
@@ -534,19 +855,39 @@ async function sendChat(msg, approvedTools = []) {
   }
 }
 
+const chatInp = document.getElementById("chat-input");
+chatInp.addEventListener("input", () => {
+  chatInp.style.height = "auto";
+  chatInp.style.height = Math.min(150, chatInp.scrollHeight) + "px";
+});
+chatInp.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    document.getElementById("chat-form").requestSubmit();
+  }
+});
+
+document.getElementById("btn-new-chat").addEventListener("click", async () => {
+  try { await apiPost("/api/chat", { message: "/clear-short" }); } catch (e) {}
+  renderChatWelcome();
+});
+
 document.getElementById("chat-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const inp = document.getElementById("chat-input");
   const msg = inp.value.trim();
   if (!msg) return;
   inp.value = "";
+  inp.style.height = "auto";
   appendChatBubble(msg, "user");
   const btn = document.getElementById("chat-send");
   btn.disabled = true;
   try { await sendChat(msg, []); }
   catch (err) { appendChatBubble("Error: " + err.message, "baxx"); }
-  finally { btn.disabled = false; }
+  finally { btn.disabled = false; chatInp.focus(); }
 });
+
+renderChatWelcome();
 
 document.getElementById("profile-prompt-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -680,29 +1021,69 @@ document.getElementById("research-form").addEventListener("submit", async (e) =>
   const q = document.getElementById("research-q").value.trim();
   if (!q) return;
   const out = document.getElementById("research-out");
-  out.textContent = "Searching & synthesizing…";
+  out.innerHTML = "";
+  const spin = document.createElement("div");
+  spin.className = "thinking-dots";
+  spin.innerHTML = "<span></span><span></span><span></span>";
+  const lbl = document.createElement("span");
+  lbl.style.marginLeft = "8px"; lbl.style.background = "transparent"; lbl.style.width = "auto"; lbl.style.height = "auto";
+  lbl.textContent = "Searching live web & verifying sources…";
+  spin.appendChild(lbl);
+  out.appendChild(spin);
   try {
     const res = await apiPost("/api/research", {
       query: q,
       deep: document.getElementById("research-deep").checked,
     });
     out.innerHTML = "";
-    const pre = document.createElement("pre");
-    pre.className = "out";
-    pre.textContent = res.answer || "(no answer)";
-    out.appendChild(pre);
-    (res.sources || []).forEach(s => {
-      if (s.url && /^https?:\/\//i.test(s.url)) {
+    const panel = document.createElement("div");
+    panel.className = "msg baxx";
+    panel.style.maxWidth = "100%";
+    const head = document.createElement("div");
+    head.className = "msg-head";
+    const title = document.createElement("span");
+    title.className = "msg-role";
+    title.textContent = "Grounded Research Summary";
+    head.appendChild(title);
+    head.appendChild(makeCopyButton(() => res.answer || "", "Copy answer"));
+    panel.appendChild(head);
+    panel.appendChild(renderMarkdownSafe(res.answer || "(no answer)"));
+    out.appendChild(panel);
+
+    const srcs = (res.sources || []).filter(s => s.url && /^https?:\/\//i.test(s.url));
+    if (srcs.length) {
+      const grid = document.createElement("div");
+      grid.className = "source-grid";
+      srcs.forEach((s, idx) => {
         const a = document.createElement("a");
+        a.className = "source-card";
         a.href = s.url;
         a.target = "_blank";
         a.rel = "noopener noreferrer";
-        a.style.display = "block";
-        a.style.color = "var(--accent)";
-        a.textContent = (s.title || s.url);
-        out.appendChild(a);
-      }
-    });
+        const top = document.createElement("div");
+        top.className = "muted";
+        top.style.fontSize = "0.75rem";
+        try { top.textContent = "S" + (idx + 1) + " • " + new URL(s.url).hostname; }
+        catch (err) { top.textContent = "S" + (idx + 1); }
+        const st = document.createElement("strong");
+        st.style.display = "block";
+        st.style.fontSize = "0.86rem";
+        st.style.marginTop = "2px";
+        st.textContent = s.title || s.url;
+        a.appendChild(top);
+        a.appendChild(st);
+        if (s.snippet) {
+          const sn = document.createElement("div");
+          sn.className = "muted";
+          sn.style.fontSize = "0.78rem";
+          sn.style.marginTop = "4px";
+          sn.textContent = s.snippet.slice(0, 120);
+          a.appendChild(sn);
+        }
+        grid.appendChild(a);
+      });
+      out.appendChild(grid);
+    }
   } catch (err) { out.textContent = "Error: " + err.message; }
 });
 

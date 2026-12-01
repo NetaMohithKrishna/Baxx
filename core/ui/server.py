@@ -26,6 +26,32 @@ STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB upload cap
 
 
+def _extract_baxx_reply(raw_stdout: str) -> str:
+    """Extract clean assistant output from captured handle() stdout, stripping runtime noise."""
+    raw = (raw_stdout or "").strip()
+    if not raw:
+        return ""
+    for marker in ("\nBaxx:\n", "\nBaxx: "):
+        idx = raw.rfind(marker)
+        if idx != -1:
+            return raw[idx + len(marker) :].strip()
+    if raw.startswith("Baxx:\n"):
+        return raw[6:].rstrip()
+    if raw.startswith("Baxx: "):
+        return raw[6:].strip()
+    noise_prefixes = (
+        "Thinking...",
+        "Compute plan:",
+        "Starting local LLM runtime...",
+        "Local LLM ready in ",
+    )
+    kept = [
+        ln for ln in raw.splitlines()
+        if not any(ln.lstrip().startswith(p) for p in noise_prefixes)
+    ]
+    return "\n".join(kept).strip()
+
+
 def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], tuple[str, bytes] | None]:
     """Parse multipart/form-data without deprecated cgi module."""
     raw_msg = (
@@ -544,9 +570,7 @@ def make_handler(app: BaxxUIApp):
                             if pol is not None and prev_confirm is not None:
                                 pol.confirm_interactive = prev_confirm
 
-                    raw_reply = buf.getvalue().strip()
-                    if raw_reply.startswith("Baxx: "):
-                        raw_reply = raw_reply[6:].strip()
+                    raw_reply = _extract_baxx_reply(buf.getvalue())
                     active = app.profiles.get_active()
                     self._send_json({
                         "ok": True,

@@ -544,6 +544,17 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
         self.assertEqual(seen_queries[0], "nvidia newest news")
         self.assertIn("What changed in GPUs?", seen_queries)
 
+        from core.ui.server import _extract_baxx_reply
+        noisy = (
+            "Thinking...\n"
+            "Compute plan: {'task_kind': 'llm'}\n"
+            "Starting local LLM runtime...\n"
+            "Local LLM ready in 2.80s\n"
+            "Baxx: ### Hello\n- **Point 1**\n"
+        )
+        self.assertEqual(_extract_baxx_reply(noisy), "### Hello\n- **Point 1**")
+        self.assertEqual(_extract_baxx_reply("Baxx:\n  /|\\\n  _|_"), "  /|\\\n  _|_")
+
         # DeepResearchManager._merge_evidence must NOT drop high-relevance secondary news/web
         sec_ev = RetrievedEvidence(
             rank=1, score=0.95, final_score=0.95, retrieval_score=0.95, authority_score=0.5,

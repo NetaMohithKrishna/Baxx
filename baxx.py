@@ -69,7 +69,7 @@ class Baxx:
             "In normal chat you do NOT have live web search results unless provided in the prompt: "
             "NEVER pretend to search the web, never write '[Searching the web...]', and never invent news articles or URLs. "
             "NEVER append or fabricate 'Memory (...):' lines in your replies. "
-            "Answer accurately and concisely. "
+            "Answer accurately and clearly. For explanations, guides, comparisons, or code, format responses in clean Markdown with short headings, bullet points, bold key terms, and fenced code blocks when helpful. "
             "Use provided memory only when relevant. "
             "Do not invent hardware facts or specifications. "
             "For hardware families with multiple variants, "
