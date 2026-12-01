@@ -67,6 +67,7 @@ class CapabilityDispatcher:
             "memory": ["memory_recall", "memory_write", "memory_delete"],
             "obsidian": ["obsidian_read", "obsidian_write", "obsidian_list"],
             "rag": ["rag_query", "rag_index"],
+            "coding_agent": ["coding_agent"],
         }
         for tool, caps in tools_caps.items():
             try:
@@ -140,7 +141,7 @@ class CapabilityDispatcher:
         tool_name = binding.tool_name
 
         # Enforce ToolGate check (validates activation, integration state & permissions)
-        allowed, reason = self.tool_gate.check(tool_name)
+        allowed, reason = self.tool_gate.check(tool_name, capability=capability)
         if not allowed:
             logger.warning(
                 "ToolGate blocked tool '%s' for capability '%s': %s",
@@ -203,11 +204,11 @@ class CapabilityDispatcher:
 
         action_cues = [
             r"\b(calculate|compute|\d+\s*[\+\-\*\/]\s*\d+)\b",
-            r"\b(what\s+time|time\s+is\s+it|current\s+time|\btime\b)\b",
+            r"\b(what\s+time|tell\s+me\s+(?:the\s+)?time|time\s+is\s+it|current\s+time|\btime\b)\b",
             r"\b(what\s+date|date\s+today|today's\s+date|current\s+date|is\s+the\s+date|\bdate\b)\b",
             r"\b(remember|save|store|retain|keep|record)\b",
             r"\b(forget|delete\s+memory|remove\s+from\s+memory)\b",
-            r"\b(recall|what\s+do\s+you\s+remember|what\s+did\s+i\s+save)\b",
+            r"\b(recall|remind\s+me|what\s+do\s+you\s+remember|what\s+did\s+i\s+save)\b",
             r"\b(what\s+is\s+(?:an?\s+)?(?:esp32|stm32|lora|uart|gpio|pwm)|(?:esp32|stm32|lora)\b)\b",
         ]
         has_cue_1 = any(re.search(cue, p1) for cue in action_cues)

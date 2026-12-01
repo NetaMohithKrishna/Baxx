@@ -61,8 +61,11 @@ models/*.gguf
 data/*.db
 *.bak*
 *.before-*
+*.pre-*
 code_chunk_*
 ALL_CODE.md
+data/audit.jsonl
+data/mcp/
 data/providers/audit.jsonl
 data/providers/quota.json
 data/providers/health.json

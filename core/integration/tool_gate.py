@@ -1,13 +1,9 @@
-"""ToolGate: gate every tool invocation through activation + permission checks.
+"""ToolGate: gate every tool invocation through activation, integration, and permissions.json.
 
 Rollout modes (env var BAXX_TOOL_GATE):
-  off       direct calls, bypass the gate (original behaviour)
-  dry-run   check gates, log decisions, always allow (default)
-  enforce   block calls when activation or permission check fails
-
-Fail-open by design: if a manager is missing, unconfigured, or raises,
-the gate logs and allows. This prevents a misconfigured ActivationManager
-from bricking the CLI.
+  enforce   block calls when activation, integration, or permissions.json denies (default)
+  dry-run   check gates, log decisions, always allow
+  off       direct calls, bypass the gate
 """
 
 from __future__ import annotations
@@ -15,7 +11,10 @@ from __future__ import annotations
 import functools
 import logging
 import os
+from pathlib import Path
 from typing import Any, Callable, Optional
+
+from .security import PermissionPolicy, SecurityAuditLogger
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +22,7 @@ _MODES = {"off", "dry-run", "enforce"}
 _ACTIVE_STATES = {"active", "ready", "idle", "activated"}
 
 
-def resolve_mode(default: str = "dry-run") -> str:
+def resolve_mode(default: str = "enforce") -> str:
     raw = os.environ.get("BAXX_TOOL_GATE", default).strip().lower()
     if raw not in _MODES:
         logger.warning("Unknown BAXX_TOOL_GATE=%r; using %r", raw, default)
@@ -37,16 +36,22 @@ class ToolGate:
         activation: Optional[Any] = None,
         integration: Optional[Any] = None,
         mode: Optional[str] = None,
+        permissions_path: str | Path | None = None,
+        audit_path: str | Path | None = None,
     ) -> None:
         self.activation = activation
         self.integration = integration
         self.mode = (mode or resolve_mode()).lower()
+        self.policy = PermissionPolicy(path=permissions_path)
+        self.audit = SecurityAuditLogger(path=audit_path)
         self._wrapped_count = 0
 
     # -- checks -------------------------------------------------------------
 
     def check_activation(self, tool: str) -> tuple[bool, str]:
         if self.activation is None:
+            if self.mode == "enforce":
+                return False, "activation:no-manager"
             return True, "activation:no-manager"
         for method in ("is_active", "is_activated"):
             fn = getattr(self.activation, method, None)
@@ -56,14 +61,16 @@ class ToolGate:
                     return (r is not False), (
                         "activation:ok" if r else "activation:inactive"
                     )
-                except Exception:
+                except Exception as exc:
+                    if self.mode == "enforce":
+                        return False, f"activation:error:{exc}"
                     continue
         get_record = getattr(self.activation, "get_record", None)
         if callable(get_record):
             try:
                 rec = get_record(tool)
                 if rec is None:
-                    return True, "activation:not-registered"
+                    return (self.mode != "enforce"), "activation:not-registered"
                 state = getattr(rec, "state", None)
                 state_val = getattr(state, "value", state)
                 state_str = str(state_val).lower() if state_val is not None else ""
@@ -71,12 +78,12 @@ class ToolGate:
                     return True, "activation:ok"
                 return False, f"activation:{state_str or 'unknown-state'}"
             except Exception as exc:
-                return True, f"activation:error:{exc}"
-        return True, "activation:unknown"
+                return (self.mode != "enforce"), f"activation:error:{exc}"
+        return (self.mode != "enforce"), "activation:unknown"
 
     def check_permission(self, tool: str, user: str = "local") -> tuple[bool, str]:
         if self.integration is None:
-            return True, "permission:no-manager"
+            return (self.mode != "enforce"), "permission:no-manager"
         for method in ("allows", "check_permission", "is_allowed", "has_permission"):
             fn = getattr(self.integration, method, None)
             if callable(fn):
@@ -88,7 +95,9 @@ class ToolGate:
                     return (r is not False), (
                         "permission:ok" if r else "permission:denied"
                     )
-                except Exception:
+                except Exception as exc:
+                    if self.mode == "enforce":
+                        return False, f"permission:error:{exc}"
                     continue
         is_integrated = getattr(self.integration, "is_integrated", None)
         if callable(is_integrated):
@@ -98,18 +107,55 @@ class ToolGate:
                     return True, "permission:ok"
                 return False, "permission:not-integrated"
             except Exception as exc:
-                return True, f"permission:error:{exc}"
-        return True, "permission:unknown"
+                return (self.mode != "enforce"), f"permission:error:{exc}"
+        get_rec = getattr(self.integration, "get", None)
+        if callable(get_rec):
+            try:
+                rec = get_rec(tool)
+                state = getattr(rec, "state", None)
+                state_val = getattr(state, "value", state)
+                if str(state_val).lower() == "integrated":
+                    return True, "permission:ok"
+                return False, "permission:not-integrated"
+            except Exception as exc:
+                return (self.mode != "enforce"), f"permission:error:{exc}"
+        return (self.mode != "enforce"), "permission:unknown"
 
-    def check(self, tool: str) -> tuple[bool, str]:
+    def check(
+        self,
+        tool: str,
+        capability: Optional[str] = None,
+        detail: str = "",
+    ) -> tuple[bool, str]:
         if self.mode == "off":
             return True, "off"
+
         a_ok, a_reason = self.check_activation(tool)
         if not a_ok:
+            self.audit.log("tool_check", tool, "deny", a_reason, detail)
             return False, a_reason
+
         p_ok, p_reason = self.check_permission(tool)
         if not p_ok:
+            self.audit.log("tool_check", tool, "deny", p_reason, detail)
             return False, p_reason
+
+        pol = self.policy.resolve(tool, capability=capability)
+        if pol == "deny":
+            self.audit.log("tool_check", tool, "deny", "policy:deny", detail)
+            return False, "policy:deny"
+        if pol == "ask":
+            if self.mode == "dry-run":
+                self.audit.log("tool_check", tool, "dry-run-ask", "policy:ask", detail)
+                return True, f"{a_reason}|{p_reason}|policy:ask(dry-run)"
+            confirmed = self.policy.confirm_interactive(tool, capability=capability, detail=detail)
+            if not confirmed:
+                self.audit.log("tool_check", tool, "deny", "policy:confirmation-denied", detail)
+                return False, "policy:confirmation-denied"
+            self.audit.log("tool_check", tool, "allow_confirmed", "policy:ask-approved", detail)
+            return True, f"{a_reason}|{p_reason}"
+
+        self.audit.log("tool_check", tool, "allow", f"{a_reason}|{p_reason}", detail)
         return True, f"{a_reason}|{p_reason}"
 
     # -- invocation ---------------------------------------------------------

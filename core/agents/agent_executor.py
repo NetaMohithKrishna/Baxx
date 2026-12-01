@@ -222,28 +222,57 @@ class AgentExecutor:
     # CODE / TEST / FIX
     # ------------------------------------------------------------------
 
-    def _extract_target_files(self, description: str) -> list[str]:
-        """Find .py paths mentioned in the description; include test
-        files for verification context; fall back to all *.py files.
+    def _extract_target_files(
+        self,
+        description: str,
+        kind: TodoKind | None = None,
+    ) -> list[str]:
+        """Find source/test paths mentioned in the description (including new
+        files not yet created); include workspace context only when modifying
+        existing files or writing tests; fall back to all *.py files.
         """
         import re as _re
-        names = _re.findall(r"[A-Za-z0-9_./-]+\.py\b", description or "")
-        if names:
-            valid = [
-                n for n in names
-                if (self.workspace / n).exists()
-            ]
-            if valid:
-                # Include test files for context. Without them, aider
-                # models like Groq refuse to modify existing functions
-                # because they can't see the expected behavior.
-                test_files = [
-                    f.name for f in sorted(self.workspace.glob("test_*.py"))
-                ]
-                for tf in test_files:
-                    if tf not in valid:
-                        valid.append(tf)
-                return valid[:8]
+        names = _re.findall(
+            r"[A-Za-z0-9_./-]+\.(?:py|js|ts|jsx|tsx|html|css|sh|c|cpp|h|rs|go)\b",
+            description or "",
+        )
+        valid: list[str] = []
+        for n in names:
+            clean = n.lstrip("/")
+            if not clean:
+                continue
+            try:
+                resolved = (self.workspace / clean).resolve()
+                resolved.relative_to(self.workspace)
+            except ValueError:
+                continue
+            if clean not in valid:
+                valid.append(clean)
+
+        if valid:
+            is_test_task = (
+                kind == TodoKind.TEST
+                or any(
+                    Path(v).name.startswith("test_") or v.endswith("_test.py")
+                    for v in valid
+                )
+            )
+            has_existing = any((self.workspace / v).exists() for v in valid)
+
+            if is_test_task:
+                # Authoring tests needs both existing tests and module sources.
+                for pattern in ("test_*.py", "*.py"):
+                    for f in sorted(self.workspace.glob(pattern)):
+                        if f.name not in valid:
+                            valid.append(f.name)
+            elif has_existing or kind in (TodoKind.FIX, TodoKind.COMPLEX):
+                # Editing existing code: attach test files for verification context.
+                for f in sorted(self.workspace.glob("test_*.py")):
+                    if f.name not in valid:
+                        valid.append(f.name)
+            # Brand-new standalone module (e.g. baxx.py): do NOT pull unrelated
+            # workspace files (like game.py) or the local model merges them.
+            return valid[:8]
 
         # Fallback: all .py files in workspace root
         fallback = []
@@ -252,6 +281,19 @@ class AgentExecutor:
             if len(fallback) >= 8:
                 break
         return fallback
+
+    @staticmethod
+    def _record_aider_telemetry(result) -> None:
+        from core.telemetry import telemetry
+        cur = telemetry.get_current()
+        if cur is None:
+            return
+        data = getattr(result, "data", None) or {}
+        provider = data.get("provider")
+        model = data.get("model")
+        if provider and model:
+            mode = "local" if str(provider).startswith("local") else "cloud"
+            cur.record_ai_usage(mode, str(provider), str(model))
 
     def _aider_for_kind(self, kind: TodoKind) -> AiderBackend:
         """Choose chain based on item kind.
@@ -262,17 +304,27 @@ class AgentExecutor:
         chain = self.chain_fix if kind == TodoKind.FIX else self.chain_coding
         return AiderBackend(chain=chain)
 
-    def _execute_test(self, item: TodoItem) -> None:
-        """TEST items just run pytest. No aider, no edit.
+    @staticmethod
+    def _needs_test_authoring(description: str) -> bool:
+        """True if a TEST todo item asks to write/create/add tests rather than just run pytest."""
+        import re as _re
+        lower = (description or "").lower().strip()
+        if _re.search(r"\b(add|write|create|implement|generate|update)\b", lower):
+            return True
+        if _re.search(r"\btest_[A-Za-z0-9_]+\.py\b", lower):
+            return True
+        return False
 
-        If tests pass, mark done. If they fail, this test is a
-        verification step for a prior fix — failure here means the
-        fix didn't work, so mark needs_user.
-        """
+    def _execute_test(self, item: TodoItem) -> None:
+        """Execute a TEST item: author tests via aider if requested, then verify with pytest."""
         if self.dry_run:
             logger.info("[dry-run] would run pytest for: %s", item.description)
             item.record_attempt("dry_run", "skipped")
             item.done("[dry-run] skipped")
+            return
+
+        if self._needs_test_authoring(item.description):
+            self._execute_coding(item)
             return
 
         result = self._run_tests()
@@ -281,12 +333,12 @@ class AgentExecutor:
             result.output,
             "pass" if result.passed else "fail",
         )
-        if result.passed or result.returncode == 5:
-            # exit 5 = no tests collected; treat as pass for TEST verification
+        if result.passed:
             item.done(result.output)
         else:
             item.fail(
-                f"Test verification failed:\n{(result.output or '')[-800:]}"
+                f"Test verification failed (rc={result.returncode}):\n"
+                f"{(result.output or '')[-800:]}"
             )
 
     def _has_unresolved_todos(self, files: list[str]) -> bool:
@@ -316,7 +368,7 @@ class AgentExecutor:
             item.done("[dry-run] skipped")
             return
 
-        files = self._extract_target_files(item.description)
+        files = self._extract_target_files(item.description, kind=item.kind)
         logger.info("complex handoff, target files: %s", files)
 
         # ---- Stage 1: local scaffold ----
@@ -337,6 +389,7 @@ class AgentExecutor:
             timeout=120,
             files=files,
         )
+        self._record_aider_telemetry(scaffold)
         item.record_attempt(
             "local_scaffold", scaffold.output,
             "ok" if scaffold.ok else "fail",
@@ -375,6 +428,7 @@ class AgentExecutor:
             timeout=120,
             files=files,
         )
+        self._record_aider_telemetry(complete)
         item.record_attempt(
             "cloud_complete", complete.output,
             "ok" if complete.ok else "fail",
@@ -423,7 +477,7 @@ class AgentExecutor:
                     f"{pre_output[-1500:]}"
                 )
 
-        target_files = self._extract_target_files(item.description)
+        target_files = self._extract_target_files(item.description, kind=item.kind)
         logger.info("aider target files: %s", target_files)
 
         # Initial attempt
@@ -433,6 +487,7 @@ class AgentExecutor:
             timeout=120,
             files=target_files,
         )
+        self._record_aider_telemetry(result)
         item.record_attempt(
             "aider_initial", result.output, "ok" if result.ok else "fail",
         )
@@ -466,6 +521,7 @@ class AgentExecutor:
                 timeout=120,
                 files=target_files,
             )
+            self._record_aider_telemetry(retry)
             item.record_attempt(
                 f"aider_retry_{attempt + 1}",
                 retry.output,

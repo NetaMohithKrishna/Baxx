@@ -27,6 +27,7 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/tools":      _cmd_tools,
         "/obsidian":   _cmd_obsidian,
         "/rag":        _cmd_rag,
+        "/mcp":        _cmd_mcp,
     }
 
     # Lazy import so a broken providers package doesn't break all
@@ -399,15 +400,25 @@ def _cmd_rag(baxx, rest: str):
         print(f"  Chunks   : {stat['chunks']}")
     elif action in ("index", "add"):
         target = parts[1] if len(parts) > 1 else "data/vault"
+        gate = getattr(baxx, "tool_gate", None)
+        if gate:
+            allowed, reason = gate.check("rag", capability="rag_index", detail=target)
+            if not allowed and getattr(gate, "mode", "enforce") == "enforce":
+                print(f"  Execution blocked: rag_index ({reason})")
+                print()
+                return
         p = Path(target).resolve()
-        if p.is_dir():
-            res = rag.index_directory(p)
-            print(f"  Indexed directory {p}: {res['indexed_files']} file(s), {res['total_chunks']} chunks.")
-        elif p.is_file():
-            count = rag.index_file(p)
-            print(f"  Indexed file {p}: {count} chunks.")
-        else:
-            print(f"  Target path does not exist: {target}")
+        try:
+            if p.is_dir():
+                res = rag.index_directory(p)
+                print(f"  Indexed directory {p}: {res['indexed_files']} file(s), {res['total_chunks']} chunks.")
+            elif p.is_file():
+                count = rag.index_file(p)
+                print(f"  Indexed file {p}: {count} chunks.")
+            else:
+                print(f"  Target path does not exist: {target}")
+        except PermissionError as exc:
+            print(f"  [SECURITY BLOCKED] {exc}")
     elif action in ("query", "search", "ask"):
         if len(parts) < 2:
             print("Usage: /rag query <question_or_query>")
@@ -425,4 +436,182 @@ def _cmd_rag(baxx, rest: str):
                 print(f"      {r['content'][:280]}...")
     else:
         print("Usage: /rag [status|index|query] [args]")
+    print()
+
+
+def _cmd_mcp(baxx, rest: str):
+    import shlex
+    from core.mcp import MCPManager, MCPServerConfig
+
+    mgr: MCPManager | None = getattr(baxx, "mcp_manager", None)
+    if mgr is None:
+        mgr = MCPManager()
+        baxx.mcp_manager = mgr
+
+    text = (rest or "").strip()
+    parts = text.split(maxsplit=1) if text else ["list"]
+    action = parts[0].lower()
+    arg_str = parts[1].strip() if len(parts) > 1 else ""
+
+    print()
+    print("=== MCP SERVERS & TOOLS ===")
+    if action in ("list", "ls", "status"):
+        servers = mgr.list_servers()
+        if not servers:
+            print("  No MCP servers configured.")
+            print("  Add one with: /mcp add <name> <command...>")
+            print("            or: /mcp add-http <name> <url>")
+            print("            or: /mcp import <mcp_config.json>")
+        for s in servers:
+            conn = "connected" if mgr.is_connected(s.name) else "disconnected"
+            tcount = len(mgr.all_tools(s.name))
+            target = " ".join(s.command) if s.transport == "stdio" else s.url
+            print(
+                f"  • {s.name:<16s} transport={s.transport:<5s} "
+                f"state={conn:<12s} tools={tcount:<3d} target={target}"
+            )
+    elif action == "add":
+        tokens = shlex.split(arg_str) if arg_str else []
+        if len(tokens) < 2:
+            print("Usage: /mcp add <name> <command...>")
+            print()
+            return
+        name, cmd = tokens[0], tokens[1:]
+        mgr.add_server(MCPServerConfig(name=name, transport="stdio", command=cmd))
+        print(f"  Added MCP stdio server {name!r}: {' '.join(cmd)}")
+        try:
+            tools = mgr.sync_server(
+                name,
+                integration_manager=getattr(baxx, "integration_manager", None),
+                capability_registry=getattr(baxx, "capability_registry", None),
+                activation_manager=getattr(baxx, "activation_manager", None),
+                auto_approve=False,
+            )
+            print(f"  Discovered {len(tools)} tool(s) (state=PROPOSED).")
+            print(f"  Run '/mcp approve {name} [allow|ask]' to authorize execution.")
+        except Exception as exc:
+            print(f"  Saved config (connect later with '/mcp connect {name}'): {exc}")
+    elif action == "add-http":
+        tokens = shlex.split(arg_str) if arg_str else []
+        if len(tokens) != 2:
+            print("Usage: /mcp add-http <name> <url>")
+            print()
+            return
+        name, url = tokens
+        mgr.add_server(MCPServerConfig(name=name, transport="http", url=url))
+        print(f"  Added MCP HTTP server {name!r}: {url}")
+        try:
+            tools = mgr.sync_server(
+                name,
+                integration_manager=getattr(baxx, "integration_manager", None),
+                capability_registry=getattr(baxx, "capability_registry", None),
+                activation_manager=getattr(baxx, "activation_manager", None),
+                auto_approve=False,
+            )
+            print(f"  Discovered {len(tools)} tool(s) (state=PROPOSED).")
+            print(f"  Run '/mcp approve {name} [allow|ask]' to authorize execution.")
+        except Exception as exc:
+            print(f"  Saved config (connect later with '/mcp connect {name}'): {exc}")
+    elif action == "import":
+        if not arg_str:
+            print("Usage: /mcp import <path_to_mcpServers.json>")
+            print()
+            return
+        added = mgr.import_mcp_json(arg_str)
+        print(f"  Imported {len(added)} MCP server(s): {', '.join(s.name for s in added)}")
+    elif action in ("connect", "sync"):
+        if not arg_str:
+            print("Usage: /mcp connect <name>")
+            print()
+            return
+        tools = mgr.sync_server(
+            arg_str,
+            integration_manager=getattr(baxx, "integration_manager", None),
+            capability_registry=getattr(baxx, "capability_registry", None),
+            activation_manager=getattr(baxx, "activation_manager", None),
+            auto_approve=False,
+        )
+        print(f"  Discovered {len(tools)} tool(s) from {arg_str!r} (state=PROPOSED):")
+        for t in tools:
+            print(f"    - {t.name}: {t.description[:80]}")
+        print(f"  Run '/mcp approve {arg_str} [allow|ask]' to permit execution.")
+    elif action == "approve":
+        sub = arg_str.split() if arg_str else []
+        if not sub:
+            print("Usage: /mcp approve <name> [allow|ask]")
+            print()
+            return
+        name = sub[0]
+        pol = sub[1].lower() if len(sub) > 1 else "allow"
+        gate = getattr(baxx, "tool_gate", None)
+        tools = mgr.approve_server(
+            name,
+            policy=pol,
+            integration_manager=getattr(baxx, "integration_manager", None),
+            capability_registry=getattr(baxx, "capability_registry", None),
+            activation_manager=getattr(baxx, "activation_manager", None),
+            permission_policy=getattr(gate, "policy", None),
+        )
+        print(f"  Approved & activated {name!r} with policy={pol!r} ({len(tools)} tools).")
+    elif action == "deny":
+        if not arg_str:
+            print("Usage: /mcp deny <name>")
+            print()
+            return
+        gate = getattr(baxx, "tool_gate", None)
+        if gate and getattr(gate, "policy", None):
+            gate.policy.set_tool_policy(f"mcp:{arg_str}", "deny", persist=True)
+        act = getattr(baxx, "activation_manager", None)
+        if act:
+            try:
+                act.deactivate(f"mcp:{arg_str}")
+            except Exception:
+                pass
+        print(f"  Denied & deactivated MCP server {arg_str!r}.")
+    elif action == "disconnect":
+        if not arg_str:
+            print("Usage: /mcp disconnect <name>")
+            print()
+            return
+        mgr.disconnect(arg_str)
+        print(f"  Disconnected {arg_str!r}.")
+    elif action == "remove":
+        if not arg_str:
+            print("Usage: /mcp remove <name>")
+            print()
+            return
+        removed = mgr.remove_server(arg_str)
+        print(f"  Removed {arg_str!r}." if removed else f"  Server {arg_str!r} not found.")
+    elif action == "tools":
+        tools = mgr.all_tools(arg_str or None)
+        if not tools:
+            print("  No MCP tools cached. Run '/mcp connect <server>' first.")
+        for t in tools:
+            props = list(((t.input_schema or {}).get("properties") or {}).keys())
+            print(f"  • {t.qualified_name} ({', '.join(props) or 'no args'}) — {t.description[:80]}")
+    elif action == "call":
+        sub = arg_str.split(maxsplit=2) if arg_str else []
+        if len(sub) < 2:
+            print("Usage: /mcp call <server> <tool> [json_args]")
+            print()
+            return
+        server_name, tool_name = sub[0], sub[1]
+        args_dict = {}
+        if len(sub) == 3:
+            args_dict = json.loads(sub[2])
+            if not isinstance(args_dict, dict):
+                raise ValueError("MCP arguments must be a JSON object.")
+        res = mgr.call_tool(
+            server_name,
+            tool_name,
+            args_dict,
+            tool_gate=getattr(baxx, "tool_gate", None),
+            integration_manager=getattr(baxx, "integration_manager", None),
+        )
+        if res.ok:
+            print(res.text or "(empty result)")
+        else:
+            print(f"  [ERROR] {res.error}")
+    else:
+        print("Usage: /mcp [list|add|add-http|import|connect|disconnect|remove|tools|call]")
     print()

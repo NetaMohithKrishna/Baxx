@@ -107,6 +107,9 @@ class Canonicalizer:
         if route == "memory_delete":
             entities["memory_query"] = raw
 
+        if route == "respond" and isinstance(data, dict) and data.get("text"):
+            entities["text"] = data["text"]
+
         return CanonicalRequest(
             raw_text=raw,
             normalized_text=normalized,

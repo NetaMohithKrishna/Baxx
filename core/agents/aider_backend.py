@@ -194,6 +194,8 @@ class AiderBackend(AgentBackend):
                 data={
                     "returncode": process.returncode,
                     "command": command,
+                    "provider": "local",
+                    "model": "baxx-local-qwen2.5-7b",
                 },
                 error=(
                     None if process.returncode == 0

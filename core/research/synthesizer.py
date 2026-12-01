@@ -664,7 +664,15 @@ Hard rules:
 
         # Only count the call after a successful response.
         if current_telemetry is not None:
+            from urllib.parse import urlparse as _urlparse
             current_telemetry.llm_calls += 1
+            host = (_urlparse(self.endpoint).hostname or "").lower()
+            is_local = host in ("127.0.0.1", "localhost", "::1", "")
+            current_telemetry.record_ai_usage(
+                "local" if is_local else "cloud",
+                "local-llama.cpp" if is_local else host,
+                self.model,
+            )
 
         elapsed_ms = (
             time.perf_counter() - started

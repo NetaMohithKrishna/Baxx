@@ -203,10 +203,19 @@ def _contains_any(text: str, phrases: tuple[str, ...]) -> bool:
 
 def _looks_like_expression(text: str) -> bool:
     return bool(
-        re.fullmatch(
+        re.search(r"\d", text)
+        and re.search(r"[+\-*/%×÷^]", text)
+        and re.fullmatch(
             r"[\d\s()+\-*/%.×÷^eE]+",
             text,
         )
+    )
+
+
+def _has_versus(s: str) -> bool:
+    return bool(
+        " versus " in f" {s} "
+        or re.search(r"\bvs\.?(?!\s+code\b)", s)
     )
 
 
@@ -518,7 +527,7 @@ def _hard_intent(
     # Greeting / thanks
     # --------------------------------------------------------
 
-    if re.fullmatch(r"(hi|hello|hey)( baxx)?[!.?]?", s):
+    if re.fullmatch(r"(hi|hello|hey)( baxx)?[!.?,]*", s):
         return IntentResult("greeting", "hard", 0.99)
 
     if (
@@ -551,17 +560,18 @@ def _hard_intent(
 
     # Explicit comparison language.
     if (
-        "difference between" in s
-        or "difference among" in s
-        or s.startswith("compare ")
-        or " versus " in f" {s} "
-        or " vs " in f" {s} "
-        or (
-            "which is better" in s
-            and (
-                " or " in f" {s} "
-                or " versus " in f" {s} "
-                or " vs " in f" {s} "
+        not s.startswith(("remember ", "forget ", "save ", "store "))
+        and (
+            "difference between" in s
+            or "difference among" in s
+            or s.startswith("compare ")
+            or _has_versus(s)
+            or (
+                "which is better" in s
+                and (
+                    " or " in f" {s} "
+                    or _has_versus(s)
+                )
             )
         )
     ):
@@ -669,7 +679,9 @@ def _hard_intent(
             "what's the time",
             "whats the time",
             "time now",
+            "time right now",
             "date now",
+            "which day is today",
             "the current time",
             "the current date",
             "tell me the time",
@@ -819,7 +831,12 @@ def _hard_intent(
     # --------------------------------------------------------
 
     if re.search(
-        r"\b(search|find|look up|lookup|browse|google)\b",
+        r"\b(search|look up|lookup|browse|google)\b",
+        s,
+    ) or re.search(
+        r"\bfind\s+(?:me\s+)?(?:the\s+)?(?:recent|latest|official|info|information|details|"
+        r"docs|documentation|datasheet|articles?|papers?|tutorials?|repos?|repositories|"
+        r"benchmarks?|examples?|out\b|online|best\b|top\b)",
         s,
     ):
         return IntentResult("search_request", "hard", 0.99)
@@ -842,27 +859,40 @@ def _hard_intent(
     # Coding
     # --------------------------------------------------------
 
-    if re.search(
+    _creative_nouns = re.search(
+        r"\b(poem|haiku|sonnet|limerick|story|rap|song|lyrics|joke|riddle|"
+        r"dialogue|monologue|tongue\s+twister|essay|email|letter|"
+        r"commit\s+message|metaphor)\b",
+        s,
+    )
+    if not _creative_nouns and re.search(
         r"\b(write|generate|implement|program|"
-        r"create.*code|show.*code|"
+        r"create.*code|show.*code|give me.*(?:code|verilog|vhdl|python|c\+\+)|"
         r"how would i code|how do i implement|code\s+(?:for|to|a|an|in))\b",
         s,
     ):
-        if _contains_any(
-            s,
-            (
-                "code",
-                "python",
-                "c++",
-                "verilog",
-                "vhdl",
-                "program",
-                "script",
-                "driver",
-                "source",
-                "example",
-                "peripheral",
-            ),
+        if (
+            _contains_any(
+                s,
+                (
+                    "code",
+                    "python",
+                    "c++",
+                    "verilog",
+                    "vhdl",
+                    "script",
+                    "driver",
+                    "example",
+                    "peripheral",
+                    "widget",
+                    "gtk",
+                    "bash",
+                    "rust",
+                    "javascript",
+                ),
+            )
+            or re.search(r"\b(program|source\s+code)\b", s)
+            or re.search(r"\bin\s+(?:c|go|rust|java|python|js|bash)\b", s)
         ):
             return IntentResult("coding", "hard", 0.99)
 
@@ -898,6 +928,33 @@ def _hard_intent(
         return IntentResult("device_action", "hard", 0.99)
 
     # --------------------------------------------------------
+    # Real-time / Freshness queries -> web search
+    # --------------------------------------------------------
+
+    if not re.search(r"\b(tools?|capabilities|integrated|memory|remember)\b", s) and (
+        re.search(
+            r"\b(right now|currently|latest news|news recently|recent news|"
+            r"today'?s (?:top )?(?:news|headlines|tech news)|"
+            r"current (?:price|prices|inflation|exchange rate|unemployment|interest rates?|"
+            r"status|state|weather|version|president|prime minister|leader|oil prices?|tariffs?|geopolitics)|"
+            r"latest (?:version|release|updates?|news|models?|breakthroughs?)|"
+            r"newest (?:version|open weights|models?)|recent (?:developments|breakthroughs|updates)|"
+            r"trending on github|stock market|in theaters|premier league|this week|this month|"
+            r"what happened (?:in|at|yesterday)|economic condition|political situation)\b",
+            s,
+        )
+        or (
+            re.search(r"\bnews\b", s)
+            and re.search(r"\b(recent|recently|today|latest|current|tell me about)\b", s)
+        )
+        or (
+            re.search(r"\b(2026|this year)\b", s)
+            and re.search(r"\b(economy|gdp|tariff|policy|policies|adoption|version|release|news|outlook)\b", s)
+        )
+    ):
+        return IntentResult("search_request", "hard", 0.97)
+
+    # --------------------------------------------------------
     # Explicit factual questions
     # --------------------------------------------------------
 
@@ -923,10 +980,13 @@ def _hard_intent(
     # Explicit comparison
     # --------------------------------------------------------
 
-    if re.search(
-        r"\b(compare|comparison|contrast|versus|vs\.?|"
-        r"side by side|tradeoffs?)\b",
-        s,
+    if (
+        re.search(
+            r"\b(compare|comparison|contrast|versus|"
+            r"side by side|tradeoffs?)\b",
+            s,
+        )
+        or re.search(r"\bvs\.?(?!\s+code\b)", s)
     ):
         return IntentResult("comparison", "hard", 0.99)
 

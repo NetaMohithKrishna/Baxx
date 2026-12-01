@@ -28,12 +28,48 @@ BAXX_CAPABILITIES_INFO = (
     "• Memory: remember, recall, and forget information\n"
     "• Hardware Facts: knowledge on ESP32, LoRa, STM32\n"
     "• Planner: multi-step compound intent planning (/plan)\n"
-    "• Agents: autonomous coding feedback loop (/agents)\n"
-    "• Research: iterative local deep research (/research)\n"
+    "• Agents: autonomous coding & file-editing agent (automatic on coding tasks, or /agents)\n"
+    "• Research: iterative local web & deep research (/research)\n"
     "• Obsidian: personal markdown notes & daily journal (/obsidian)\n"
     "• Local RAG: local SQLite vector database & document search (/rag)\n"
-    "Use /tools to view registered capabilities and /status for system state."
+    "• MCP: external Model Context Protocol servers & tools (/mcp)\n"
+    "Use /tools to view registered capabilities, /help for commands, and /status for system state."
 )
+
+
+def is_capabilities_query(text: str) -> bool:
+    """Return True when the user is asking about Baxx's tools, commands, or capabilities."""
+    import re as _re
+
+    lower = " ".join((text or "").lower().strip().split())
+    if not lower:
+        return False
+
+    direct_patterns = (
+        r"^(?:what|which) tools (?:do you have|do you|can i|can you use|can you|are associated with you|are integrated(?: right now)?|are active)\??$",
+        r"^what (?:are )?tools (?:are )?(?:associated with|available to) you\??$",
+        r"^what are your (?:tools|capabilities|plugins|integrations)\??$",
+        r"^(?:list|show me|tell me) (?:your )?(?:tools|capabilities|plugins|integrations)\??$",
+        r"^what (?:capabilities|plugins|integrations|commands) do you (?:have|support)\??$",
+        r"^what (?:integrations|commands) do you support\??$",
+        r"^what can (?:you|baxx) do\??$",
+        r"^what can i ask you to build\??$",
+        r"^how do i use your coding agent\??$",
+        r"^what hardware do you know about\??$",
+        r"^do you have (?:any )?(?:built-in tools|internet access|web search|rag|an autonomous coding agent)\??$",
+        r"^do you support multi-step tasks\??$",
+        r"^(?:can you|are you able to|could you|would you be able to) (?:"
+        r"create games|create a game|write code(?: for me)?|build apps|"
+        r"make a desktop app|edit files(?: on my computer)?|run terminal commands|"
+        r"browse the web|search the internet|access (?:the )?internet|do math|calculate things|"
+        r"remember things(?: for me)?|read my obsidian notes|search my documents|"
+        r"use aider|run pytest|fix bugs(?: in my code)?|write python scripts|"
+        r"generate html pages|help me with coding projects|do deep research|"
+        r"access git|clone a repo|run python|tell the time|look up hardware facts|"
+        r"help me debug c code|build a tool for me|write a script"
+        r")\??$",
+    )
+    return any(_re.search(pat, lower) for pat in direct_patterns)
 
 
 def get_reference(text: str) -> str:
@@ -59,27 +95,14 @@ def get_direct_answer(text: str):
         text.lower().strip().rstrip("?!.").split()
     )
 
-    # Explicit overrides for misspellings / idiosyncratic phrasings / self-awareness
+    if is_capabilities_query(text):
+        return BAXX_CAPABILITIES_INFO
+
+    # Explicit overrides for misspellings / idiosyncratic phrasings
     explicit = {
         "what is lo-ra":
             "LoRa is a long-range, low-power wireless communication technology. "
             "LoRa radios are used for long-distance data communication.",
-        "what tools do you have": BAXX_CAPABILITIES_INFO,
-        "what tools do you have?": BAXX_CAPABILITIES_INFO,
-        "what are your tools": BAXX_CAPABILITIES_INFO,
-        "what are your tools?": BAXX_CAPABILITIES_INFO,
-        "list your tools": BAXX_CAPABILITIES_INFO,
-        "list tools": BAXX_CAPABILITIES_INFO,
-        "what can you do": BAXX_CAPABILITIES_INFO,
-        "what can you do?": BAXX_CAPABILITIES_INFO,
-        "what can baxx do": BAXX_CAPABILITIES_INFO,
-        "what can baxx do?": BAXX_CAPABILITIES_INFO,
-        "what capabilities do you have": BAXX_CAPABILITIES_INFO,
-        "what capabilities do you have?": BAXX_CAPABILITIES_INFO,
-        "what are your capabilities": BAXX_CAPABILITIES_INFO,
-        "what are your capabilities?": BAXX_CAPABILITIES_INFO,
-        "list your capabilities": BAXX_CAPABILITIES_INFO,
-        "list capabilities": BAXX_CAPABILITIES_INFO,
     }
     if normalized in explicit:
         return explicit[normalized]
@@ -87,6 +110,7 @@ def get_direct_answer(text: str):
     # Strip conversational prefixes
     stripped = normalized
     for prefix in (
+        "tell me what is ", "do you know about ",
         "what is ", "what's ", "whats ",
         "tell me about ", "define ", "explain ",
         "specifications of ", "specifications for ",

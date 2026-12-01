@@ -15,7 +15,9 @@ import time
 from pathlib import Path
 
 
-DEFAULT_DB_PATH = "data/rag/baxx_rag.db"
+from core.config import BASE_DIR
+
+DEFAULT_DB_PATH = str(BASE_DIR / "data" / "rag" / "baxx_rag.db")
 
 
 def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
@@ -120,9 +122,14 @@ class LocalRAG:
             conn.commit()
         return len(chunks)
 
-    def index_file(self, file_path: str | Path) -> int:
-        """Read and index a single document file."""
-        p = Path(file_path).resolve()
+    def index_file(
+        self,
+        file_path: str | Path,
+        allowed_roots: list[Path] | None = None,
+    ) -> int:
+        """Read and index a single document file after sensitive-path validation."""
+        from core.integration.security import validate_safe_read_path
+        p = validate_safe_read_path(file_path, allowed_roots=allowed_roots)
         if not p.exists() or not p.is_file():
             return 0
         try:
@@ -131,9 +138,15 @@ class LocalRAG:
             return 0
         return self.index_text(text, source=str(p), title=p.name)
 
-    def index_directory(self, dir_path: str | Path, extensions: tuple = (".md", ".txt")) -> dict[str, int]:
-        """Index all matching files in a directory."""
-        root = Path(dir_path).resolve()
+    def index_directory(
+        self,
+        dir_path: str | Path,
+        extensions: tuple = (".md", ".txt"),
+        allowed_roots: list[Path] | None = None,
+    ) -> dict[str, int]:
+        """Index all matching files in a directory after path validation."""
+        from core.integration.security import validate_safe_read_path
+        root = validate_safe_read_path(dir_path, allowed_roots=allowed_roots)
         if not root.exists() or not root.is_dir():
             return {"indexed_files": 0, "total_chunks": 0}
 
@@ -141,7 +154,10 @@ class LocalRAG:
         total_chunks = 0
         for ext in extensions:
             for f in root.rglob(f"*{ext}"):
-                c = self.index_file(f)
+                try:
+                    c = self.index_file(f, allowed_roots=allowed_roots)
+                except PermissionError:
+                    continue
                 if c > 0:
                     indexed += 1
                     total_chunks += c

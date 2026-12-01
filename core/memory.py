@@ -115,6 +115,11 @@ class Memory:
         if not text:
             return False
 
+        from core.integration.security import contains_secret_or_unsafe
+        unsafe, reason = contains_secret_or_unsafe(text)
+        if unsafe:
+            raise PermissionError(f"Refused to store sensitive/unsafe memory: {reason}")
+
         normalized = self._normalize(text)
 
         for item in self.long:

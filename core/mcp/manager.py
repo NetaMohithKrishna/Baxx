@@ -1,0 +1,420 @@
+"""MCPManager: manages MCP server configs, active sessions, tool discovery,
+and Baxx IntegrationManager / CapabilityRegistry / ToolGate synchronization.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+from core.config import BASE_DIR
+from .client import MCPError, MCPHttpClient, MCPStdioClient, connect_mcp_client
+from .models import MCPCallResult, MCPServerConfig, MCPToolSpec
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_MCP_CONFIG_PATH = BASE_DIR / "data" / "mcp" / "servers.json"
+
+
+class MCPManager:
+    """Lifecycle and execution manager for external MCP servers."""
+
+    def __init__(self, config_path: str | Path | None = None) -> None:
+        self.config_path = Path(config_path) if config_path else DEFAULT_MCP_CONFIG_PATH
+        self._servers: dict[str, MCPServerConfig] = {}
+        self._tools_cache: dict[str, list[MCPToolSpec]] = {}
+        self._clients: dict[str, MCPStdioClient | MCPHttpClient] = {}
+        self._load()
+
+    # ------------------------------------------------------------------
+    # Persistence
+    # ------------------------------------------------------------------
+
+    def _load(self) -> None:
+        self._servers.clear()
+        self._tools_cache.clear()
+        if not self.config_path.exists():
+            return
+        try:
+            raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.warning("Failed to load MCP config %s: %s", self.config_path, exc)
+            return
+
+        for sdata in raw.get("servers") or []:
+            try:
+                cfg = MCPServerConfig.from_dict(sdata)
+                cfg.validate()
+                self._servers[cfg.name] = cfg
+            except Exception as exc:
+                logger.warning("Skipping invalid MCP server config: %s", exc)
+
+        for sname, tlist in (raw.get("tools_cache") or {}).items():
+            if sname in self._servers and isinstance(tlist, list):
+                parsed: list[MCPToolSpec] = []
+                for td in tlist:
+                    try:
+                        parsed.append(MCPToolSpec.from_dict(td))
+                    except Exception:
+                        continue
+                self._tools_cache[sname] = parsed
+
+    def _save(self) -> None:
+        self.config_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "version": 1,
+            "servers": [cfg.to_dict() for cfg in self._servers.values()],
+            "tools_cache": {
+                sname: [t.to_dict() for t in tools]
+                for sname, tools in self._tools_cache.items()
+            },
+        }
+        tmp = self.config_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
+        tmp.replace(self.config_path)
+
+    # ------------------------------------------------------------------
+    # Server configuration CRUD & standard mcpServers JSON import
+    # ------------------------------------------------------------------
+
+    def add_server(self, config: MCPServerConfig) -> MCPServerConfig:
+        config.validate()
+        if config.name in self._clients:
+            self.disconnect(config.name)
+        self._servers[config.name] = config
+        self._save()
+        return config
+
+    def remove_server(self, name: str) -> bool:
+        self.disconnect(name)
+        existed = name in self._servers
+        self._servers.pop(name, None)
+        self._tools_cache.pop(name, None)
+        if existed:
+            self._save()
+        return existed
+
+    def import_mcp_json(self, path_or_dict: str | Path | dict[str, Any]) -> list[MCPServerConfig]:
+        """Import standard Claude Desktop / Cursor `{"mcpServers": {...}}` config."""
+        if isinstance(path_or_dict, (str, Path)):
+            data = json.loads(Path(path_or_dict).read_text(encoding="utf-8"))
+        else:
+            data = path_or_dict
+
+        servers_obj = data.get("mcpServers") if isinstance(data, dict) else None
+        if not isinstance(servers_obj, dict):
+            raise ValueError("Expected JSON object with top-level 'mcpServers' map.")
+
+        added: list[MCPServerConfig] = []
+        for name, spec in servers_obj.items():
+            if not isinstance(spec, dict):
+                continue
+            if spec.get("url"):
+                cfg = MCPServerConfig(
+                    name=str(name),
+                    transport="http",
+                    url=str(spec["url"]),
+                    headers={str(k): str(v) for k, v in (spec.get("headers") or {}).items()},
+                    timeout=float(spec.get("timeout", 30.0)),
+                )
+            else:
+                cmd = spec.get("command")
+                args = [str(a) for a in (spec.get("args") or [])]
+                full_cmd = ([str(cmd)] + args) if cmd else []
+                cfg = MCPServerConfig(
+                    name=str(name),
+                    transport="stdio",
+                    command=full_cmd,
+                    env={str(k): str(v) for k, v in (spec.get("env") or {}).items()},
+                    timeout=float(spec.get("timeout", 30.0)),
+                )
+            added.append(self.add_server(cfg))
+        return added
+
+    def list_servers(self) -> list[MCPServerConfig]:
+        return list(self._servers.values())
+
+    def get_server(self, name: str) -> MCPServerConfig | None:
+        return self._servers.get(name)
+
+    def is_connected(self, name: str) -> bool:
+        client = self._clients.get(name)
+        if client is None:
+            return False
+        if isinstance(client, MCPStdioClient):
+            return client.is_alive()
+        return True
+
+    # ------------------------------------------------------------------
+    # Connection & Discovery
+    # ------------------------------------------------------------------
+
+    def connect(self, name: str) -> MCPStdioClient | MCPHttpClient:
+        cfg = self._servers.get(name)
+        if cfg is None:
+            raise KeyError(f"Unknown MCP server: {name!r}")
+        if not cfg.enabled:
+            raise MCPError(f"MCP server {name!r} is disabled.")
+
+        existing = self._clients.get(name)
+        if existing is not None:
+            if not isinstance(existing, MCPStdioClient) or existing.is_alive():
+                return existing
+            existing.close()
+
+        client = connect_mcp_client(cfg)
+        client.initialize()
+        self._clients[name] = client
+        return client
+
+    def disconnect(self, name: str) -> None:
+        client = self._clients.pop(name, None)
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+
+    def close_all(self) -> None:
+        for name in list(self._clients.keys()):
+            self.disconnect(name)
+
+    def discover_tools(self, name: str) -> list[MCPToolSpec]:
+        client = self.connect(name)
+        tools = client.list_tools()
+        self._tools_cache[name] = tools
+        self._save()
+        return list(tools)
+
+    def sync_server(
+        self,
+        name: str,
+        integration_manager: Any = None,
+        capability_registry: Any = None,
+        activation_manager: Any = None,
+        auto_approve: bool = False,
+    ) -> list[MCPToolSpec]:
+        """Connect to MCP server, discover tools, and register with Baxx subsystems.
+
+        By default (auto_approve=False), newly discovered MCP servers remain in
+        PROPOSED state until explicitly approved via approve_server() / '/mcp approve'.
+        """
+        tools = self.discover_tools(name)
+        baxx_tool = f"mcp:{name}"
+        caps = [t.capability for t in tools]
+
+        if integration_manager is not None:
+            try:
+                if not integration_manager.is_integrated(baxx_tool):
+                    rec = integration_manager.registry.get(baxx_tool)
+                    if rec is None:
+                        cfg = self._servers[name]
+                        desc = cfg.description or f"MCP server ({cfg.transport})"
+                        integration_manager.discover(baxx_tool, description=desc)
+                    integration_manager.proposal(baxx_tool)
+                    if auto_approve:
+                        integration_manager.approve(baxx_tool, capabilities=caps)
+                        integration_manager.registry.mark_integrated(baxx_tool)
+            except Exception as exc:
+                logger.warning("Integration sync failed for %s: %s", baxx_tool, exc)
+
+        if auto_approve and capability_registry is not None:
+            for t in tools:
+                try:
+                    capability_registry.register(
+                        capability=t.capability,
+                        tool_name=baxx_tool,
+                        resource_name=baxx_tool,
+                        priority=50,
+                    )
+                except Exception as exc:
+                    logger.debug("Capability register skipped for %s: %s", t.capability, exc)
+
+        if auto_approve and activation_manager is not None:
+            try:
+                if hasattr(activation_manager, "is_active") and not activation_manager.is_active(baxx_tool):
+                    activation_manager.activate_tool(baxx_tool, caps)
+            except Exception as exc:
+                logger.debug("Activation skipped for %s: %s", baxx_tool, exc)
+
+        return tools
+
+    def approve_server(
+        self,
+        name: str,
+        policy: str = "allow",
+        integration_manager: Any = None,
+        capability_registry: Any = None,
+        activation_manager: Any = None,
+        permission_policy: Any = None,
+    ) -> list[MCPToolSpec]:
+        """Explicitly approve and activate an MCP server and set its permission policy."""
+        if name not in self._servers:
+            raise KeyError(f"Unknown MCP server: {name!r}")
+        tools = self._tools_cache.get(name) or self.discover_tools(name)
+        baxx_tool = f"mcp:{name}"
+        caps = [t.capability for t in tools]
+
+        if integration_manager is not None:
+            if not integration_manager.is_integrated(baxx_tool):
+                rec = integration_manager.registry.get(baxx_tool)
+                if rec is None:
+                    cfg = self._servers[name]
+                    integration_manager.discover(
+                        baxx_tool,
+                        description=cfg.description or f"MCP server ({cfg.transport})",
+                    )
+                    integration_manager.proposal(baxx_tool)
+                elif rec.state.value == "discovered":
+                    integration_manager.proposal(baxx_tool)
+                integration_manager.approve(baxx_tool, capabilities=caps)
+                integration_manager.registry.mark_integrated(baxx_tool)
+
+        if capability_registry is not None:
+            for t in tools:
+                try:
+                    capability_registry.register(
+                        capability=t.capability,
+                        tool_name=baxx_tool,
+                        resource_name=baxx_tool,
+                        priority=50,
+                    )
+                except Exception:
+                    pass
+
+        if activation_manager is not None:
+            if hasattr(activation_manager, "is_active") and not activation_manager.is_active(baxx_tool):
+                activation_manager.activate_tool(baxx_tool, caps)
+
+        if permission_policy is not None:
+            permission_policy.set_tool_policy(baxx_tool, policy, persist=True)
+
+        return list(tools)
+
+    # ------------------------------------------------------------------
+    # Tool lookup & gated execution
+    # ------------------------------------------------------------------
+
+    def all_tools(self, server_name: str | None = None) -> list[MCPToolSpec]:
+        if server_name is not None:
+            return list(self._tools_cache.get(server_name, []))
+        out: list[MCPToolSpec] = []
+        for sname in self._servers:
+            out.extend(self._tools_cache.get(sname, []))
+        return out
+
+    def has_active_tools(self) -> bool:
+        return any(
+            self._servers[s].enabled and bool(self._tools_cache.get(s))
+            for s in self._servers
+        )
+
+    def resolve_tool(self, tool_ref: str) -> MCPToolSpec | None:
+        """Resolve by exact 'mcp.<server>.<tool>', '<server>:<tool>', or unique tool name."""
+        ref = (tool_ref or "").strip()
+        if not ref:
+            return None
+        for t in self.all_tools():
+            if ref in (t.qualified_name, t.capability, f"{t.server_name}:{t.name}", t.name):
+                return t
+        return None
+
+    def call_tool(
+        self,
+        server_name: str,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        tool_gate: Any = None,
+        integration_manager: Any = None,
+    ) -> MCPCallResult:
+        """Execute an MCP tool through argument validation, ToolGate, and usage logging."""
+        from core.integration.security import SecurityAuditLogger, validate_mcp_arguments
+
+        baxx_tool = f"mcp:{server_name}"
+        capability = f"mcp:{server_name}:{tool_name}"
+
+        arg_ok, arg_reason = validate_mcp_arguments(server_name, tool_name, arguments)
+        if not arg_ok:
+            audit = getattr(tool_gate, "audit", None) or SecurityAuditLogger()
+            audit.log("mcp_arg_check", baxx_tool, "deny", arg_reason, tool_name)
+            return MCPCallResult(
+                ok=False,
+                server_name=server_name,
+                tool_name=tool_name,
+                is_error=True,
+                error=f"Security block: {arg_reason}",
+            )
+
+        if tool_gate is not None:
+            detail = f"{tool_name}({', '.join(sorted((arguments or {}).keys()))})"
+            allowed, reason = tool_gate.check(baxx_tool, capability=capability, detail=detail)
+            if not allowed and getattr(tool_gate, "mode", "enforce") == "enforce":
+                if integration_manager is not None:
+                    try:
+                        integration_manager.record_usage(
+                            name=baxx_tool,
+                            capability=capability,
+                            workflow="mcp",
+                            success=False,
+                        )
+                    except Exception:
+                        pass
+                return MCPCallResult(
+                    ok=False,
+                    server_name=server_name,
+                    tool_name=tool_name,
+                    is_error=True,
+                    error=f"Blocked by ToolGate: {baxx_tool} ({reason})",
+                )
+
+        try:
+            client = self.connect(server_name)
+            res = client.call_tool(tool_name, arguments)
+        except Exception as exc:
+            # Retry once if stdio subprocess had died between calls
+            self.disconnect(server_name)
+            try:
+                client = self.connect(server_name)
+                res = client.call_tool(tool_name, arguments)
+            except Exception as retry_exc:
+                res = MCPCallResult(
+                    ok=False,
+                    server_name=server_name,
+                    tool_name=tool_name,
+                    is_error=True,
+                    error=str(retry_exc or exc),
+                )
+
+        if integration_manager is not None:
+            try:
+                integration_manager.record_usage(
+                    name=baxx_tool,
+                    capability=capability,
+                    workflow="mcp",
+                    success=bool(res.ok),
+                )
+            except Exception:
+                pass
+
+        return res
+
+    def format_tools_for_llm(self) -> str:
+        """Compact description of enabled MCP tools for LLM tool-selection prompts."""
+        lines: list[str] = []
+        for sname, cfg in self._servers.items():
+            if not cfg.enabled:
+                continue
+            for t in self._tools_cache.get(sname, []):
+                props = list(((t.input_schema or {}).get("properties") or {}).keys())
+                args_str = ", ".join(props) if props else "none"
+                desc = (t.description or "").strip().replace("\n", " ")[:120]
+                lines.append(
+                    f"- server={t.server_name} tool={t.name} args=[{args_str}]: {desc}"
+                )
+        return "\n".join(lines)

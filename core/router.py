@@ -1,6 +1,6 @@
 import re
 
-from core.facts import get_direct_answer
+from core.facts import BAXX_CAPABILITIES_INFO, get_direct_answer, is_capabilities_query
 from core.intent_engine import IntentEngine
 
 
@@ -45,13 +45,14 @@ class Router:
             "hey baxx",
         }
 
-        if lower in greetings:
+        lower_clean = re.sub(r"[!.?,]+$", "", lower).strip()
+        if lower_clean in greetings:
             return "respond", {
                 "text": "Hello! How can I help you?",
                 "intent": "greeting",
             }
 
-        if lower in {
+        if lower_clean in {
             "thanks",
             "thank you",
             "thanks baxx",
@@ -62,45 +63,21 @@ class Router:
                 "intent": "thanks",
             }
 
-        if lower in {
+        if lower_clean in {
             "who are you",
-            "who are you?",
             "what are you",
-            "what are you?",
+            "what is your name",
+            "what's your name",
+            "whats your name",
         }:
             return "respond", {
                 "text": "I'm Baxx, your local AI assistant.",
                 "intent": "general_chat",
             }
 
-        capabilities_patterns = (
-            r"^what tools do you have\??$",
-            r"^what tools (?:do you|can i) use\??$",
-            r"^what are your tools\??$",
-            r"^list (?:your )?tools\??$",
-            r"^what capabilities do you have\??$",
-            r"^what are your capabilities\??$",
-            r"^list (?:your )?capabilities\??$",
-            r"^what can you do\??$",
-            r"^what can baxx do\??$",
-        )
-
-        if any(re.search(pat, lower) for pat in capabilities_patterns):
-            capabilities_text = (
-                "I have the following built-in capabilities and tools:\n"
-                "• Calculator: math calculations and expressions\n"
-                "• Date & Time: current time and calendar date\n"
-                "• Memory: remember, recall, and forget information\n"
-                "• Hardware Facts: knowledge on ESP32, LoRa, STM32\n"
-                "• Planner: multi-step compound intent planning (/plan)\n"
-                "• Agents: autonomous coding feedback loop (/agents)\n"
-                "• Research: iterative local deep research (/research)\n"
-                "• Obsidian: personal markdown notes & daily journal (/obsidian)\n"
-                "• Local RAG: local SQLite vector database & document search (/rag)\n"
-                "Use /tools to view registered capabilities and /status for system state."
-            )
+        if is_capabilities_query(text):
             return "respond", {
-                "text": capabilities_text,
+                "text": BAXX_CAPABILITIES_INFO,
                 "intent": "factual_question",
             }
 

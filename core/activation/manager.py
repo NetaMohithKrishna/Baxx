@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from core.config import BASE_DIR
 from core.integration.models import IntegrationState
 from core.integration.registry import IntegrationRegistry
 from core.management.lifecycle import PackageState
@@ -52,7 +53,7 @@ class ActivationManager:
         integration_registry: IntegrationRegistry,
         capability_registry: CapabilityRegistry,
         resource_manager: ResourceManager,
-        path: str | Path = "data/activation/records.json",
+        path: str | Path = BASE_DIR / "data" / "activation" / "records.json",
     ) -> None:
         self.integration_registry = integration_registry
         self.capability_registry = capability_registry

@@ -1,6 +1,17 @@
 {
   "version": 1,
   "default_policy": "deny",
-  "tools": {},
-  "capabilities": {}
+  "tools": {
+    "calculator": "allow",
+    "coding_agent": "ask",
+    "date_time": "allow",
+    "facts": "allow",
+    "mcp:*": "ask",
+    "memory": "allow",
+    "obsidian": "allow",
+    "rag": "allow"
+  },
+  "capabilities": {
+    "rag_index": "ask"
+  }
 }

@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from core.config import BASE_DIR
 from .models import IntegrationState, ToolEvidence, ToolRecord
 
 
@@ -21,7 +22,7 @@ class RegistryLoadError(RuntimeError):
 class IntegrationRegistry:
     def __init__(
         self,
-        path: str | Path = "data/integrations/registry.json",
+        path: str | Path = BASE_DIR / "data" / "integrations" / "registry.json",
     ) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)

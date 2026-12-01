@@ -4,6 +4,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from core.config import BASE_DIR
 from core.integration.models import IntegrationState
 from core.integration.registry import IntegrationRegistry
 
@@ -20,7 +21,7 @@ class CapabilityRegistry:
     def __init__(
         self,
         integration_registry: IntegrationRegistry | None = None,
-        path: str | Path = "data/integrations/capabilities.json",
+        path: str | Path = BASE_DIR / "data" / "integrations" / "capabilities.json",
     ) -> None:
         self.integration_registry = (
             integration_registry

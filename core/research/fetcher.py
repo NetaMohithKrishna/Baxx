@@ -3,8 +3,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from html.parser import HTMLParser
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.error import HTTPError, URLError
+
+from core.integration.security import validate_public_url
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,14 @@ class _HTMLTextExtractor(HTMLParser):
         self.parts.append(text)
 
 
+class _SafeRedirectHandler(HTTPRedirectHandler):
+    """Re-validate every HTTP redirect target against SSRF/private network rules."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        validate_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class PageFetcher:
     USER_AGENT = (
         "Baxx/ResearchBot "
@@ -110,12 +120,7 @@ class PageFetcher:
         self.max_bytes = max_bytes
 
     def fetch(self, url: str) -> FetchedPage:
-        url = url.strip()
-
-        if not url.startswith(("http://", "https://")):
-            raise ValueError(
-                f"Unsupported URL: {url}"
-            )
+        url = validate_public_url(url)
 
         request = Request(
             url,
@@ -130,8 +135,9 @@ class PageFetcher:
             },
         )
 
+        opener = build_opener(_SafeRedirectHandler())
         try:
-            with urlopen(
+            with opener.open(
                 request,
                 timeout=self.timeout,
             ) as response:

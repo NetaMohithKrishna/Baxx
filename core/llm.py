@@ -73,6 +73,7 @@ class LLM:
                     max_tokens=max_tokens,
                     temperature=temperature,
                     telemetry_request=telemetry_request,
+                    provider_name=entry.provider.name,
                 )
                 try:
                     resolver.quota.record(entry.provider.name)
@@ -98,6 +99,7 @@ class LLM:
         max_tokens: int | None,
         temperature: float | None,
         telemetry_request,
+        provider_name: str | None = None,
     ) -> str:
         import urllib.request
         import urllib.error
@@ -126,6 +128,9 @@ class LLM:
 
         if telemetry_request is not None:
             telemetry_request.llm_calls += 1
+            ai_mode = "cloud" if api_key_env else "local"
+            prov = provider_name or ("cloud-api" if api_key_env else "local-llama.cpp")
+            telemetry_request.record_ai_usage(ai_mode, prov, model_id)
 
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
@@ -212,6 +217,7 @@ class LLM:
             telemetry_request = telemetry.get_current() or telemetry.start_request()
 
         telemetry_request.llm_calls += 1
+        telemetry_request.record_ai_usage("local", "local-llama.cpp", "baxx-local-qwen2.5-7b")
 
         generation_limit = max_tokens or MAX_TOKENS
 

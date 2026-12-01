@@ -17,7 +17,9 @@ from datetime import datetime
 from pathlib import Path
 
 
-DEFAULT_VAULT_DIR = "data/vault"
+from core.config import BASE_DIR
+
+DEFAULT_VAULT_DIR = str(BASE_DIR / "data" / "vault")
 
 
 class ObsidianVault:

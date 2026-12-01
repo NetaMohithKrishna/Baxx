@@ -19,7 +19,40 @@ class RequestTelemetry:
     prompt_time_ms: float = 0.0
     generation_time_ms: float = 0.0
 
+    ai_usage: list[tuple[str, str, str]] = field(default_factory=list)
+
     error: Optional[str] = None
+
+    def record_ai_usage(self, mode: str, provider: str, model: str) -> None:
+        """Record a local or cloud AI provider/model invocation."""
+        entry = (
+            str(mode or "local").strip().lower(),
+            str(provider or "unknown").strip(),
+            str(model or "unknown").strip(),
+        )
+        if entry not in self.ai_usage:
+            self.ai_usage.append(entry)
+
+    def ai_mode(self) -> str:
+        modes = {m for m, _, _ in self.ai_usage}
+        if not modes:
+            return "none"
+        if modes == {"local"}:
+            return "local"
+        if modes == {"cloud"}:
+            return "cloud"
+        return "local+cloud"
+
+    def format_ai_source(self) -> str:
+        if not self.ai_usage:
+            return "none"
+        mode = self.ai_mode()
+        label = (
+            "local AI" if mode == "local"
+            else ("cloud API" if mode == "cloud" else "local + cloud")
+        )
+        details = ", ".join(f"{prov}:{mod}" for _, prov, mod in self.ai_usage)
+        return f"{label} ({details})"
 
     def finish(self):
         self.end_time = time.perf_counter()
@@ -46,6 +79,11 @@ class RequestTelemetry:
         return {
             "request_id": self.request_id,
             "route": self.route,
+            "ai_mode": self.ai_mode(),
+            "ai_models": [
+                {"mode": m, "provider": p, "model": mod}
+                for m, p, mod in self.ai_usage
+            ],
             "llm_calls": self.llm_calls,
             "prompt_tokens": self.prompt_tokens,
             "generated_tokens": self.generated_tokens,
@@ -64,6 +102,7 @@ class RequestTelemetry:
         print("\n----- TELEMETRY -----")
         print(f"Request       : #{self.request_id}")
         print(f"Route         : {self.route or 'unknown'}")
+        print(f"AI Provider   : {self.format_ai_source()}")
         print(f"LLM calls     : {self.llm_calls}")
         print(f"Prompt tokens : {self.prompt_tokens}")
         print(f"Output tokens : {self.generated_tokens}")
