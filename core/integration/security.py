@@ -179,23 +179,27 @@ def safe_stream_download(
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     downloaded = 0
-    with opener.open(req, timeout=timeout) as resp:
-        cl_raw = resp.headers.get("Content-Length")
-        total = int(cl_raw) if cl_raw and cl_raw.isdigit() else 0
-        if total and total > max_bytes:
-            raise PermissionError(f"Download size ({total} bytes) exceeds limit ({max_bytes} bytes).")
-        with tmp.open("wb") as out:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                downloaded += len(chunk)
-                if downloaded > max_bytes:
-                    raise PermissionError(f"Download exceeded {max_bytes} byte safety limit.")
-                out.write(chunk)
-                if progress_cb is not None:
-                    progress_cb(downloaded, total)
-    tmp.replace(dest)
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            cl_raw = resp.headers.get("Content-Length")
+            total = int(cl_raw) if cl_raw and cl_raw.isdigit() else 0
+            if total and total > max_bytes:
+                raise PermissionError(f"Download size ({total} bytes) exceeds limit ({max_bytes} bytes).")
+            with tmp.open("wb") as out:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    downloaded += len(chunk)
+                    if downloaded > max_bytes:
+                        raise PermissionError(f"Download exceeded {max_bytes} byte safety limit.")
+                    out.write(chunk)
+                    if progress_cb is not None:
+                        progress_cb(downloaded, total)
+        tmp.replace(dest)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     return dest
 
 

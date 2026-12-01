@@ -136,8 +136,8 @@ class BaxxUIApp:
         return pm
 
     def _serialize_profile(self, prof) -> dict[str, Any]:
-        d = asdict(prof)
-        d["docs_dir"] = str(self.profiles.docs_dir(prof.id))
+        d = dict(prof) if isinstance(prof, dict) else asdict(prof)
+        d["docs_dir"] = str(self.profiles.docs_dir(d["id"]))
         return d
 
     def read_audit_tail(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -562,8 +562,11 @@ def make_handler(app: BaxxUIApp):
                     name = str(data.get("name") or "").strip()
                     mode = str(data.get("mode") or "").strip().lower()
                     if mode == "from_prompt" or (not name and prompt):
-                        avail = [t.server for t in app.mcp.all_tools()] if app.mcp else []
-                        prof = pm.create_from_prompt(prompt, available_tools=sorted(set(avail)))
+                        avail = [
+                            getattr(t, "server_name", None) or getattr(t, "server", "")
+                            for t in app.mcp.all_tools()
+                        ] if app.mcp else []
+                        prof = pm.create_from_prompt(prompt, available_tools=sorted({a for a in avail if a}))
                     else:
                         if not name:
                             self._send_json({"error": "Profile name or goal prompt is required."}, HTTPStatus.BAD_REQUEST)
@@ -649,10 +652,19 @@ def make_handler(app: BaxxUIApp):
                         self._send_json({"error": "Research query cannot be empty."}, HTTPStatus.BAD_REQUEST)
                         return
                     if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
-                        allowed, reason = app.gate.check("research", detail=query[:80])
-                        if not allowed:
+                        reg_rec = app.im.registry.get("research") if app.im else None
+                        explicit_pol = app.pol.tools.get("research") if app.pol else None
+                        if reg_rec is not None:
+                            allowed, reason = app.gate.check("research", detail=query[:80])
+                            if not allowed:
+                                self._send_json(
+                                    {"error": f"Research blocked by permissions: {reason}"},
+                                    HTTPStatus.FORBIDDEN,
+                                )
+                                return
+                        elif explicit_pol == "deny":
                             self._send_json(
-                                {"error": f"Research blocked by permissions: {reason}"},
+                                {"error": "Research blocked by permissions: policy:deny"},
                                 HTTPStatus.FORBIDDEN,
                             )
                             return

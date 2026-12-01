@@ -236,27 +236,20 @@ def download_recommended_model(
             "model": choice,
         }
 
-    tmp_path = target_dir / f".{choice['filename']}.part"
-    try:
-        written = safe_stream_download(
-            url,
-            tmp_path,
-            max_bytes=max_bytes,
-            timeout=timeout,
-            allowed_hosts=None,  # Initial host verified above; redirects go via validate_public_url
-            progress_cb=progress_cb,
-        )
-        os.replace(tmp_path, dest_path)
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
-        raise
+    safe_stream_download(
+        url,
+        dest_path,
+        max_bytes=max_bytes,
+        timeout=timeout,
+        allowed_hosts=None,  # Initial host verified above; redirects go via validate_public_url
+        progress_cb=progress_cb,
+    )
 
     return {
         "ok": True,
         "already_installed": False,
         "path": str(dest_path),
-        "bytes": written,
+        "bytes": int(dest_path.stat().st_size),
         "model": choice,
     }
 

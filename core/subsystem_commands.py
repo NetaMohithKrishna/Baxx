@@ -772,8 +772,11 @@ def _cmd_profile(baxx, rest: str):
             print("Usage: /profile create <describe the AI you want, e.g. 'Study Tutor using PDFs'>")
         else:
             mgr = getattr(baxx, "mcp_manager", None)
-            avail = [t.server for t in mgr.all_tools()] if mgr else []
-            p = pm.create_from_prompt(arg, available_tools=sorted(set(avail)))
+            avail = [
+                getattr(t, "server_name", None) or getattr(t, "server", "")
+                for t in mgr.all_tools()
+            ] if mgr else []
+            p = pm.create_from_prompt(arg, available_tools=sorted({a for a in avail if a}))
             print(f"  Created & activated AI Profile: {p.name} ({p.id})")
             print(f"  Docs folder: {pm.docs_dir(p.id)}")
     elif action in ("delete", "rm"):

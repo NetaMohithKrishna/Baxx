@@ -215,15 +215,30 @@ class LocalRAG:
             cursor = conn.cursor()
             if source_prefix:
                 cursor.execute(
-                    "SELECT source, title, char_count, created_at FROM documents WHERE source LIKE ? ORDER BY created_at DESC",
+                    """
+                    SELECT d.source, d.title, d.char_count, d.created_at, COUNT(c.id) AS chunk_count
+                    FROM documents d
+                    LEFT JOIN chunks c ON c.doc_id = d.id
+                    WHERE d.source LIKE ?
+                    GROUP BY d.id
+                    ORDER BY d.created_at DESC
+                    """,
                     (f"{source_prefix}%",),
                 )
             else:
-                cursor.execute("SELECT source, title, char_count, created_at FROM documents ORDER BY created_at DESC")
+                cursor.execute(
+                    """
+                    SELECT d.source, d.title, d.char_count, d.created_at, COUNT(c.id) AS chunk_count
+                    FROM documents d
+                    LEFT JOIN chunks c ON c.doc_id = d.id
+                    GROUP BY d.id
+                    ORDER BY d.created_at DESC
+                    """
+                )
             rows = cursor.fetchall()
         return [
-            {"source": s, "title": t, "char_count": c, "created_at": ts}
-            for s, t, c, ts in rows
+            {"source": s, "title": t, "char_count": c, "created_at": ts, "chunks": cnt}
+            for s, t, c, ts, cnt in rows
         ]
 
     def status(self) -> dict[str, int]:

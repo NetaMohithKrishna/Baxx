@@ -213,7 +213,7 @@
           <input id="note-search-q" type="text" placeholder="Search notes…" style="flex:1;">
           <button class="btn" id="btn-note-search" type="button">Find</button>
         </div>
-        <div id="notes-list" style="margin-top:10px;"></div>
+        <div id="notes-list" class="row" style="margin-top:10px; gap:6px;"></div>
         <pre id="note-viewer" class="out" style="display:none; margin-top:8px;"></pre>
       </div>
     </div>
@@ -583,7 +583,7 @@ async function refreshRagDocs() {
     const box = document.getElementById("rag-docs-list");
     const docs = data.documents || [];
     box.textContent = docs.length
-      ? ("Indexed in active profile (" + docs.length + "): " + docs.map(d => d.title + " (" + d.chunks + " chunks)").join(", "))
+      ? ("Indexed in active profile (" + docs.length + "): " + docs.map(d => d.title + " (" + (d.chunks != null ? d.chunks + " chunks" : ((d.char_count || 0) + " chars")) + ")").join(", "))
       : "No documents indexed in this profile yet.";
   } catch (e) {}
 }

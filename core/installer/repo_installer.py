@@ -1200,13 +1200,27 @@ class RepoInstaller:
 
         if kind in ("python_library", "python_cli", "mcp_python"):
             venv_dir = tool_dir / ".venv"
-            venv.create(venv_dir, with_pip=True)
-            vpy = venv_dir / ("Scripts" if sys.platform.startswith("win") else "bin") / ("python.exe" if sys.platform.startswith("win") else "python")
-            req_txt = tool_dir / "requirements.txt"
-            if req_txt.is_file():
-                subprocess.run([str(vpy), "-m", "pip", "install", "--no-input", "-r", str(req_txt)], check=True, cwd=str(tool_dir))
-            elif (tool_dir / "pyproject.toml").is_file() or (tool_dir / "setup.py").is_file():
-                subprocess.run([str(vpy), "-m", "pip", "install", "--no-input", "--no-build-isolation", "."], check=True, cwd=str(tool_dir))
+            created_fresh = not venv_dir.exists()
+            try:
+                venv.create(venv_dir, with_pip=True)
+                vpy = venv_dir / ("Scripts" if sys.platform.startswith("win") else "bin") / ("python.exe" if sys.platform.startswith("win") else "python")
+                req_txt = tool_dir / "requirements.txt"
+                has_pkg_build = (tool_dir / "pyproject.toml").is_file() or (tool_dir / "setup.py").is_file()
+                if has_pkg_build:
+                    # Python 3.12+ venvs include pip without setuptools/wheel; install build backend deps first.
+                    subprocess.run(
+                        [str(vpy), "-m", "pip", "install", "--no-input", "--quiet", "setuptools", "wheel"],
+                        check=True,
+                        cwd=str(tool_dir),
+                    )
+                if req_txt.is_file():
+                    subprocess.run([str(vpy), "-m", "pip", "install", "--no-input", "-r", str(req_txt)], check=True, cwd=str(tool_dir))
+                elif has_pkg_build:
+                    subprocess.run([str(vpy), "-m", "pip", "install", "--no-input", "--no-build-isolation", "."], check=True, cwd=str(tool_dir))
+            except Exception:
+                if created_fresh and venv_dir.exists():
+                    shutil.rmtree(venv_dir, ignore_errors=True)
+                raise
             if mcp_manager is not None:
                 tool_name = meta["tool_name"]
                 cfg = mcp_manager.get_server(tool_name)

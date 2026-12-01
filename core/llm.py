@@ -1,6 +1,7 @@
 import json
 import os
 import signal
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -263,8 +264,14 @@ class LLM:
         def _deadline_handler(signum, frame):
             raise _LLMDeadline()
 
-        _old_handler = signal.signal(signal.SIGALRM, _deadline_handler)
-        signal.alarm(int(LLM_TIMEOUT) + 5)
+        use_alarm = (
+            hasattr(signal, "SIGALRM")
+            and threading.current_thread() is threading.main_thread()
+        )
+        _old_handler = None
+        if use_alarm:
+            _old_handler = signal.signal(signal.SIGALRM, _deadline_handler)
+            signal.alarm(int(LLM_TIMEOUT) + 5)
 
         try:
             try:
@@ -276,8 +283,9 @@ class LLM:
                     response_body = response.read().decode("utf-8")
                     status_code = response.status
             finally:
-                signal.alarm(0)
-                signal.signal(signal.SIGALRM, _old_handler)
+                if use_alarm:
+                    signal.alarm(0)
+                    signal.signal(signal.SIGALRM, _old_handler)
         except _LLMDeadline:
             telemetry_request.error = "LLM hard deadline exceeded"
             raise LLMError(

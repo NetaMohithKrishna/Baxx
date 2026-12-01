@@ -322,6 +322,8 @@ class TestSetupWizard(unittest.TestCase):
             with patch("core.setup_wizard.safe_stream_download", side_effect=_fake_dl):
                 res = download_recommended_model("qwen2.5-1.5b-instruct-q4_k_m", dest_dir=mdir)
             self.assertTrue(res["ok"])
+            self.assertIsInstance(res["bytes"], int)
+            self.assertGreater(res["bytes"], 0)
             self.assertTrue(Path(res["path"]).is_file())
             with self.assertRaises(ValueError):
                 download_recommended_model("does-not-exist", dest_dir=mdir)
@@ -383,15 +385,24 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
                 st = get("/api/setup/status")
                 self.assertIn("recommended_model", st)
 
-                # Profile creation & activation
-                created = post("/api/profiles", {"mode": "from_prompt", "prompt": "Study Tutor for biology"})
+                # Profile creation & GET /api/profiles listing with MCPToolSpec present
+                from core.mcp.models import MCPServerConfig, MCPToolSpec
+                mcp.add_server(MCPServerConfig(name="art", transport="stdio", command=["python3", "-c", "pass"]))
+                mcp._tools_cache["art"] = [MCPToolSpec(server_name="art", name="text2art", description="ASCII art")]
+                created = post("/api/profiles", {"mode": "from_prompt", "prompt": "Study Tutor for biology and art"})
                 pid = created["profile"]["id"]
                 self.assertEqual(created["active_id"], pid)
+                self.assertIn("art", created["profile"]["allowed_tools"])
+                listed_profiles = get("/api/profiles")
+                self.assertEqual(listed_profiles["active_id"], pid)
+                self.assertTrue(all("docs_dir" in p for p in listed_profiles["profiles"]))
 
                 # Scoped RAG via API (isolated via patched LocalRAG default path)
                 with patch("tools.rag.LocalRAG", return_value=rag):
                     idx = post("/api/rag/index", {"title": "cell.txt", "text": "Cells divide by mitosis."})
                     self.assertTrue(idx["ok"])
+                    listed_rag = get("/api/rag")
+                    self.assertGreaterEqual(listed_rag["documents"][0]["chunks"], 1)
                     qres = post("/api/rag/query", {"query": "mitosis"})
                     self.assertEqual(len(qres["results"]), 1)
 
@@ -405,7 +416,14 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
                 self.assertIsNone(c3["approval_needed"])
                 self.assertEqual(c3["reply"], "APPROVED_RUN")
 
-                # Research blocked when denied by ToolGate
+                # Research works out-of-the-box when not explicitly denied, and 403 when denied
+                fake_baxx._get_research_manager = lambda: SimpleNamespace(
+                    research=lambda q: SimpleNamespace(answer=f"Answer:{q}", sources=[])
+                )
+                r_ok = post("/api/research", {"query": "test"})
+                self.assertEqual(r_ok["answer"], "Answer:test")
+
+                gate.policy.set_tool_policy("research", "deny", persist=True)
                 req_res = urllib.request.Request(
                     f"{base}/api/research",
                     data=json.dumps({"query": "test"}).encode("utf-8"),
@@ -418,6 +436,61 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+    def test_llm_generate_safe_in_worker_thread_and_provision_setuptools(self):
+        import subprocess
+        from core.llm import LLM
+
+        # 1. LLM.generate() in a non-main thread must NOT crash on signal.SIGALRM
+        class _FakeHTTPResp:
+            status = 200
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def read(self):
+                return json.dumps({"content": "hello from thread", "tokens_evaluated": 1, "tokens_predicted": 1}).encode("utf-8")
+
+        results: list[str] = []
+        errors: list[Exception] = []
+
+        def _worker():
+            try:
+                with patch("urllib.request.urlopen", return_value=_FakeHTTPResp()):
+                    results.append(LLM().generate("hi"))
+            except Exception as exc:
+                errors.append(exc)
+
+        th = threading.Thread(target=_worker)
+        th.start()
+        th.join(timeout=5)
+        self.assertFalse(errors, f"Worker thread raised: {errors}")
+        self.assertEqual(results, ["hello from thread"])
+
+        # 2. provision_isolated_env installs setuptools+wheel before --no-build-isolation
+        zb = _zip_bytes({
+            "pkg-main/pyproject.toml": "[build-system]\nrequires=['setuptools']\n[project]\nname='pkg'\n",
+            "pkg-main/pkg.py": "def hi():\n    return 'hi'\n",
+        })
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            zp = ws / "pkg.zip"
+            zp.write_bytes(zb)
+            _, im, _, _, gate, mcp, installer = _make_installer_stack(ws)
+            prop = installer.inspect_archive(zp, archive_filename="pkg.zip")
+            installer.verify_and_install(prop.staging_id, {"tool_name": "pkg"}, integration_manager=im, mcp_manager=mcp, permission_policy=gate.policy)
+
+            cmds: list[list[str]] = []
+            def _fake_run(cmd, **kw):
+                cmds.append(cmd)
+                return SimpleNamespace(returncode=0)
+
+            with patch("subprocess.run", side_effect=_fake_run), patch("venv.create"):
+                installer.provision_isolated_env("mcp:pkg", mcp_manager=mcp)
+
+            self.assertEqual(len(cmds), 2)
+            self.assertIn("setuptools", cmds[0])
+            self.assertIn("--no-build-isolation", cmds[1])
 
 
 if __name__ == "__main__":
