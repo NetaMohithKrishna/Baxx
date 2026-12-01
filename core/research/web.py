@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -24,11 +25,12 @@ from .types import SearchResult
 logger = logging.getLogger(__name__)
 
 
-# Request-scoped DDGS circuit breaker. Once 2 searches in a row fail,
-# skip DDGS for the rest of the process to avoid burning time per
-# query when DDGS is rate-limited. Reset on any successful DDGS call.
+# Cooldown-bounded DDGS circuit breaker. After consecutive failures, pause DDGS
+# briefly instead of disabling web search permanently in long-running sessions.
 _ddgs_failure_count = 0
-_DDGS_FAILURE_THRESHOLD = 2
+_ddgs_open_until = 0.0
+_DDGS_FAILURE_THRESHOLD = 4
+_DDGS_COOLDOWN_SECONDS = 30.0
 
 
 _STOPWORDS = frozenset({
@@ -317,7 +319,7 @@ class WebSearchProvider:
         query: str,
         max_results: int = 5,
     ) -> list[SearchResult]:
-        global _ddgs_failure_count
+        global _ddgs_failure_count, _ddgs_open_until
 
         query = query.strip()
         if not query:
@@ -325,27 +327,37 @@ class WebSearchProvider:
 
         raw_results: list[dict] = []
 
-        # Circuit breaker: skip DDGS when it's been failing repeatedly
+        now = time.monotonic()
+        if _ddgs_failure_count >= _DDGS_FAILURE_THRESHOLD and now >= _ddgs_open_until:
+            _ddgs_failure_count = 0
+            _ddgs_open_until = 0.0
+
+        # Circuit breaker: skip DDGS only during temporary cooldown window
         if _ddgs_failure_count >= _DDGS_FAILURE_THRESHOLD:
             logger.debug(
-                "DDGS circuit breaker open (%d failures); "
+                "DDGS circuit breaker open (%d failures, %.1fs left); "
                 "skipping DDGS for %r",
-                _ddgs_failure_count, query,
+                _ddgs_failure_count, max(0.0, _ddgs_open_until - now), query,
             )
         else:
             try:
                 raw_results = self._search_with_fallback(query, max_results)
                 if raw_results:
                     _ddgs_failure_count = 0
+                    _ddgs_open_until = 0.0
                 else:
                     # empty = failure (all backends returned 0 results)
                     _ddgs_failure_count += 1
+                    if _ddgs_failure_count >= _DDGS_FAILURE_THRESHOLD:
+                        _ddgs_open_until = time.monotonic() + _DDGS_COOLDOWN_SECONDS
                     logger.debug(
                         "DDGS returned 0 results (failures=%d)",
                         _ddgs_failure_count,
                     )
             except Exception as exc:
                 _ddgs_failure_count += 1
+                if _ddgs_failure_count >= _DDGS_FAILURE_THRESHOLD:
+                    _ddgs_open_until = time.monotonic() + _DDGS_COOLDOWN_SECONDS
                 logger.warning(
                     "All DDGS backends failed (%s); trying Wikipedia "
                     "fallback (consecutive failures=%d)",

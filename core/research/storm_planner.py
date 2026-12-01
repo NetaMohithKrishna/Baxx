@@ -137,7 +137,7 @@ class StormResearchPlanner:
             f"\n"
             f"Experts:\n{persona_block}\n"
             f"\n"
-            f"Write one specific search query/question from each expert's "
+            f"Write one concise search question (under 14 words, no role preamble like 'As an engineer') from each expert's "
             f"perspective staying faithful to the exact topic (including any news/recency intent).\n"
             f"Each line is one question ending with a question mark.\n"
             f"\n"

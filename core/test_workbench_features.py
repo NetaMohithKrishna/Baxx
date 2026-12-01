@@ -574,6 +574,26 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
             )
         )
 
+        # Cooldown-bounded DDGS circuit breaker recovers cleanly after cooldown expires
+        import core.research.web as web_mod
+        prev_cnt, prev_until = web_mod._ddgs_failure_count, web_mod._ddgs_open_until
+        try:
+            web_mod._ddgs_failure_count = web_mod._DDGS_FAILURE_THRESHOLD
+            web_mod._ddgs_open_until = 0.0  # cooldown elapsed
+            hit_client = SimpleNamespace(
+                text=lambda q, max_results=5, backend="bing": [
+                    {"title": "Recovered Hit", "href": "https://repocharts.com/", "body": "build-your-own-x"}
+                ],
+                news=lambda q, max_results=5: [],
+            )
+            with patch("core.research.web.DDGS", return_value=hit_client):
+                recovered = wp.search("github top repo", max_results=2)
+            self.assertEqual(len(recovered), 1)
+            self.assertEqual(web_mod._ddgs_failure_count, 0)
+        finally:
+            web_mod._ddgs_failure_count = prev_cnt
+            web_mod._ddgs_open_until = prev_until
+
 
 if __name__ == "__main__":
     unittest.main()
