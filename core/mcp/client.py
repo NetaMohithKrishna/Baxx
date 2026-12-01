@@ -90,12 +90,13 @@ class _BaseMCPClient:
     def initialize(self) -> dict[str, Any]:
         if self._initialized:
             return self.server_info
+        from core.config import APP_VERSION
         result = self._send_request(
             "initialize",
             {
                 "protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "baxx", "version": "3.1.0"},
+                "clientInfo": {"name": "baxx", "version": APP_VERSION},
             },
         )
         self.server_info = result if isinstance(result, dict) else {}

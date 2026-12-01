@@ -51,7 +51,7 @@ LLM_TIMEOUT = 120
 # --------------------------------------------------
 
 APP_NAME = "Baxx"
-APP_VERSION = "3.1.0"
+APP_VERSION = "4.0.0"
 
 DEBUG = True
 
