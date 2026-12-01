@@ -355,78 +355,23 @@ class Router:
     # ------------------------------------------------------
 
     def _normalize_math(self, text: str) -> str:
+        from core.nlu.normalizer import normalize_math
 
-        expression = text
-
-        replacements = {
-            "×": "*",
-            "✕": "*",
-            "✖": "*",
-            "÷": "/",
-            "−": "-",
-            "–": "-",
-            "—": "-",
-        }
-
-        for old, new in replacements.items():
-            expression = expression.replace(old, new)
-
-        replacements = (
-            (r"\bmultiplied\s+by\b", "*"),
-            (r"\bmultiply\s+by\b", "*"),
-            (r"\btimes\b", "*"),
-            (r"\bdivided\s+by\b", "/"),
-            (r"\bdivide\s+by\b", "/"),
-            (r"\bplus\b", "+"),
-            (r"\bminus\b", "-"),
-            (r"\^", "**"),
-        )
-
-        for pattern, replacement in replacements:
-            expression = re.sub(
-                pattern,
-                replacement,
-                expression,
-                flags=re.IGNORECASE,
-            )
-
+        expression = normalize_math(text)
         expression = re.sub(
-            r"(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(\d+(?:\.\d+)?)",
-            r"((\1 / 100) * \2)",
-            expression,
-            flags=re.IGNORECASE,
-        )
-
-        expression = re.sub(
-            r"\bsqrt\s*\(\s*([^()]+)\s*\)",
-            r"((\1)**0.5)",
-            expression,
-            flags=re.IGNORECASE,
-        )
-
-        expression = re.sub(
-            r"^\s*(calculate|compute|solve)\s+",
+            r"^\s*(calculate|compute|solve|work\s+out)\s+",
             "",
             expression,
             flags=re.IGNORECASE,
         )
-
         expression = re.sub(
-            r"^\s*what(?:'s| is)\s+",
+            r"^\s*(what(?:'s|\s+is)|how\s+much\s+is)\s+",
             "",
             expression,
             flags=re.IGNORECASE,
         )
-
         expression = expression.replace("?", "")
-
-        expression = re.sub(
-            r"\s+",
-            " ",
-            expression,
-        ).strip()
-
-        return expression
+        return re.sub(r"\s+", " ", expression).strip()
 
     def _is_math(self, expression: str) -> bool:
 

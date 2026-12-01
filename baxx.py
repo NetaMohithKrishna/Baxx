@@ -226,7 +226,7 @@ class Baxx:
             flags=re.IGNORECASE,
         ).strip()
         cleaned = re.sub(
-            r"^(?:(?:and\s+)?(?:tell\s+me|explain|summarize|compare|list|show\s+me|give\s+me)|(?:about|for|on))\s+",
+            r"^(?:(?:and\s+)?(?:tell\s+me|explain|summarize|compare|list|show\s+me|give\s+me)|(?:(?:information|info|details|facts|articles|results)\s+)?(?:about|for|on|regarding))\s+",
             "",
             cleaned,
             flags=re.IGNORECASE,
@@ -243,12 +243,16 @@ class Baxx:
             cleaned,
             flags=re.IGNORECASE,
         ).strip()
-        cleaned = re.sub(
+        candidate = re.sub(
             r"(?:\s+(?:for|about)\s+you)?,?\s*\bbaxx\b[?.!]*$",
             "",
             cleaned,
             flags=re.IGNORECASE,
         ).strip().rstrip("?.!").strip()
+        if candidate:
+            cleaned = candidate
+        else:
+            cleaned = cleaned.rstrip("?.!").strip()
         return cleaned if cleaned else raw
 
     def _get_research_manager(self):
@@ -2137,11 +2141,17 @@ def _install_tool_gate() -> None:
 _install_tool_gate()
 
 
-if __name__ == "__main__":
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint for launching Baxx or printing subsystem status."""
     import sys
 
-    if len(sys.argv) > 1 and sys.argv[1].lower() == "status":
+    args = argv if argv is not None else sys.argv[1:]
+    if args and args[0].lower() == "status":
         baxx = Baxx()
         baxx._status()
     else:
         Baxx().start()
+
+
+if __name__ == "__main__":
+    main()

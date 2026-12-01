@@ -123,68 +123,15 @@ class Canonicalizer:
 
     @staticmethod
     def _canonical_calculation(text: str) -> str:
-
         value = normalize_math(text).strip()
-
-        patterns = (
-            r"(?:please\s+)?multiply\s+"
-            r"(-?[0-9.]+)\s+(?:by|times)\s+"
-            r"(-?[0-9.]+)$",
-
-            r"multiply\s+"
-            r"(-?[0-9.]+)\s+(?:by|times)\s+"
-            r"(-?[0-9.]+)$",
-
-            r"(-?[0-9.]+)\s+times\s+"
-            r"(-?[0-9.]+)$",
-
-            r"(-?[0-9.]+)\s+multiplied\s+by\s+"
-            r"(-?[0-9.]+)$",
-
-            r"(?:please\s+)?calculate\s+"
-            r"(-?[0-9.]+)\s*"
-            r"([+*/-])\s*"
-            r"(-?[0-9.]+)$",
-        )
-
-        for pattern in patterns:
-
-            match = re.match(
-                pattern,
-                value,
-                flags=re.IGNORECASE,
-            )
-
-            if not match:
-                continue
-
-            groups = match.groups()
-
-            if len(groups) == 2:
-                return (
-                    f"{groups[0]} * {groups[1]}"
-                )
-
-            if len(groups) == 3:
-                return (
-                    f"{groups[0]} {groups[1]} "
-                    f"{groups[2]}"
-                )
-
-        # Already mathematical form.
         value = re.sub(
-            r"[^0-9+*/().%\- ]",
-            " ",
+            r"^\s*(?:please\s+)?(?:calculate|compute|solve|work\s+out|what\s+is|how\s+much\s+is)\s+",
+            "",
             value,
-        )
-
-        value = re.sub(
-            r"\s+",
-            " ",
-            value,
+            flags=re.IGNORECASE,
         ).strip()
-
-        return value
+        value = re.sub(r"[^0-9+*/().%\- ]", " ", value)
+        return re.sub(r"\s+", " ", value).strip()
 
     @staticmethod
     def _canonical_memory_text(text: str) -> str:

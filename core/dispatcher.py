@@ -215,6 +215,18 @@ class CapabilityDispatcher:
         has_cue_2 = any(re.search(cue, p2) for cue in action_cues)
         return has_cue_1 and has_cue_2
 
+    def _route_part(self, part: str) -> tuple[str | None, str, dict]:
+        """Route a compound sub-clause through Canonicalizer when attached."""
+        canon = getattr(self.baxx, "canonicalizer", None)
+        if canon is not None:
+            bir = canon.parse(part)
+            data = dict(bir.entities) if isinstance(bir.entities, dict) else {}
+            data["intent"] = bir.intent
+            return bir.intent, bir.route, data
+        r, d = self.baxx.router.route(part)
+        intent = d.get("intent") if isinstance(d, dict) else r
+        return intent, r, d if isinstance(d, dict) else {}
+
     def dispatch_compound(self, user_input: str) -> tuple[bool, str | None]:
         """Decompose and execute compound multi-capability queries."""
         parts = re.split(r"\b(?:and|then|also)\b", user_input, maxsplit=1, flags=re.IGNORECASE)
@@ -225,8 +237,7 @@ class CapabilityDispatcher:
         part2 = parts[1].strip()
 
         # Step 1: classify & dispatch part 1
-        r1, d1 = self.baxx.router.route(part1)
-        int1 = d1.get("intent") if isinstance(d1, dict) else r1
+        int1, r1, d1 = self._route_part(part1)
         ok1, res1 = self.dispatch(intent=int1, route=r1, data=d1, user_input=part1)
         if not ok1 or not res1:
             return False, None
@@ -241,8 +252,7 @@ class CapabilityDispatcher:
             )
             part2 = re.sub(r"\b(that|it)\b", str(res1), part2, flags=re.IGNORECASE)
 
-        r2, d2 = self.baxx.router.route(part2)
-        int2 = d2.get("intent") if isinstance(d2, dict) else r2
+        int2, r2, d2 = self._route_part(part2)
         ok2, res2 = self.dispatch(intent=int2, route=r2, data=d2, user_input=part2)
         if not ok2:
             return True, f"{res1}"

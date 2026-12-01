@@ -653,6 +653,14 @@ def _hard_intent(
     if re.search(
         r"\b\d+\s*(times|plus|minus|divided by|multiplied by|modulo)\s*\d+\b",
         s,
+    ) or re.search(
+        r"^\s*(?:please\s+)?(?:"
+        r"multiply\s+-?\d+(?:\.\d+)?\s+(?:by|times)\s+-?\d+(?:\.\d+)?|"
+        r"divide\s+-?\d+(?:\.\d+)?\s+by\s+-?\d+(?:\.\d+)?|"
+        r"add\s+-?\d+(?:\.\d+)?\s+(?:and|to)\s+-?\d+(?:\.\d+)?|"
+        r"subtract\s+-?\d+(?:\.\d+)?\s+from\s+-?\d+(?:\.\d+)?"
+        r")[?.!]*\s*$",
+        s,
     ):
         return IntentResult("calculation", "hard", 0.99)
 

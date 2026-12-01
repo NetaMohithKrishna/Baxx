@@ -104,7 +104,7 @@ Baxx/
 ### 1. One-Step Setup
 Clone the repository and run the automated setup script:
 ```bash
-git clone https://github.com/your-username/Baxx.git
+git clone https://github.com/NetaMohithKrishna/Baxx.git
 cd Baxx
 ./setup.sh
 ```
@@ -179,6 +179,7 @@ cp .env.example .env
 |:---|:---|:---|
 | `BAXX_TOOL_GATE` | `enforce` | Permission gate: `enforce` (default), `dry-run`, or `off` |
 | `BAXX_MCP_SANDBOX` | `auto` | Per-tool Linux `bwrap` OS sandbox: `auto` (default), `enforce`, or `off` |
+| `BAXX_AGENT_SANDBOX` | `auto` | Coding agent & test runner Linux `bwrap` sandbox: `auto` (default), `enforce`, or `off` |
 | `BAXX_MEMORY_FILE` | `memory.json` | Override path to persistent memory file (used in read-only containers) |
 | `BAXX_ACCELERATOR` | `auto` | Compute: `auto` / `cuda` / `cpu` |
 | `BAXX_OBSIDIAN_VAULT` | `data/vault` | Path to Obsidian notes directory |
@@ -218,7 +219,7 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 * `/obsidian [list|read|write|daily|search]` — Manage personal Obsidian markdown vault notes and daily journals.
 * `/rag [status|index|query]` — Local SQLite vector database & document RAG search.
 * `/mcp [list|add|add-http|import|connect|approve|deny|tools|call|remove]` — Manage and authorize external MCP servers.
-* `/ui [port|stop]` — Launch/stop the local `127.0.0.1` Web UI to inspect/install repo archives and grant permissions.
+* `/ui [port|keep|stop]` — Launch/stop the local `127.0.0.1` Web UI to inspect/install repo archives and grant permissions (auto-closes on next prompt unless `keep` is passed).
 
 ---
 
@@ -243,15 +244,25 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 Run all automated test and validation suites using the virtual environment:
 
 ```bash
-# 1. Full Unit & Integration Test Suite (40 tests)
-./.venv-trial/bin/pytest
+# 1. Core Unit & Integration Test Suite (77 tests)
+./.venv-trial/bin/pytest core
 
-# 2. End-to-End Tool Verification
-./.venv-trial/bin/python scripts/verify_tools.py
+# 2. 110-Scenario End-to-End Suite
+./.venv-trial/bin/python scripts/test_all_scenarios.py
 
-# 3. System Compilation, Imports & Route Matrix Audit
+# 3. Subsystem & Import Smoke Check (11 checks)
+./.venv-trial/bin/python verify_all.py
+
+# 4. System Compilation, Imports & Route Matrix Audit
 ./.venv-trial/bin/python scripts/audit_all.py
 
-# 4. Deep Security, SQLite, Latency Drift & Permissions Audit
+# 5. Deep Security, SQLite, Latency Drift & Permissions Audit
 ./.venv-trial/bin/python scripts/audit_full.py --fast
 ```
+
+---
+
+## License & Changelog
+
+- **License:** MIT License — see [LICENSE](LICENSE).
+- **Release Notes:** See [CHANGELOG.md](CHANGELOG.md).
