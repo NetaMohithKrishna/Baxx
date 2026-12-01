@@ -20,6 +20,11 @@ import sys
 import time
 from pathlib import Path
 
+from core.integration.security import (
+    build_safe_child_env,
+    extra_ro_dirs_for_binary,
+    wrap_sandbox_command,
+)
 from .base import AgentBackend, AgentResult
 
 
@@ -102,6 +107,82 @@ class AiderBackend(AgentBackend):
             return self._run_chain(task, cwd, timeout, files)
         return self._run_legacy(task, cwd, timeout, files)
 
+    def _execute_aider(
+        self,
+        command: list[str],
+        task: str,
+        cwd: str,
+        api_base: str,
+        api_key: str,
+        timeout: int,
+        extra_data: dict | None = None,
+        timeout_msg: str | None = None,
+        exit_msg_fmt: str = "aider exit {code}",
+    ) -> AgentResult:
+        """Spawn aider in a secret-stripped env and bwrap workspace sandbox."""
+        try:
+            launch_cmd, sandboxed = wrap_sandbox_command(
+                command,
+                env_var="BAXX_AGENT_SANDBOX",
+                allow_network=True,
+                extra_ro_dirs=extra_ro_dirs_for_binary(command[0]) if command else None,
+                extra_rw_dirs=[Path(cwd)],
+                cwd=cwd,
+                error_cls=PermissionError,
+            )
+            extra_env = {
+                "BROWSER": "/bin/true",
+                "OPENAI_API_BASE": api_base,
+                "OPENAI_API_KEY": api_key,
+                "LITELLM_LOCAL_MODEL_COST_MAP": "True",
+                "AIDER_ANALYTICS": "false",
+                "AIDER_CHECK_UPDATE": "false",
+                "AIDER_ANALYTICS_DISABLE": "true",
+                "HOME": "/home/baxx" if sandboxed else os.environ.get("HOME", cwd),
+            }
+            env = build_safe_child_env(extra_env)
+            process = subprocess.Popen(
+                launch_cmd,
+                cwd=cwd if not sandboxed else None,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                start_new_session=True,
+                env=env,
+            )
+            try:
+                output, _ = process.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except Exception:
+                        pass
+                output, _ = process.communicate()
+                return AgentResult(
+                    ok=False,
+                    agent=self.name,
+                    task=task,
+                    output=output or "",
+                    data={"command": command},
+                    error=timeout_msg or f"timed out after {timeout}s",
+                )
+
+            data = {"returncode": process.returncode, "command": command}
+            if extra_data:
+                data.update(extra_data)
+            return AgentResult(
+                ok=process.returncode == 0,
+                agent=self.name,
+                task=task,
+                output=output or "",
+                data=data,
+                error=None if process.returncode == 0 else exit_msg_fmt.format(code=process.returncode),
+            )
+        except (OSError, PermissionError) as exc:
+            return AgentResult(ok=False, agent=self.name, task=task, data={}, error=str(exc))
+
     # ----------------------------------------------------------------
     # Legacy path (no chain) — unchanged behavior
     # ----------------------------------------------------------------
@@ -154,59 +235,17 @@ class AiderBackend(AgentBackend):
         # Aider needs file paths as trailing args to have context
         command.extend(files)
 
-        env = os.environ.copy()
-        env["BROWSER"] = "/bin/true"
-        env["OPENAI_API_BASE"] = os.environ.get("OPENAI_API_BASE", "http://127.0.0.1:8080/v1")
-        env["OPENAI_API_KEY"] = os.environ.get("OPENAI_API_KEY", "sk-local-dummy")
-        env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
-        env["AIDER_ANALYTICS"] = "false"
-        env["AIDER_CHECK_UPDATE"] = "false"
-        env["AIDER_ANALYTICS_DISABLE"] = "true"
-
-        try:
-            process = subprocess.Popen(
-                command,
-                cwd=cwd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                start_new_session=True,
-                env=env,
-            )
-            try:
-                output, _ = process.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGKILL)
-                output, _ = process.communicate()
-                return AgentResult(
-                    ok=False, agent=self.name, task=task,
-                    output=output or "", data={},
-                    error=f"Aider timed out after {timeout} seconds.",
-                )
-
-            return AgentResult(
-                ok=process.returncode == 0,
-                agent=self.name,
-                task=task,
-                output=output or "",
-                data={
-                    "returncode": process.returncode,
-                    "command": command,
-                    "provider": "local",
-                    "model": "baxx-local-qwen2.5-7b",
-                },
-                error=(
-                    None if process.returncode == 0
-                    else f"Aider exited with code {process.returncode}."
-                ),
-            )
-        except OSError as exc:
-            return AgentResult(
-                ok=False, agent=self.name, task=task,
-                data={}, error=str(exc),
-            )
+        return self._execute_aider(
+            command,
+            task=task,
+            cwd=cwd,
+            api_base=os.environ.get("OPENAI_API_BASE", "http://127.0.0.1:8080/v1"),
+            api_key=os.environ.get("OPENAI_API_KEY", "sk-local-dummy"),
+            timeout=timeout,
+            extra_data={"provider": "local", "model": "baxx-local-qwen2.5-7b"},
+            timeout_msg=f"Aider timed out after {timeout} seconds.",
+            exit_msg_fmt="Aider exited with code {code}.",
+        )
 
     # ----------------------------------------------------------------
     # Chain path
@@ -358,54 +397,12 @@ class AiderBackend(AgentBackend):
         # Aider needs file paths as trailing args to have context
         command.extend(files)
 
-        env = os.environ.copy()
-        env["BROWSER"] = "/bin/true"
-        env["OPENAI_API_KEY"] = api_key
-        env["OPENAI_API_BASE"] = entry.provider.base_url
-        env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
-        env["AIDER_ANALYTICS"] = "false"
-        env["AIDER_CHECK_UPDATE"] = "false"
-        env["AIDER_ANALYTICS_DISABLE"] = "true"
-
-        process = subprocess.Popen(
+        return self._execute_aider(
             command,
-            cwd=cwd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            start_new_session=True,
-            env=env,
-        )
-
-        try:
-            output, _ = process.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except Exception:
-                    pass
-            output, _ = process.communicate()
-            return AgentResult(
-                ok=False, agent=self.name, task=task,
-                output=output or "", data={"command": command},
-                error=f"timed out after {timeout}s",
-            )
-
-        return AgentResult(
-            ok=process.returncode == 0,
-            agent=self.name,
             task=task,
-            output=output or "",
-            data={
-                "returncode": process.returncode,
-                "command": command,
-                "provider": entry.provider.name,
-                "model": entry.model.id,
-            },
-            error=(
-                None if process.returncode == 0
-                else f"aider exit {process.returncode}"
-            ),
+            cwd=cwd,
+            api_base=entry.provider.base_url,
+            api_key=api_key,
+            timeout=timeout,
+            extra_data={"provider": entry.provider.name, "model": entry.model.id},
         )

@@ -248,7 +248,7 @@ class MCPManager:
     def approve_server(
         self,
         name: str,
-        policy: str = "allow",
+        policy: str = "ask",
         integration_manager: Any = None,
         capability_registry: Any = None,
         activation_manager: Any = None,
@@ -257,6 +257,10 @@ class MCPManager:
         """Explicitly approve and activate an MCP server and set its permission policy."""
         if name not in self._servers:
             raise KeyError(f"Unknown MCP server: {name!r}")
+        cfg = self._servers[name]
+        if not cfg.enabled:
+            cfg.enabled = True
+            self._save()
         tools = self._tools_cache.get(name) or self.discover_tools(name)
         baxx_tool = f"mcp:{name}"
         caps = [t.capability for t in tools]
@@ -271,7 +275,7 @@ class MCPManager:
                         description=cfg.description or f"MCP server ({cfg.transport})",
                     )
                     integration_manager.proposal(baxx_tool)
-                elif rec.state.value == "discovered":
+                elif rec.state.value in ("discovered", "evidence_found", "proposed"):
                     integration_manager.proposal(baxx_tool)
                 integration_manager.approve(baxx_tool, capabilities=caps)
                 integration_manager.registry.mark_integrated(baxx_tool)
@@ -297,6 +301,49 @@ class MCPManager:
 
         return list(tools)
 
+    def restore_approved_servers(
+        self,
+        integration_manager: Any = None,
+        capability_registry: Any = None,
+        activation_manager: Any = None,
+        permission_policy: Any = None,
+    ) -> list[str]:
+        """Re-activate ONLY servers already enabled, integrated, and permitted ('ask'|'allow').
+
+        Never enables, integrates, or grants permission to unapproved/new servers.
+        """
+        restored: list[str] = []
+        for sname, cfg in self._servers.items():
+            if not cfg.enabled:
+                continue
+            baxx_tool = f"mcp:{sname}"
+            if integration_manager is None or not integration_manager.is_integrated(baxx_tool):
+                continue
+            if permission_policy is not None and permission_policy.resolve(baxx_tool) not in ("ask", "allow"):
+                continue
+            tools = self._tools_cache.get(sname, [])
+            caps = [t.capability for t in tools]
+            if capability_registry is not None:
+                for t in tools:
+                    if not capability_registry.providers(t.capability):
+                        try:
+                            capability_registry.register(
+                                capability=t.capability,
+                                tool_name=baxx_tool,
+                                resource_name=baxx_tool,
+                                priority=50,
+                            )
+                        except Exception:
+                            pass
+            if activation_manager is not None and caps:
+                try:
+                    if not activation_manager.is_active(baxx_tool):
+                        activation_manager.activate_tool(baxx_tool, caps)
+                except Exception:
+                    continue
+            restored.append(baxx_tool)
+        return restored
+
     # ------------------------------------------------------------------
     # Tool lookup & gated execution
     # ------------------------------------------------------------------
@@ -309,9 +356,43 @@ class MCPManager:
             out.extend(self._tools_cache.get(sname, []))
         return out
 
-    def has_active_tools(self) -> bool:
+    def _is_server_in_cycle(
+        self,
+        sname: str,
+        integration_manager: Any = None,
+        capability_registry: Any = None,
+        permission_policy: Any = None,
+    ) -> bool:
+        cfg = self._servers.get(sname)
+        if not cfg or not cfg.enabled or not self._tools_cache.get(sname):
+            return False
+        baxx_tool = f"mcp:{sname}"
+        if integration_manager is not None and not integration_manager.is_integrated(baxx_tool):
+            return False
+        if permission_policy is not None and permission_policy.resolve(baxx_tool) == "deny":
+            return False
+        if capability_registry is not None:
+            has_cap = any(
+                bool(capability_registry.providers(t.capability))
+                for t in self._tools_cache.get(sname, [])
+            )
+            if not has_cap:
+                return False
+        return True
+
+    def has_active_tools(
+        self,
+        integration_manager: Any = None,
+        capability_registry: Any = None,
+        permission_policy: Any = None,
+    ) -> bool:
         return any(
-            self._servers[s].enabled and bool(self._tools_cache.get(s))
+            self._is_server_in_cycle(
+                s,
+                integration_manager=integration_manager,
+                capability_registry=capability_registry,
+                permission_policy=permission_policy,
+            )
             for s in self._servers
         )
 
@@ -404,11 +485,21 @@ class MCPManager:
 
         return res
 
-    def format_tools_for_llm(self) -> str:
-        """Compact description of enabled MCP tools for LLM tool-selection prompts."""
+    def format_tools_for_llm(
+        self,
+        integration_manager: Any = None,
+        capability_registry: Any = None,
+        permission_policy: Any = None,
+    ) -> str:
+        """Compact description of verified, integrated MCP tools for LLM selection."""
         lines: list[str] = []
-        for sname, cfg in self._servers.items():
-            if not cfg.enabled:
+        for sname in self._servers:
+            if not self._is_server_in_cycle(
+                sname,
+                integration_manager=integration_manager,
+                capability_registry=capability_registry,
+                permission_policy=permission_policy,
+            ):
                 continue
             for t in self._tools_cache.get(sname, []):
                 props = list(((t.input_schema or {}).get("properties") or {}).keys())

@@ -9,6 +9,35 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+if [ "${1:-}" = "--isolated" ]; then
+    echo "=========================================================="
+    echo "         Baxx Isolated System User Setup (/opt/baxx)      "
+    echo "=========================================================="
+    if [ "$(id -u)" -ne 0 ]; then
+        echo "[ERROR] --isolated requires root privileges to create the locked 'baxx-svc' user." >&2
+        echo "Run: sudo ./setup.sh --isolated" >&2
+        exit 1
+    fi
+    if ! id -u baxx-svc >/dev/null 2>&1; then
+        useradd --system --create-home --home-dir /var/lib/baxx-svc --shell /usr/sbin/nologin baxx-svc
+    fi
+    TARGET_DIR="/opt/baxx"
+    mkdir -p "$TARGET_DIR"
+    cp -a "$SCRIPT_DIR/." "$TARGET_DIR/"
+    rm -rf "$TARGET_DIR/.git" "$TARGET_DIR/.venv" "$TARGET_DIR/.venv-trial" 2>/dev/null || true
+    python3 -m venv "$TARGET_DIR/.venv"
+    "$TARGET_DIR/.venv/bin/pip" install --no-cache-dir -r "$TARGET_DIR/requirements.txt" --quiet || true
+    (cd "$TARGET_DIR" && "$TARGET_DIR/.venv/bin/python" scripts/setup_core.py)
+    chown -R baxx-svc:baxx-svc "$TARGET_DIR"
+    chmod 700 "$TARGET_DIR/data" "$TARGET_DIR/agent-sandbox"
+    chmod 600 "$TARGET_DIR/permissions.json" 2>/dev/null || true
+    [ -f "$TARGET_DIR/.env" ] && chmod 600 "$TARGET_DIR/.env"
+    echo "[✓] Isolated installation ready under $TARGET_DIR (owned by baxx-svc)."
+    echo "Launch CLI: sudo -u baxx-svc $TARGET_DIR/scripts/baxx-run"
+    echo "Launch UI : sudo -u baxx-svc $TARGET_DIR/.venv/bin/python -m core.ui.server"
+    exit 0
+fi
+
 echo "=========================================================="
 echo "               Baxx Core Assistant Setup                  "
 echo "=========================================================="

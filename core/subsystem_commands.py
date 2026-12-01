@@ -6,6 +6,18 @@ import os
 from pathlib import Path
 
 
+def _check_gate(baxx, tool: str, capability: str | None = None, detail: str = "") -> bool:
+    gate = getattr(baxx, "tool_gate", None)
+    if gate is None:
+        return True
+    allowed, reason = gate.check(tool, capability=capability, detail=detail)
+    if not allowed and getattr(gate, "mode", "enforce") == "enforce":
+        print(f"  Execution blocked: {capability or tool} ({reason})")
+        print()
+        return False
+    return True
+
+
 def handle_subsystem_command(baxx, user_input: str) -> bool:
     text = user_input.strip()
     if not text.startswith("/"):
@@ -28,6 +40,7 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/obsidian":   _cmd_obsidian,
         "/rag":        _cmd_rag,
         "/mcp":        _cmd_mcp,
+        "/ui":         _cmd_ui,
     }
 
     # Lazy import so a broken providers package doesn't break all
@@ -226,9 +239,16 @@ def _cmd_agents(baxx, rest):
         print("Usage: /agents <task> | <test command>")
         return
     task, test_cmd = [p.strip() for p in rest.split("|", 1)]
+    if not _check_gate(baxx, "coding_agent", detail=task[:80]):
+        return
 
     ws_env = os.environ.get("BAXX_AGENT_WORKSPACE")
-    workspace = Path(ws_env) if ws_env else (Path.cwd() / "workspace" / "aider")
+    workspace = Path(ws_env) if ws_env else (Path.cwd() / "agent-sandbox")
+    ws_resolved = workspace.expanduser().resolve()
+    home_resolved = Path.home().resolve()
+    if ws_resolved in (Path("/"), home_resolved) or str(ws_resolved).startswith(("/etc", "/root", "/usr", "/bin")):
+        print(f"  Execution blocked: unsafe agent workspace {ws_resolved}")
+        return
     workspace.mkdir(parents=True, exist_ok=True)
 
     if hasattr(baxx, "runtime") and baxx.runtime and not baxx.runtime.is_healthy():
@@ -252,6 +272,8 @@ def _cmd_agents(baxx, rest):
 def _cmd_research(baxx, rest):
     if not rest:
         print("Usage: /research <query>")
+        return
+    if not _check_gate(baxx, "research", detail=rest[:80]):
         return
 
     if hasattr(baxx, "runtime") and baxx.runtime and not baxx.runtime.is_healthy():
@@ -299,7 +321,7 @@ def _cmd_tools(baxx, rest):
         state = (
             act_index.get(b.capability)
             or act_index.get(b.tool_name)
-            or "active"          # built-ins bootstrapped at startup
+            or ("inactive" if act_mgr else "unknown")
         )
         status_icon = "✓" if state == "active" else "✗"
         print(
@@ -335,6 +357,8 @@ def _cmd_obsidian(baxx, rest: str):
     print()
     print("=== OBSIDIAN VAULT ===")
     if action in ("list", "ls"):
+        if not _check_gate(baxx, "obsidian", capability="obsidian_list", detail=rest):
+            return
         folder = parts[1] if len(parts) > 1 else ""
         notes = vault.list_notes(folder)
         if not notes:
@@ -348,6 +372,8 @@ def _cmd_obsidian(baxx, rest: str):
             print("Usage: /obsidian read <note_name>")
             print()
             return
+        if not _check_gate(baxx, "obsidian", capability="obsidian_read", detail=parts[1]):
+            return
         content = vault.read_note(parts[1])
         print(f"--- {parts[1]} ---")
         print(content)
@@ -357,12 +383,16 @@ def _cmd_obsidian(baxx, rest: str):
             print("Usage: /obsidian write <note_name> <content>")
             print()
             return
+        if not _check_gate(baxx, "obsidian", capability="obsidian_write", detail=parts[1]):
+            return
         res = vault.write_note(parts[1], parts[2])
         print(f"  {res}")
     elif action in ("daily", "journal"):
         if len(parts) < 2:
             print("Usage: /obsidian daily <entry text>")
             print()
+            return
+        if not _check_gate(baxx, "obsidian", capability="obsidian_write", detail="daily"):
             return
         entry_text = rest.strip()[len(action):].strip()
         res = vault.daily_note(entry_text)
@@ -371,6 +401,8 @@ def _cmd_obsidian(baxx, rest: str):
         if len(parts) < 2:
             print("Usage: /obsidian search <keyword>")
             print()
+            return
+        if not _check_gate(baxx, "obsidian", capability="obsidian_read", detail=parts[1]):
             return
         kw = parts[1]
         matches = vault.search_notes(kw)
@@ -400,13 +432,8 @@ def _cmd_rag(baxx, rest: str):
         print(f"  Chunks   : {stat['chunks']}")
     elif action in ("index", "add"):
         target = parts[1] if len(parts) > 1 else "data/vault"
-        gate = getattr(baxx, "tool_gate", None)
-        if gate:
-            allowed, reason = gate.check("rag", capability="rag_index", detail=target)
-            if not allowed and getattr(gate, "mode", "enforce") == "enforce":
-                print(f"  Execution blocked: rag_index ({reason})")
-                print()
-                return
+        if not _check_gate(baxx, "rag", capability="rag_index", detail=target):
+            return
         p = Path(target).resolve()
         try:
             if p.is_dir():
@@ -425,6 +452,8 @@ def _cmd_rag(baxx, rest: str):
             print()
             return
         q = parts[1]
+        if not _check_gate(baxx, "rag", capability="rag_query", detail=q[:80]):
+            return
         results = rag.query(q, top_k=3)
         if not results:
             print(f"  No relevant knowledge found for {q!r}")
@@ -538,11 +567,11 @@ def _cmd_mcp(baxx, rest: str):
     elif action == "approve":
         sub = arg_str.split() if arg_str else []
         if not sub:
-            print("Usage: /mcp approve <name> [allow|ask]")
+            print("Usage: /mcp approve <name> [ask|allow]")
             print()
             return
         name = sub[0]
-        pol = sub[1].lower() if len(sub) > 1 else "allow"
+        pol = sub[1].lower() if len(sub) > 1 else "ask"
         gate = getattr(baxx, "tool_gate", None)
         tools = mgr.approve_server(
             name,
@@ -615,3 +644,88 @@ def _cmd_mcp(baxx, rest: str):
     else:
         print("Usage: /mcp [list|add|add-http|import|connect|disconnect|remove|tools|call]")
     print()
+
+
+def _cmd_ui(baxx, rest):
+    """Start or stop the local Baxx Web UI for installing/approving repo tools."""
+    tokens = rest.strip().lower().split()
+    arg = tokens[0] if tokens else ""
+    if arg == "stop":
+        srv = getattr(baxx, "_ui_server", None)
+        if srv:
+            try:
+                srv.shutdown()
+                srv.server_close()
+            except Exception as exc:
+                print(f"UI stop warning: {exc}")
+            baxx._ui_server = None
+            baxx._ui_url = None
+            baxx._ui_keep = False
+            print("\n  Baxx Web UI stopped and port released.\n")
+        else:
+            print("\n  Baxx Web UI is not running.\n")
+        return
+
+    keep_open = False
+    port = 8765
+    for tok in tokens:
+        if tok in ("keep", "daemon"):
+            keep_open = True
+        elif tok == "start":
+            continue
+        else:
+            try:
+                port = int(tok)
+            except ValueError:
+                print("\nUsage: /ui [port|keep|stop]\n")
+                return
+            if not (1024 <= port <= 65535):
+                print("\n  Port must be between 1024 and 65535 (or omit for 8765).\n")
+                return
+
+    existing = getattr(baxx, "_ui_server", None)
+    if existing is not None:
+        if keep_open:
+            baxx._ui_keep = True
+        url = getattr(baxx, "_ui_url", f"http://127.0.0.1:{port}/")
+        print(f"\n  Baxx Web UI is already running at: {url}\n")
+        return
+
+    import errno
+    from core.ui.server import start_ui_server
+
+    explicit_port = any(t not in ("start", "keep", "daemon") for t in tokens)
+    candidate_ports = [port] if explicit_port else [port] + list(range(8766, 8776))
+    srv = None
+    url = ""
+    last_err: OSError | None = None
+    for cand in candidate_ports:
+        try:
+            srv, url = start_ui_server(baxx=baxx, port=cand, background=True)
+            break
+        except OSError as exc:
+            last_err = exc
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            continue
+
+    if srv is None:
+        if explicit_port:
+            print(f"\n  Port {port} is already in use (http://127.0.0.1:{port} may already be running).\n")
+        else:
+            print(f"\n  Could not bind Web UI port (8765-8775 busy): {last_err}\n")
+        return
+
+    baxx._ui_server = srv
+    baxx._ui_url = url
+    baxx._ui_keep = keep_open
+    if not explicit_port and last_err is not None:
+        print(f"\n  Port {port} was already in use (another Web UI / Docker container may be at http://127.0.0.1:{port}).")
+    print(f"\n  Baxx Web UI started at: {url}")
+    print("  Open this URL in your browser to upload a .zip/.tar.gz repo,")
+    print("  verify extracted details, install, and grant explicit permission.")
+    if not keep_open:
+        print("  (Closes automatically on your next prompt, /ui stop, /exit, or 'Close & Lock UI' in browser. Use '/ui keep' to keep it open.)\n")
+    else:
+        print("  (Running in keep-open mode until '/ui stop' or '/exit'.)\n")
+

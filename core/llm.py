@@ -230,6 +230,7 @@ class LLM:
             ),
             "top_p": TOP_P,
             "top_k": TOP_K,
+            "repeat_penalty": 1.15,
             "cache_prompt": True,
             "n_ctx": CONTEXT_SIZE,
             "stream": False,

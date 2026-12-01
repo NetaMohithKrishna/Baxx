@@ -101,8 +101,9 @@ flowchart TD
 1. **`CapabilityRegistry` (`core/resources/capabilities.py`)**: Maps canonical capabilities (e.g. `calculation`, `date_time`, `factual_question`, `memory_write`, `coding`) to concrete tool providers and resources.
 2. **`ActivationManager` (`core/activation/manager.py`)**: Manages the runtime lifecycle of tools and packages (`INACTIVE` $\rightarrow$ `ACTIVATING` $\rightarrow$ `ACTIVE` $\rightarrow$ `DEACTIVATING`). Ensures resources are acquired and validated before execution.
 3. **`ResourceManager` (`core/resources/manager.py`)**: Manages the resource dependency graph, hardware adapters (`LlamaRouterAdapter`, `ProcessAdapter`), and resource consumer ownership (`claim`/`release`).
-4. **`ToolGate` (`core/integration/tool_gate.py`)**: Policy enforcement layer supporting `dry-run` and `enforce` modes (`BAXX_TOOL_GATE=enforce`). Evaluates `activation:ok` and `permission:ok` before invoking any capability.
-5. **`IntegrationManager` (`core/integration/manager.py`)**: 5-state Finite State Machine (`DISCOVERED` $\rightarrow$ `PROPOSAL` $\rightarrow$ `APPROVED` $\rightarrow$ `INTEGRATED` $\rightarrow$ `DEGRADED`) with persistent, thread-safe telemetry (`total_uses`, `successful_uses`, `capability_usage`, `workflow_usage`).
+4. **`ToolGate` (`core/integration/tool_gate.py`) & `PermissionPolicy` (`core/integration/security.py`)**: Fail-closed policy enforcement (`BAXX_TOOL_GATE=enforce`, `default_policy=deny` in `permissions.json`). Evaluates activation, integration, `allow`/`ask`/`deny` policies, SSRF/path/argument validation, stripped subprocess environments (`build_safe_child_env`), and logs decisions to `data/audit.jsonl`.
+5. **`IntegrationManager` (`core/integration/manager.py`)**: Finite State Machine (`DISCOVERED` $\rightarrow$ `AWAITING_APPROVAL` $\rightarrow$ `APPROVED` $\rightarrow$ `INTEGRATED` / `DISABLED`) with persistent, thread-safe telemetry (`total_uses`, `successful_uses`, `capability_usage`, `workflow_usage`).
+6. **`MCPManager` (`core/mcp/`), `RepoInstaller` (`core/installer/`), & Local Web UI (`core/ui/`)**: JSON-RPC 2.0 `stdio`/HTTP MCP integration plus safe static archive inspection, isolated tool installation, and a CSRF-protected `127.0.0.1` management UI (`/ui`).
 
 ---
 
@@ -206,8 +207,10 @@ Baxx uses `llama.cpp` (`llama-server`) with local GGUF models:
 | `/nlu <text>` | NLU | Inspect canonical BIR parse and extracted entities |
 | `/research <query>`| Research | Execute deep research query with neural synthesis |
 | `/agents <task> \| <cmd>` | Agents | Run autonomous coding feedback loop in workspace |
-| `/obsidian [cmd]` | Notes | Personal Obsidian markdown vault manager |
+| `/obsidian [cmd]` | Notes | Personal Obsidian markdown vault manager (symlink & path-confined) |
 | `/rag [cmd]` | Knowledge | Local SQLite vector database & semantic document search |
+| `/mcp [cmd]` | MCP | Manage and authorize external MCP servers (`ask` / `allow` / `deny`) |
+| `/ui [port\|stop]` | Web UI | Start/stop local CSRF-protected Web UI for repo tools & permissions |
 | `/exit` | Core | Safely stop runtimes and exit |
 
 ---

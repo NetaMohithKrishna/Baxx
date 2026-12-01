@@ -46,12 +46,18 @@ def main():
     check("research", research)
 
     def research_internals():
-        from core.research import (cache, compressor, evidence, extractor,
-            fetcher, grounding, hybrid_client, hybrid_pipeline, policy,
-            ranker, retrieved_verifier, storm_planner, synthesizer, types,
-            verifier, web)
-        return "all 16 OK"
+        from core.research import (cache, evidence, fetcher, grounding,
+            hybrid_client, hybrid_pipeline, policy, ranker,
+            retrieved_verifier, storm_planner, synthesizer, types, web)
+        return "all 13 OK"
     check("research internals", research_internals)
+
+    def mcp_and_ui():
+        from core.mcp import MCPManager, MCPStdioClient, MCPHttpClient
+        from core.installer import RepoInstaller
+        from core.ui.server import BaxxUIApp
+        return "imports OK"
+    check("mcp & ui", mcp_and_ui)
 
     def nlu_extras():
         from core.nlu import bir, duckling_layer, normalizer, spacy_layer

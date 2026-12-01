@@ -12,13 +12,28 @@ import os
 import queue
 import subprocess
 import threading
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from .models import MCPCallResult, MCPServerConfig, MCPToolSpec
+from core.integration.security import (
+    build_bwrap_command,
+    build_safe_child_env as _build_safe_child_env,
+    is_bwrap_available,
+    wrap_sandbox_command,
+)
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
+
+
+def build_safe_child_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Delegate to shared child-env sanitizer, raising MCPError on blocked vars."""
+    try:
+        return _build_safe_child_env(extra_env)
+    except PermissionError as exc:
+        raise MCPError(str(exc)) from exc
 
 
 class MCPError(RuntimeError):
@@ -47,7 +62,7 @@ def _extract_text_blocks(content: Any) -> tuple[str, list[dict[str, Any]]]:
                 texts.append(str(item["text"]))
         else:
             texts.append(str(item))
-    return ("\n".join(t for t in texts if t).strip(), blocks)
+    return ("\n".join(t for t in texts if t).strip("\r\n"), blocks)
 
 
 class _BaseMCPClient:
@@ -169,18 +184,42 @@ class MCPStdioClient(_BaseMCPClient):
         if self.is_alive():
             return
 
-        env = os.environ.copy()
-        env.update(self.config.env)
+        env = build_safe_child_env(self.config.env)
+
+        # Confine cwd and collect read-only tool dirs if command targets installed_tools or script files
+        child_cwd: str | None = None
+        extra_ro_dirs: list[Path] = []
+        for part in self.config.command:
+            try:
+                p = Path(part).resolve()
+                if "installed_tools" in p.parts and p.parent.is_dir():
+                    child_cwd = str(p.parent)
+                    extra_ro_dirs.append(p.parent)
+                elif p.is_file() and not str(p).startswith(("/usr/", "/bin/")):
+                    extra_ro_dirs.append(p.parent)
+            except OSError:
+                continue
+
+        launch_cmd, sandboxed = wrap_sandbox_command(
+            list(self.config.command),
+            env_var="BAXX_MCP_SANDBOX",
+            allow_network=self.config.allow_network,
+            extra_ro_dirs=extra_ro_dirs,
+            cwd=child_cwd,
+            error_cls=MCPError,
+            available_fn=is_bwrap_available,
+        )
 
         try:
             self._proc = subprocess.Popen(
-                self.config.command,
+                launch_cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
                 env=env,
+                cwd=child_cwd if not sandboxed else None,
             )
         except OSError as exc:
             raise MCPError(f"Failed to start MCP server {self.config.name!r}: {exc}") from exc
@@ -304,8 +343,14 @@ class MCPHttpClient(_BaseMCPClient):
 
     def __init__(self, config: MCPServerConfig, http_client: httpx.Client | None = None) -> None:
         super().__init__(config)
+        if http_client is None and os.environ.get("BAXX_ALLOW_LOCAL_MCP_HTTP") != "1":
+            from core.integration.security import validate_public_url
+            validate_public_url(config.url)
+        for hk, hv in (config.headers or {}).items():
+            if any(c in str(hk) or c in str(hv) for c in ("\r", "\n", "\x00")):
+                raise MCPError(f"Blocked invalid CRLF/null header for MCP HTTP server {config.name!r}")
         self._owns_client = http_client is None
-        self._client = http_client or httpx.Client(timeout=config.timeout)
+        self._client = http_client or httpx.Client(timeout=config.timeout, follow_redirects=False)
         self._session_id: str | None = None
 
     def _headers(self) -> dict[str, str]:

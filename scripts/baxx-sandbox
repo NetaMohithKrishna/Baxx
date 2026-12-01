@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Launch Baxx inside a Linux bubblewrap (bwrap) filesystem & PID sandbox.
+# Host $HOME (~/.ssh, ~/Documents, browser profiles, etc.) is completely hidden.
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BASE="${BAXX_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+
+if ! command -v bwrap >/dev/null 2>&1; then
+    echo "[ERROR] bubblewrap (bwrap) is not installed. Install via: sudo apt install bubblewrap" >&2
+    exit 1
+fi
+
+if [ "${1:-}" = "--check" ]; then
+    ARGS=(bwrap --ro-bind /usr /usr)
+    for d in /bin /lib /lib64; do
+        [ -e "$d" ] && ARGS+=(--ro-bind "$d" "$d")
+    done
+    if "${ARGS[@]}" --tmpfs /tmp --unshare-pid --die-with-parent /usr/bin/env true >/dev/null 2>&1; then
+        echo "[OK] bwrap user-namespace sandbox is available on this host."
+        exit 0
+    else
+        echo "[WARN] bwrap exists but cannot create user namespaces in this environment." >&2
+        exit 2
+    fi
+fi
+
+# Pick Python interpreter from project venv or system
+PY_BIN=""
+for cand in "$BASE/.venv/bin/python3" "$BASE/.venv-trial/bin/python3" "$(command -v python3 || true)"; do
+    if [ -n "$cand" ] && [ -x "$cand" ]; then
+        PY_BIN="$cand"
+        break
+    fi
+done
+[ -n "$PY_BIN" ] || { echo "[ERROR] Python 3 not found." >&2; exit 1; }
+
+UI_MODE=0
+PASS_ARGS=()
+for arg in "$@"; do
+    if [ "$arg" = "--ui" ]; then
+        UI_MODE=1
+    else
+        PASS_ARGS+=("$arg")
+    fi
+done
+
+mkdir -p "$BASE/data" "$BASE/agent-sandbox"
+[ -f "$BASE/permissions.json" ] || echo '{"version":1,"default_policy":"deny","tools":{},"capabilities":{}}' > "$BASE/permissions.json"
+chmod 600 "$BASE/permissions.json" 2>/dev/null || true
+
+BWRAP_ARGS=(bwrap)
+for sysd in /usr /bin /lib /lib64 /lib32 /etc/alternatives /etc/ld.so.cache /etc/ssl /etc/resolv.conf; do
+    [ -e "$sysd" ] && BWRAP_ARGS+=(--ro-bind "$sysd" "$sysd")
+done
+
+# Project root read-only first, then bind explicit writable runtime state only
+BWRAP_ARGS+=(--ro-bind "$BASE" /app)
+BWRAP_ARGS+=(--bind "$BASE/data" /app/data)
+BWRAP_ARGS+=(--bind "$BASE/agent-sandbox" /app/agent-sandbox)
+BWRAP_ARGS+=(--bind "$BASE/permissions.json" /app/permissions.json)
+[ -f "$BASE/memory.json" ] && BWRAP_ARGS+=(--bind "$BASE/memory.json" /app/memory.json)
+[ -d "$BASE/models" ] && BWRAP_ARGS+=(--ro-bind "$BASE/models" /app/models)
+
+# Replace host /home completely so ~/.ssh, Documents, etc. are invisible inside Baxx
+BWRAP_ARGS+=(
+    --dev /dev
+    --proc /proc
+    --tmpfs /tmp
+    --tmpfs /home
+    --dir /home/baxx
+)
+
+# Mount sibling llama.cpp read-only if present (keeps ~/Project invisible except Baxx + llama.cpp)
+LLAMA_PATH_EXTRA=""
+LLAMA_LD_EXTRA=""
+LLAMA_DIR="${BAXX_SANDBOX_LLAMA_DIR:-$BASE/../llama.cpp}"
+if [ -d "$LLAMA_DIR" ]; then
+    BWRAP_ARGS+=(--ro-bind "$LLAMA_DIR" /llama.cpp)
+    for bdir in "$LLAMA_DIR/build-popos-cuda/bin" "$LLAMA_DIR/build-popos/bin" "$LLAMA_DIR/build/bin"; do
+        if [ -x "$bdir/llama-server" ]; then
+            SANDBOX_BIN="/llama.cpp/${bdir#"$LLAMA_DIR/"}"
+            LLAMA_PATH_EXTRA="${SANDBOX_BIN}:"
+            LLAMA_LD_EXTRA="${SANDBOX_BIN}:"
+            break
+        fi
+    done
+fi
+
+# Pass GPU device nodes read/write if present on host (no host files exposed)
+for nvdev in /dev/nvidia*; do
+    [ -e "$nvdev" ] && BWRAP_ARGS+=(--dev-bind "$nvdev" "$nvdev")
+done
+
+BWRAP_ARGS+=(
+    --setenv HOME /home/baxx
+    --setenv PATH "${LLAMA_PATH_EXTRA}/usr/local/bin:/usr/bin:/bin"
+    --setenv LD_LIBRARY_PATH "${LLAMA_LD_EXTRA}${LD_LIBRARY_PATH:-}"
+    --setenv BAXX_TOOL_GATE "${BAXX_TOOL_GATE:-enforce}"
+    --setenv BAXX_MCP_SANDBOX "${BAXX_MCP_SANDBOX:-auto}"
+    --setenv BAXX_AGENT_SANDBOX "${BAXX_AGENT_SANDBOX:-auto}"
+    --setenv HF_HUB_OFFLINE "${HF_HUB_OFFLINE:-1}"
+    --unshare-pid
+    --unshare-ipc
+    --unshare-uts
+    --die-with-parent
+    --chdir /app
+    --
+)
+
+REL_PY="${PY_BIN#"$BASE/"}"
+if [ "$REL_PY" != "$PY_BIN" ]; then
+    SANDBOX_PY="/app/$REL_PY"
+else
+    SANDBOX_PY="$PY_BIN"
+fi
+
+if [ "$UI_MODE" -eq 1 ]; then
+    exec "${BWRAP_ARGS[@]}" "$SANDBOX_PY" -m core.ui.server "${PASS_ARGS[@]}"
+else
+    exec "${BWRAP_ARGS[@]}" "$SANDBOX_PY" /app/baxx.py "${PASS_ARGS[@]}"
+fi

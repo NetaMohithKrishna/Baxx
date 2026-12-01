@@ -33,6 +33,7 @@ BAXX_CAPABILITIES_INFO = (
     "• Obsidian: personal markdown notes & daily journal (/obsidian)\n"
     "• Local RAG: local SQLite vector database & document search (/rag)\n"
     "• MCP: external Model Context Protocol servers & tools (/mcp)\n"
+    "• Web UI Installer: inspect .zip/.tar.gz Git repos & grant permissions (/ui)\n"
     "Use /tools to view registered capabilities, /help for commands, and /status for system state."
 )
 

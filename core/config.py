@@ -17,8 +17,8 @@ CORE_DIR = BASE_DIR / "core"
 TOOLS_DIR = BASE_DIR / "tools"
 PROMPTS_DIR = BASE_DIR / "prompts"
 
-MEMORY_FILE = BASE_DIR / "memory.json"
-PERMISSIONS_FILE = BASE_DIR / "permissions.json"
+MEMORY_FILE = Path(os.environ.get("BAXX_MEMORY_FILE", str(BASE_DIR / "memory.json")))
+PERMISSIONS_FILE = Path(os.environ.get("BAXX_PERMISSIONS_FILE", str(BASE_DIR / "permissions.json")))
 SYSTEM_PROMPT_FILE = PROMPTS_DIR / "system.txt"
 
 

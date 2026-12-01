@@ -38,11 +38,16 @@ class LLMRuntime:
         gpu_layers=None,
         flash_attention=True,
     ):
-        self.model_path = (
-            BASE_DIR / "model.gguf"
-            if model_path is None
-            else model_path
-        )
+        if model_path is not None:
+            self.model_path = Path(model_path)
+        else:
+            root_gguf = BASE_DIR / "model.gguf"
+            if root_gguf.exists():
+                self.model_path = root_gguf
+            else:
+                models_dir = BASE_DIR / "models"
+                ggufs = sorted(models_dir.glob("*.gguf")) if models_dir.is_dir() else []
+                self.model_path = ggufs[0] if ggufs else root_gguf
 
         if server_path is not None:
             self.server_path = str(server_path)
@@ -57,9 +62,12 @@ class LLMRuntime:
                     Path.home() / "wsl" / "Kali-Dev-Backup" / "llama.cpp" / "build-popos" / "bin" / "llama-server",
                 ]
                 for cand in candidates:
-                    if cand.is_file() and os.access(cand, os.X_OK):
-                        self.server_path = str(cand)
-                        break
+                    try:
+                        if cand.is_file() and os.access(cand, os.X_OK):
+                            self.server_path = str(cand)
+                            break
+                    except OSError:
+                        continue
 
         self.threads = threads
         self.gpu_layers = gpu_layers
@@ -74,16 +82,6 @@ class LLMRuntime:
 
         self.startup_timeout = startup_timeout
         self.process = None
-
-        if not self.server_path:
-            raise RuntimeErrorBaxx(
-                "llama-server was not found in PATH or project build folders."
-            )
-
-        if not self.model_path.exists():
-            raise RuntimeErrorBaxx(
-                f"Model not found: {self.model_path}"
-            )
 
         self._host, self._port = self._parse_server_url(
             LLM_SERVER_URL
@@ -124,6 +122,16 @@ class LLMRuntime:
             return False
 
     def start(self):
+
+        if not self.server_path:
+            raise RuntimeErrorBaxx(
+                "llama-server was not found in PATH or project build folders."
+            )
+
+        if not Path(self.model_path).exists():
+            raise RuntimeErrorBaxx(
+                f"Model not found: {self.model_path}"
+            )
 
         if self.process is not None:
 

@@ -1,0 +1,470 @@
+"""Local-only (127.0.0.1) HTTP server & REST API for Baxx Tool Installer & Permissions UI."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import tempfile
+import threading
+import time
+from email.parser import BytesParser
+from email.policy import default as email_policy
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from core.installer import RepoInstaller
+from core.integration.security import redact_secrets
+
+STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB upload cap
+
+
+def _parse_multipart(content_type: str, body: bytes) -> tuple[dict[str, str], tuple[str, bytes] | None]:
+    """Parse multipart/form-data without deprecated cgi module."""
+    raw_msg = (
+        f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8")
+        + body
+    )
+    msg = BytesParser(policy=email_policy).parsebytes(raw_msg)
+    if not msg.is_multipart():
+        raise ValueError("Expected multipart/form-data payload.")
+
+    fields: dict[str, str] = {}
+    file_part: tuple[str, bytes] | None = None
+
+    for part in msg.iter_parts():
+        disp = part.get("Content-Disposition", "")
+        if "form-data" not in disp:
+            continue
+        name = part.get_param("name", header="Content-Disposition")
+        filename = part.get_filename()
+        payload = part.get_payload(decode=True) or b""
+        if filename:
+            clean_name = Path(str(filename).replace("\\", "/")).name
+            file_part = (clean_name, payload)
+        elif name:
+            fields[str(name)] = payload.decode("utf-8", errors="replace").strip()
+
+    return fields, file_part
+
+
+class BaxxUIApp:
+    """Holds shared Baxx managers and RepoInstaller for UI handlers."""
+
+    def __init__(
+        self,
+        baxx: Any = None,
+        installer: RepoInstaller | None = None,
+    ) -> None:
+        if baxx is None:
+            from baxx import Baxx
+            baxx = Baxx()
+        self.baxx = baxx
+        self.installer = installer or RepoInstaller()
+        self.csrf_token = secrets.token_urlsafe(24)
+        self.last_activity = time.monotonic()
+        self.httpd: ThreadingHTTPServer | None = None
+        self._closed = threading.Event()
+
+    def touch(self) -> None:
+        self.last_activity = time.monotonic()
+
+    def request_shutdown(self) -> None:
+        if self._closed.is_set():
+            return
+        self._closed.set()
+        srv = self.httpd
+        b = self.baxx
+
+        def _stop() -> None:
+            try:
+                if srv is not None:
+                    srv.shutdown()
+                    srv.server_close()
+            except Exception:
+                pass
+            if b is not None:
+                try:
+                    b._ui_server = None
+                    b._ui_url = None
+                    b._ui_keep = False
+                except Exception:
+                    pass
+
+        threading.Thread(target=_stop, daemon=True).start()
+
+    @property
+    def im(self):
+        return getattr(self.baxx, "integration_manager", None)
+
+    @property
+    def cr(self):
+        return getattr(self.baxx, "capability_registry", None)
+
+    @property
+    def am(self):
+        return getattr(self.baxx, "activation_manager", None)
+
+    @property
+    def gate(self):
+        return getattr(self.baxx, "tool_gate", None)
+
+    @property
+    def pol(self):
+        return getattr(self.gate, "policy", None) if self.gate else None
+
+    @property
+    def mcp(self):
+        return getattr(self.baxx, "mcp_manager", None)
+
+    def read_audit_tail(self, limit: int = 50) -> list[dict[str, Any]]:
+        audit_path = getattr(getattr(self.gate, "audit", None), "path", None) or self.installer.audit.path
+        p = Path(audit_path)
+        if not p.exists():
+            return []
+        try:
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()[-limit:]
+            out = []
+            for ln in reversed(lines):
+                try:
+                    out.append(json.loads(ln))
+                except json.JSONDecodeError:
+                    continue
+            return out
+        except OSError:
+            return []
+
+
+class _BaxxHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def make_handler(app: BaxxUIApp):
+    """Create a request handler bound to the given BaxxUIApp."""
+
+    class BaxxUIHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:
+            return  # keep interactive Baxx CLI clean
+
+        def _check_local_host(self) -> bool:
+            host_hdr = (self.headers.get("Host") or "").split(":", 1)[0].lower()
+            if host_hdr and host_hdr not in ("127.0.0.1", "localhost"):
+                self._send_json({"error": "Forbidden host header"}, HTTPStatus.FORBIDDEN)
+                return False
+            return True
+
+        def _check_csrf_and_origin(self) -> bool:
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin:
+                op = urlparse(origin)
+                ohost = (op.hostname or "").lower()
+                if ohost not in ("127.0.0.1", "localhost"):
+                    self._send_json({"error": "Blocked cross-origin request"}, HTTPStatus.FORBIDDEN)
+                    return False
+            tok = (self.headers.get("X-Baxx-CSRF") or "").strip()
+            if not tok or not secrets.compare_digest(tok, app.csrf_token):
+                self._send_json({"error": "Missing or invalid CSRF token"}, HTTPStatus.FORBIDDEN)
+                return False
+            return True
+
+        def _send_security_headers(self) -> None:
+            self.send_header("Connection", "close")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'",
+            )
+
+        def _send_json(self, data: Any, status: int = HTTPStatus.OK) -> None:
+            if isinstance(data, dict) and "error" in data and isinstance(data["error"], str):
+                data = {**data, "error": redact_secrets(data["error"])}
+            body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self._send_security_headers()
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _send_html(self, html_bytes: bytes, status: int = HTTPStatus.OK) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html_bytes)))
+            self._send_security_headers()
+            self.end_headers()
+            self.wfile.write(html_bytes)
+
+        def _read_body(self) -> bytes:
+            raw_len = self.headers.get("Content-Length") or "0"
+            try:
+                length = int(raw_len)
+            except ValueError:
+                raise ValueError("Invalid Content-Length")
+            if length < 0 or length > MAX_UPLOAD_BYTES:
+                raise PermissionError(f"Payload exceeds {MAX_UPLOAD_BYTES // (1024*1024)} MB limit.")
+            return self.rfile.read(length)
+
+        def _read_json(self) -> dict[str, Any]:
+            raw = self._read_body()
+            if not raw:
+                return {}
+            obj = json.loads(raw.decode("utf-8"))
+            if not isinstance(obj, dict):
+                raise ValueError("Expected JSON object.")
+            return obj
+
+        def do_GET(self) -> None:
+            if not self._check_local_host():
+                return
+            app.touch()
+            path = urlparse(self.path).path
+
+            try:
+                if path == "/favicon.ico":
+                    self.send_response(HTTPStatus.NO_CONTENT)
+                    self._send_security_headers()
+                    self.end_headers()
+                    return
+
+                if path in ("/", "/index.html"):
+                    if not STATIC_INDEX.is_file():
+                        self._send_json({"error": "UI assets missing"}, HTTPStatus.NOT_FOUND)
+                        return
+                    html_text = STATIC_INDEX.read_text(encoding="utf-8")
+                    html_text = html_text.replace("__BAXX_CSRF__", app.csrf_token)
+                    self._send_html(html_text.encode("utf-8"))
+                    return
+
+                if path == "/api/health":
+                    from core.mcp.client import is_bwrap_available
+                    self._send_json({
+                        "ok": True,
+                        "gate_mode": getattr(app.gate, "mode", "enforce"),
+                        "sandbox_mode": os.environ.get("BAXX_MCP_SANDBOX", "auto"),
+                        "bwrap_active": is_bwrap_available(),
+                    })
+                    return
+
+                if path == "/api/tools":
+                    from core.mcp.client import is_bwrap_available
+                    tools = app.installer.list_tools_status(
+                        integration_manager=app.im,
+                        capability_registry=app.cr,
+                        activation_manager=app.am,
+                        permission_policy=app.pol,
+                    )
+                    self._send_json({
+                        "gate_mode": getattr(app.gate, "mode", "enforce"),
+                        "default_policy": getattr(app.pol, "default_policy", "deny"),
+                        "sandbox_mode": os.environ.get("BAXX_MCP_SANDBOX", "auto"),
+                        "bwrap_active": is_bwrap_available(),
+                        "tools": tools,
+                    })
+                    return
+
+                if path == "/api/audit":
+                    self._send_json({"events": app.read_audit_tail(50)})
+                    return
+
+                self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+            except Exception as exc:
+                self._send_json({"error": f"{type(exc).__name__}: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        def do_POST(self) -> None:
+            if not self._check_local_host() or not self._check_csrf_and_origin():
+                return
+            app.touch()
+            path = urlparse(self.path).path
+
+            try:
+                if path == "/api/repo/inspect":
+                    ctype = self.headers.get("Content-Type") or ""
+                    body = self._read_body()
+                    fields, file_part = _parse_multipart(ctype, body)
+                    if not file_part:
+                        self._send_json({"error": "Please select a .zip or .tar.gz archive."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    fname, file_bytes = file_part
+                    if not fname.lower().endswith((".zip", ".tar.gz", ".tgz")):
+                        self._send_json({"error": "Only .zip, .tar.gz, or .tgz files are supported."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    suffix = ".tar.gz" if fname.lower().endswith(".tar.gz") else (".tgz" if fname.lower().endswith(".tgz") else ".zip")
+                    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+                        tf.write(file_bytes)
+                        tmp_path = Path(tf.name)
+                    try:
+                        proposal = app.installer.inspect_archive(
+                            tmp_path,
+                            repo_url=fields.get("repo_url", ""),
+                            archive_filename=fname,
+                        )
+                    finally:
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            pass
+                    self._send_json({"proposal": proposal.to_dict()})
+                    return
+
+                data = self._read_json()
+
+                if path == "/api/repo/verify-install":
+                    staging_id = str(data.get("staging_id") or "")
+                    res = app.installer.verify_and_install(
+                        staging_id=staging_id,
+                        verified=data,
+                        integration_manager=app.im,
+                        mcp_manager=app.mcp,
+                        permission_policy=app.pol,
+                    )
+                    self._send_json(res)
+                    return
+
+                if path == "/api/repo/cancel":
+                    ok = app.installer.discard_staging(str(data.get("staging_id") or ""))
+                    self._send_json({"cancelled": ok})
+                    return
+
+                if path == "/api/tools/approve":
+                    tool = str(data.get("tool") or "").strip()
+                    policy = str(data.get("policy") or "ask").strip().lower()
+                    res = app.installer.grant_permission(
+                        baxx_tool=tool,
+                        policy=policy,
+                        integration_manager=app.im,
+                        capability_registry=app.cr,
+                        activation_manager=app.am,
+                        mcp_manager=app.mcp,
+                        permission_policy=app.pol,
+                    )
+                    self._send_json(res)
+                    return
+
+                if path == "/api/tools/deny":
+                    tool = str(data.get("tool") or "").strip()
+                    res = app.installer.revoke_permission(
+                        baxx_tool=tool,
+                        activation_manager=app.am,
+                        mcp_manager=app.mcp,
+                        permission_policy=app.pol,
+                    )
+                    self._send_json(res)
+                    return
+
+                if path == "/api/tools/activate":
+                    tool = str(data.get("tool") or "").strip()
+                    want_active = bool(data.get("active", True))
+                    if want_active:
+                        if app.im and not app.im.is_integrated(tool):
+                            self._send_json(
+                                {"error": f"{tool} is waiting for permission / integration first."},
+                                HTTPStatus.FORBIDDEN,
+                            )
+                            return
+                        caps = [b.capability for b in app.cr.all() if b.tool_name == tool] if app.cr else None
+                        r = app.am.activate_tool(tool, caps) if caps else app.am.activate_tool(tool)
+                        self._send_json({"ok": r.success, "state": r.state.value, "message": r.message})
+                    else:
+                        r = app.am.deactivate(tool)
+                        self._send_json({"ok": r.success, "state": r.state.value, "message": r.message})
+                    return
+
+                if path == "/api/tools/test":
+                    tool = str(data.get("tool") or "").strip()
+                    res = app.installer.dry_run_discover(baxx_tool=tool, mcp_manager=app.mcp)
+                    self._send_json(res)
+                    return
+
+                if path == "/api/tools/provision-env":
+                    tool = str(data.get("tool") or "").strip()
+                    res = app.installer.provision_isolated_env(baxx_tool=tool, mcp_manager=app.mcp)
+                    self._send_json(res)
+                    return
+
+                if path == "/api/tools/uninstall":
+                    tool = str(data.get("tool") or "").strip()
+                    removed = app.installer.uninstall_tool(
+                        baxx_tool=tool,
+                        activation_manager=app.am,
+                        mcp_manager=app.mcp,
+                        permission_policy=app.pol,
+                        capability_registry=app.cr,
+                        integration_manager=app.im,
+                    )
+                    self._send_json({"removed": removed, "tool": tool})
+                    return
+
+                if path == "/api/ui/shutdown":
+                    self._send_json({"closing": True})
+                    app.request_shutdown()
+                    return
+
+                self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+
+            except PermissionError as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+            except (ValueError, KeyError, FileNotFoundError) as exc:
+                self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+            except Exception as exc:
+                self._send_json({"error": f"{type(exc).__name__}: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    return BaxxUIHandler
+
+
+def start_ui_server(
+    baxx: Any = None,
+    port: int = 8765,
+    background: bool = True,
+    host: str | None = None,
+    idle_timeout: float = 600.0,
+) -> tuple[ThreadingHTTPServer, str]:
+    """Start the Baxx Tool Installer & Permissions UI server (defaults to 127.0.0.1)."""
+    bind_host = (host or os.environ.get("BAXX_UI_BIND", "127.0.0.1")).strip()
+    if bind_host not in ("127.0.0.1", "0.0.0.0"):
+        raise PermissionError(f"Blocked unsafe UI bind host: {bind_host!r}")
+    app = BaxxUIApp(baxx=baxx)
+    httpd = _BaxxHTTPServer((bind_host, port), make_handler(app))
+    app.httpd = httpd
+    actual_port = httpd.server_address[1]
+    url = f"http://127.0.0.1:{actual_port}"
+
+    if idle_timeout and idle_timeout > 0:
+        def _idle_watchdog() -> None:
+            while not app._closed.is_set():
+                time.sleep(min(15.0, max(0.5, idle_timeout / 4.0)))
+                if time.monotonic() - app.last_activity >= idle_timeout:
+                    app.request_shutdown()
+                    break
+
+        threading.Thread(target=_idle_watchdog, daemon=True).start()
+
+    if background:
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        return httpd, url
+
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app._closed.set()
+        httpd.shutdown()
+        httpd.server_close()
+    return httpd, url
+
+
+if __name__ == "__main__":
+    p = int(os.environ.get("BAXX_UI_PORT", "8765"))
+    print(f"Baxx Tool Installer & Security UI listening at http://127.0.0.1:{p}")
+    start_ui_server(port=p, background=False)

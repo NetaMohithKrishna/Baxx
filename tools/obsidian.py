@@ -56,7 +56,22 @@ class ObsidianVault:
             target.relative_to(self.root)
         except ValueError:
             raise PermissionError(f"Access denied: note path {name!r} escapes vault root")
+        raw_target = Path(normalized) if normalized.startswith("/") else (self.root / normalized)
+        if raw_target.is_symlink():
+            raise PermissionError(f"Access denied: symlink notes are not allowed ({name!r})")
         return target
+
+    def _safe_markdown_files(self, base_dir: Path) -> list[Path]:
+        safe: list[Path] = []
+        for p in sorted(base_dir.rglob("*.md")):
+            if p.is_symlink():
+                continue
+            try:
+                p.resolve().relative_to(self.root)
+            except ValueError:
+                continue
+            safe.append(p)
+        return safe
 
     def list_notes(self, folder: str = "") -> list[str]:
         """List markdown notes relative to the vault root."""
@@ -70,17 +85,14 @@ class ObsidianVault:
             return []
         if not target_dir.exists() or not target_dir.is_dir():
             return []
-        notes = []
-        for p in sorted(target_dir.rglob("*.md")):
-            notes.append(str(p.relative_to(self.root)))
-        return notes
+        return [str(p.relative_to(self.root)) for p in self._safe_markdown_files(target_dir)]
 
     def read_note(self, name: str) -> str:
         """Read note contents."""
         path = self._resolve_note(name)
         if not path.exists():
             # Try case-insensitive lookup
-            candidates = [p for p in self.root.rglob("*.md") if p.stem.lower() == name.lower()]
+            candidates = [p for p in self._safe_markdown_files(self.root) if p.stem.lower() == name.lower()]
             if candidates:
                 path = candidates[0]
             else:
@@ -137,7 +149,7 @@ class ObsidianVault:
         if not kw:
             return []
         matches = []
-        for path in self.root.rglob("*.md"):
+        for path in self._safe_markdown_files(self.root):
             try:
                 text = path.read_text(encoding="utf-8")
                 if kw in text.lower():

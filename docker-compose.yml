@@ -1,0 +1,68 @@
+# Isolated deployment for Baxx CLI and local Web UI
+# Host user directories (~/.ssh, ~/Documents, etc.) are NEVER mounted.
+
+services:
+  baxx:
+    build: .
+    image: baxx:isolated
+    container_name: baxx-cli
+    stdin_open: true
+    tty: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,uid=1000,gid=1000
+      - /home/baxx:rw,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - BAXX_TOOL_GATE=enforce
+      - BAXX_MCP_SANDBOX=auto
+      - BAXX_AGENT_SANDBOX=auto
+      - BAXX_UI_BIND=0.0.0.0
+      - BAXX_AGENT_WORKSPACE=/app/agent-sandbox
+      - BAXX_MEMORY_FILE=/app/data/memory.json
+      - HF_HUB_OFFLINE=1
+    volumes:
+      - ./data:/app/data:rw
+      - ./agent-sandbox:/app/agent-sandbox:rw
+      - ./permissions.json:/app/permissions.json:rw
+      - ./models:/app/models:ro
+    ports:
+      - "127.0.0.1:8765:8765"
+
+  baxx-ui:
+    build: .
+    image: baxx:isolated
+    container_name: baxx-ui
+    command: ["/opt/baxx-venv/bin/python", "-m", "core.ui.server"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m,uid=1000,gid=1000
+      - /home/baxx:rw,nosuid,nodev,size=64m,uid=1000,gid=1000,mode=0700
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - BAXX_TOOL_GATE=enforce
+      - BAXX_MCP_SANDBOX=auto
+      - BAXX_AGENT_SANDBOX=auto
+      - BAXX_UI_BIND=0.0.0.0
+      - BAXX_UI_PORT=8765
+      - BAXX_MEMORY_FILE=/app/data/memory.json
+      - HF_HUB_OFFLINE=1
+    volumes:
+      - ./data:/app/data:rw
+      - ./agent-sandbox:/app/agent-sandbox:rw
+      - ./permissions.json:/app/permissions.json:rw
+      - ./models:/app/models:ro
+    ports:
+      - "127.0.0.1:8765:8765"

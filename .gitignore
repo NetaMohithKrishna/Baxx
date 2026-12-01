@@ -66,6 +66,8 @@ code_chunk_*
 ALL_CODE.md
 data/audit.jsonl
 data/mcp/
+data/staging/
+data/installed_tools/
 data/providers/audit.jsonl
 data/providers/quota.json
 data/providers/health.json

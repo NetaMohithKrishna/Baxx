@@ -8,6 +8,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+from core.integration.security import (
+    build_safe_child_env,
+    extra_ro_dirs_for_binary,
+    wrap_sandbox_command,
+)
 from .base import AgentBackend, AgentResult
 
 
@@ -109,18 +114,35 @@ Do not run any other command after that.
 """.strip()
 
             command = [
-                self.command,
+                resolved,
                 "--task",
                 review_task,
                 "--yolo",
             ]
 
-            env = os.environ.copy()
-
             try:
-                process = subprocess.Popen(
+                ro_dirs = extra_ro_dirs_for_binary(resolved) + [review_dir]
+                launch_cmd, sandboxed = wrap_sandbox_command(
                     command,
-                    cwd=review_dir,
+                    env_var="BAXX_AGENT_SANDBOX",
+                    allow_network=True,
+                    extra_ro_dirs=ro_dirs,
+                    cwd=str(review_dir),
+                    error_cls=PermissionError,
+                )
+                extra_env: dict[str, str] = {}
+                if sandboxed:
+                    extra_env["HOME"] = "/home/baxx"
+                elif "HOME" in os.environ:
+                    extra_env["HOME"] = os.environ["HOME"]
+                for passthrough in ("OPENAI_API_BASE", "OPENAI_API_KEY"):
+                    if passthrough in os.environ:
+                        extra_env[passthrough] = os.environ[passthrough]
+                env = build_safe_child_env(extra_env)
+
+                process = subprocess.Popen(
+                    launch_cmd,
+                    cwd=review_dir if not sandboxed else None,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
@@ -174,7 +196,7 @@ Do not run any other command after that.
                     ),
                 )
 
-            except OSError as exc:
+            except (OSError, PermissionError) as exc:
                 return AgentResult(
                     ok=False,
                     agent=self.name,

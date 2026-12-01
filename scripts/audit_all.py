@@ -46,11 +46,12 @@ def capture(fn, *args, **kwargs):
 section("Project layout")
 KEY = [
     "baxx.py", "verify_all.py", "README.md", "permissions.json",
-    "core/", "tools/", "services/", "scripts/", "data/",
+    "core/", "tools/", "scripts/", "data/",
     "core/integration/tool_gate.py", "core/integration/install.py",
     "core/activation/manager.py", "core/resources/manager.py",
     "core/compute/manager.py", "core/nlu/canonicalizer.py",
     "core/research/manager.py", "core/llm.py",
+    "core/mcp/", "core/installer/", "core/ui/",
     "scripts/baxx-run", "scripts/register_builtins.py",
 ]
 for p in KEY:
@@ -63,7 +64,7 @@ for p in KEY:
 
 # ---------- 2. Inventory ----------
 section("Python files")
-SKIP = {".git", ".venv-trial", ".venv-popos", "__pycache__", "llama.cpp", "build"}
+SKIP = {".git", ".venv", ".venv-trial", ".venv-popos", "__pycache__", "llama.cpp", "build", "data"}
 # Dormant / non-package directories — excluded from import checks.
 # These are standalone daemons and test fixtures, not modules the CLI imports.
 # Rationale:
@@ -72,7 +73,7 @@ SKIP = {".git", ".venv-trial", ".venv-popos", "__pycache__", "llama.cpp", "build
 #                               the main dspy 2.4.9 pin. Install in a separate venv if needed.
 #   agent-sandbox/            — pytest fixture used by the coding-agent feedback loop.
 #   mini-review-test/         — pytest fixture for the mini-SWE review path.
-DORMANT_DIRS = {"services", "agent-sandbox", "mini-review-test"}
+DORMANT_DIRS = {"agent-sandbox", "mini-review-test"}
 py_files = [
     p for p in ROOT.rglob("*.py")
     if not any(part in SKIP for part in p.parts)
@@ -322,17 +323,6 @@ try:
             add("MED", "deferred", f"{tool} not integrated")
 except Exception as e:
     add("LOW", "deferred", f"integration check: {e}")
-
-try:
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(0.5)
-    rc = s.connect_ex(("127.0.0.1", 8091))
-    s.close()
-    if rc == 0:
-        print(f"  [OK]   127.0.0.1:8091 reachable")
-    else:
-        print(f"  [INFO] 127.0.0.1:8091 offline (research fallback active)")
-        add("INFO", "deferred", "research :8091 offline")
 except Exception:
     pass
 

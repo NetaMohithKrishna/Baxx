@@ -500,3 +500,13 @@ class IntegrationRegistry:
             record.state = IntegrationState.DISABLED
             self._save()
             return deepcopy(record)
+
+    def remove(self, name: str) -> bool:
+        """Completely remove a tool record (used when uninstalling external repo tools)."""
+        with self._file_lock():
+            self._load()
+            if name not in self._records:
+                return False
+            del self._records[name]
+            self._save()
+            return True

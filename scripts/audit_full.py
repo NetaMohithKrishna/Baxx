@@ -33,8 +33,8 @@ FAST = "--fast" in sys.argv
 OUT = Path("/tmp/baxx_audit_full.md")
 BACKUP = Path("/tmp/baxx_audit_backup")
 findings = []
-SKIP_DIRS = {".git", ".venv-trial", ".venv-popos", "__pycache__", "llama.cpp", "build"}
-DORMANT = {"services", "agent-sandbox", "mini-review-test"}
+SKIP_DIRS = {".git", ".venv", ".venv-trial", ".venv-popos", "__pycache__", "llama.cpp", "build", "data"}
+DORMANT = {"agent-sandbox", "mini-review-test", "intent-test"}
 BACKUP_FILES = [
     "memory.json",
     "permissions.json",

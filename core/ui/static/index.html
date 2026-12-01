@@ -1,0 +1,653 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="baxx-csrf" content="__BAXX_CSRF__">
+<title>Baxx — Git Tool Installer &amp; Permission Gate</title>
+<style>
+  :root {
+    --bg: #0d1117; --card: #161b22; --card-alt: #12171e; --border: #30363d;
+    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
+    --green: #3fb950; --amber: #d29922; --red: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  header {
+    padding: 16px 28px; border-bottom: 1px solid var(--border); display: flex;
+    justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    background: #0b0f14; position: sticky; top: 0; z-index: 10;
+  }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); display: inline-block; white-space: nowrap; }
+  .pill.green { color: var(--green); border-color: rgba(63,185,80,.4); background: rgba(63,185,80,.1); }
+  .pill.amber { color: var(--amber); border-color: rgba(210,153,34,.4); background: rgba(210,153,34,.1); }
+  .pill.red { color: var(--red); border-color: rgba(248,81,73,.4); background: rgba(248,81,73,.1); }
+  .pill.blue { color: var(--accent); border-color: rgba(88,166,255,.4); background: rgba(88,166,255,.1); }
+  main { max-width: 1180px; margin: 24px auto 48px; padding: 0 20px; display: grid; gap: 20px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; }
+  .card h2 { margin: 0 0 6px; font-size: 16px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; letter-spacing: .03em; }
+  input[type=text], input[type=url], input[type=search], textarea, select {
+    width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--border);
+    background: #0d1117; color: var(--text); font-size: 14px; transition: border-color .15s;
+  }
+  input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+  .dropzone {
+    border: 1.5px dashed var(--border); border-radius: 10px; padding: 14px 16px;
+    background: var(--card-alt); cursor: pointer; transition: border-color .15s, background .15s;
+  }
+  .dropzone.dragover { border-color: var(--accent); background: rgba(88,166,255,.08); }
+  .dropzone input[type=file] { width: 100%; color: var(--text); font-size: 13px; cursor: pointer; }
+  .filemeta { font-size: 12px; color: var(--accent); margin-top: 6px; min-height: 18px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 14px; }
+  button {
+    padding: 7px 13px; border-radius: 8px; border: 1px solid var(--border); cursor: pointer;
+    font-size: 12.5px; font-weight: 600; background: #21262d; color: var(--text);
+    transition: opacity .15s, filter .15s;
+  }
+  button:hover:not(:disabled) { filter: brightness(1.12); }
+  button.primary { background: var(--accent); color: #081018; border-color: var(--accent); }
+  button.good { background: rgba(63,185,80,.18); color: var(--green); border-color: rgba(63,185,80,.45); }
+  button.warn { background: rgba(210,153,34,.18); color: var(--amber); border-color: rgba(210,153,34,.45); }
+  button.danger { background: rgba(248,81,73,.16); color: var(--red); border-color: rgba(248,81,73,.4); }
+  button.tab { background: transparent; color: var(--muted); }
+  button.tab.active { background: rgba(88,166,255,.15); color: var(--accent); border-color: rgba(88,166,255,.45); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .banner { padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-top: 12px; display: none; }
+  .banner.show { display: block; }
+  .banner.ok { background: rgba(63,185,80,.12); border: 1px solid rgba(63,185,80,.4); color: var(--green); }
+  .banner.err { background: rgba(248,81,73,.12); border: 1px solid rgba(248,81,73,.4); color: var(--red); }
+  .warnbox { background: rgba(210,153,34,.1); border: 1px solid rgba(210,153,34,.35); border-radius: 8px; padding: 12px; margin-top: 12px; font-size: 13px; }
+  .warnbox ul { margin: 6px 0 0 18px; padding: 0; }
+  .fn-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 8px; }
+  .fn-item {
+    display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 8px; background: #0d1117; font-size: 12.5px; cursor: pointer;
+  }
+  .fn-item input { margin-top: 3px; }
+  .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .searchwrap { width: 240px; max-width: 100%; }
+  .tablewrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 11px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+  code { background: #0d1117; padding: 2px 6px; border-radius: 5px; font-size: 12px; }
+  .cap-list { display: flex; flex-wrap: wrap; gap: 4px; }
+  .cap-chip { background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-size: 11.5px; font-family: ui-monospace, monospace; }
+  .dryrun-box { margin-top: 12px; background: #0d1117; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-size: 12.5px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Baxx — Tool Installer &amp; Permission Gate</h1>
+  </div>
+  <div class="badges">
+    <span class="pill" id="gateBadge">Gate: loading...</span>
+    <span class="pill" id="defaultPolBadge">Default: deny</span>
+    <span class="pill" id="sandboxBadge">Sandbox: checking...</span>
+    <button type="button" class="danger" id="closeUiBtn" title="Shut down local UI server and release port">Close &amp; Lock UI</button>
+  </div>
+</header>
+
+<main>
+  <!-- Step 1: Upload -->
+  <section class="card">
+    <h2>1. Upload Git Repo Archive (.zip or .tar.gz) &amp; Repo Link</h2>
+    <p class="sub">Upload a Git repository source archive. Inspection runs static AST/metadata checks only—no uploaded code is ever executed.</p>
+    <form id="uploadForm">
+      <div class="grid2">
+        <div>
+          <label for="archiveInput">Source Archive (.zip, .tar.gz, .tgz)</label>
+          <div class="dropzone" id="dropzone">
+            <input id="archiveInput" name="archive" type="file" accept=".zip,.tar.gz,.tgz" required>
+            <div class="filemeta" id="fileMeta">Drop archive here or choose a file (max 50 MB)</div>
+          </div>
+        </div>
+        <div>
+          <label for="repoUrlInput">Git Repository Link (https://...)</label>
+          <input id="repoUrlInput" name="repo_url" type="url" placeholder="https://github.com/owner/repo">
+          <div style="font-size:12px;color:var(--muted);margin-top:6px;">Public http/https URLs only (private/local SSRF links are blocked).</div>
+        </div>
+      </div>
+      <div class="row">
+        <button type="submit" class="primary" id="analyzeBtn">Inspect Repo Archive</button>
+      </div>
+    </form>
+    <div id="uploadMsg" class="banner"></div>
+  </section>
+
+  <!-- Step 2: Verify Extracted Details -->
+  <section class="card hidden" id="verifyCard">
+    <h2>2. Verify Detected Repo Details</h2>
+    <p class="sub">Confirm or edit extracted details before installing. After installation, the tool remains <strong>locked</strong> until you grant permission in Step 3.</p>
+
+    <div class="grid2">
+      <div>
+        <label for="vName">Tool Name</label>
+        <input id="vName" type="text">
+      </div>
+      <div>
+        <label for="vVersion">Version</label>
+        <input id="vVersion" type="text">
+      </div>
+      <div>
+        <label for="vKind">Detected Type</label>
+        <input id="vKind" type="text" readonly>
+      </div>
+      <div>
+        <label for="vEntrypoint">Entrypoint</label>
+        <input id="vEntrypoint" type="text">
+      </div>
+    </div>
+    <div style="margin-top:12px;">
+      <label for="vRepoUrl">Git Repo Link</label>
+      <input id="vRepoUrl" type="url">
+    </div>
+    <div style="margin-top:12px;">
+      <label for="vDesc">Description</label>
+      <textarea id="vDesc" rows="2"></textarea>
+    </div>
+    <div style="margin-top:12px;">
+      <label>Detected Capabilities &amp; Dependencies</label>
+      <div id="vCaps" style="font-size:13px;color:var(--muted)"></div>
+    </div>
+    <div id="vFuncSelectorWrap" class="hidden" style="margin-top:12px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <label style="margin:0;">Select Functions to Expose as Baxx Tools</label>
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="selectAllFuncsBtn">Select All</button>
+          <button type="button" id="selectNoneFuncsBtn">Clear</button>
+        </div>
+      </div>
+      <div id="vFuncList" class="fn-grid"></div>
+    </div>
+    <div id="vWarnings" class="warnbox hidden"></div>
+
+    <div class="row">
+      <button type="button" class="primary" id="confirmInstallBtn">Yes, Details Are Correct — Install (Keep Locked)</button>
+      <button type="button" class="danger" id="cancelInstallBtn">No / Cancel</button>
+    </div>
+    <div id="verifyMsg" class="banner"></div>
+  </section>
+
+  <!-- Step 3: Lifecycle, Capabilities Registry & Permission Cycle -->
+  <section class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+      <div>
+        <h2>3. Tool Lifecycle, Capabilities Registry &amp; Permissions</h2>
+        <p class="sub">A tool enters Baxx's cycle only when verified, granted permission (<code>ask</code> or <code>allow</code>), registered in <code>CapabilityRegistry</code>, and active.</p>
+      </div>
+      <button type="button" id="refreshBtn">Refresh</button>
+    </div>
+
+    <div class="toolbar">
+      <div class="tabs" id="filterTabs">
+        <button type="button" class="tab active" data-filter="all">All (<span id="cntAll">0</span>)</button>
+        <button type="button" class="tab" data-filter="repo">Installed / MCP (<span id="cntRepo">0</span>)</button>
+        <button type="button" class="tab" data-filter="pending">Awaiting Approval (<span id="cntPending">0</span>)</button>
+        <button type="button" class="tab" data-filter="builtin">Built-in (<span id="cntBuiltin">0</span>)</button>
+      </div>
+      <div class="searchwrap">
+        <input id="toolSearch" type="search" placeholder="Search tools or capabilities...">
+      </div>
+    </div>
+
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Tool</th>
+            <th>State &amp; Registry</th>
+            <th>Permission</th>
+            <th>Capabilities / Warnings</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="toolsBody"></tbody>
+      </table>
+    </div>
+    <div id="toolsMsg" class="banner"></div>
+    <div id="dryRunResult" class="dryrun-box hidden"></div>
+  </section>
+
+  <!-- Step 4: Security Audit Log -->
+  <section class="card">
+    <h2>4. Security Audit Log (<code>data/audit.jsonl</code>)</h2>
+    <p class="sub">Most recent 50 verification, approval, dry-run, allow, and deny decisions.</p>
+    <div class="tablewrap">
+      <table>
+        <thead>
+          <tr><th>Time</th><th>Event</th><th>Tool</th><th>Decision</th><th>Reason / Detail</th></tr>
+        </thead>
+        <tbody id="auditBody"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<script>
+let currentProposal = null;
+let allToolsCache = [];
+let activeFilter = "all";
+let expandedCapsTools = new Set();
+
+const CSRF_TOKEN = (document.querySelector('meta[name="baxx-csrf"]') || {}).content || "";
+
+function postHeaders(extra = {}) {
+  return Object.assign({"X-Baxx-CSRF": CSRF_TOKEN}, extra);
+}
+
+function showBanner(id, text, isErr = false) {
+  const el = document.getElementById(id);
+  el.textContent = text;
+  el.className = "banner show " + (isErr ? "err" : "ok");
+}
+
+function hideBanner(id) {
+  const el = document.getElementById(id);
+  el.className = "banner";
+  el.textContent = "";
+}
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function formatBytes(bytes) {
+  if (!bytes && bytes !== 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+// Drag & Drop + File Preview
+const archiveInput = document.getElementById("archiveInput");
+const dropzone = document.getElementById("dropzone");
+const fileMeta = document.getElementById("fileMeta");
+
+function updateFileMeta() {
+  const f = archiveInput.files && archiveInput.files[0];
+  fileMeta.textContent = f
+    ? `Selected: ${f.name} (${formatBytes(f.size)})`
+    : "Drop archive here or choose a file (max 50 MB)";
+}
+
+archiveInput.addEventListener("change", updateFileMeta);
+dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("dragover"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+dropzone.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dropzone.classList.remove("dragover");
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+    archiveInput.files = e.dataTransfer.files;
+    updateFileMeta();
+  }
+});
+
+// Step 1: Inspect Archive
+document.getElementById("uploadForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const file = archiveInput.files[0];
+  if (!file) return;
+  hideBanner("uploadMsg");
+  hideBanner("verifyMsg");
+
+  const fd = new FormData();
+  fd.append("archive", file);
+  fd.append("repo_url", document.getElementById("repoUrlInput").value.trim());
+
+  const btn = document.getElementById("analyzeBtn");
+  const origTxt = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Inspecting (static AST)...";
+  try {
+    const r = await fetch("/api/repo/inspect", { method: "POST", headers: postHeaders(), body: fd });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "Inspect failed");
+    currentProposal = j.proposal;
+
+    document.getElementById("vName").value = currentProposal.tool_name;
+    document.getElementById("vVersion").value = currentProposal.version;
+    document.getElementById("vKind").value = currentProposal.detected_kind;
+    document.getElementById("vEntrypoint").value = currentProposal.entrypoint;
+    document.getElementById("vRepoUrl").value = currentProposal.repo_url || "";
+    document.getElementById("vDesc").value = currentProposal.description;
+    document.getElementById("vCaps").innerHTML =
+      "<strong>Dependencies:</strong> " + esc((currentProposal.dependencies || []).join(", ") || "(none)") +
+      "<br><strong>Files scanned:</strong> " + esc(currentProposal.files_count);
+
+    // Function checkboxes for python_library
+    const fnWrap = document.getElementById("vFuncSelectorWrap");
+    const fnList = document.getElementById("vFuncList");
+    const fns = currentProposal.exported_functions || [];
+    if (currentProposal.detected_kind === "python_library" && fns.length) {
+      fnList.innerHTML = fns.map(fn => {
+        const args = (fn.args || []).join(", ");
+        return `<label class="fn-item">
+          <input type="checkbox" class="fn-check" value="${esc(fn.name)}" checked>
+          <span><strong>${esc(fn.name)}</strong><code>(${esc(args)})</code><br>
+          <span style="color:var(--muted);font-size:11.5px;">${esc(fn.doc || "")}</span></span>
+        </label>`;
+      }).join("");
+      fnWrap.classList.remove("hidden");
+    } else {
+      fnList.innerHTML = "";
+      fnWrap.classList.add("hidden");
+    }
+
+    const warnBox = document.getElementById("vWarnings");
+    if (currentProposal.security_warnings && currentProposal.security_warnings.length) {
+      warnBox.innerHTML = "<strong>Static Security Warnings:</strong><ul>" +
+        currentProposal.security_warnings.map(w => "<li>" + esc(w) + "</li>").join("") + "</ul>";
+      warnBox.classList.remove("hidden");
+    } else {
+      warnBox.classList.add("hidden");
+    }
+
+    document.getElementById("verifyCard").classList.remove("hidden");
+    document.getElementById("verifyCard").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    showBanner("uploadMsg", "Archive staged and inspected cleanly. Verify details in Step 2.");
+  } catch (err) {
+    showBanner("uploadMsg", err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = origTxt;
+  }
+});
+
+document.getElementById("selectAllFuncsBtn").addEventListener("click", () => {
+  document.querySelectorAll(".fn-check").forEach(cb => { cb.checked = true; });
+});
+document.getElementById("selectNoneFuncsBtn").addEventListener("click", () => {
+  document.querySelectorAll(".fn-check").forEach(cb => { cb.checked = false; });
+});
+
+// Step 2: Verify & Install (keeps locked!)
+document.getElementById("confirmInstallBtn").addEventListener("click", async () => {
+  if (!currentProposal) return;
+  hideBanner("verifyMsg");
+  const btn = document.getElementById("confirmInstallBtn");
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Installing (locked)...";
+
+  const payload = {
+    staging_id: currentProposal.staging_id,
+    tool_name: document.getElementById("vName").value.trim(),
+    version: document.getElementById("vVersion").value.trim(),
+    detected_kind: document.getElementById("vKind").value.trim(),
+    entrypoint: document.getElementById("vEntrypoint").value.trim(),
+    repo_url: document.getElementById("vRepoUrl").value.trim(),
+    description: document.getElementById("vDesc").value.trim(),
+  };
+
+  const fnChecks = Array.from(document.querySelectorAll(".fn-check"));
+  if (fnChecks.length) {
+    payload.selected_functions = fnChecks.filter(cb => cb.checked).map(cb => cb.value);
+  }
+
+  try {
+    const r = await fetch("/api/repo/verify-install", {
+      method: "POST", headers: postHeaders({"Content-Type": "application/json"}), body: JSON.stringify(payload)
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "Install failed");
+    currentProposal = null;
+    document.getElementById("verifyCard").classList.add("hidden");
+    document.getElementById("uploadForm").reset();
+    updateFileMeta();
+    showBanner("uploadMsg", `Installed ${j.tool} (state=${j.state}). Still waiting for permission in Step 3 before Baxx can use it.`);
+    await refreshAll();
+  } catch (err) {
+    showBanner("verifyMsg", err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+});
+
+document.getElementById("cancelInstallBtn").addEventListener("click", async () => {
+  try {
+    if (currentProposal) {
+      await fetch("/api/repo/cancel", {
+        method: "POST", headers: postHeaders({"Content-Type": "application/json"}),
+        body: JSON.stringify({ staging_id: currentProposal.staging_id })
+      });
+    }
+  } catch (_) {}
+  currentProposal = null;
+  document.getElementById("verifyCard").classList.add("hidden");
+  document.getElementById("uploadForm").reset();
+  updateFileMeta();
+  showBanner("uploadMsg", "Staged upload discarded.");
+});
+
+// Step 3 Actions (safe event delegation)
+async function toolAction(endpoint, body, btnEl = null) {
+  if (endpoint === "/api/tools/uninstall" && !confirm(`Uninstall ${body.tool}? This removes its files, MCP config, and CapabilityRegistry entries.`)) {
+    return;
+  }
+  if (endpoint === "/api/tools/deny" && !confirm(`Deny and deactivate ${body.tool}?`)) {
+    return;
+  }
+  const origText = btnEl ? btnEl.textContent : "";
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = "Working..."; }
+  try {
+    const r = await fetch(endpoint, {
+      method: "POST", headers: postHeaders({"Content-Type": "application/json"}), body: JSON.stringify(body)
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || "Action failed");
+
+    const dryBox = document.getElementById("dryRunResult");
+    if (endpoint === "/api/tools/test") {
+      const list = (j.discovered_tools || []).map(dt => {
+        const props = Object.keys((dt.input_schema && dt.input_schema.properties) || {}).join(", ");
+        return `<li><code>${esc(dt.name)}(${esc(props)})</code> — ${esc(dt.description || "")}</li>`;
+      }).join("");
+      dryBox.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>Dry-Run Discovery for <code>${esc(body.tool)}</code> (still locked: ${esc(j.still_locked)})</strong>
+        <button type="button" id="closeDryRunBtn">Dismiss</button>
+      </div><ul style="margin:8px 0 0 18px;">${list || "<li>No tools reported</li>"}</ul>`;
+      dryBox.classList.remove("hidden");
+      showBanner("toolsMsg", `Dry-run tested ${body.tool}: ${(j.discovered_tools || []).length} tool(s) discovered.`);
+    } else if (endpoint === "/api/tools/provision-env") {
+      showBanner("toolsMsg", `Provisioned isolated environment for ${body.tool}: ${j.env_path}`);
+    } else if (endpoint === "/api/tools/uninstall") {
+      dryBox.classList.add("hidden");
+      showBanner("toolsMsg", `Uninstalled ${body.tool}.`);
+    } else {
+      showBanner("toolsMsg", `Updated ${body.tool}.`);
+    }
+    await refreshAll();
+  } catch (err) {
+    showBanner("toolsMsg", err.message, true);
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = origText; }
+  }
+}
+
+function renderToolsTable() {
+  const q = (document.getElementById("toolSearch").value || "").trim().toLowerCase();
+  const isRepo = t => t.installed_from_repo || String(t.name || "").startsWith("mcp:");
+  const isPending = t => t.state !== "integrated" || t.permission === "deny";
+
+  document.getElementById("cntAll").textContent = allToolsCache.length;
+  document.getElementById("cntRepo").textContent = allToolsCache.filter(isRepo).length;
+  document.getElementById("cntPending").textContent = allToolsCache.filter(isPending).length;
+  document.getElementById("cntBuiltin").textContent = allToolsCache.filter(t => !isRepo(t)).length;
+
+  const filtered = allToolsCache.filter(t => {
+    if (activeFilter === "repo" && !isRepo(t)) return false;
+    if (activeFilter === "pending" && !isPending(t)) return false;
+    if (activeFilter === "builtin" && isRepo(t)) return false;
+    if (q) {
+      const hay = [t.name, t.description, t.repo_url, ...(t.capabilities || [])].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const tb = document.getElementById("toolsBody");
+  if (!filtered.length) {
+    tb.innerHTML = `<tr><td colspan="5" style="color:var(--muted);text-align:center;padding:18px;">No matching tools.</td></tr>`;
+    return;
+  }
+
+  tb.innerHTML = filtered.map(t => {
+    const stateBadge = t.state === "integrated"
+      ? `<span class="pill green">integrated</span>`
+      : `<span class="pill amber">${esc(t.state)} (waiting)</span>`;
+    const regBadge = t.in_capability_registry
+      ? `<span class="pill green">in CapabilityRegistry</span>`
+      : `<span class="pill red">not in registry</span>`;
+    const actBadge = t.active
+      ? `<span class="pill green">active</span>`
+      : `<span class="pill">inactive</span>`;
+    const polCls = t.permission === "allow" ? "green" : (t.permission === "ask" ? "amber" : "red");
+    const polBadge = `<span class="pill ${polCls}">${esc(t.permission)}</span>`;
+
+    const warns = (t.security_warnings || []).length
+      ? `<div style="color:var(--amber);font-size:12px;margin-top:4px;">&#9888; ${esc(t.security_warnings.slice(0, 2).join("; "))}</div>` : "";
+    const repoLink = t.repo_url ? `<div style="font-size:12px;color:var(--muted);">${esc(t.repo_url)}</div>` : "";
+
+    const caps = t.capabilities || [];
+    const expanded = expandedCapsTools.has(t.name);
+    const shownCaps = expanded ? caps : caps.slice(0, 4);
+    const capHtml = `<div class="cap-list">${shownCaps.map(c => `<span class="cap-chip">${esc(c)}</span>`).join("")}` +
+      (caps.length > 4
+        ? `<button type="button" class="tab" data-toggle-caps="${esc(t.name)}">${expanded ? "Show less" : `+${caps.length - 4} more`}</button>`
+        : "") + `</div>`;
+
+    const actions = [];
+    if (t.state !== "integrated" || t.permission === "deny") {
+      actions.push(`<button type="button" class="warn" data-ep="/api/tools/approve" data-tool="${esc(t.name)}" data-policy="ask">Approve (ask)</button>`);
+      actions.push(`<button type="button" class="good" data-ep="/api/tools/approve" data-tool="${esc(t.name)}" data-policy="allow">Approve (allow)</button>`);
+    } else {
+      if (t.permission === "allow") {
+        actions.push(`<button type="button" class="warn" data-ep="/api/tools/approve" data-tool="${esc(t.name)}" data-policy="ask">Set ask</button>`);
+      } else {
+        actions.push(`<button type="button" class="good" data-ep="/api/tools/approve" data-tool="${esc(t.name)}" data-policy="allow">Set allow</button>`);
+      }
+      actions.push(`<button type="button" data-ep="/api/tools/activate" data-tool="${esc(t.name)}" data-active="${!t.active}">${t.active ? "Deactivate" : "Activate"}</button>`);
+      actions.push(`<button type="button" class="danger" data-ep="/api/tools/deny" data-tool="${esc(t.name)}">Deny</button>`);
+    }
+    if (t.installed_from_repo) {
+      actions.push(`<button type="button" data-ep="/api/tools/test" data-tool="${esc(t.name)}">Test Tools</button>`);
+      actions.push(`<button type="button" data-ep="/api/tools/provision-env" data-tool="${esc(t.name)}">Isolate Env</button>`);
+      actions.push(`<button type="button" class="danger" data-ep="/api/tools/uninstall" data-tool="${esc(t.name)}">Uninstall</button>`);
+    }
+
+    return `<tr>
+      <td><strong>${esc(t.name)}</strong> <span style="color:var(--muted)">${esc(t.version)}</span>
+          <div style="font-size:12px;color:var(--muted)">${esc(t.description)}</div>${repoLink}
+          <div style="font-size:11px;color:var(--muted);margin-top:3px;">uses: ${t.uses} (ok: ${t.successes}, fail: ${t.failures})</div></td>
+      <td><div style="display:grid;gap:4px;justify-items:start;">${stateBadge}${regBadge}${actBadge}</div></td>
+      <td>${polBadge}</td>
+      <td>${capHtml}${warns}</td>
+      <td><div class="row" style="margin-top:0">${actions.join("")}</div></td>
+    </tr>`;
+  }).join("");
+}
+
+document.getElementById("toolsBody").addEventListener("click", (e) => {
+  const capBtn = e.target.closest("button[data-toggle-caps]");
+  if (capBtn) {
+    const name = capBtn.getAttribute("data-toggle-caps");
+    if (expandedCapsTools.has(name)) expandedCapsTools.delete(name);
+    else expandedCapsTools.add(name);
+    renderToolsTable();
+    return;
+  }
+  const actBtn = e.target.closest("button[data-ep]");
+  if (!actBtn) return;
+  const ep = actBtn.getAttribute("data-ep");
+  const tool = actBtn.getAttribute("data-tool");
+  const body = { tool };
+  if (actBtn.hasAttribute("data-policy")) body.policy = actBtn.getAttribute("data-policy");
+  if (actBtn.hasAttribute("data-active")) body.active = actBtn.getAttribute("data-active") === "true";
+  toolAction(ep, body, actBtn);
+});
+
+document.getElementById("dryRunResult").addEventListener("click", (e) => {
+  if (e.target.id === "closeDryRunBtn") {
+    document.getElementById("dryRunResult").classList.add("hidden");
+  }
+});
+
+document.getElementById("filterTabs").addEventListener("click", (e) => {
+  const tab = e.target.closest("button[data-filter]");
+  if (!tab) return;
+  activeFilter = tab.getAttribute("data-filter");
+  document.querySelectorAll("#filterTabs .tab").forEach(b => b.classList.toggle("active", b === tab));
+  renderToolsTable();
+});
+
+document.getElementById("toolSearch").addEventListener("input", renderToolsTable);
+document.getElementById("refreshBtn").addEventListener("click", refreshAll);
+
+document.getElementById("closeUiBtn").addEventListener("click", async () => {
+  const btn = document.getElementById("closeUiBtn");
+  btn.disabled = true;
+  btn.textContent = "Closing...";
+  try {
+    await fetch("/api/ui/shutdown", { method: "POST", headers: postHeaders({"Content-Type": "application/json"}), body: "{}" });
+  } catch (_) {}
+  document.querySelectorAll("button, input, textarea").forEach(el => { el.disabled = true; });
+  showBanner("uploadMsg", "Web UI shut down and local port released. You can close this tab now.");
+});
+
+async function refreshAll() {
+  try {
+    const [tr, ar] = await Promise.all([fetch("/api/tools"), fetch("/api/audit")]);
+    const tj = await tr.json();
+    const aj = await ar.json();
+
+    const gateEl = document.getElementById("gateBadge");
+    gateEl.textContent = "Gate: " + tj.gate_mode;
+    gateEl.className = "pill " + (tj.gate_mode === "enforce" ? "green" : "amber");
+
+    const defEl = document.getElementById("defaultPolBadge");
+    defEl.textContent = "Default: " + tj.default_policy;
+    defEl.className = "pill " + (tj.default_policy === "deny" ? "green" : "amber");
+
+    const sbEl = document.getElementById("sandboxBadge");
+    sbEl.textContent = `Sandbox: ${tj.sandbox_mode} (${tj.bwrap_active ? "bwrap ready" : "env-strip"})`;
+    sbEl.className = "pill " + (tj.bwrap_active ? "blue" : "");
+
+    allToolsCache = tj.tools || [];
+    renderToolsTable();
+
+    const ab = document.getElementById("auditBody");
+    const evs = aj.events || [];
+    ab.innerHTML = evs.length
+      ? evs.map(ev => {
+          const dt = new Date((ev.ts || 0) * 1000).toLocaleTimeString();
+          const dec = String(ev.decision || "");
+          const decCls = dec.includes("deny") ? "red" : (dec.includes("ask") || dec.includes("await") ? "amber" : "green");
+          return `<tr>
+            <td>${esc(dt)}</td>
+            <td>${esc(ev.event)}</td>
+            <td><code>${esc(ev.tool)}</code></td>
+            <td><span class="pill ${decCls}">${esc(dec)}</span></td>
+            <td>${esc(ev.reason)} ${esc(ev.detail)}</td>
+          </tr>`;
+        }).join("")
+      : `<tr><td colspan="5" style="color:var(--muted);text-align:center;">No audit events recorded yet.</td></tr>`;
+  } catch (err) {
+    showBanner("toolsMsg", "Failed to load UI state: " + err.message, true);
+  }
+}
+
+refreshAll();
+</script>
+</body>
+</html>

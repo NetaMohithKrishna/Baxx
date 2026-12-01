@@ -19,6 +19,7 @@ class MCPServerConfig:
     enabled: bool = True
     timeout: float = 30.0
     description: str = ""
+    allow_network: bool = False
 
     def validate(self) -> None:
         if not self.name or not self.name.strip():
@@ -41,6 +42,7 @@ class MCPServerConfig:
             "enabled": bool(self.enabled),
             "timeout": float(self.timeout),
             "description": self.description,
+            "allow_network": bool(self.allow_network),
         }
 
     @classmethod
@@ -55,6 +57,7 @@ class MCPServerConfig:
             enabled=bool(data.get("enabled", True)),
             timeout=float(data.get("timeout", 30.0)),
             description=str(data.get("description") or ""),
+            allow_network=bool(data.get("allow_network", False)),
         )
 
 

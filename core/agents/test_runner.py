@@ -5,6 +5,13 @@ import shlex
 import signal
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
+
+from core.integration.security import (
+    build_safe_child_env,
+    extra_ro_dirs_for_binary,
+    wrap_sandbox_command,
+)
 
 
 @dataclass(slots=True)
@@ -52,16 +59,30 @@ class TestRunner:
             argv = command
 
         try:
-            process = subprocess.Popen(
-                argv,
+            cmd_list = argv if isinstance(argv, list) else ["/bin/sh", "-c", argv]
+            ro_dirs = extra_ro_dirs_for_binary(cmd_list[0]) if cmd_list else []
+            launch_cmd, sandboxed = wrap_sandbox_command(
+                cmd_list,
+                env_var="BAXX_AGENT_SANDBOX",
+                allow_network=False,
+                extra_ro_dirs=ro_dirs,
+                extra_rw_dirs=[Path(cwd)],
                 cwd=cwd,
-                shell=allow_shell,
+                error_cls=PermissionError,
+            )
+            extra_env = {"HOME": "/home/baxx"} if sandboxed else None
+            popen_kwargs: dict = dict(
+                cwd=cwd if not sandboxed else None,
+                shell=allow_shell if not sandboxed else False,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
-                start_new_session=True,
+                env=build_safe_child_env(extra_env),
             )
+            if os.name == "posix":
+                popen_kwargs["start_new_session"] = True
+            process = subprocess.Popen(launch_cmd if sandboxed else argv, **popen_kwargs)
 
             try:
                 output, _ = process.communicate(
@@ -69,10 +90,10 @@ class TestRunner:
                 )
             except subprocess.TimeoutExpired:
                 if process.poll() is None:
-                    os.killpg(
-                        process.pid,
-                        signal.SIGKILL,
-                    )
+                    if hasattr(os, "killpg") and os.name == "posix":
+                        os.killpg(process.pid, signal.SIGKILL)
+                    else:
+                        process.kill()
 
                 output, _ = process.communicate()
 
@@ -91,7 +112,7 @@ class TestRunner:
                 returncode=process.returncode,
             )
 
-        except OSError as exc:
+        except (OSError, PermissionError) as exc:
             return TestResult(
                 passed=False,
                 command=command,

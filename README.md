@@ -4,7 +4,7 @@
 
 > **Version:** 3.1.0  
 > **Latency Policy:** 0-or-1 LLM call policy (sub-millisecond deterministic fast-path).  
-> **Security Model:** Dual-mode ToolGate policy enforcement (`dry-run` vs `enforce`).
+> **Security Model:** Fail-closed `ToolGate` (`enforce` default) + `permissions.json` (`default_policy: deny`) + child-env secret stripping.
 
 ---
 
@@ -49,9 +49,10 @@ flowchart TD
 * **Composite Intent Planning & Execution**: Automatically decomposes multi-action user queries (e.g., `"calculate 25 * 37 and remember that as my project budget"`) and pipes context across tools with zero LLM overhead for deterministic queries.
 * **Schema-Validated Task Planner**: Leverages local Qwen models with strict JSON schema validation ([`core/planner/schema.json`](file:///home/mohith/Project/Baxx/core/planner/schema.json)) to decompose multi-step tasks (`/plan [-x] <task>`).
 * **Active Activation Subsystem & Tool Leases**: Tools and packages acquire runtime leases through [`ActivationManager`](file:///home/mohith/Project/Baxx/core/activation/manager.py) and [`ResourceManager`](file:///home/mohith/Project/Baxx/core/resources/manager.py).
-* **Dual-Mode Security ToolGate**: Gating mode (`BAXX_TOOL_GATE=enforce` or `dry-run`) validates activation state and permissions before any tool executes.
+* **Zero-Trust Security & Isolation**: `BAXX_TOOL_GATE=enforce` and `default_policy=deny` gate all tools, MCP servers, and coding agents; SSRF/path/secret filters protect files and memory; external MCP and test runner subprocesses receive a stripped environment with no API keys or `.env` secrets.
+* **MCP & Safe Git Repo Tool Installer (`/mcp`, `/ui`)**: Connect external `stdio`/HTTP MCP servers or upload `.zip`/`.tar.gz` Git repos through a local CSRF-protected `127.0.0.1` Web UI (`http://127.0.0.1:8765`). Uploaded repos are inspected statically without execution, verified by the user, and kept locked (`deny`, outside `CapabilityRegistry`) until explicit permission (`ask` or `allow`) is granted.
 * **5-State Integration FSM & Telemetry**: Every tool execution feeds live metrics (`total_uses`, `successful_uses`, `capability_usage`, `workflow_usage`) into [`IntegrationManager`](file:///home/mohith/Project/Baxx/core/integration/manager.py).
-* **Private & Secure**: Sensitive memory, integration, and activation records are stored atomically with mode `0600` (owner-only) permissions.
+* **Private & Secure**: Sensitive memory, permissions, integration, audit logs, and activation records are stored atomically with mode `0600` (owner-only) permissions.
 
 ---
 
@@ -64,23 +65,29 @@ Baxx/
 │   ├── activation/         # Activation subsystem & runtime lease management
 │   ├── agents/             # Autonomous coding feedback loop & test runners
 │   ├── compute/            # Hardware acceleration & compute planner
-│   ├── integration/        # 5-state Integration FSM, registry & ToolGate
-│   ├── management/         # Package lifecycle & proposal manager
+│   ├── installer/          # Safe Git repo archive inspector, wrapper gen & isolated venvs
+│   ├── integration/        # Integration FSM, Security guards, ToolGate & PermissionPolicy
+│   ├── management/         # Package lifecycle records
+│   ├── mcp/                # JSON-RPC 2.0 MCP client (stdio/HTTP) & gated manager
 │   ├── nlu/                # Canonicalizer, Duckling & Spacy NLU layers
 │   ├── planner/            # Task planner, schema & validator
 │   ├── providers/          # Model provider registry & chain manager
-│   ├── research/           # Hybrid research, web scrapers & synthesizers
+│   ├── research/           # In-process hybrid research, SSRF-guarded fetcher & synthesizer
 │   ├── resources/          # CapabilityRegistry, ResourceManager & adapters
+│   ├── ui/                 # Local-only (127.0.0.1) CSRF-protected Web UI (/ui)
 │   ├── config.py           # Configuration settings
 │   ├── dispatcher.py       # Dynamic CapabilityDispatcher & composite router
-│   ├── memory.py           # Persistent memory storage
+│   ├── memory.py           # Persistent memory storage (with secret filtering)
 │   ├── router.py           # Intent router & rule engine
 │   └── runtime.py          # Local llama.cpp process manager
 ├── data/
 │   ├── activation/         # Runtime activation records (0600)
+│   ├── installed_tools/    # Verified Git repo tools & isolated .venv environments
 │   ├── integrations/       # Capabilities & integration registry (0600)
-│   └── research/           # Search caches & research DB
-├── tools/                  # Deterministic tools (calculator, date_time, facts)
+│   ├── mcp/                # Persisted MCP server configs & tool caches
+│   ├── audit.jsonl         # Append-only security & permission decision log
+│   └── vault/              # Local Obsidian markdown vault
+├── tools/                  # Deterministic tools (calculator, date_time, obsidian, rag)
 ├── models/                 # Local GGUF models
 ├── scripts/
 │   ├── baxx-run            # Environment launcher script
@@ -112,7 +119,11 @@ The setup script will:
 ### 2. Launching Baxx
 
 ```bash
-# Using the launcher script
+# Isolated Linux sandbox (hides host $HOME; read-only OS & models/)
+./scripts/baxx-sandbox          # CLI
+./scripts/baxx-sandbox --ui     # Web UI on http://127.0.0.1:8765
+
+# Standard launcher
 ./scripts/baxx-run
 
 # Or directly with Python
@@ -120,7 +131,24 @@ source .venv/bin/activate
 python baxx.py
 ```
 
-### 3. Local LLM Engine (for chat & reasoning)
+### 3. Isolated Deployment on Any New Device (Linux / macOS / Windows)
+
+- **Docker Container Isolation (Recommended across all OSes):**
+  Runs Baxx as a non-root user (`uid=1000`) with a read-only root filesystem, `--cap-drop=ALL`, `no-new-privileges`, loopback-only UI (`127.0.0.1:8765`), and **no host `$HOME` mount** (only `./data`, `./agent-sandbox`, `./permissions.json`, and read-only `./models` are visible):
+  ```bash
+  docker compose run --rm baxx        # Isolated CLI
+  docker compose up -d baxx-ui        # Isolated Web UI (http://127.0.0.1:8765)
+  ```
+- **Dedicated Locked Linux System User (`/opt/baxx`):**
+  ```bash
+  sudo ./setup.sh --isolated
+  sudo -u baxx-svc /opt/baxx/scripts/baxx-run
+  ```
+- **Windows 10/11:**
+  - Best isolation: run `docker compose up -d baxx-ui` via Docker Desktop (WSL2 backend) so `C:\Users\<name>\` is never exposed.
+  - Native setup/launcher: run `.\scripts\setup.ps1`, then `.\scripts\baxx-win.bat` (or `.\scripts\baxx-win.bat --ui`).
+
+### 4. Local LLM Engine (for chat & reasoning)
 
 Baxx's calculator, memory, date/time, facts, Obsidian notes, and RAG all work **without any model**. For general conversation and coding assistance you need:
 
@@ -149,10 +177,12 @@ cp .env.example .env
 
 | Variable | Default | Description |
 |:---|:---|:---|
-| `BAXX_TOOL_GATE` | `dry-run` | Permission gate: `dry-run` or `enforce` |
+| `BAXX_TOOL_GATE` | `enforce` | Permission gate: `enforce` (default), `dry-run`, or `off` |
+| `BAXX_MCP_SANDBOX` | `auto` | Per-tool Linux `bwrap` OS sandbox: `auto` (default), `enforce`, or `off` |
+| `BAXX_MEMORY_FILE` | `memory.json` | Override path to persistent memory file (used in read-only containers) |
 | `BAXX_ACCELERATOR` | `auto` | Compute: `auto` / `cuda` / `cpu` |
 | `BAXX_OBSIDIAN_VAULT` | `data/vault` | Path to Obsidian notes directory |
-| `BAXX_AGENT_WORKSPACE` | `workspace/aider` | Sandbox for autonomous coding agent |
+| `BAXX_AGENT_WORKSPACE` | `agent-sandbox` | Sandbox for autonomous coding agent |
 | `HF_HUB_OFFLINE` | `1` | Keep embeddings offline (no HuggingFace network calls) |
 | `GROQ_API_KEY` | _(blank)_ | Optional cloud API fallback (Groq) |
 | `CEREBRAS_API_KEY` | _(blank)_ | Optional cloud API fallback (Cerebras) |
@@ -187,6 +217,8 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 * `/agents <task> | <test_cmd>` — Run the autonomous coding feedback loop.
 * `/obsidian [list|read|write|daily|search]` — Manage personal Obsidian markdown vault notes and daily journals.
 * `/rag [status|index|query]` — Local SQLite vector database & document RAG search.
+* `/mcp [list|add|add-http|import|connect|approve|deny|tools|call|remove]` — Manage and authorize external MCP servers.
+* `/ui [port|stop]` — Launch/stop the local `127.0.0.1` Web UI to inspect/install repo archives and grant permissions.
 
 ---
 

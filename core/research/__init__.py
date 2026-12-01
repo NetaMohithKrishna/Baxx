@@ -10,13 +10,6 @@ __all__ = [
     "ResearchManager",
     "ResearchMode",
     "SearchResult",
-    "ClaimCheck",
-    "EvidenceVerifier",
-    "VerificationReport",
-    "CompressedPassage",
-    "CompressedResearch",
-    "CompressedSource",
-    "EvidenceCompressor",
     "HybridResearchPipeline",
     "HybridResearchResult",
     "RetrievedClaimCheck",
@@ -36,29 +29,6 @@ _LAZY_IMPORTS = {
     "SearchResult": (".types", "SearchResult"),
     "ResearchMode": (".policy", "ResearchMode"),
     "ResearchManager": (".manager", "ResearchManager"),
-
-    # Legacy verifier API.
-    "ClaimCheck": (".verifier", "ClaimCheck"),
-    "EvidenceVerifier": (".verifier", "EvidenceVerifier"),
-    "VerificationReport": (".verifier", "VerificationReport"),
-
-    # Legacy compressor API.
-    "CompressedPassage": (
-        ".compressor",
-        "CompressedPassage",
-    ),
-    "CompressedResearch": (
-        ".compressor",
-        "CompressedResearch",
-    ),
-    "CompressedSource": (
-        ".compressor",
-        "CompressedSource",
-    ),
-    "EvidenceCompressor": (
-        ".compressor",
-        "EvidenceCompressor",
-    ),
 
     # Current hybrid research API.
     "HybridResearchPipeline": (

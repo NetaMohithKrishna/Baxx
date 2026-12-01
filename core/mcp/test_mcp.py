@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 import tempfile
@@ -23,6 +24,7 @@ from core.subsystem_commands import handle_subsystem_command
 
 
 _FAKE_MCP_SERVER_CODE = r'''
+import io
 import json, sys
 
 for line in sys.stdin:
@@ -299,6 +301,16 @@ class MCPManagerAndBaxxIntegrationTests(unittest.TestCase):
                 self.assertTrue(ok)
                 self.assertEqual(nl_out, "7")
                 self.assertEqual(nl_route, "mcp:demo")
+
+                # Preserve leading spaces on multiline MCP output (e.g. ASCII art)
+                from core.mcp.client import _extract_text_blocks
+                extracted, _ = _extract_text_blocks([{"type": "text", "text": " _ \n| |\n|_|\n"}])
+                self.assertTrue(extracted.startswith(" _ "), f"Lost leading space: {extracted!r}")
+                with mock.patch.object(b, "_try_mcp_tool_call", return_value=(True, extracted, "mcp:demo")):
+                    buf = io.StringIO()
+                    with mock.patch("sys.stdout", buf):
+                        b.handle("draw something")
+                    self.assertIn("Baxx:\n _ \n| |\n|_|", buf.getvalue())
             finally:
                 mgr.close_all()
                 b.shutdown()

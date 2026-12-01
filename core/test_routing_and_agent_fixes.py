@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -198,6 +200,137 @@ class TelemetryAISourceTests(unittest.TestCase):
         cloud_only.record_ai_usage("cloud", "cerebras", "gpt-oss-120b")
         self.assertEqual(cloud_only.ai_mode(), "cloud")
         self.assertEqual(cloud_only.format_ai_source(), "cloud API (cerebras:gpt-oss-120b)")
+
+
+class AgentAndBwrapSandboxIsolationTests(unittest.TestCase):
+    def test_build_bwrap_command_rw_and_ro_dirs(self):
+        from core.integration.security import build_bwrap_command
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ro_dir = Path(tmp) / "tool_ro"
+            rw_dir = Path(tmp) / "ws_rw"
+            ro_dir.mkdir()
+            rw_dir.mkdir()
+
+            cmd = build_bwrap_command(
+                ["python3", "-V"],
+                allow_network=False,
+                extra_ro_dirs=[ro_dir],
+                extra_rw_dirs=[rw_dir],
+                cwd=str(rw_dir),
+            )
+            self.assertIn("--unshare-net", cmd)
+            self.assertIn("--unshare-pid", cmd)
+            self.assertIn(str(ro_dir.resolve()), cmd)
+            self.assertIn(str(rw_dir.resolve()), cmd)
+            ro_idx = cmd.index(str(ro_dir.resolve()))
+            rw_idx = cmd.index(str(rw_dir.resolve()))
+            self.assertEqual(cmd[ro_idx - 1], "--ro-bind")
+            self.assertEqual(cmd[rw_idx - 1], "--bind")
+            self.assertGreater(ro_idx, cmd.index("/home"))
+
+    def test_test_runner_strips_secrets_and_wraps_bwrap(self):
+        from core.agents.test_runner import TestRunner
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            runner = TestRunner()
+
+            # Real execution: stripped secret + enforce fail-closed when bwrap unavailable
+            with mock.patch.dict(os.environ, {"BAXX_TEST_SECRET_DUMMY": "super-secret", "BAXX_AGENT_SANDBOX": "off"}):
+                res = runner.run(
+                    [sys.executable, "-c", "import os; print(os.environ.get('BAXX_TEST_SECRET_DUMMY', 'NONE'))"],
+                    cwd=str(ws),
+                )
+            self.assertTrue(res.passed, res.output)
+            self.assertEqual(res.output.strip(), "NONE")
+
+            with (
+                mock.patch.dict(os.environ, {"BAXX_AGENT_SANDBOX": "enforce"}),
+                mock.patch("core.integration.security.is_bwrap_available", return_value=False),
+            ):
+                blocked = runner.run([sys.executable, "-c", "print(1)"], cwd=str(ws))
+            self.assertFalse(blocked.passed)
+            self.assertIn("bwrap", blocked.output)
+
+            # Wrapped execution via mocked Popen when bwrap available
+            captured = {}
+
+            class _FakeProc:
+                returncode = 0
+                pid = 1234
+
+                def communicate(self, timeout=None):
+                    return ("ok", "")
+
+                def poll(self):
+                    return 0
+
+            def _fake_popen(argv, **kwargs):
+                captured["argv"] = argv
+                captured["kwargs"] = kwargs
+                return _FakeProc()
+
+            with (
+                mock.patch.dict(os.environ, {"BAXX_AGENT_SANDBOX": "auto"}),
+                mock.patch("core.integration.security.is_bwrap_available", return_value=True),
+                mock.patch("subprocess.Popen", side_effect=_fake_popen),
+            ):
+                ok = runner.run(["pytest", "-q"], cwd=str(ws))
+            self.assertTrue(ok.passed)
+            self.assertEqual(os.path.basename(captured["argv"][0]), "bwrap")
+            self.assertIn("--unshare-net", captured["argv"])
+            self.assertIn("--bind", captured["argv"])
+            self.assertEqual(captured["kwargs"]["env"].get("HOME"), "/home/baxx")
+
+    def test_aider_and_miniswe_strip_secrets_and_use_bwrap(self):
+        from core.agents.aider_backend import AiderBackend
+        from core.agents.miniswe_backend import MiniSWEBackend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "ws"
+            ws.mkdir()
+            calls = []
+
+            class _FakeProc:
+                returncode = 0
+                pid = 4321
+
+                def communicate(self, timeout=None):
+                    return ("Applied edit\n", "")
+
+                def poll(self):
+                    return 0
+
+            def _fake_popen(argv, **kwargs):
+                calls.append((argv, kwargs))
+                return _FakeProc()
+
+            aider = AiderBackend(command="/bin/echo", chain=None)
+            mini = MiniSWEBackend(command="/bin/echo")
+
+            with (
+                mock.patch.dict(os.environ, {"BAXX_SECRET_LEAK": "leak-me", "BAXX_AGENT_SANDBOX": "auto"}),
+                mock.patch("core.integration.security.is_bwrap_available", return_value=True),
+                mock.patch("subprocess.Popen", side_effect=_fake_popen),
+            ):
+                ar = aider.run("fix bug", cwd=str(ws))
+                mr = mini.review("fix bug", cwd=str(ws), test_output="FAILED")
+
+            self.assertTrue(ar.ok, ar.error)
+            self.assertTrue(mr.ok, mr.error)
+            self.assertEqual(len(calls), 2)
+
+            aider_argv, aider_kw = calls[0]
+            mini_argv, mini_kw = calls[1]
+
+            self.assertNotIn("BAXX_SECRET_LEAK", aider_kw["env"])
+            self.assertNotIn("BAXX_SECRET_LEAK", mini_kw["env"])
+            self.assertEqual(os.path.basename(aider_argv[0]), "bwrap")
+            self.assertIn("--bind", aider_argv)
+            # MiniSWE runs READ-ONLY on its staged copy (only --ro-bind, never --bind)
+            self.assertEqual(os.path.basename(mini_argv[0]), "bwrap")
+            self.assertNotIn("--bind", mini_argv)
 
 
 if __name__ == "__main__":

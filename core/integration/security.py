@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -31,7 +34,9 @@ _SENSITIVE_FILENAMES = {
     ".env", "shadow", "passwd", "sudoers", "id_rsa", "id_ed25519",
     "id_ecdsa", "id_dsa", "authorized_keys", "known_hosts",
     "memory.json", "permissions.json", "audit.jsonl", "servers.json",
-    "registry.json", ".netrc", ".npmrc", ".pypirc",
+    "registry.json", "capabilities.json", "records.json", "installed_manifest.json",
+    ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf",
+    ".bash_history", ".zsh_history", ".bashrc", ".zshrc", ".profile",
 }
 
 _SENSITIVE_EXTS = (".pem", ".key", ".p12", ".pfx", ".kdbx", ".jks", ".keystore")
@@ -40,6 +45,9 @@ _SECRET_PATTERNS = (
     (re.compile(r"\x00"), "null byte detected"),
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "private key material"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS access key"),
+    (re.compile(r"\bAIza[0-9A-Za-z\-_]{35}\b"), "Google API key"),
+    (re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}\b"), "Slack token"),
+    (re.compile(r"\bhf_[A-Za-z0-9]{20,}\b"), "HuggingFace token"),
     (re.compile(r"\b(?:sk|gsk|ghp|gho|glpat)[_-]?[A-Za-z0-9]{16,}\b"), "API token"),
     (re.compile(r"\bBearer\s+[A-Za-z0-9._\-]{16,}\b", re.IGNORECASE), "Bearer token"),
     (
@@ -56,6 +64,8 @@ _DANGEROUS_CMD_PATTERNS = (
     re.compile(r"\bmkfs\.[a-z0-9]+\b", re.IGNORECASE),
     re.compile(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;"),
     re.compile(r"\b(?:curl|wget)\b[^|\n]+\|\s*(?:ba)?sh\b", re.IGNORECASE),
+    re.compile(r"\bpowershell(?:\.exe)?\b[^\n]*-(?:enc|encodedcommand)\b", re.IGNORECASE),
+    re.compile(r"(?:/dev/tcp/|\bnc\b[^\n]*\s-e\s)", re.IGNORECASE),
     re.compile(r"(?:/etc/shadow|/etc/sudoers|~/\.ssh|/\.ssh/id_)", re.IGNORECASE),
 )
 
@@ -188,12 +198,204 @@ def contains_secret_or_unsafe(text: str) -> tuple[bool, str]:
 
 
 def redact_secrets(text: str) -> str:
-    """Redact potential secrets before writing audit logs."""
+    """Redact potential secrets before writing audit logs or returning errors."""
     out = str(text or "")
     out = re.sub(r"\x00", "", out)
     out = re.sub(r"\b(?:sk|gsk|ghp|gho|glpat)[_-]?[A-Za-z0-9]{16,}\b", "[REDACTED_TOKEN]", out)
+    out = re.sub(r"\b(?:AIza[0-9A-Za-z\-_]{35}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,})\b", "[REDACTED_TOKEN]", out)
     out = re.sub(r"\bBearer\s+[A-Za-z0-9._\-]{16,}\b", "Bearer [REDACTED]", out, flags=re.IGNORECASE)
     return out
+
+
+_SAFE_CHILD_ENV_KEYS = (
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TERM",
+    "PYTHONUTF8",
+    "PYTHONIOENCODING",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "WINDIR",
+    "TMP",
+    "TEMP",
+    "TMPDIR",
+)
+
+_BLOCKED_CHILD_ENV_KEYS = {
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "PYTHONSTARTUP",
+    "NODE_OPTIONS",
+    "BASH_ENV",
+    "ENV",
+    "IFS",
+}
+
+
+def build_safe_child_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a minimal subprocess environment stripped of .env/API secrets."""
+    env: dict[str, str] = {}
+    for k in _SAFE_CHILD_ENV_KEYS:
+        if k in os.environ:
+            env[k] = os.environ[k]
+    if extra_env:
+        for k, v in extra_env.items():
+            ku = str(k).strip().upper()
+            if ku in _BLOCKED_CHILD_ENV_KEYS:
+                raise PermissionError(f"Blocked unsafe child environment variable: {k!r}")
+            env[str(k)] = str(v)
+    return env
+
+
+@functools.lru_cache(maxsize=1)
+def is_bwrap_available() -> bool:
+    """Return True if Linux bubblewrap (bwrap) exists and user namespaces work."""
+    if not sys.platform.startswith("linux"):
+        return False
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return False
+    probe_cmd = [bwrap, "--ro-bind", "/usr", "/usr"]
+    for src_dir, dst_dir in (("/bin", "/bin"), ("/lib", "/lib"), ("/lib64", "/lib64")):
+        if Path(src_dir).exists():
+            probe_cmd.extend(["--ro-bind", src_dir, dst_dir])
+    probe_cmd.extend(["--tmpfs", "/tmp", "--unshare-pid", "--die-with-parent", "/usr/bin/env"])
+    try:
+        proc = subprocess.run(probe_cmd, capture_output=True, timeout=3)
+        return proc.returncode == 0
+    except OSError:
+        return False
+
+
+def build_bwrap_command(
+    command: list[str],
+    allow_network: bool = False,
+    extra_ro_dirs: list[Path] | None = None,
+    extra_rw_dirs: list[Path] | None = None,
+    cwd: str | None = None,
+) -> list[str]:
+    """Wrap a child command in a minimal Linux bubblewrap filesystem & PID sandbox."""
+    bwrap = shutil.which("bwrap") or "bwrap"
+    argv: list[str] = [bwrap]
+
+    for sys_path in (
+        "/usr", "/bin", "/lib", "/lib64", "/lib32",
+        "/etc/alternatives", "/etc/ld.so.cache", "/etc/ssl",
+    ):
+        if Path(sys_path).exists():
+            argv.extend(["--ro-bind", sys_path, sys_path])
+
+    if allow_network and Path("/etc/resolv.conf").exists():
+        argv.extend(["--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf"])
+
+    # Empty tmpfs for /tmp and /home MUST come before binding venv/tool/workspace paths under /home
+    argv.extend([
+        "--dev", "/dev",
+        "--proc", "/proc",
+        "--tmpfs", "/tmp",
+        "--tmpfs", "/home",
+        "--dir", "/home/baxx",
+    ])
+
+    for py_root in sorted({Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}):
+        if py_root.exists():
+            argv.extend(["--ro-bind", str(py_root), str(py_root)])
+
+    rw_resolved: list[Path] = []
+    seen_rw: set[Path] = set()
+    for d in extra_rw_dirs or []:
+        rd = Path(d).resolve()
+        if rd.exists() and rd not in seen_rw and rd != Path("/"):
+            seen_rw.add(rd)
+            rw_resolved.append(rd)
+
+    seen_ro: set[Path] = set()
+    for d in extra_ro_dirs or []:
+        rd = Path(d).resolve()
+        if rd.exists() and rd not in seen_ro and rd not in seen_rw and rd != Path("/"):
+            seen_ro.add(rd)
+            argv.extend(["--ro-bind", str(rd), str(rd)])
+
+    for rd in rw_resolved:
+        argv.extend(["--bind", str(rd), str(rd)])
+
+    argv.extend([
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--die-with-parent",
+        "--new-session",
+    ])
+    if not allow_network:
+        argv.append("--unshare-net")
+    if cwd:
+        rcwd = Path(cwd).resolve()
+        allowed_bases = seen_rw | seen_ro
+        if any(rcwd == b or rcwd.is_relative_to(b) for b in allowed_bases):
+            argv.extend(["--chdir", str(rcwd)])
+        else:
+            argv.extend(["--chdir", "/tmp"])
+    else:
+        argv.extend(["--chdir", "/tmp"])
+
+    argv.append("--")
+    argv.extend(command)
+    return argv
+
+
+def wrap_sandbox_command(
+    command: list[str],
+    *,
+    env_var: str = "BAXX_MCP_SANDBOX",
+    allow_network: bool = False,
+    extra_ro_dirs: list[Path] | None = None,
+    extra_rw_dirs: list[Path] | None = None,
+    cwd: str | None = None,
+    error_cls: type[Exception] = PermissionError,
+    available_fn: Any = None,
+) -> tuple[list[str], bool]:
+    """Optionally wrap command in bwrap according to sandbox env mode (enforce|auto|off)."""
+    avail = available_fn if available_fn is not None else is_bwrap_available
+    mode = os.environ.get(env_var, "auto").strip().lower()
+    if mode == "enforce":
+        if not avail():
+            raise error_cls(f"OS sandbox (bwrap) required by {env_var}=enforce but unavailable")
+        return build_bwrap_command(
+            command,
+            allow_network=allow_network,
+            extra_ro_dirs=extra_ro_dirs,
+            extra_rw_dirs=extra_rw_dirs,
+            cwd=cwd,
+        ), True
+    if mode == "auto" and avail():
+        return build_bwrap_command(
+            command,
+            allow_network=allow_network,
+            extra_ro_dirs=extra_ro_dirs,
+            extra_rw_dirs=extra_rw_dirs,
+            cwd=cwd,
+        ), True
+    return list(command), False
+
+
+def extra_ro_dirs_for_binary(binary: str | Path) -> list[Path]:
+    """Return non-system parent root dir for a resolved executable (e.g. a custom venv)."""
+    if not binary:
+        return []
+    resolved = shutil.which(str(binary)) or str(binary)
+    try:
+        p = Path(resolved).resolve()
+    except OSError:
+        return []
+    if str(p).startswith(("/usr/", "/bin/", "/lib/", "/lib64/")):
+        return []
+    root = p.parent.parent if p.parent.name in ("bin", "Scripts") else p.parent
+    return [root] if root.is_dir() and root != Path("/") else []
 
 
 def validate_mcp_arguments(
@@ -205,8 +407,8 @@ def validate_mcp_arguments(
     if not arguments:
         return True, "ok"
 
-    url_keys = {"url", "uri", "href", "link", "target", "endpoint", "website"}
-    path_keys = {"path", "file", "filepath", "filename", "dir", "directory", "folder", "cwd"}
+    url_hints = ("url", "uri", "href", "link", "target", "endpoint", "website")
+    path_hints = ("path", "file", "dir", "folder", "cwd", "root")
 
     def _walk(obj: Any, key_hint: str = "") -> tuple[bool, str]:
         if isinstance(obj, dict):
@@ -225,12 +427,12 @@ def validate_mcp_arguments(
             s = obj.strip()
             if "\x00" in s:
                 return False, "null byte in argument"
-            if key_hint in url_keys or re.match(r"^(?:https?|file|ftp|gopher|javascript|data):", s, re.I):
+            if any(h in key_hint for h in url_hints) or re.match(r"^(?:https?|file|ftp|gopher|javascript|data):", s, re.I):
                 try:
                     validate_public_url(s)
                 except PermissionError as exc:
                     return False, str(exc)
-            if key_hint in path_keys:
+            if any(h in key_hint for h in path_hints) or re.match(r"^(?:/etc/|/proc/|/sys/|/dev/|/root/|~/\.ssh|~/\.env)", s):
                 try:
                     validate_safe_read_path(s)
                 except PermissionError as exc:
@@ -355,6 +557,15 @@ class PermissionPolicy:
         self.tools[tool] = pol
         if persist:
             self.save()
+
+    def remove_tool_policy(self, tool: str, persist: bool = True) -> bool:
+        existed = tool in self.tools
+        self.tools.pop(tool, None)
+        for cap in [k for k in self.capabilities if k.startswith(f"{tool}:")]:
+            self.capabilities.pop(cap, None)
+        if persist:
+            self.save()
+        return existed
 
     @staticmethod
     def confirm_interactive(tool: str, capability: str | None = None, detail: str = "") -> bool:
