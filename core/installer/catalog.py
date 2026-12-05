@@ -273,6 +273,7 @@ def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool) -> An
         rw_paths.append(str(rw_dir))
 
     kind = pack.get("kind", "local_python")
+    child_env: dict[str, str] = {}
     if kind == "local_python":
         script_path = (root / str(pack["script"])).resolve()
         if not script_path.is_file():
@@ -284,6 +285,7 @@ def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool) -> An
             raise ValueError("npx is not installed on this machine; Node.js/npm is required for npx MCP packs.")
         target_arg = str((root / str(pack.get("db_file") or pack.get("ro_subpath") or ".")).resolve())
         command = [npx_bin, "-y", str(pack["package"]), target_arg]
+        child_env = {"HOME": "/home/baxx", "npm_config_cache": "/tmp/npm-cache"}
     else:
         raise ValueError(f"Unsupported MCP pack kind: {kind!r}")
 
@@ -291,6 +293,7 @@ def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool) -> An
         name=str(pack["name"]),
         transport="stdio",
         command=command,
+        env=child_env,
         enabled=enabled,
         description=str(pack["description"]),
         allow_network=bool(pack.get("allow_network", False)),

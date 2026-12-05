@@ -1,10 +1,12 @@
 """Tests for Baxx v4.0.0 non-technical workbench features."""
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
 import re
+import shutil
 import tempfile
 import threading
 import unittest
@@ -832,7 +834,41 @@ class TestBuiltinMCPServerPacks(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
-            # Also test direct helper with sqlite_db pack & custom db dir
+            # Also test direct helper with sqlite_db pack, code_intel pack, CLI /mcp, and npx env
+            from core.subsystem_commands import _cmd_mcp
+
+            tutor_prof = pm.get("tutor")
+            analyst_prof = pm.get("analyst")
+            self.assertIn("mcp:math_solver", tutor_prof.allowed_tools)
+            self.assertIn("mcp:sqlite_db", analyst_prof.allowed_tools)
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                _cmd_mcp(fake_baxx, "packs")
+                _cmd_mcp(fake_baxx, "install code_intel")
+            cli_out = buf.getvalue()
+            self.assertIn("math_solver", cli_out)
+            self.assertIn("mcp:code_intel", cli_out)
+            self.assertIn("policy=deny", cli_out)
+
+            mcp.approve_server(
+                "code_intel",
+                policy="allow",
+                integration_manager=im,
+                capability_registry=cr,
+                activation_manager=am,
+                permission_policy=gate.policy,
+            )
+            code_call = mcp.call_tool(
+                "code_intel",
+                "inspect_symbols",
+                {"path": "core/installer/catalog.py"},
+                tool_gate=gate,
+                integration_manager=im,
+            )
+            self.assertTrue(code_call.ok, code_call.error)
+            self.assertIn("install_mcp_pack", code_call.text)
+
             res_sql = install_mcp_pack(
                 "sqlite_db",
                 mcp_manager=mcp,
@@ -845,6 +881,39 @@ class TestBuiltinMCPServerPacks(unittest.TestCase):
             self.assertEqual(res_sql["tool"], "mcp:sqlite_db")
             self.assertEqual(res_sql["policy"], "deny")
             self.assertIn("insert_rows", res_sql["discovered_tools"])
+
+            mcp.approve_server(
+                "sqlite_db",
+                policy="allow",
+                integration_manager=im,
+                capability_registry=cr,
+                activation_manager=am,
+                permission_policy=gate.policy,
+            )
+            sql_list = mcp.call_tool(
+                "sqlite_db",
+                "list_databases",
+                {},
+                tool_gate=gate,
+                integration_manager=im,
+            )
+            self.assertTrue(sql_list.ok, sql_list.error)
+            self.assertIn("databases", sql_list.text)
+
+            if shutil.which("npx"):
+                npx_res = install_mcp_pack(
+                    "mcp_filesystem_npx",
+                    mcp_manager=mcp,
+                    integration_manager=im,
+                    permission_policy=gate.policy,
+                    auto_approve=False,
+                    discover=False,
+                )
+                self.assertEqual(npx_res["tool"], "mcp:mcp_filesystem_npx")
+                npx_cfg = mcp.get_server("mcp_filesystem_npx")
+                self.assertTrue(npx_cfg.allow_network)
+                self.assertEqual(npx_cfg.env.get("HOME"), "/home/baxx")
+            mcp.close_all()
 
 
 if __name__ == "__main__":
