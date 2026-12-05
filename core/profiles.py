@@ -61,7 +61,7 @@ DEFAULT_PROFILES: tuple[AIProfile, ...] = (
             "You are Baxx in Study Tutor mode. Explain concepts step by step in clear plain language, "
             "check understanding with brief examples, and ground answers in the user's indexed study docs."
         ),
-        allowed_tools=["rag", "obsidian", "memory", "calculator", "date_time", "facts"],
+        allowed_tools=["rag", "obsidian", "memory", "calculator", "date_time", "facts", "mcp:math_solver"],
         rag_namespace="profile:tutor/",
         is_builtin=True,
     ),
@@ -73,7 +73,15 @@ DEFAULT_PROFILES: tuple[AIProfile, ...] = (
             "You are Baxx in Docs & Data Analyst mode. Present comparisons, metrics, and document "
             "summaries concisely using structured bullets or tables."
         ),
-        allowed_tools=["rag", "calculator", "date_time", "memory", "obsidian"],
+        allowed_tools=[
+            "rag",
+            "calculator",
+            "date_time",
+            "memory",
+            "obsidian",
+            "mcp:math_solver",
+            "mcp:sqlite_db",
+        ],
         rag_namespace="profile:analyst/",
         is_builtin=True,
     ),
@@ -261,6 +269,14 @@ class ProfileManager:
             tools.extend(["rag", "obsidian"])
 
         matched_mcp: list[str] = []
+        keyword_packs = (
+            (("math", "calculus", "equation", "algebra", "sympy", "matrix", "integral"), "mcp:math_solver"),
+            (("sql", "sqlite", "database", "insert", "table", "schema"), "mcp:sqlite_db"),
+            (("code", "repo", "repository", "git", "ast", "symbol", "debug"), "mcp:code_intel"),
+        )
+        for kws, pack_tool in keyword_packs:
+            if any(k in low for k in kws) and pack_tool not in matched_mcp and pack_tool not in tools:
+                matched_mcp.append(pack_tool)
         for t in available_tools or ():
             short = t[4:] if t.startswith("mcp:") else t
             short_low = short.lower()

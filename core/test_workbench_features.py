@@ -622,5 +622,230 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
             web_mod._ddgs_open_until = prev_until
 
 
+class TestBuiltinMCPServerPacks(unittest.TestCase):
+    def test_math_sqlite_code_mcp_servers_and_security(self):
+        from tools.mcp_servers.code_intel_mcp import build_server as build_code
+        from tools.mcp_servers.math_solver_mcp import build_server as build_math
+        from tools.mcp_servers.sqlite_db_mcp import build_server as build_sql
+
+        math_srv = build_math()
+        res_eq = math_srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "solve_equation", "arguments": {"equation": "x^2 - 5*x + 6 = 0"}},
+        })["result"]
+        self.assertFalse(res_eq["isError"])
+        self.assertIn("2", res_eq["content"][0]["text"])
+        self.assertIn("3", res_eq["content"][0]["text"])
+
+        res_int = math_srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "integrate_expr", "arguments": {"expression": "x^2", "lower": "0", "upper": "3"}},
+        })["result"]
+        self.assertFalse(res_int["isError"])
+        self.assertIn("9", res_int["content"][0]["text"])
+
+        res_bad_math = math_srv.handle_message({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "simplify_expr", "arguments": {"expression": "__import__('os').system('id')"}},
+        })["result"]
+        self.assertTrue(res_bad_math["isError"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            db_dir = ws / "dbs"
+            with patch.dict(os.environ, {"BAXX_DB_DIR": str(db_dir), "BAXX_CODE_ROOT": str(ws)}):
+                sql_srv = build_sql()
+                c_res = sql_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 10,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "create_table",
+                        "arguments": {
+                            "db_name": "app",
+                            "table": "notes",
+                            "columns": [
+                                {"name": "id", "type": "INTEGER", "constraints": ["PRIMARY KEY"]},
+                                {"name": "title", "type": "TEXT", "constraints": ["NOT NULL"]},
+                            ],
+                        },
+                    },
+                })["result"]
+                self.assertFalse(c_res["isError"])
+
+                ins_res = sql_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 11,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "insert_rows",
+                        "arguments": {"db_name": "app", "table": "notes", "rows": [{"id": 1, "title": "Hello MCP"}]},
+                    },
+                })["result"]
+                self.assertFalse(ins_res["isError"])
+
+                q_res = sql_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 12,
+                    "method": "tools/call",
+                    "params": {"name": "query_sql", "arguments": {"db_name": "app", "sql": "SELECT title FROM notes"}},
+                })["result"]
+                self.assertFalse(q_res["isError"])
+                self.assertIn("Hello MCP", q_res["content"][0]["text"])
+
+                # Path traversal & multi-statement SQL injection blocked
+                bad_path = sql_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 13,
+                    "method": "tools/call",
+                    "params": {"name": "list_tables", "arguments": {"db_name": "../escape"}},
+                })["result"]
+                self.assertTrue(bad_path["isError"])
+                bad_multi = sql_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 14,
+                    "method": "tools/call",
+                    "params": {"name": "query_sql", "arguments": {"db_name": "app", "sql": "SELECT 1; DROP TABLE notes"}},
+                })["result"]
+                self.assertTrue(bad_multi["isError"])
+
+                # Code intel skips .env & resolves AST symbols
+                (ws / ".env").write_text("SECRET_KEY=abc\n", encoding="utf-8")
+                (ws / "sample.py").write_text("def greet(who: str) -> str:\n    return f'hi {who}'\n", encoding="utf-8")
+                code_srv = build_code()
+                map_res = code_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 20,
+                    "method": "tools/call",
+                    "params": {"name": "repo_map", "arguments": {}},
+                })["result"]
+                self.assertIn("sample.py", map_res["content"][0]["text"])
+                self.assertNotIn(".env", map_res["content"][0]["text"])
+
+                sym_res = code_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 21,
+                    "method": "tools/call",
+                    "params": {"name": "inspect_symbols", "arguments": {"path": "sample.py"}},
+                })["result"]
+                self.assertIn("greet", sym_res["content"][0]["text"])
+
+                env_res = code_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 22,
+                    "method": "tools/call",
+                    "params": {"name": "inspect_symbols", "arguments": {"path": ".env"}},
+                })["result"]
+                self.assertTrue(env_res["isError"])
+
+    def test_mcp_packs_install_lock_approve_and_http_api(self):
+        from core.installer import install_mcp_pack, search_mcp_packs
+
+        packs = search_mcp_packs(query="sympy")
+        self.assertTrue(any(p["id"] == "math_solver" for p in packs))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            _ir, im, cr, am, gate, mcp, installer = _make_installer_stack(ws)
+            pm = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+
+            prof = pm.create_from_prompt("Tutor for calculus math and sql database analysis")
+            self.assertIn("mcp:math_solver", prof.allowed_tools)
+            self.assertIn("mcp:sqlite_db", prof.allowed_tools)
+
+            fake_baxx = SimpleNamespace(
+                integration_manager=im,
+                capability_registry=cr,
+                activation_manager=am,
+                tool_gate=gate,
+                mcp_manager=mcp,
+                profile_manager=pm,
+                quiet_telemetry=False,
+                runtime=None,
+                handle=lambda txt: print("Baxx: ok"),
+            )
+            app = BaxxUIApp(baxx=fake_baxx, installer=installer)
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+            port = httpd.server_address[1]
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                with urllib.request.urlopen(f"{base}/") as resp:
+                    html = resp.read().decode("utf-8")
+                    csrf = re.search(r'<meta name="baxx-csrf" content="([^"]+)">', html).group(1)
+
+                with urllib.request.urlopen(f"{base}/api/catalog?q=math") as r:
+                    cat = json.loads(r.read().decode("utf-8"))
+                self.assertTrue(any(p["id"] == "math_solver" for p in cat["packs"]))
+                self.assertTrue(any(e["id"] == "sympy" for e in cat["entries"]))
+
+                req = urllib.request.Request(
+                    f"{base}/api/catalog/install-mcp",
+                    data=json.dumps({"pack_id": "math_solver"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": csrf},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req) as r:
+                    added = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(added["tool"], "mcp:math_solver")
+                self.assertEqual(added["policy"], "deny")
+                self.assertIn("solve_equation", added["discovered_tools"])
+
+                # Locked before user approval
+                blocked = mcp.call_tool(
+                    "math_solver",
+                    "solve_equation",
+                    {"equation": "x - 7 = 0"},
+                    tool_gate=gate,
+                    integration_manager=im,
+                )
+                self.assertFalse(blocked.ok)
+
+                # Approve in UI -> now runs inside sandboxed stdio MCP server!
+                ap_req = urllib.request.Request(
+                    f"{base}/api/tools/approve",
+                    data=json.dumps({"tool": "mcp:math_solver", "policy": "allow"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": csrf},
+                    method="POST",
+                )
+                with urllib.request.urlopen(ap_req) as r:
+                    approved = json.loads(r.read().decode("utf-8"))
+                self.assertEqual(approved["policy"], "allow")
+
+                ok_call = mcp.call_tool(
+                    "math_solver",
+                    "solve_equation",
+                    {"equation": "x - 7 = 0"},
+                    tool_gate=gate,
+                    integration_manager=im,
+                )
+                self.assertTrue(ok_call.ok, ok_call.error)
+                self.assertIn("7", ok_call.text)
+                mcp.close_all()
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+            # Also test direct helper with sqlite_db pack & custom db dir
+            res_sql = install_mcp_pack(
+                "sqlite_db",
+                mcp_manager=mcp,
+                integration_manager=im,
+                capability_registry=cr,
+                activation_manager=am,
+                permission_policy=gate.policy,
+                auto_approve=False,
+            )
+            self.assertEqual(res_sql["tool"], "mcp:sqlite_db")
+            self.assertEqual(res_sql["policy"], "deny")
+            self.assertIn("insert_rows", res_sql["discovered_tools"])
+
+
 if __name__ == "__main__":
     unittest.main()

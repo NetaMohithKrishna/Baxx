@@ -21,6 +21,7 @@ from .models import MCPCallResult, MCPServerConfig, MCPToolSpec
 from core.integration.security import (
     build_bwrap_command,
     build_safe_child_env as _build_safe_child_env,
+    extra_ro_dirs_for_binary,
     is_bwrap_available,
     wrap_sandbox_command,
 )
@@ -187,9 +188,12 @@ class MCPStdioClient(_BaseMCPClient):
 
         env = build_safe_child_env(self.config.env)
 
-        # Confine cwd and collect read-only tool dirs if command targets installed_tools or script files
+        # Confine cwd and collect read-only / read-write mounts for sandboxed MCP server
         child_cwd: str | None = None
         extra_ro_dirs: list[Path] = []
+        extra_rw_dirs: list[Path] = []
+        if self.config.command:
+            extra_ro_dirs.extend(extra_ro_dirs_for_binary(self.config.command[0]))
         for part in self.config.command:
             try:
                 p = Path(part).resolve()
@@ -200,12 +204,22 @@ class MCPStdioClient(_BaseMCPClient):
                     extra_ro_dirs.append(p.parent)
             except OSError:
                 continue
+        for ro_item in self.config.ro_paths:
+            if ro_item:
+                extra_ro_dirs.append(Path(ro_item))
+        for rw_item in self.config.rw_paths:
+            if rw_item:
+                rw_dir = Path(rw_item)
+                if not rw_dir.suffix:
+                    rw_dir.mkdir(parents=True, exist_ok=True)
+                extra_rw_dirs.append(rw_dir)
 
         launch_cmd, sandboxed = wrap_sandbox_command(
             list(self.config.command),
             env_var="BAXX_MCP_SANDBOX",
             allow_network=self.config.allow_network,
             extra_ro_dirs=extra_ro_dirs,
+            extra_rw_dirs=extra_rw_dirs,
             cwd=child_cwd,
             error_cls=MCPError,
             available_fn=is_bwrap_available,

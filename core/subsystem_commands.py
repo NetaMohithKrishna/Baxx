@@ -622,6 +622,37 @@ def _cmd_mcp(baxx, rest: str):
         for t in tools:
             props = list(((t.input_schema or {}).get("properties") or {}).keys())
             print(f"  • {t.qualified_name} ({', '.join(props) or 'no args'}) — {t.description[:80]}")
+    elif action == "packs":
+        from core.installer import search_mcp_packs
+
+        packs = search_mcp_packs(query=arg_str)
+        for p in packs:
+            tools_txt = ", ".join(p.get("tools_preview") or ())
+            print(f"  • {p['id']:<18s} [{p['trust_label']}] tools={tools_txt}")
+        print("  Install any pack (locked by default) with: /mcp install <pack_id>")
+    elif action == "install":
+        from core.installer import install_mcp_pack
+
+        pack_id = arg_str.strip()
+        if not pack_id:
+            print("Usage: /mcp install <pack_id>  (see '/mcp packs')")
+            print()
+            return
+        gate = getattr(baxx, "tool_gate", None)
+        res = install_mcp_pack(
+            pack_id,
+            mcp_manager=mgr,
+            integration_manager=getattr(baxx, "integration_manager", None),
+            capability_registry=getattr(baxx, "capability_registry", None),
+            activation_manager=getattr(baxx, "activation_manager", None),
+            permission_policy=getattr(gate, "policy", None),
+            auto_approve=False,
+        )
+        print(
+            f"  Installed {res['tool']} (state={res['state']}, policy={res['policy']}) "
+            f"with tools: {', '.join(res['discovered_tools'])}"
+        )
+        print(f"  Authorize it when ready with: /mcp approve {pack_id} [ask|allow]")
     elif action == "call":
         sub = arg_str.split(maxsplit=2) if arg_str else []
         if len(sub) < 2:
@@ -646,7 +677,7 @@ def _cmd_mcp(baxx, rest: str):
         else:
             print(f"  [ERROR] {res.error}")
     else:
-        print("Usage: /mcp [list|add|add-http|import|connect|disconnect|remove|tools|call]")
+        print("Usage: /mcp [list|packs|install|add|add-http|import|connect|approve|deny|disconnect|remove|tools|call]")
     print()
 
 

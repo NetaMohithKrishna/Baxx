@@ -20,6 +20,8 @@ class MCPServerConfig:
     timeout: float = 30.0
     description: str = ""
     allow_network: bool = False
+    ro_paths: list[str] = field(default_factory=list)
+    rw_paths: list[str] = field(default_factory=list)
 
     def validate(self) -> None:
         if not self.name or not self.name.strip():
@@ -30,6 +32,9 @@ class MCPServerConfig:
             raise ValueError(f"MCP stdio server {self.name!r} requires a command.")
         if self.transport == "http" and not self.url:
             raise ValueError(f"MCP http server {self.name!r} requires a url.")
+        for p in (*self.ro_paths, *self.rw_paths):
+            if str(p).strip() == "/":
+                raise ValueError("Mounting filesystem root '/' in MCP config is disallowed.")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -43,6 +48,8 @@ class MCPServerConfig:
             "timeout": float(self.timeout),
             "description": self.description,
             "allow_network": bool(self.allow_network),
+            "ro_paths": list(self.ro_paths),
+            "rw_paths": list(self.rw_paths),
         }
 
     @classmethod
@@ -58,6 +65,8 @@ class MCPServerConfig:
             timeout=float(data.get("timeout", 30.0)),
             description=str(data.get("description") or ""),
             allow_network=bool(data.get("allow_network", False)),
+            ro_paths=[str(x) for x in (data.get("ro_paths") or [])],
+            rw_paths=[str(x) for x in (data.get("rw_paths") or [])],
         )
 
 

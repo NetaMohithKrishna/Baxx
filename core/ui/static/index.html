@@ -305,9 +305,12 @@
       <h2>Curated Tool Directory (1-Click Install)</h2>
       <p class="muted">Pre-vetted open-source packages wrapped automatically into sandboxed tools.</p>
       <div class="row" style="margin-bottom:12px;">
-        <input id="catalog-search" type="text" placeholder="Search tools (e.g. pdf, chart, qr, csv)…" style="flex:1; min-width:200px;">
+        <input id="catalog-search" type="text" placeholder="Search tools &amp; MCP packs (e.g. sympy, sql, code, pdf)…" style="flex:1; min-width:200px;">
         <select id="catalog-cat" style="width:auto;">
           <option value="">All Categories</option>
+          <option value="math">Math &amp; Calculus</option>
+          <option value="database">Databases (SQL)</option>
+          <option value="code">Code &amp; Git</option>
           <option value="documents">Documents</option>
           <option value="data">Data &amp; Tables</option>
           <option value="creative">Creative</option>
@@ -315,6 +318,9 @@
           <option value="web">Media &amp; Web</option>
         </select>
       </div>
+      <h3 style="margin:8px 0 6px; font-size:14px;">Ready-to-Connect MCP Servers (Math, SQL DB, Code Knowledge)</h3>
+      <div id="mcp-pack-grid" class="grid" style="margin-bottom:14px;"></div>
+      <h3 style="margin:8px 0 6px; font-size:14px;">Curated GitHub Packages</h3>
       <div id="catalog-grid" class="grid"></div>
     </div>
 
@@ -1212,6 +1218,48 @@ async function refreshCatalog() {
   const q = document.getElementById("catalog-search").value.trim();
   const cat = document.getElementById("catalog-cat").value;
   const data = await apiGet("/api/catalog?q=" + encodeURIComponent(q) + "&category=" + encodeURIComponent(cat));
+
+  const packGrid = document.getElementById("mcp-pack-grid");
+  if (packGrid) {
+    packGrid.innerHTML = "";
+    (data.packs || []).forEach(pack => {
+      const card = document.createElement("div");
+      card.className = "cap-item";
+      const h = document.createElement("strong");
+      h.textContent = (pack.title || pack.name) + " [mcp:" + pack.name + "]";
+      const b = document.createElement("span");
+      b.className = tierBadgeClass(pack.trust_tier);
+      b.style.marginLeft = "8px";
+      b.textContent = pack.trust_label || "Offline & Read-Only";
+      const d = document.createElement("p");
+      d.className = "muted";
+      d.textContent = pack.description;
+      const toolsLine = document.createElement("p");
+      toolsLine.className = "muted";
+      toolsLine.style.fontSize = "12px";
+      toolsLine.textContent = "Tools: " + ((pack.tools_preview || []).join(", ") || "discovered on connect");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn primary";
+      btn.textContent = "Add MCP (Locked)";
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const res = await apiPost("/api/catalog/install-mcp", { pack_id: pack.id });
+          banner("Added " + res.tool + " (locked by default). Choose 'Ask before running' or 'Always allowed' below.");
+          await refreshTools();
+        } catch (err) { banner(err.message, "err"); }
+        finally { btn.disabled = false; }
+      };
+      card.appendChild(h);
+      card.appendChild(b);
+      card.appendChild(d);
+      card.appendChild(toolsLine);
+      card.appendChild(btn);
+      packGrid.appendChild(card);
+    });
+  }
+
   const grid = document.getElementById("catalog-grid");
   grid.innerHTML = "";
   (data.entries || []).forEach(item => {
@@ -1222,7 +1270,7 @@ async function refreshCatalog() {
     const b = document.createElement("span");
     b.className = tierBadgeClass(item.trust_tier);
     b.style.marginLeft = "8px";
-    b.textContent = item.trust_label;
+    b.textContent = item.trust_label || (item.trust_tier === "network" ? "Needs Internet Access" : "Offline & Read-Only");
     const d = document.createElement("p");
     d.className = "muted";
     d.textContent = item.description;

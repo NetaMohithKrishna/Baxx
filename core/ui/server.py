@@ -19,7 +19,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from core.installer import RepoInstaller, get_catalog_entry, search_catalog
+from core.installer import (
+    RepoInstaller,
+    get_catalog_entry,
+    install_mcp_pack,
+    search_catalog,
+    search_mcp_packs,
+)
 from core.integration.security import redact_secrets
 
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
@@ -325,7 +331,10 @@ def make_handler(app: BaxxUIApp):
                     qs = parse_qs(urlparse(self.path).query)
                     q = (qs.get("q") or [""])[0]
                     category = (qs.get("category") or [""])[0]
-                    self._send_json({"entries": search_catalog(query=q, category=category)})
+                    self._send_json({
+                        "entries": search_catalog(query=q, category=category),
+                        "packs": search_mcp_packs(query=q, category=category),
+                    })
                     return
 
                 if path == "/api/profiles":
@@ -453,6 +462,21 @@ def make_handler(app: BaxxUIApp):
                 if path == "/api/repo/cancel":
                     ok = app.installer.discard_staging(str(data.get("staging_id") or ""))
                     self._send_json({"cancelled": ok})
+                    return
+
+                if path == "/api/catalog/install-mcp":
+                    pack_id = str(data.get("pack_id") or "").strip()
+                    res = install_mcp_pack(
+                        pack_id,
+                        mcp_manager=app.mcp,
+                        integration_manager=app.im,
+                        capability_registry=app.cr,
+                        activation_manager=app.am,
+                        permission_policy=app.pol,
+                        repo_installer=app.installer,
+                        auto_approve=False,
+                    )
+                    self._send_json(res)
                     return
 
                 if path == "/api/tools/approve":

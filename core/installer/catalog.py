@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+import shutil
+import sys
+from pathlib import Path
+from typing import Any, Sequence
+
+from core.config import BASE_DIR
 
 CURATED_CATALOG: tuple[dict[str, Any], ...] = (
     {
@@ -104,15 +109,109 @@ CURATED_CATALOG: tuple[dict[str, Any], ...] = (
         "tags": ["video", "audio", "media", "web", "network"],
         "recommended_functions": [],
     },
+    {
+        "id": "sympy",
+        "name": "sympy",
+        "title": "Symbolic Math & CAS Engine",
+        "category": "data",
+        "repo_url": "https://github.com/sympy/sympy",
+        "description": "Computer algebra system for equations, calculus, matrices, and simplification.",
+        "trust_tier": "offline_ro",
+        "trust_label": "Offline & Read-Only",
+        "tags": ["math", "sympy", "calculus", "algebra", "equations", "matrix", "data"],
+        "recommended_functions": [],
+    },
+)
+
+MCP_SERVER_PACKS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "math_solver",
+        "name": "math_solver",
+        "title": "Symbolic Math & Calculus (SymPy MCP)",
+        "category": "math",
+        "kind": "local_python",
+        "script": "tools/mcp_servers/math_solver_mcp.py",
+        "repo_url": "https://github.com/sympy/sympy",
+        "description": "Exact symbolic equation solving, derivatives, integrals, series, and matrix linear algebra.",
+        "trust_tier": "offline_ro",
+        "trust_label": "Offline & Read-Only",
+        "allow_network": False,
+        "tags": ["math", "sympy", "calculus", "algebra", "equations", "matrix", "mcp"],
+        "tools_preview": ["solve_equation", "differentiate", "integrate_expr", "simplify_expr", "matrix_calc"],
+    },
+    {
+        "id": "sqlite_db",
+        "name": "sqlite_db",
+        "title": "SQLite Database & Insertion MCP",
+        "category": "database",
+        "kind": "local_python",
+        "script": "tools/mcp_servers/sqlite_db_mcp.py",
+        "rw_subpath": "data/databases",
+        "repo_url": "https://github.com/sqlite/sqlite",
+        "description": "Create tables, insert rows safely, inspect schemas, and run parameterized SQL inside data/databases/.",
+        "trust_tier": "workspace",
+        "trust_label": "Scoped Database Dir (data/databases)",
+        "allow_network": False,
+        "tags": ["sql", "sqlite", "database", "insert", "query", "tables", "data", "mcp"],
+        "tools_preview": ["list_databases", "create_table", "list_tables", "describe_table", "insert_rows", "query_sql"],
+    },
+    {
+        "id": "code_intel",
+        "name": "code_intel",
+        "title": "Code Knowledge & Git Inspector MCP",
+        "category": "code",
+        "kind": "local_python",
+        "script": "tools/mcp_servers/code_intel_mcp.py",
+        "ro_subpath": ".",
+        "repo_url": "https://github.com/modelcontextprotocol/servers",
+        "description": "Inspect AST symbols, search repository code, map project files, and read git status/history safely.",
+        "trust_tier": "offline_ro",
+        "trust_label": "Offline & Read-Only",
+        "allow_network": False,
+        "tags": ["code", "ast", "symbols", "git", "search", "repo", "dev", "mcp"],
+        "tools_preview": ["repo_map", "search_code", "inspect_symbols", "git_summary"],
+    },
+    {
+        "id": "mcp_filesystem_npx",
+        "name": "mcp_filesystem_npx",
+        "title": "Official MCP Filesystem Server (npx)",
+        "category": "code",
+        "kind": "npx",
+        "package": "@modelcontextprotocol/server-filesystem",
+        "ro_subpath": ".",
+        "repo_url": "https://github.com/modelcontextprotocol/servers",
+        "description": "Upstream Node MCP server for read-only workspace inspection via npx.",
+        "trust_tier": "network",
+        "trust_label": "Needs Internet Access (npx)",
+        "allow_network": True,
+        "tags": ["mcp", "npx", "filesystem", "files", "code", "official"],
+        "tools_preview": ["read_file", "list_directory", "search_files"],
+    },
+    {
+        "id": "mcp_sqlite_npx",
+        "name": "mcp_sqlite_npx",
+        "title": "Community MCP SQLite Server (npx)",
+        "category": "database",
+        "kind": "npx",
+        "package": "mcp-sqlite",
+        "rw_subpath": "data/databases",
+        "db_file": "data/databases/workspace.db",
+        "repo_url": "https://github.com/modelcontextprotocol/servers-archived",
+        "description": "Community Node SQLite MCP preset scoped to data/databases/workspace.db via npx.",
+        "trust_tier": "network",
+        "trust_label": "Needs Internet Access (npx)",
+        "allow_network": True,
+        "tags": ["mcp", "npx", "sqlite", "sql", "database"],
+        "tools_preview": ["read_query", "write_query", "create_table", "list_tables"],
+    },
 )
 
 
-def search_catalog(query: str = "", category: str = "") -> list[dict[str, Any]]:
-    """Filter curated open-source tools by keyword and optional category."""
+def _filter_items(items: Sequence[dict[str, Any]], query: str = "", category: str = "") -> list[dict[str, Any]]:
     q = (query or "").strip().lower()
     cat = (category or "").strip().lower()
     out: list[dict[str, Any]] = []
-    for item in CURATED_CATALOG:
+    for item in items:
         if cat and cat != "all" and item["category"].lower() != cat:
             continue
         if q:
@@ -122,11 +221,22 @@ def search_catalog(query: str = "", category: str = "") -> list[dict[str, Any]]:
                 item["description"],
                 item["category"],
                 " ".join(item.get("tags") or ()),
+                " ".join(item.get("tools_preview") or ()),
             ]).lower()
             if q not in hay:
                 continue
         out.append(dict(item))
     return out
+
+
+def search_catalog(query: str = "", category: str = "") -> list[dict[str, Any]]:
+    """Filter curated open-source tools by keyword and optional category."""
+    return _filter_items(CURATED_CATALOG, query=query, category=category)
+
+
+def search_mcp_packs(query: str = "", category: str = "") -> list[dict[str, Any]]:
+    """Filter ready-to-connect MCP server presets by keyword and category."""
+    return _filter_items(MCP_SERVER_PACKS, query=query, category=category)
 
 
 def get_catalog_entry(entry_id: str) -> dict[str, Any] | None:
@@ -135,3 +245,147 @@ def get_catalog_entry(entry_id: str) -> dict[str, Any] | None:
         if item["id"].lower() == target or item["name"].lower() == target:
             return dict(item)
     return None
+
+
+def get_mcp_pack(pack_id: str) -> dict[str, Any] | None:
+    target = (pack_id or "").strip().lower()
+    for item in MCP_SERVER_PACKS:
+        if item["id"].lower() == target or item["name"].lower() == target:
+            return dict(item)
+    return None
+
+
+def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool) -> Any:
+    from core.mcp.models import MCPServerConfig
+
+    ro_paths: list[str] = []
+    rw_paths: list[str] = []
+    if pack.get("ro_subpath"):
+        ro_dir = (root / str(pack["ro_subpath"])).resolve()
+        ro_paths.append(str(ro_dir))
+    if pack.get("rw_subpath"):
+        rw_dir = (root / str(pack["rw_subpath"])).resolve()
+        rw_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            rw_dir.chmod(0o700)
+        except OSError:
+            pass
+        rw_paths.append(str(rw_dir))
+
+    kind = pack.get("kind", "local_python")
+    if kind == "local_python":
+        script_path = (root / str(pack["script"])).resolve()
+        if not script_path.is_file():
+            raise FileNotFoundError(f"MCP server script not found: {script_path}")
+        command = [sys.executable, str(script_path)]
+    elif kind == "npx":
+        npx_bin = shutil.which("npx")
+        if not npx_bin:
+            raise ValueError("npx is not installed on this machine; Node.js/npm is required for npx MCP packs.")
+        target_arg = str((root / str(pack.get("db_file") or pack.get("ro_subpath") or ".")).resolve())
+        command = [npx_bin, "-y", str(pack["package"]), target_arg]
+    else:
+        raise ValueError(f"Unsupported MCP pack kind: {kind!r}")
+
+    return MCPServerConfig(
+        name=str(pack["name"]),
+        transport="stdio",
+        command=command,
+        enabled=enabled,
+        description=str(pack["description"]),
+        allow_network=bool(pack.get("allow_network", False)),
+        ro_paths=ro_paths,
+        rw_paths=rw_paths,
+    )
+
+
+def install_mcp_pack(
+    pack_id: str,
+    *,
+    mcp_manager: Any,
+    integration_manager: Any = None,
+    capability_registry: Any = None,
+    activation_manager: Any = None,
+    permission_policy: Any = None,
+    repo_installer: Any = None,
+    base_dir: Path | None = None,
+    auto_approve: bool = False,
+    discover: bool = True,
+) -> dict[str, Any]:
+    """Register a ready-to-connect MCP server pack cleanly (locked by default)."""
+    pack = get_mcp_pack(pack_id)
+    if not pack:
+        raise KeyError(f"Unknown MCP pack: {pack_id!r}")
+    if mcp_manager is None:
+        raise RuntimeError("MCPManager is required to install MCP packs.")
+
+    root = Path(base_dir).resolve() if base_dir is not None else BASE_DIR
+    baxx_tool = f"mcp:{pack['name']}"
+    local_sync = pack.get("kind") == "local_python" and discover
+
+    cfg = _build_pack_config(pack, root, enabled=bool(auto_approve or local_sync))
+    mcp_manager.add_server(cfg)
+
+    discovered_names: list[str] = []
+    caps: list[str] = [f"mcp:{pack['name']}:{t}" for t in pack.get("tools_preview") or ()]
+
+    if local_sync:
+        specs = mcp_manager.sync_server(
+            pack["name"],
+            integration_manager=integration_manager,
+            capability_registry=capability_registry,
+            activation_manager=activation_manager,
+            auto_approve=auto_approve,
+        )
+        discovered_names = [s.name for s in specs]
+        caps = [s.capability for s in specs] or caps
+        if not auto_approve:
+            cfg.enabled = False
+            mcp_manager.add_server(cfg)
+    elif integration_manager is not None:
+        if not integration_manager.is_integrated(baxx_tool):
+            rec = integration_manager.registry.get(baxx_tool)
+            if rec is None:
+                integration_manager.discover(baxx_tool, description=pack["description"])
+            integration_manager.proposal(baxx_tool)
+            if auto_approve:
+                integration_manager.approve(baxx_tool, capabilities=caps)
+                integration_manager.registry.mark_integrated(baxx_tool)
+
+    if auto_approve and permission_policy is not None:
+        mcp_manager.approve_server(
+            pack["name"],
+            policy="allow",
+            integration_manager=integration_manager,
+            capability_registry=capability_registry,
+            activation_manager=activation_manager,
+            permission_policy=permission_policy,
+        )
+    elif permission_policy is not None:
+        permission_policy.set_tool_policy(baxx_tool, "deny", persist=True)
+
+    if repo_installer is not None:
+        manifest = repo_installer.load_manifest()
+        manifest[baxx_tool] = {
+            "tool_name": pack["name"],
+            "baxx_tool": baxx_tool,
+            "description": pack["description"],
+            "repo_url": pack.get("repo_url", ""),
+            "detected_kind": "mcp_server",
+            "trust_tier": pack.get("trust_tier", "offline_ro"),
+            "trust_label": pack.get("trust_label", "Offline & Read-Only"),
+            "proposed_capabilities": caps,
+            "smoke_test_ok": bool(discovered_names) if local_sync else None,
+        }
+        repo_installer.save_manifest(manifest)
+
+    return {
+        "pack_id": pack["id"],
+        "tool": baxx_tool,
+        "state": "integrated" if auto_approve else "proposed",
+        "policy": "allow" if auto_approve else "deny",
+        "discovered_tools": discovered_names or list(pack.get("tools_preview") or ()),
+        "capabilities": caps,
+        "trust_tier": pack.get("trust_tier", "offline_ro"),
+        "trust_label": pack.get("trust_label", "Offline & Read-Only"),
+    }
