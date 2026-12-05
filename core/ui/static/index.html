@@ -638,6 +638,15 @@ document.getElementById("btn-drawer").addEventListener("click", () => {
 });
 document.getElementById("sidebar-backdrop").addEventListener("click", closeDrawer);
 
+function formatProfileDesc(prof) {
+  if (!prof) return "";
+  const tools = prof.allowed_tools || [];
+  const tTxt = (tools.length && tools[0] !== "*")
+    ? ("Allowed tools: " + tools.join(", "))
+    : "All approved tools enabled";
+  return (prof.description ? (prof.description + " • ") : "") + tTxt;
+}
+
 function applyLiveSnapshot(snap) {
   if (!snap || typeof snap !== "object") return;
   const sb = document.getElementById("hdr-sandbox");
@@ -673,7 +682,7 @@ function applyLiveSnapshot(snap) {
   if (snap.active_profile) {
     document.getElementById("hdr-profile").textContent = "Profile: " + snap.active_profile.name;
     document.getElementById("chat-profile-name").textContent = snap.active_profile.name;
-    document.getElementById("chat-profile-desc").textContent = snap.active_profile.description || "";
+    document.getElementById("chat-profile-desc").textContent = formatProfileDesc(snap.active_profile);
   }
 
   if (Array.isArray(snap.audit_tail)) {
@@ -780,7 +789,7 @@ async function refreshProfiles() {
   const active = data.active || { id: data.active_id, name: data.active_id, description: "" };
   document.getElementById("hdr-profile").textContent = "Profile: " + active.name;
   document.getElementById("chat-profile-name").textContent = active.name;
-  document.getElementById("chat-profile-desc").textContent = active.description || "";
+  document.getElementById("chat-profile-desc").textContent = formatProfileDesc(active);
   document.getElementById("rag-ns-label").textContent = active.rag_namespace || "(all documents)";
   const badgeP = document.getElementById("badge-profiles");
   if (badgeP) badgeP.textContent = String((data.profiles || []).length);
@@ -1297,12 +1306,14 @@ async function sendChat(msg, approvedTools = []) {
 
     while (true) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      if (value) buffer += decoder.decode(value, { stream: !done });
+      else if (done) buffer += decoder.decode();
       const blocks = buffer.split("\n\n");
-      buffer = blocks.pop() || "";
+      buffer = done ? "" : (blocks.pop() || "");
+      if (done && !buffer && blocks.length && !blocks[blocks.length - 1].trim()) blocks.pop();
 
       for (const blk of blocks) {
+        if (!blk || !blk.trim()) continue;
         let evName = "message";
         const dataLines = [];
         blk.split("\n").forEach(ln => {
@@ -1335,6 +1346,7 @@ async function sendChat(msg, approvedTools = []) {
           throw new Error(obj.error || "Stream failed");
         }
       }
+      if (done) break;
     }
 
     const finalText = (finalDone && finalDone.reply) ? finalDone.reply : (streamedRaw || "(done)");
@@ -1388,7 +1400,12 @@ document.getElementById("chat-form").addEventListener("submit", async (e) => {
   chatInput.value = "";
   chatInput.style.height = "auto";
   try { await sendChat(msg, []); }
-  catch (err) { toast(err.message, "err"); }
+  catch (err) {
+    if (err.name !== "AbortError") {
+      appendChatBubble("**Error:** " + (err.message || "Chat request failed."), "baxx");
+      toast(err.message || "Chat request failed.", "err");
+    }
+  }
 });
 
 document.getElementById("btn-new-chat").addEventListener("click", () => {
@@ -1872,15 +1889,15 @@ document.getElementById("btn-shutdown").addEventListener("click", async () => {
     }
   } catch (e) { renderChatWelcome(); }
 
-  connectEventStream();
   await Promise.all([
     refreshHealthAndSetup(),
     refreshProfiles(),
-    refreshRagDocs(),
-    refreshNotes(),
     refreshCatalog(),
     refreshTools(),
   ]);
+  connectEventStream();
+  refreshNotes().catch(() => {});
+  setTimeout(() => { refreshRagDocs().catch(() => {}); }, 150);
 })();
 </script>
 </body>

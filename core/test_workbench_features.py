@@ -1046,6 +1046,64 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_symbolic_math_pct_routing_and_mcp_shortlist(self):
+        from core.nlu.normalizer import normalize_math
+        from core.nlu.canonicalizer import Canonicalizer
+        from core.mcp.models import MCPServerConfig, MCPToolSpec
+        from baxx import Baxx
+
+        self.assertEqual(normalize_math("18% tip on 2450"), "((18 / 100) * 2450)")
+        c = Canonicalizer()
+        bir_eq = c.parse("Solve x^2 - 5*x + 6 = 0")
+        self.assertEqual(bir_eq.route, "llm")
+        bir_pct = c.parse("Calculate 18% tip on 2450")
+        self.assertEqual(bir_pct.route, "calculator")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            b = Baxx()
+            try:
+                _ir, im, cr, am, gate, mcp, _inst = _make_installer_stack(ws)
+                b.mcp_manager = mcp
+                b.integration_manager = im
+                b.capability_registry = cr
+                b.activation_manager = am
+                b.tool_gate = gate
+                b.profile_manager = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+
+                dispatched, _ = b.dispatcher.dispatch("calculation", "llm", {}, "Solve x^2 - 5*x + 6 = 0")
+                self.assertFalse(dispatched)
+
+                from core.installer import install_mcp_pack
+                install_mcp_pack(
+                    "math_solver", mcp_manager=mcp, integration_manager=im,
+                    capability_registry=cr, activation_manager=am, permission_policy=gate.policy, auto_approve=True,
+                )
+                install_mcp_pack(
+                    "sqlite_db", mcp_manager=mcp, integration_manager=im,
+                    capability_registry=cr, activation_manager=am, permission_policy=gate.policy, auto_approve=True,
+                )
+                b.profile_manager.set_active("tutor")
+                txt = mcp.format_tools_for_llm(
+                    integration_manager=im,
+                    capability_registry=cr,
+                    permission_policy=gate.policy,
+                    profile_manager=b.profile_manager,
+                    query="list databases",
+                )
+                self.assertIn("math_solver", txt)
+                self.assertNotIn("sqlite_db", txt)
+
+                b.profile_manager.set_active("general")
+                ok, out, route = b._try_mcp_tool_call("Solve x^2 - 5*x + 6 = 0", None)
+                self.assertTrue(ok)
+                self.assertEqual(route, "mcp:math_solver")
+                self.assertIn("2", out)
+                self.assertIn("3", out)
+                mcp.close_all()
+            finally:
+                b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -490,9 +490,26 @@ class MCPManager:
         integration_manager: Any = None,
         capability_registry: Any = None,
         permission_policy: Any = None,
+        profile_manager: Any = None,
+        query: str = "",
+        max_tools: int = 12,
     ) -> str:
-        """Compact description of verified, integrated MCP tools for LLM selection."""
-        lines: list[str] = []
+        """Compact description of verified, integrated MCP tools filtered for active profile & query."""
+        import re as _re
+
+        q_low = (query or "").strip().lower()
+        q_tokens = {tok for tok in _re.findall(r"[a-z0-9_]+", q_low) if len(tok) >= 2}
+        hint_servers: set[str] = set()
+        if any(k in q_low for k in ("solve", "equation", "diff", "deriv", "integr", "simplif", "factor", "matrix", "eigen", "sympy", "calculus")):
+            hint_servers.add("math_solver")
+        if any(k in q_low for k in ("sql", "sqlite", "database", "databases", "table", "tables", "insert", "query", "row", "rows", "db")):
+            hint_servers.update(("sqlite_db", "mcp_sqlite_npx"))
+        if any(k in q_low for k in ("git", "repo", "symbol", "symbols", "ast", "commit", "branch", "function", "class", "code")):
+            hint_servers.add("code_intel")
+        if any(k in q_low for k in ("ascii", "banner", "art")):
+            hint_servers.add("ascii_art")
+
+        candidates: list[tuple[int, str]] = []
         for sname in self._servers:
             if not self._is_server_in_cycle(
                 sname,
@@ -501,11 +518,24 @@ class MCPManager:
                 permission_policy=permission_policy,
             ):
                 continue
+            if profile_manager is not None:
+                if not (
+                    profile_manager.tool_allowed_for_active(sname)
+                    or profile_manager.tool_allowed_for_active(f"mcp:{sname}")
+                ):
+                    continue
             for t in self._tools_cache.get(sname, []):
                 props = list(((t.input_schema or {}).get("properties") or {}).keys())
                 args_str = ", ".join(props) if props else "none"
                 desc = (t.description or "").strip().replace("\n", " ")[:120]
-                lines.append(
-                    f"- server={t.server_name} tool={t.name} args=[{args_str}]: {desc}"
-                )
-        return "\n".join(lines)
+                line = f"- server={t.server_name} tool={t.name} args=[{args_str}]: {desc}"
+                score = 10 if sname in hint_servers else 0
+                if q_tokens:
+                    hay_tokens = set(_re.findall(r"[a-z0-9_]+", line.lower()))
+                    score += len(q_tokens & hay_tokens)
+                candidates.append((score, line))
+
+        if max_tools > 0 and len(candidates) > max_tools and q_low:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            candidates = candidates[:max_tools]
+        return "\n".join(line for _, line in candidates)

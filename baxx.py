@@ -1380,6 +1380,8 @@ class Baxx:
             integration_manager=im,
             capability_registry=cr,
             permission_policy=pol,
+            profile_manager=getattr(self, "profile_manager", None),
+            query=user_input,
         )
         if not tools_desc:
             return False, "", ""
@@ -1391,6 +1393,21 @@ class Baxx:
             lowered_q,
         ) and not re.search(r"\b(?:write|run|call|use|generate|draw|make|create|convert)\b", lowered_q):
             return True, f"Active MCP tools:\n{tools_desc}", "mcp"
+
+        fast_match = self._match_builtin_mcp_intent(user_input, mgr, im, cr, pol)
+        if fast_match is not None:
+            server_name, tool_name, arguments = fast_match
+            if telemetry_request is not None:
+                telemetry_request._mcp_calls = getattr(telemetry_request, "_mcp_calls", 0) + 1
+            res = mgr.call_tool(
+                server_name,
+                tool_name,
+                arguments,
+                tool_gate=gate,
+                integration_manager=im,
+            )
+            out = res.text if res.ok else f"MCP tool error: {res.error}"
+            return True, out or "(done)", f"mcp:{server_name}"
 
         selector_prompt = (
             "You can call an external MCP tool when the user wants an action or output produced by one.\n"
@@ -1464,6 +1481,80 @@ class Baxx:
         )
         out = res.text if res.ok else f"MCP tool error: {res.error}"
         return True, out or "(done)", f"mcp:{server_name}"
+
+    def _match_builtin_mcp_intent(
+        self,
+        user_input: str,
+        mgr,
+        im,
+        cr,
+        pol,
+    ):
+        """Fast deterministic matching for clear math_solver / sqlite_db / code_intel prompts."""
+        q = (user_input or "").strip()
+        if not q or len(q) > 260:
+            return None
+        pm = getattr(self, "profile_manager", None)
+
+        def _can(srv: str, tool: str) -> bool:
+            if not mgr._is_server_in_cycle(srv, integration_manager=im, capability_registry=cr, permission_policy=pol):
+                return False
+            if mgr.resolve_tool(f"{srv}:{tool}") is None:
+                return False
+            if pm is not None and not (pm.tool_allowed_for_active(srv) or pm.tool_allowed_for_active(f"mcp:{srv}")):
+                return False
+            return True
+
+        m_eq = re.match(r"^(?:solve|find\s+roots?\s+of)\s+(.+=.+)$", q, flags=re.IGNORECASE)
+        if m_eq and _can("math_solver", "solve_equation"):
+            return ("math_solver", "solve_equation", {"equation": m_eq.group(1).strip()})
+
+        m_diff = re.match(r"^(?:differentiate|find\s+(?:the\s+)?derivative\s+of|derivative\s+of)\s+(.+)$", q, flags=re.IGNORECASE)
+        if m_diff and _can("math_solver", "differentiate"):
+            return ("math_solver", "differentiate", {"expression": m_diff.group(1).strip()})
+
+        m_int_b = re.match(r"^(?:integrate|find\s+(?:the\s+)?integral\s+of|integral\s+of)\s+(.+?)\s+from\s+([^\s]+)\s+to\s+([^\s]+)$", q, flags=re.IGNORECASE)
+        if m_int_b and _can("math_solver", "integrate_expr"):
+            return ("math_solver", "integrate_expr", {
+                "expression": m_int_b.group(1).strip(),
+                "lower": m_int_b.group(2).strip(),
+                "upper": m_int_b.group(3).strip(),
+            })
+
+        m_int = re.match(r"^(?:integrate|find\s+(?:the\s+)?integral\s+of|integral\s+of)\s+(.+)$", q, flags=re.IGNORECASE)
+        if m_int and _can("math_solver", "integrate_expr"):
+            return ("math_solver", "integrate_expr", {"expression": m_int.group(1).strip()})
+
+        m_simp = re.match(r"^(simplify|expand|factor)\s+(.+)$", q, flags=re.IGNORECASE)
+        if m_simp and _can("math_solver", "simplify_expr"):
+            return ("math_solver", "simplify_expr", {"expression": m_simp.group(2).strip(), "mode": m_simp.group(1).lower()})
+
+        if re.match(r"^(?:list|show)\s+(?:all\s+)?(?:databases|dbs)(?:\s+in\s+.+)?$", q, flags=re.IGNORECASE) and _can("sqlite_db", "list_databases"):
+            return ("sqlite_db", "list_databases", {})
+
+        m_tbl = re.match(r"^(?:list|show)\s+tables\s+(?:in|of|from)\s+([A-Za-z0-9_-]+(?:\.db)?)$", q, flags=re.IGNORECASE)
+        if m_tbl and _can("sqlite_db", "list_tables"):
+            return ("sqlite_db", "list_tables", {"db_name": m_tbl.group(1)})
+
+        m_desc = re.match(r"^describe\s+table\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:in|of|from)\s+([A-Za-z0-9_-]+(?:\.db)?)$", q, flags=re.IGNORECASE)
+        if m_desc and _can("sqlite_db", "describe_table"):
+            return ("sqlite_db", "describe_table", {"db_name": m_desc.group(2), "table": m_desc.group(1)})
+
+        if re.match(r"^(?:show\s+)?git\s+(?:summary|status|log)$", q, flags=re.IGNORECASE) and _can("code_intel", "git_summary"):
+            return ("code_intel", "git_summary", {"limit": 10})
+
+        if re.match(r"^(?:repo\s+map|list\s+repo(?:\s+files)?)$", q, flags=re.IGNORECASE) and _can("code_intel", "repo_map"):
+            return ("code_intel", "repo_map", {})
+
+        m_sym = re.match(r"^(?:inspect\s+symbols\s+in|symbols\s+in)\s+([A-Za-z0-9_./-]+)$", q, flags=re.IGNORECASE)
+        if m_sym and _can("code_intel", "inspect_symbols"):
+            return ("code_intel", "inspect_symbols", {"path": m_sym.group(1)})
+
+        m_srch = re.match(r"^search\s+code\s+(?:for\s+)?[\"']?([^\"']+)[\"']?$", q, flags=re.IGNORECASE)
+        if m_srch and _can("code_intel", "search_code"):
+            return ("code_intel", "search_code", {"pattern": m_srch.group(1).strip()})
+
+        return None
 
     @staticmethod
     def _has_open_compound_clause(text: str) -> bool:

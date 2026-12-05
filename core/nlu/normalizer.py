@@ -124,7 +124,7 @@ def normalize_math(text: str) -> str:
         value = re.sub(pat, repl, value, flags=re.IGNORECASE)
 
     value = re.sub(
-        r"(\d+(?:\.\d+)?)\s*(?:%|percent)\s+of\s+(\d+(?:\.\d+)?)",
+        r"(\d+(?:\.\d+)?)\s*(?:%|percent)\s+(?:tip\s+on|tax\s+on|discount\s+on|of|on)\s+(\d+(?:\.\d+)?)",
         r"((\1 / 100) * \2)",
         value,
         flags=re.IGNORECASE,

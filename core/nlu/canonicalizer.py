@@ -79,11 +79,15 @@ class Canonicalizer:
         if not source:
             source = "hard"
 
-        # Canonical intent takes precedence over the
-        # old execution route for structured requests.
-        if intent == "calculation":
-            route = "calculator"
+        # Respect Router's _is_math() decision: symbolic equations/variables keep route="llm"
+        calc_expr = ""
+        if route == "calculator":
             operation = "calculate"
+            calc_expr = (
+                data.get("expression")
+                if isinstance(data, dict) and data.get("expression")
+                else self._canonical_calculation(raw)
+            )
         else:
             operation = _OPERATION_MAP.get(
                 route
@@ -95,7 +99,7 @@ class Canonicalizer:
         }
 
         if route == "calculator":
-            entities["expression"] = data.get(
+            entities["expression"] = calc_expr or data.get(
                 "expression"
             ) or self._canonical_calculation(raw)
 

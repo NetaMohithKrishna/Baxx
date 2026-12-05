@@ -378,15 +378,18 @@ class Router:
         if not re.search(r"\d", expression):
             return False
 
+        if re.search(r"%\s*$", expression):
+            return False
+
         if not re.search(
-            r"[+\-*/^]",
+            r"[+\-*/^%]",
             expression,
         ):
             return False
 
         return bool(
             re.fullmatch(
-                r"[0-9\s.+\-*/()eE^]+",
+                r"[0-9\s.+\-*/%()eE^]+",
                 expression,
             )
         )

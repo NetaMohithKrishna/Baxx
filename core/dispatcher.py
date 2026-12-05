@@ -109,6 +109,8 @@ class CapabilityDispatcher:
         """Map intent or route to a registered capability."""
         if route and route in INTENT_CAPABILITY_MAP:
             return INTENT_CAPABILITY_MAP[route]
+        if route == "llm" and intent == "calculation":
+            return None
         if intent and intent in INTENT_CAPABILITY_MAP:
             return INTENT_CAPABILITY_MAP[intent]
         return None
