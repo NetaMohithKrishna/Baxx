@@ -364,6 +364,7 @@ def build_bwrap_command(
         "--tmpfs", "/tmp",
         "--tmpfs", "/home",
         "--dir", "/home/baxx",
+        "--setenv", "HOME", "/home/baxx",
     ])
 
     for py_root in sorted({Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}):
