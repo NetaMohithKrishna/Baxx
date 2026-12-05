@@ -194,6 +194,7 @@ MCP_SERVER_PACKS: tuple[dict[str, Any], ...] = (
         "category": "database",
         "kind": "npx",
         "package": "mcp-sqlite",
+        "bin_name": "mcp-sqlite-server",
         "rw_subpath": "data/databases",
         "db_file": "data/databases/workspace.db",
         "repo_url": "https://github.com/modelcontextprotocol/servers-archived",
@@ -274,6 +275,7 @@ def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool) -> An
 
     kind = pack.get("kind", "local_python")
     child_env: dict[str, str] = {}
+    timeout = 30.0
     if kind == "local_python":
         script_path = (root / str(pack["script"])).resolve()
         if not script_path.is_file():
@@ -284,8 +286,21 @@ def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool) -> An
         if not npx_bin:
             raise ValueError("npx is not installed on this machine; Node.js/npm is required for npx MCP packs.")
         target_arg = str((root / str(pack.get("db_file") or pack.get("ro_subpath") or ".")).resolve())
-        command = [npx_bin, "-y", str(pack["package"]), target_arg]
-        child_env = {"HOME": "/home/baxx", "npm_config_cache": "/tmp/npm-cache"}
+        pkg = str(pack["package"])
+        bin_name = str(pack.get("bin_name") or "").strip()
+        if bin_name:
+            command = [npx_bin, "-y", "--package", pkg, bin_name, target_arg]
+        else:
+            command = [npx_bin, "-y", pkg, target_arg]
+        npm_cache = (root / "data" / "npm_cache").resolve()
+        npm_cache.mkdir(parents=True, exist_ok=True)
+        try:
+            npm_cache.chmod(0o700)
+        except OSError:
+            pass
+        rw_paths.append(str(npm_cache))
+        child_env = {"HOME": "/home/baxx", "npm_config_cache": str(npm_cache)}
+        timeout = 90.0
     else:
         raise ValueError(f"Unsupported MCP pack kind: {kind!r}")
 
@@ -295,6 +310,7 @@ def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool) -> An
         command=command,
         env=child_env,
         enabled=enabled,
+        timeout=timeout,
         description=str(pack["description"]),
         allow_network=bool(pack.get("allow_network", False)),
         ro_paths=ro_paths,

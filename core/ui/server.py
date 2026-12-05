@@ -240,12 +240,15 @@ def make_handler(app: BaxxUIApp):
             if isinstance(data, dict) and "error" in data and isinstance(data["error"], str):
                 data = {**data, "error": redact_secrets(data["error"])}
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self._send_security_headers()
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self._send_security_headers()
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                return
 
         def _send_html(self, html_bytes: bytes, status: int = HTTPStatus.OK) -> None:
             self.send_response(status)
@@ -788,6 +791,10 @@ def make_handler(app: BaxxUIApp):
             except (ValueError, KeyError, FileNotFoundError) as exc:
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             except Exception as exc:
+                from core.mcp.client import MCPError
+                if isinstance(exc, MCPError):
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
+                    return
                 self._send_json({"error": f"{type(exc).__name__}: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
     return BaxxUIHandler

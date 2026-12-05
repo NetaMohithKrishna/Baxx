@@ -902,17 +902,22 @@ class TestBuiltinMCPServerPacks(unittest.TestCase):
 
             if shutil.which("npx"):
                 npx_res = install_mcp_pack(
-                    "mcp_filesystem_npx",
+                    "mcp_sqlite_npx",
                     mcp_manager=mcp,
                     integration_manager=im,
                     permission_policy=gate.policy,
+                    base_dir=ws,
                     auto_approve=False,
                     discover=False,
                 )
-                self.assertEqual(npx_res["tool"], "mcp:mcp_filesystem_npx")
-                npx_cfg = mcp.get_server("mcp_filesystem_npx")
+                self.assertEqual(npx_res["tool"], "mcp:mcp_sqlite_npx")
+                npx_cfg = mcp.get_server("mcp_sqlite_npx")
                 self.assertTrue(npx_cfg.allow_network)
+                self.assertEqual(npx_cfg.timeout, 90.0)
+                self.assertIn("--package", npx_cfg.command)
+                self.assertIn("mcp-sqlite-server", npx_cfg.command)
                 self.assertEqual(npx_cfg.env.get("HOME"), "/home/baxx")
+                self.assertIn("npm_cache", npx_cfg.env.get("npm_config_cache", ""))
             mcp.close_all()
 
 
