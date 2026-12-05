@@ -980,7 +980,7 @@ function tryRenderStructuredMcp(rawText) {
   const box = document.createElement("div");
   box.className = "md-body";
 
-  if (Array.isArray(obj.columns) && Array.isArray(obj.rows) && obj.rows.length) {
+  if (Array.isArray(obj.columns) && Array.isArray(obj.rows)) {
     const info = document.createElement("p");
     info.className = "muted";
     info.textContent = (obj.db_name ? (obj.db_name + " • ") : "") + obj.rows.length + " row(s)" + (obj.truncated ? " (truncated)" : "");

@@ -1394,20 +1394,40 @@ class Baxx:
         ) and not re.search(r"\b(?:write|run|call|use|generate|draw|make|create|convert)\b", lowered_q):
             return True, f"Active MCP tools:\n{tools_desc}", "mcp"
 
-        fast_match = self._match_builtin_mcp_intent(user_input, mgr, im, cr, pol)
-        if fast_match is not None:
-            server_name, tool_name, arguments = fast_match
-            if telemetry_request is not None:
-                telemetry_request._mcp_calls = getattr(telemetry_request, "_mcp_calls", 0) + 1
-            res = mgr.call_tool(
-                server_name,
-                tool_name,
-                arguments,
-                tool_gate=gate,
-                integration_manager=im,
-            )
-            out = res.text if res.ok else f"MCP tool error: {res.error}"
-            return True, out or "(done)", f"mcp:{server_name}"
+        fast_steps = self._match_builtin_mcp_intent(user_input, mgr, im, cr, pol)
+        if fast_steps:
+            steps = fast_steps if isinstance(fast_steps, list) else [fast_steps]
+            outputs: list[str] = []
+            last_srv = steps[0][0]
+            for server_name, tool_name, arguments in steps:
+                last_srv = server_name
+                if telemetry_request is not None:
+                    telemetry_request._mcp_calls = getattr(telemetry_request, "_mcp_calls", 0) + 1
+                res = mgr.call_tool(
+                    server_name,
+                    tool_name,
+                    arguments,
+                    tool_gate=gate,
+                    integration_manager=im,
+                )
+                if not res.ok:
+                    return True, f"MCP tool error: {res.error}", f"mcp:{server_name}"
+                if res.text:
+                    outputs.append(res.text)
+            if len(outputs) == 1:
+                final_out = outputs[0]
+            else:
+                merged: dict = {}
+                for raw_part in outputs:
+                    try:
+                        parsed_part = _json.loads(raw_part)
+                        if isinstance(parsed_part, dict):
+                            merged.update(parsed_part)
+                    except _json.JSONDecodeError:
+                        merged = {}
+                        break
+                final_out = _json.dumps(merged, indent=2, ensure_ascii=False) if merged else "\n".join(outputs)
+            return True, final_out or "(done)", f"mcp:{last_srv}"
 
         selector_prompt = (
             "You can call an external MCP tool when the user wants an action or output produced by one.\n"
@@ -1539,6 +1559,62 @@ class Baxx:
         m_desc = re.match(r"^describe\s+table\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:in|of|from)\s+([A-Za-z0-9_-]+(?:\.db)?)$", q, flags=re.IGNORECASE)
         if m_desc and _can("sqlite_db", "describe_table"):
             return ("sqlite_db", "describe_table", {"db_name": m_desc.group(2), "table": m_desc.group(1)})
+
+        m_qall = re.match(
+            r"^(?:query|show|select|get|fetch)\s+(?:all\s+rows\s+|\*\s+)?from\s+([A-Za-z_][A-Za-z0-9_]*)\s+(?:in|of|from)\s+([A-Za-z0-9_-]+(?:\.db)?)$",
+            q,
+            flags=re.IGNORECASE,
+        )
+        if m_qall and _can("sqlite_db", "query_sql"):
+            tbl_name, db_name = m_qall.group(1), m_qall.group(2)
+            return ("sqlite_db", "query_sql", {"db_name": db_name, "sql": f'SELECT * FROM "{tbl_name}"'})
+
+        m_ct = re.match(
+            r"^create\s+(?:a\s+)?table\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z0-9_-]+(?:\.db)?)\s+with\s+(.+?)(?:\s+and\s+insert\s+(\d+)\s+(?:sample\s+)?rows?)?$",
+            q,
+            flags=re.IGNORECASE,
+        )
+        if m_ct and _can("sqlite_db", "create_table"):
+            tbl_name, db_name, cols_raw, ins_cnt_raw = m_ct.group(1), m_ct.group(2), m_ct.group(3), m_ct.group(4)
+            cols_spec: list[dict] = []
+            for part in cols_raw.split(","):
+                tokens = part.strip().split()
+                if not tokens or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", tokens[0]):
+                    continue
+                cname = tokens[0]
+                rest_up = " ".join(tokens[1:]).upper()
+                ctype = "TEXT"
+                for cand_t in ("INTEGER", "INT", "TEXT", "REAL", "FLOAT", "BLOB", "NUMERIC"):
+                    if re.search(rf"\b{cand_t}\b", rest_up):
+                        ctype = "INTEGER" if cand_t == "INT" else ("REAL" if cand_t == "FLOAT" else cand_t)
+                        break
+                cons: list[str] = []
+                if "PRIMARY KEY" in rest_up:
+                    cons.append("PRIMARY KEY")
+                if "NOT NULL" in rest_up:
+                    cons.append("NOT NULL")
+                if "UNIQUE" in rest_up:
+                    cons.append("UNIQUE")
+                cols_spec.append({"name": cname, "type": ctype, "constraints": cons})
+            if cols_spec:
+                actions: list[tuple] = [
+                    ("sqlite_db", "create_table", {"db_name": db_name, "table": tbl_name, "columns": cols_spec})
+                ]
+                if ins_cnt_raw and _can("sqlite_db", "insert_rows"):
+                    n_rows = min(max(int(ins_cnt_raw), 1), 10)
+                    rows_payload: list[dict] = []
+                    for idx in range(1, n_rows + 1):
+                        row_obj: dict[str, Any] = {}
+                        for col in cols_spec:
+                            if col["type"] == "INTEGER":
+                                row_obj[col["name"]] = idx if ("PRIMARY KEY" in col["constraints"] or col["name"].lower() == "id") else (idx % 2)
+                            elif col["type"] in ("REAL", "NUMERIC"):
+                                row_obj[col["name"]] = float(idx)
+                            else:
+                                row_obj[col["name"]] = f"{col['name'].title()} {idx}"
+                        rows_payload.append(row_obj)
+                    actions.append(("sqlite_db", "insert_rows", {"db_name": db_name, "table": tbl_name, "rows": rows_payload}))
+                return actions if len(actions) > 1 else actions[0]
 
         if re.match(r"^(?:show\s+)?git\s+(?:summary|status|log)$", q, flags=re.IGNORECASE) and _can("code_intel", "git_summary"):
             return ("code_intel", "git_summary", {"limit": 10})

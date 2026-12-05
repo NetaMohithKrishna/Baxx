@@ -529,7 +529,7 @@ class MCPManager:
                 args_str = ", ".join(props) if props else "none"
                 desc = (t.description or "").strip().replace("\n", " ")[:120]
                 line = f"- server={t.server_name} tool={t.name} args=[{args_str}]: {desc}"
-                score = 10 if sname in hint_servers else 0
+                score = 15 if sname == "sqlite_db" and "sqlite_db" in hint_servers else (10 if sname in hint_servers else 0)
                 if q_tokens:
                     hay_tokens = set(_re.findall(r"[a-z0-9_]+", line.lower()))
                     score += len(q_tokens & hay_tokens)
