@@ -917,8 +917,134 @@ class TestBuiltinMCPServerPacks(unittest.TestCase):
                 self.assertIn("--package", npx_cfg.command)
                 self.assertIn("mcp-sqlite-server", npx_cfg.command)
                 self.assertEqual(npx_cfg.env.get("HOME"), "/home/baxx")
-                self.assertIn("npm_cache", npx_cfg.env.get("npm_config_cache", ""))
+                self.assertIn("npm", npx_cfg.env.get("npm_config_cache", ""))
             mcp.close_all()
+
+
+class TestRealTimeSSEWorkbench(unittest.TestCase):
+    def test_llm_generate_stream_and_sse_endpoints(self):
+        from core.llm import LLM
+
+        # 1. LLM.generate_stream unit test with fake SSE response
+        sse_lines = [
+            b'data: {"content":"Hello","stop":false}\n',
+            b'data: {"content":" Baxx!","stop":false}\n',
+            b'data: {"content":"","stop":true}\n',
+        ]
+
+        class _FakeResp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def __iter__(self): return iter(sse_lines)
+
+        with patch("core.llm.urllib.request.urlopen", return_value=_FakeResp()):
+            llm_inst = LLM()
+            out_chunks = list(llm_inst.generate_stream("Say hi cleanly"))
+        self.assertEqual("".join(out_chunks), "Hello Baxx!")
+
+        # 2. HTTP /api/events & /api/chat/stream SSE tests
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            _ir, im, cr, am, gate, mcp, installer = _make_installer_stack(ws)
+            pm = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+
+            class _FakeLLM:
+                def generate(self, prompt, *a, **kw):
+                    return "Hello live stream!"
+                def generate_stream(self, prompt, *a, **kw):
+                    yield "Hello "
+                    yield "live stream!"
+
+            fake_llm = _FakeLLM()
+
+            def _fake_handle(text: str):
+                if text == "need-ask":
+                    ok = gate.policy.confirm_interactive("demo_ask", capability="run", detail="hello")
+                    print("Baxx: " + ("APPROVED_RUN" if ok else "WAITING_APPROVAL"))
+                    return
+                res = fake_llm.generate(text)
+                print("Baxx: " + res)
+
+            fake_baxx = SimpleNamespace(
+                integration_manager=im,
+                capability_registry=cr,
+                activation_manager=am,
+                tool_gate=gate,
+                mcp_manager=mcp,
+                profile_manager=pm,
+                quiet_telemetry=False,
+                runtime=None,
+                llm=fake_llm,
+                handle=_fake_handle,
+            )
+            app = BaxxUIApp(baxx=fake_baxx, installer=installer)
+            httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+            port = httpd.server_address[1]
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{port}"
+            try:
+                with urllib.request.urlopen(f"{base}/") as resp:
+                    html = resp.read().decode("utf-8")
+                    csrf = re.search(r'<meta name="baxx-csrf" content="([^"]+)">', html).group(1)
+
+                # Missing CSRF rejected on /api/chat/stream
+                bad_req = urllib.request.Request(
+                    f"{base}/api/chat/stream",
+                    data=json.dumps({"message": "hi"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad_req)
+                self.assertEqual(ctx.exception.code, 403)
+
+                # Live /api/chat/stream emits status, delta, done
+                req = urllib.request.Request(
+                    f"{base}/api/chat/stream",
+                    data=json.dumps({"message": "hi"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": csrf},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    self.assertIn("text/event-stream", r.headers.get("Content-Type", ""))
+                    body = r.read().decode("utf-8")
+                self.assertIn("event: status", body)
+                self.assertIn("event: delta", body)
+                self.assertIn("Hello ", body)
+                self.assertIn("event: done", body)
+                self.assertIn("Hello live stream!", body)
+
+                # Approval prompt emitted over stream
+                req_ap = urllib.request.Request(
+                    f"{base}/api/chat/stream",
+                    data=json.dumps({"message": "need-ask"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": csrf},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_ap, timeout=5) as r:
+                    ap_body = r.read().decode("utf-8")
+                self.assertIn("event: approval", ap_body)
+                self.assertIn("demo_ask", ap_body)
+
+                # /api/events sends immediate snapshot and closes cleanly on request_shutdown()
+                def _close_soon():
+                    import time as _t
+                    _t.sleep(0.15)
+                    app._closed.set()
+                    app.notify_change()
+
+                threading.Thread(target=_close_soon, daemon=True).start()
+                with urllib.request.urlopen(f"{base}/api/events", timeout=5) as ev_resp:
+                    self.assertIn("text/event-stream", ev_resp.headers.get("Content-Type", ""))
+                    ev_body = ev_resp.read().decode("utf-8")
+                self.assertIn("event: snapshot", ev_body)
+                self.assertIn("active_profile", ev_body)
+            finally:
+                app._closed.set()
+                app.notify_change()
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == "__main__":

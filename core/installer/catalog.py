@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -256,7 +258,7 @@ def get_mcp_pack(pack_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool) -> Any:
+def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool, cache_dir: Path | None = None) -> Any:
     from core.mcp.models import MCPServerConfig
 
     ro_paths: list[str] = []
@@ -292,7 +294,7 @@ def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool) -> An
             command = [npx_bin, "-y", "--package", pkg, bin_name, target_arg]
         else:
             command = [npx_bin, "-y", pkg, target_arg]
-        npm_cache = (root / "data" / "npm_cache").resolve()
+        npm_cache = (cache_dir or Path(os.environ.get("BAXX_NPM_CACHE") or (Path(tempfile.gettempdir()) / "baxx_npm_cache"))).resolve()
         npm_cache.mkdir(parents=True, exist_ok=True)
         try:
             npm_cache.chmod(0o700)
@@ -342,7 +344,12 @@ def install_mcp_pack(
     baxx_tool = f"mcp:{pack['name']}"
     local_sync = pack.get("kind") == "local_python" and discover
 
-    cfg = _build_pack_config(pack, root, enabled=bool(auto_approve or local_sync))
+    cfg = _build_pack_config(
+        pack,
+        root,
+        enabled=bool(auto_approve or local_sync),
+        cache_dir=(root / "npm_cache") if base_dir is not None else None,
+    )
     mcp_manager.add_server(cfg)
 
     discovered_names: list[str] = []

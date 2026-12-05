@@ -105,14 +105,71 @@ class BaxxUIApp:
         self.httpd: ThreadingHTTPServer | None = None
         self._closed = threading.Event()
         self._chat_lock = threading.Lock()
+        self._event_cond = threading.Condition()
+        self._event_seq = 0
 
     def touch(self) -> None:
         self.last_activity = time.monotonic()
+
+    def notify_change(self) -> None:
+        with self._event_cond:
+            self._event_seq += 1
+            self._event_cond.notify_all()
+
+    def build_live_snapshot(self) -> dict[str, Any]:
+        from core.mcp.client import is_bwrap_available
+
+        rt = getattr(self.baxx, "runtime", None)
+        runtime_running = False
+        if rt is not None:
+            proc = getattr(rt, "_process", None)
+            runtime_running = bool(
+                getattr(rt, "is_running", lambda: False)()
+                if callable(getattr(rt, "is_running", None))
+                else (proc is not None and proc.poll() is None)
+            )
+
+        mcp_list: list[dict[str, Any]] = []
+        if self.mcp is not None:
+            for srv in self.mcp.list_servers():
+                mcp_list.append({
+                    "name": srv.name,
+                    "enabled": bool(srv.enabled),
+                    "connected": bool(self.mcp.is_connected(srv.name)),
+                    "tools": len(self.mcp.all_tools(srv.name)),
+                    "allow_network": bool(srv.allow_network),
+                })
+
+        active_prof = self.profiles.get_active()
+        pol = self.pol
+        tools_summary = [
+            {
+                "name": s["name"],
+                "permission": pol.resolve(s["name"]) if pol else "deny",
+                "connected": s["connected"],
+            }
+            for s in mcp_list
+        ]
+
+        return {
+            "ok": True,
+            "seq": self._event_seq,
+            "gate_mode": getattr(self.gate, "mode", "enforce"),
+            "default_policy": getattr(pol, "default_policy", "deny"),
+            "sandbox_mode": os.environ.get("BAXX_MCP_SANDBOX", "auto"),
+            "bwrap_active": is_bwrap_available(),
+            "runtime_running": runtime_running,
+            "active_profile": self._serialize_profile(active_prof),
+            "mcp_servers": mcp_list,
+            "tools_summary": tools_summary,
+            "audit_tail": self.read_audit_tail(12),
+        }
 
     def request_shutdown(self) -> None:
         if self._closed.is_set():
             return
         self._closed.set()
+        self.notify_change()
         srv = self.httpd
         b = self.baxx
 
@@ -247,8 +304,143 @@ def make_handler(app: BaxxUIApp):
                 self._send_security_headers()
                 self.end_headers()
                 self.wfile.write(body)
+                if getattr(self, "command", "") == "POST" and status == HTTPStatus.OK:
+                    app.notify_change()
             except (BrokenPipeError, ConnectionResetError):
                 return
+
+        def _start_sse(self) -> None:
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self._send_security_headers()
+            self.end_headers()
+            self.close_connection = True
+
+        def _send_sse(self, event: str, payload: Any) -> bool:
+            chunk = f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+            try:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                return True
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                return False
+
+        def _run_chat_turn(
+            self,
+            msg: str,
+            approved_once: set[str],
+            emit: Any = None,
+        ) -> dict[str, Any]:
+            pending_approval: dict[str, Any] | None = None
+            streamed_parts: list[str] = []
+            buf = io.StringIO()
+            t0 = time.perf_counter()
+
+            def _emit(ev: str, data_obj: dict[str, Any]) -> None:
+                if emit is not None:
+                    emit(ev, data_obj)
+
+            with app._chat_lock:
+                prev_quiet = getattr(app.baxx, "quiet_telemetry", False)
+                pol = app.pol
+                prev_confirm = getattr(pol, "confirm_interactive", None) if pol else None
+                rt = getattr(app.baxx, "runtime", None)
+                prev_rt_start = getattr(rt, "start", None) if rt is not None else None
+                llm_obj = getattr(app.baxx, "llm", None)
+                prev_llm_gen = getattr(llm_obj, "generate", None) if llm_obj is not None else None
+                mcp_obj = app.mcp
+                prev_mcp_call = getattr(mcp_obj, "call_tool", None) if mcp_obj is not None else None
+
+                def _web_confirm(tool: str, capability: str | None = None, detail: str = "") -> bool:
+                    nonlocal pending_approval
+                    if tool in approved_once or (capability and capability in approved_once):
+                        return True
+                    if pending_approval is None:
+                        pending_approval = {
+                            "tool": tool,
+                            "capability": capability or "",
+                            "detail": detail,
+                        }
+                        _emit("approval", pending_approval)
+                    return False
+
+                def _rt_start_hook(*a: Any, **kw: Any) -> Any:
+                    _emit("status", {"phase": "runtime", "message": "Starting local AI engine…"})
+                    assert prev_rt_start is not None
+                    return prev_rt_start(*a, **kw)
+
+                def _mcp_call_hook(server_name: str, tool_name: str, *a: Any, **kw: Any) -> Any:
+                    _emit("tool", {
+                        "server": server_name,
+                        "tool": tool_name,
+                        "state": "running",
+                        "message": f"Running mcp:{server_name}:{tool_name}…",
+                    })
+                    assert prev_mcp_call is not None
+                    out = prev_mcp_call(server_name, tool_name, *a, **kw)
+                    _emit("tool", {
+                        "server": server_name,
+                        "tool": tool_name,
+                        "state": "done" if getattr(out, "ok", False) else "error",
+                    })
+                    return out
+
+                def _llm_gen_hook(prompt: str, *a: Any, **kw: Any) -> str:
+                    if emit is not None and "Available MCP tools:\n" in prompt:
+                        _emit("status", {"phase": "mcp_select", "message": "Selecting matching MCP tool…"})
+                        assert prev_llm_gen is not None
+                        return prev_llm_gen(prompt, *a, **kw)
+                    gen_stream = getattr(llm_obj, "generate_stream", None)
+                    if emit is not None and callable(gen_stream):
+                        _emit("status", {"phase": "streaming", "message": "Generating response…"})
+                        chunks: list[str] = []
+                        for piece in gen_stream(prompt, *a, **kw):
+                            chunks.append(piece)
+                            streamed_parts.append(piece)
+                            _emit("delta", {"text": piece})
+                        return "".join(chunks).strip()
+                    assert prev_llm_gen is not None
+                    return prev_llm_gen(prompt, *a, **kw)
+
+                try:
+                    _emit("status", {"phase": "routing", "message": "Analyzing prompt & tools…"})
+                    app.baxx.quiet_telemetry = True
+                    if pol is not None and prev_confirm is not None:
+                        pol.confirm_interactive = _web_confirm
+                    if emit is not None and prev_rt_start is not None:
+                        rt.start = _rt_start_hook
+                    if emit is not None and prev_mcp_call is not None:
+                        mcp_obj.call_tool = _mcp_call_hook
+                    if emit is not None and prev_llm_gen is not None:
+                        llm_obj.generate = _llm_gen_hook
+
+                    with contextlib.redirect_stdout(buf):
+                        app.baxx.handle(msg)
+                finally:
+                    app.baxx.quiet_telemetry = prev_quiet
+                    if pol is not None and prev_confirm is not None:
+                        pol.confirm_interactive = prev_confirm
+                    if rt is not None and prev_rt_start is not None:
+                        rt.start = prev_rt_start
+                    if mcp_obj is not None and prev_mcp_call is not None:
+                        mcp_obj.call_tool = prev_mcp_call
+                    if llm_obj is not None and prev_llm_gen is not None:
+                        llm_obj.generate = prev_llm_gen
+
+            raw_reply = _extract_baxx_reply(buf.getvalue())
+            if not raw_reply and streamed_parts:
+                raw_reply = "".join(streamed_parts).strip()
+            active = app.profiles.get_active()
+            app.notify_change()
+            return {
+                "ok": True,
+                "reply": raw_reply or "(done)",
+                "approval_needed": pending_approval,
+                "active_profile": app._serialize_profile(active),
+                "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            }
 
         def _send_html(self, html_bytes: bytes, status: int = HTTPStatus.OK) -> None:
             self.send_response(status)
@@ -328,6 +520,26 @@ def make_handler(app: BaxxUIApp):
 
                 if path == "/api/audit":
                     self._send_json({"events": app.read_audit_tail(50)})
+                    return
+
+                if path == "/api/events":
+                    self._start_sse()
+                    last_payload = ""
+                    while not app._closed.is_set():
+                        snap = app.build_live_snapshot()
+                        payload_json = json.dumps(snap, sort_keys=True, ensure_ascii=False)
+                        if payload_json != last_payload:
+                            last_payload = payload_json
+                            if not self._send_sse("snapshot", snap):
+                                break
+                        else:
+                            try:
+                                self.wfile.write(b": keepalive\n\n")
+                                self.wfile.flush()
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                break
+                        with app._event_cond:
+                            app._event_cond.wait(timeout=1.5)
                     return
 
                 if path == "/api/catalog":
@@ -557,7 +769,7 @@ def make_handler(app: BaxxUIApp):
                     self._send_json({"removed": removed, "tool": tool})
                     return
 
-                if path == "/api/chat":
+                if path in ("/api/chat", "/api/chat/stream"):
                     msg = str(data.get("message") or "").strip()
                     if not msg:
                         self._send_json({"error": "Message cannot be empty."}, HTTPStatus.BAD_REQUEST)
@@ -567,44 +779,20 @@ def make_handler(app: BaxxUIApp):
                         for t in (data.get("approved_tools") or [])
                         if str(t).strip()
                     }
-                    pending_approval: dict[str, Any] | None = None
-                    buf = io.StringIO()
-                    with app._chat_lock:
-                        prev_quiet = getattr(app.baxx, "quiet_telemetry", False)
-                        pol = app.pol
-                        prev_confirm = getattr(pol, "confirm_interactive", None) if pol else None
-
-                        def _web_confirm(tool: str, capability: str | None = None, detail: str = "") -> bool:
-                            nonlocal pending_approval
-                            if tool in approved_once or (capability and capability in approved_once):
-                                return True
-                            if pending_approval is None:
-                                pending_approval = {
-                                    "tool": tool,
-                                    "capability": capability or "",
-                                    "detail": detail,
-                                }
-                            return False
-
+                    if path == "/api/chat/stream":
+                        self._start_sse()
                         try:
-                            app.baxx.quiet_telemetry = True
-                            if pol is not None and prev_confirm is not None:
-                                pol.confirm_interactive = _web_confirm
-                            with contextlib.redirect_stdout(buf):
-                                app.baxx.handle(msg)
-                        finally:
-                            app.baxx.quiet_telemetry = prev_quiet
-                            if pol is not None and prev_confirm is not None:
-                                pol.confirm_interactive = prev_confirm
+                            payload = self._run_chat_turn(
+                                msg,
+                                approved_once,
+                                emit=lambda ev, obj: self._send_sse(ev, obj),
+                            )
+                            self._send_sse("done", payload)
+                        except Exception as exc:
+                            self._send_sse("error", {"error": redact_secrets(f"{type(exc).__name__}: {exc}")})
+                        return
 
-                    raw_reply = _extract_baxx_reply(buf.getvalue())
-                    active = app.profiles.get_active()
-                    self._send_json({
-                        "ok": True,
-                        "reply": raw_reply or "(done)",
-                        "approval_needed": pending_approval,
-                        "active_profile": app._serialize_profile(active),
-                    })
+                    self._send_json(self._run_chat_turn(msg, approved_once))
                     return
 
                 if path == "/api/profiles":

@@ -237,6 +237,38 @@ class LLM:
 
         return content.strip()
 
+    @staticmethod
+    def _build_completion_payload(
+        prompt: str,
+        *,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        stream: bool = False,
+    ) -> dict:
+        return {
+            "prompt": _format_chatml_if_raw(prompt),
+            "n_predict": max_tokens or MAX_TOKENS,
+            "temperature": temperature if temperature is not None else TEMPERATURE,
+            "top_p": TOP_P,
+            "top_k": TOP_K,
+            "repeat_penalty": 1.15,
+            "cache_prompt": True,
+            "n_ctx": CONTEXT_SIZE,
+            "stream": stream,
+            "stop": [
+                "<|im_end|>",
+                "<|endoftext|>",
+                "\nUser:",
+                "\nAssistant:",
+                "\nBaxx:",
+                "User:",
+                "user:",
+                "Assistant:",
+                "assistant:",
+                "Baxx:",
+            ],
+        }
+
     def generate(
         self,
         prompt: str,
@@ -265,35 +297,12 @@ class LLM:
         telemetry_request.llm_calls += 1
         telemetry_request.record_ai_usage("local", "local-llama.cpp", "baxx-local-qwen2.5-7b")
 
-        generation_limit = max_tokens or MAX_TOKENS
-        formatted_prompt = _format_chatml_if_raw(prompt)
-
-        payload = {
-            "prompt": formatted_prompt,
-            "n_predict": generation_limit,
-            "temperature": (
-                temperature if temperature is not None
-                else TEMPERATURE
-            ),
-            "top_p": TOP_P,
-            "top_k": TOP_K,
-            "repeat_penalty": 1.15,
-            "cache_prompt": True,
-            "n_ctx": CONTEXT_SIZE,
-            "stream": False,
-            "stop": [
-                "<|im_end|>",
-                "<|endoftext|>",
-                "\nUser:",
-                "\nAssistant:",
-                "\nBaxx:",
-                "User:",
-                "user:",
-                "Assistant:",
-                "assistant:",
-                "Baxx:",
-            ],
-        }
+        payload = self._build_completion_payload(
+            prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            stream=False,
+        )
 
         data = json.dumps(payload).encode("utf-8")
 
@@ -477,6 +486,83 @@ class LLM:
             )
 
         return content.strip()
+
+    def generate_stream(
+        self,
+        prompt: str,
+        telemetry_request=None,
+        max_tokens: int | None = None,
+        temperature: float | None = None,
+        chain: str | None = None,
+    ):
+        """Yield incremental text chunks from the local llama-server SSE stream."""
+        if not prompt or not prompt.strip():
+            raise ValueError("Prompt cannot be empty.")
+
+        active_chain = chain or self.chain
+        if active_chain:
+            yield self._generate_chain(
+                prompt=prompt,
+                chain_name=active_chain,
+                telemetry_request=telemetry_request,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+            return
+
+        if telemetry_request is None:
+            telemetry_request = telemetry.get_current() or telemetry.start_request()
+
+        telemetry_request.llm_calls += 1
+        telemetry_request.record_ai_usage("local", "local-llama.cpp", "baxx-local-qwen2.5-7b")
+
+        payload = self._build_completion_payload(
+            prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            stream=True,
+        )
+        req = urllib.request.Request(
+            self.endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+            method="POST",
+        )
+        req_start = time.perf_counter()
+        try:
+            with urllib.request.urlopen(req, timeout=LLM_TIMEOUT) as response:
+                if response.status != 200:
+                    raise LLMError(f"LLM server returned HTTP {response.status}")
+                for raw_line in response:
+                    if (time.perf_counter() - req_start) > (LLM_TIMEOUT + 10):
+                        raise LLMError(f"The local AI server exceeded the {LLM_TIMEOUT}s stream deadline.")
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk_obj = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    piece = chunk_obj.get("content")
+                    if piece:
+                        yield str(piece)
+                    if chunk_obj.get("stop"):
+                        break
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                telemetry_request.error = "LLM server timeout"
+                raise LLMError("The local AI server timed out.") from exc
+            telemetry_request.error = "LLM server connection failed"
+            raise LLMError("Could not connect to the local AI server.") from exc
+        except TimeoutError as exc:
+            telemetry_request.error = "LLM server timeout"
+            raise LLMError("The local AI server timed out.") from exc
+        except OSError as exc:
+            telemetry_request.error = "LLM HTTP request failed"
+            raise LLMError(f"LLM request failed: {exc}") from exc
 
 
 def test_llm():

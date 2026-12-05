@@ -7,10 +7,11 @@
 <title>Baxx AI Workbench</title>
 <style>
   :root {
-    --bg: #0b1020;
-    --panel: #131a2f;
-    --panel-2: #19233e;
-    --border: #283558;
+    --bg: #080d1a;
+    --bg-elev: #0e1526;
+    --panel: #131c31;
+    --panel-2: #192542;
+    --border: #253456;
     --text: #eef2ff;
     --muted: #94a3b8;
     --accent: #38bdf8;
@@ -18,21 +19,120 @@
     --green: #34d399;
     --amber: #fbbf24;
     --red: #f87171;
+    --shadow: 0 10px 30px rgba(0, 0, 0, .35);
   }
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
     margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
     background: var(--bg); color: var(--text); line-height: 1.5;
+    overflow-x: hidden;
   }
-  header {
-    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
-    padding: 14px 22px; background: var(--panel); border-bottom: 1px solid var(--border);
+
+  .app-shell {
+    display: grid;
+    grid-template-columns: 276px minmax(0, 1fr);
+    min-height: 100dvh;
   }
-  .brand { display: flex; align-items: center; gap: 12px; }
-  .brand h1 { margin: 0; font-size: 1.15rem; letter-spacing: .01em; }
+
+  /* SIDEBAR */
+  aside.sidebar {
+    background: var(--bg-elev);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px 14px;
+    position: sticky;
+    top: 0;
+    height: 100dvh;
+    overflow-y: auto;
+    z-index: 40;
+  }
+  .brand-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  .brand-title { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 1.04rem; }
+  .brand-logo {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: linear-gradient(135deg, #0284c7, #6366f1);
+    display: grid; place-items: center; font-weight: 800; color: #fff; font-size: 0.9rem;
+  }
+  .live-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 0.75rem; font-weight: 600; color: var(--green);
+    padding: 3px 8px; border-radius: 999px;
+    background: rgba(52, 211, 153, .12); border: 1px solid rgba(52, 211, 153, .32);
+  }
+  .live-badge.warn { color: var(--amber); background: rgba(251,191,36,.12); border-color: rgba(251,191,36,.32); }
+  .live-dot {
+    width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+    animation: livePulse 1.8s infinite ease-in-out;
+  }
+  @keyframes livePulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .4; transform: scale(.8); } }
+
+  nav.side-nav { display: flex; flex-direction: column; gap: 4px; }
+  nav.side-nav button {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; text-align: left; background: transparent;
+    border: 1px solid transparent; color: var(--muted);
+    padding: 9px 11px; border-radius: 9px; cursor: pointer; font-weight: 600; font-size: 0.9rem;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  nav.side-nav button:hover { background: rgba(255,255,255,.04); color: var(--text); }
+  nav.side-nav button.active {
+    background: var(--panel-2); border-color: rgba(56,189,248,.55); color: var(--text);
+  }
+  .nav-count {
+    font-size: 0.72rem; padding: 1px 7px; border-radius: 999px;
+    background: var(--bg); border: 1px solid var(--border); color: var(--muted);
+  }
+
+  .side-box {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 11px; font-size: 0.82rem;
+  }
+  .side-box-title {
+    font-size: 0.74rem; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted); font-weight: 700; margin-bottom: 7px;
+  }
+  .stat-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0; }
+  .mcp-chip-list { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .mcp-chip {
+    font-size: 0.73rem; padding: 2px 7px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--muted);
+  }
+  .mcp-chip.on { border-color: rgba(52,211,153,.45); color: var(--green); }
+  .mcp-chip.live { border-color: rgba(56,189,248,.55); color: var(--accent); }
+
+  /* MAIN STAGE */
+  .stage { display: flex; flex-direction: column; min-width: 0; min-height: 100dvh; }
+  header.topbar {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    padding: 11px 20px; background: rgba(14, 21, 38, .92);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 30;
+  }
+  .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .drawer-btn {
+    display: none; background: var(--panel-2); border: 1px solid var(--border);
+    color: var(--text); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-weight: 700;
+  }
+  .sidebar-backdrop { display: none; }
+
+  main.workspace {
+    flex: 1; width: 100%; max-width: 1180px; margin: 0 auto; padding: 18px 20px;
+    display: flex; flex-direction: column; min-height: 0;
+  }
+  .view { display: none; }
+  .view.active { display: block; animation: fadeIn .15s ease-out; }
+  #tab-chat.view.active { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+
   .pill {
     display: inline-flex; align-items: center; gap: 6px;
-    padding: 4px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+    padding: 4px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;
     border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
   }
   .pill.ok { border-color: rgba(52,211,153,.4); color: var(--green); }
@@ -40,66 +140,64 @@
   .pill.net { border-color: rgba(56,189,248,.4); color: var(--accent); }
   .pill.bad { border-color: rgba(248,113,113,.4); color: var(--red); }
 
-  nav.tabs {
-    display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 22px;
-    background: #0f1629; border-bottom: 1px solid var(--border);
-  }
-  nav.tabs button {
-    background: transparent; border: 1px solid transparent; color: var(--muted);
-    padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.9rem;
-  }
-  nav.tabs button.active {
-    background: var(--panel-2); border-color: var(--accent); color: var(--text);
-  }
-  main { max-width: 1120px; margin: 0 auto; padding: 20px; }
-  .view { display: none; }
-  .view.active { display: block; }
-
   .card {
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-    padding: 18px; margin-bottom: 16px;
+    padding: 16px 18px; margin-bottom: 16px;
   }
-  .card h2 { margin: 0 0 8px; font-size: 1.05rem; }
-  .card h3 { margin: 0 0 8px; font-size: 0.96rem; color: var(--accent); }
-  .muted { color: var(--muted); font-size: 0.88rem; }
-  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); }
+  .card h2 { margin: 0 0 8px; font-size: 1.04rem; }
+  .card h3 { margin: 0 0 8px; font-size: 0.94rem; color: var(--accent); }
+  .muted { color: var(--muted); font-size: 0.87rem; }
+  .grid { display: grid; gap: 13px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
   input[type="text"], input[type="url"], select, textarea {
     width: 100%; background: var(--bg); color: var(--text);
     border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px;
-    font: inherit; font-size: 0.92rem;
+    font: inherit; font-size: 0.92rem; transition: border-color .15s;
   }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
   textarea { min-height: 92px; resize: vertical; }
   .btn {
     background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
-    padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.88rem;
+    padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.86rem;
+    transition: border-color .15s, background .15s, transform .06s;
   }
-  .btn:hover { border-color: var(--accent); }
+  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn:active:not(:disabled) { transform: translateY(1px); }
   .btn.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
   .btn.good { background: #065f46; border-color: #34d399; color: #ecfdf5; }
   .btn.danger { background: #7f1d1d; border-color: #f87171; color: #fef2f2; }
   .btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
+  /* CHAT WORKSPACE */
+  .chat-card {
+    flex: 1; display: flex; flex-direction: column; min-height: 520px;
+    height: calc(100dvh - 110px); margin-bottom: 0;
+  }
+  .chat-head {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+    padding-bottom: 10px; border-bottom: 1px solid var(--border); margin-bottom: 10px;
+  }
   .chat-log {
-    height: 470px; overflow-y: auto; background: var(--bg); border: 1px solid var(--border);
-    border-radius: 12px; padding: 16px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 14px;
+    flex: 1; overflow-y: auto; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px; margin-bottom: 10px;
+    display: flex; flex-direction: column; gap: 14px; scroll-behavior: smooth;
   }
   .msg {
-    max-width: 88%; padding: 12px 16px; border-radius: 12px; font-size: 0.95rem;
-    line-height: 1.62; animation: fadeIn .16s ease-out;
+    max-width: 88%; padding: 12px 15px; border-radius: 12px; font-size: 0.94rem;
+    line-height: 1.6; animation: fadeIn .14s ease-out; word-wrap: break-word;
   }
   .msg.user {
     align-self: flex-end; background: #1e3a5f; border: 1px solid #2563eb;
     white-space: pre-wrap; color: #f8fafc;
   }
   .msg.baxx {
-    align-self: flex-start; width: 100%; max-width: 96%;
+    align-self: flex-start; width: 100%; max-width: 97%;
     background: var(--panel-2); border: 1px solid var(--border);
   }
   .msg-head {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    margin-bottom: 6px; font-size: 0.78rem; color: var(--muted); font-weight: 600;
+    margin-bottom: 7px; font-size: 0.78rem; color: var(--muted); font-weight: 600;
   }
   .msg-role { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); }
   .copy-btn {
@@ -107,15 +205,32 @@
     padding: 2px 8px; border-radius: 6px; font-size: 0.74rem; cursor: pointer;
   }
   .copy-btn:hover { color: var(--text); border-color: var(--accent); }
+
+  .live-status-bar {
+    display: none; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 7px 12px; margin-bottom: 8px; border-radius: 9px;
+    background: rgba(56,189,248,.09); border: 1px solid rgba(56,189,248,.32);
+    font-size: 0.83rem; color: var(--accent);
+  }
+  .live-status-bar.show { display: flex; }
+
   .md-body p { margin: 0 0 8px; }
   .md-body p:last-child { margin-bottom: 0; }
-  .md-body h3, .md-body h4 { margin: 10px 0 6px; color: #f8fafc; font-size: 0.98rem; }
+  .md-body h3, .md-body h4 { margin: 10px 0 6px; color: #f8fafc; font-size: 0.97rem; }
   .md-body ul, .md-body ol { margin: 6px 0 10px; padding-left: 22px; }
   .md-body li { margin-bottom: 4px; }
   .md-body code.inline-code {
-    background: rgba(15, 23, 42, 0.9); border: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.92); border: 1px solid var(--border);
     padding: 1px 5px; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.87em; color: #93c5fd;
   }
+  .table-wrap { overflow-x: auto; margin: 8px 0; border: 1px solid var(--border); border-radius: 9px; }
+  table.data-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; background: #090f1e; }
+  table.data-table th, table.data-table td {
+    text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border);
+  }
+  table.data-table th { background: #10192f; color: var(--accent); font-weight: 700; }
+  table.data-table tr:last-child td { border-bottom: 0; }
+
   .code-wrap {
     margin: 8px 0 10px; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; background: #070b16;
   }
@@ -132,12 +247,17 @@
     margin: 4px 0 0; padding: 10px 12px; background: #070b16; border: 1px solid var(--border);
     border-radius: 8px; overflow-x: auto; font-family: ui-monospace, monospace; font-size: 0.86rem; line-height: 1.25;
   }
+  .mcp-kv-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin: 6px 0; }
+  .mcp-kv { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .mcp-kv-k { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .mcp-kv-v { font-weight: 600; font-size: 0.92rem; margin-top: 2px; word-break: break-word; }
+
   .cite-badge {
     display: inline-block; padding: 0 5px; margin: 0 2px; border-radius: 5px;
     background: rgba(56,189,248,.16); border: 1px solid rgba(56,189,248,.35);
-    color: var(--accent); font-size: 0.75rem; font-weight: 600; vertical-align: baseline;
+    color: var(--accent); font-size: 0.75rem; font-weight: 600;
   }
-  .source-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); margin-top: 12px; }
+  .source-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); margin-top: 12px; }
   .source-card {
     display: block; text-decoration: none; color: var(--text); background: var(--bg);
     border: 1px solid var(--border); border-radius: 9px; padding: 9px 11px;
@@ -146,248 +266,327 @@
   .starter-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
   .chip-btn {
     background: var(--bg); border: 1px solid var(--border); color: var(--muted);
-    padding: 6px 11px; border-radius: 999px; font-size: 0.82rem; cursor: pointer;
+    padding: 6px 11px; border-radius: 999px; font-size: 0.81rem; cursor: pointer; text-align: left;
   }
   .chip-btn:hover { color: var(--text); border-color: var(--accent); }
-  .thinking-dots { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); font-size: 0.88rem; }
+
+  .thinking-dots { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); font-size: 0.86rem; }
   .thinking-dots span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulseDot 1.1s infinite ease-in-out; }
   .thinking-dots span:nth-child(2) { animation-delay: .18s; }
   .thinking-dots span:nth-child(3) { animation-delay: .36s; }
   @keyframes pulseDot { 0%, 80%, 100% { opacity: .25; transform: scale(.8); } 40% { opacity: 1; transform: scale(1); } }
   @keyframes fadeIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
-  #chat-input { min-height: 42px; max-height: 150px; resize: none; line-height: 1.45; }
+
+  #chat-input { min-height: 44px; max-height: 150px; resize: none; line-height: 1.45; }
   .approval-box {
     background: #271f0e; border: 1px solid var(--amber); border-radius: 10px;
-    padding: 12px 14px; margin-bottom: 12px;
+    padding: 12px 14px; margin-bottom: 10px;
   }
-  .status-banner {
-    display: none; padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-size: 0.9rem;
+
+  /* TOAST NOTIFICATIONS */
+  .toast-stack {
+    position: fixed; right: 16px; bottom: 16px; z-index: 90;
+    display: flex; flex-direction: column; gap: 8px; max-width: min(380px, calc(100vw - 32px));
   }
-  .status-banner.show { display: block; }
-  .status-banner.ok { background: rgba(6,95,70,.35); border: 1px solid var(--green); }
-  .status-banner.err { background: rgba(127,29,29,.45); border: 1px solid var(--red); }
-  .cap-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
-  .cap-item { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .toast {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+    padding: 10px 13px; border-radius: 10px; font-size: 0.87rem; box-shadow: var(--shadow);
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    animation: fadeIn .15s ease-out;
+  }
+  .toast.ok { border-color: var(--green); background: #0c2720; }
+  .toast.err { border-color: var(--red); background: #311216; }
+  .toast button { background: transparent; border: 0; color: var(--muted); cursor: pointer; font-weight: 700; }
+
+  .cap-list { display: flex; flex-direction: column; gap: 7px; margin: 10px 0; }
+  .cap-item { background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 11px 12px; }
   pre.out {
     background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-    padding: 10px; white-space: pre-wrap; font-size: 0.85rem; max-height: 220px; overflow-y: auto;
+    padding: 10px; white-space: pre-wrap; font-size: 0.84rem; max-height: 240px; overflow-y: auto;
+  }
+
+  @media (max-width: 900px) {
+    .app-shell { grid-template-columns: 1fr; }
+    aside.sidebar {
+      position: fixed; left: 0; top: 0; bottom: 0; width: 278px;
+      transform: translateX(-105%); transition: transform .2s ease;
+    }
+    aside.sidebar.open { transform: translateX(0); box-shadow: var(--shadow); }
+    .sidebar-backdrop.open {
+      display: block; position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 35;
+    }
+    .drawer-btn { display: inline-flex; align-items: center; }
+    main.workspace { padding: 12px; }
+    .chat-card { height: calc(100dvh - 86px); min-height: 440px; }
+    .msg { max-width: 97%; }
   }
 </style>
 </head>
 <body>
-<header>
-  <div class="brand">
-    <h1>Baxx AI Workbench</h1>
-    <span id="hdr-profile" class="pill net">Profile: General Assistant</span>
-    <span id="hdr-sandbox" class="pill ok">Sandbox: Checking…</span>
-    <span id="hdr-setup" class="pill warn">Setup: Checking…</span>
-  </div>
-  <div class="row">
-    <button class="btn danger" id="btn-shutdown" type="button">Close &amp; Lock UI</button>
-  </div>
-</header>
+<div class="app-shell">
+  <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
 
-<nav class="tabs" id="tab-bar">
-  <button type="button" class="active" data-tab="chat">Chat</button>
-  <button type="button" data-tab="profiles">AI Profiles</button>
-  <button type="button" data-tab="knowledge">Documents &amp; Notes</button>
-  <button type="button" data-tab="tools">Tools &amp; Store</button>
-  <button type="button" data-tab="setup">Engine &amp; Setup</button>
-</nav>
-
-<main>
-  <div id="banner" class="status-banner"></div>
-
-  <!-- CHAT -->
-  <section id="tab-chat" class="view active">
-    <div class="card">
-      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
-        <div>
-          <strong id="chat-profile-name">General Assistant</strong>
-          <div class="muted" id="chat-profile-desc">Everyday local assistant with your approved tools.</div>
-        </div>
-        <div class="row">
-          <select id="chat-profile-select" style="width: auto; min-width: 200px;"></select>
-          <button class="btn" id="btn-new-chat" type="button">New Chat</button>
-        </div>
+  <aside id="sidebar" class="sidebar">
+    <div class="brand-row">
+      <div class="brand-title">
+        <span class="brand-logo">B</span>
+        <span>Baxx Workbench</span>
       </div>
-      <div id="chat-log" class="chat-log"></div>
-      <div id="chat-approval" class="approval-box" style="display:none;"></div>
-      <form id="chat-form" class="row" style="align-items: flex-end;">
-        <textarea id="chat-input" rows="1" placeholder="Message Baxx… (Enter to send, Shift+Enter for new line)" style="flex:1; min-width:220px;"></textarea>
-        <button class="btn primary" type="submit" id="chat-send">Send</button>
-      </form>
+      <span id="live-badge" class="live-badge warn"><span class="live-dot"></span><span id="live-text">Connecting</span></span>
     </div>
-  </section>
 
-  <!-- PROFILES -->
-  <section id="tab-profiles" class="view">
-    <div class="card">
-      <h2>Create an AI Persona in One Sentence</h2>
-      <p class="muted">Describe the AI you want (for example: "Create a Study Tutor using my PDFs and flashcard tools"). Baxx sets up its role prompt, matching tools, and private document folder.</p>
-      <form id="profile-prompt-form" class="row">
-        <input id="profile-goal" type="text" placeholder="Describe the AI role you want…" style="flex:1; min-width:240px;">
-        <button class="btn primary" type="submit">Create AI Profile</button>
-      </form>
-      <details style="margin-top: 12px;">
-        <summary class="muted" style="cursor:pointer;">Custom profile options (manual prompt &amp; tool selection)</summary>
-        <form id="profile-manual-form" style="margin-top:10px; display:grid; gap:10px;">
-          <input id="prof-name" type="text" placeholder="Profile name (e.g. Budget Coach)">
-          <input id="prof-desc" type="text" placeholder="Short description (optional)">
-          <textarea id="prof-sys" placeholder="System instructions for how this AI should behave…"></textarea>
-          <input id="prof-tools" type="text" placeholder="Allowed tool names comma-separated (leave blank for all approved tools)">
-          <button class="btn good" type="submit" style="width:fit-content;">Save Custom Profile</button>
-        </form>
-      </details>
+    <div class="side-box">
+      <div class="side-box-title">Active AI Profile</div>
+      <select id="chat-profile-select" aria-label="Active AI profile"></select>
     </div>
-    <div class="card">
-      <h2>Available AI Profiles</h2>
-      <div id="profiles-grid" class="grid"></div>
-    </div>
-  </section>
 
-  <!-- KNOWLEDGE: RAG + OBSIDIAN + RESEARCH -->
-  <section id="tab-knowledge" class="view">
-    <div class="grid">
-      <div class="card">
-        <h2>Documents (Scoped to Active Profile)</h2>
-        <p class="muted">Docs indexed here stay organized under <code id="rag-ns-label">(global)</code>.</p>
-        <form id="rag-index-form" style="display:grid; gap:8px;">
-          <input id="rag-title" type="text" placeholder="Document title (e.g. biology_ch1.txt)">
-          <textarea id="rag-text" placeholder="Paste study notes, specs, or reference text to index…"></textarea>
-          <button class="btn good" type="submit">Save to Document Memory</button>
-        </form>
-        <hr style="border:0; border-top:1px solid var(--border); margin:14px 0;">
-        <form id="rag-query-form" class="row">
-          <input id="rag-q" type="text" placeholder="Search your documents…" style="flex:1;">
-          <button class="btn primary" type="submit">Search Docs</button>
-        </form>
-        <div id="rag-results" style="margin-top:10px;"></div>
-        <div id="rag-docs-list" class="muted" style="margin-top:10px;"></div>
+    <nav class="side-nav" id="tab-bar">
+      <button type="button" class="active" data-tab="chat"><span>Chat</span></button>
+      <button type="button" data-tab="profiles"><span>AI Profiles</span><span class="nav-count" id="badge-profiles">0</span></button>
+      <button type="button" data-tab="knowledge"><span>Documents &amp; Notes</span></button>
+      <button type="button" data-tab="tools"><span>Tools &amp; Store</span><span class="nav-count" id="badge-tools">0</span></button>
+      <button type="button" data-tab="setup"><span>Engine &amp; Setup</span></button>
+    </nav>
+
+    <div class="side-box" style="margin-top:auto;">
+      <div class="side-box-title">Live Telemetry</div>
+      <div class="stat-line"><span class="muted">AI Runtime</span><strong id="sb-runtime">Checking…</strong></div>
+      <div class="stat-line"><span class="muted">Sandbox</span><strong id="sb-sandbox">Checking…</strong></div>
+      <div class="stat-line"><span class="muted">MCP Packs</span><strong id="sb-mcp-count">0</strong></div>
+      <div id="sb-mcp-list" class="mcp-chip-list"></div>
+    </div>
+
+    <button class="btn danger" id="btn-shutdown" type="button" style="width:100%;">Close &amp; Lock UI</button>
+  </aside>
+
+  <div class="stage">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="drawer-btn" id="btn-drawer" type="button" aria-label="Toggle Menu">&#9776;</button>
+        <span id="hdr-profile" class="pill net">Profile: General Assistant</span>
+        <span id="hdr-sandbox" class="pill ok">Sandbox: Checking…</span>
       </div>
+      <div class="topbar-right">
+        <span id="hdr-setup" class="pill warn">Setup: Checking…</span>
+      </div>
+    </header>
 
-      <div class="card">
-        <h2>Personal Notes Vault</h2>
-        <p class="muted">Save plain Markdown notes in your local vault.</p>
-        <form id="note-save-form" style="display:grid; gap:8px;">
-          <input id="note-name" type="text" placeholder="Note name (e.g. project_ideas.md)">
-          <textarea id="note-content" placeholder="Write your note…"></textarea>
-          <div class="row">
-            <label class="muted"><input id="note-append" type="checkbox"> Append to existing note</label>
-            <button class="btn good" type="submit">Save Note</button>
+    <main class="workspace">
+      <!-- CHAT -->
+      <section id="tab-chat" class="view active">
+        <div class="card chat-card">
+          <div class="chat-head">
+            <div>
+              <strong id="chat-profile-name">General Assistant</strong>
+              <div class="muted" id="chat-profile-desc">Everyday local assistant with your approved tools.</div>
+            </div>
+            <div class="row">
+              <button class="btn" id="btn-new-chat" type="button">New Chat</button>
+            </div>
           </div>
-        </form>
-        <hr style="border:0; border-top:1px solid var(--border); margin:14px 0;">
-        <div class="row">
-          <input id="note-search-q" type="text" placeholder="Search notes…" style="flex:1;">
-          <button class="btn" id="btn-note-search" type="button">Find</button>
+
+          <div id="chat-log" class="chat-log"></div>
+
+          <div id="chat-live-status" class="live-status-bar">
+            <div class="thinking-dots"><span></span><span></span><span></span><strong id="chat-phase-text" style="margin-left:6px; color:var(--accent);">Processing…</strong></div>
+            <div class="row">
+              <span id="chat-elapsed" class="muted">0.0s</span>
+              <button type="button" class="btn danger" id="chat-stop" style="padding:3px 9px; font-size:0.78rem;">Stop</button>
+            </div>
+          </div>
+
+          <div id="chat-approval" class="approval-box" style="display:none;"></div>
+
+          <form id="chat-form" class="row" style="align-items: flex-end;">
+            <textarea id="chat-input" rows="1" placeholder="Message Baxx… (Enter to send, Shift+Enter for new line)" style="flex:1; min-width:180px;"></textarea>
+            <button class="btn primary" type="submit" id="chat-send">Send</button>
+          </form>
         </div>
-        <div id="notes-list" class="row" style="margin-top:10px; gap:6px;"></div>
-        <pre id="note-viewer" class="out" style="display:none; margin-top:8px;"></pre>
-      </div>
-    </div>
+      </section>
 
-    <div class="card">
-      <h2>Web Research</h2>
-      <p class="muted">Gather and summarize live sources when Research permission allows internet access.</p>
-      <form id="research-form" class="row">
-        <input id="research-q" type="text" placeholder="What would you like Baxx to research online?" style="flex:1; min-width:240px;">
-        <label class="muted"><input id="research-deep" type="checkbox"> Deep research</label>
-        <button class="btn primary" type="submit">Run Research</button>
-      </form>
-      <div id="research-out" style="margin-top:12px;"></div>
-    </div>
-  </section>
+      <!-- PROFILES -->
+      <section id="tab-profiles" class="view">
+        <div class="card">
+          <h2>Create an AI Persona in One Sentence</h2>
+          <p class="muted">Describe the AI you want (for example: "Create a tutor for calculus math and sql databases"). Baxx sets up its prompt, matching MCP/built-in tools, and scoped docs folder.</p>
+          <form id="profile-prompt-form" class="row">
+            <input id="profile-goal" type="text" placeholder="Describe the AI role you want…" style="flex:1; min-width:200px;">
+            <button class="btn primary" type="submit">Create AI Profile</button>
+          </form>
+          <details style="margin-top: 12px;">
+            <summary class="muted" style="cursor:pointer;">Custom profile options (manual prompt &amp; tool selection)</summary>
+            <form id="profile-manual-form" style="margin-top:10px; display:grid; gap:10px;">
+              <input id="prof-name" type="text" placeholder="Profile name (e.g. Budget Coach)">
+              <input id="prof-desc" type="text" placeholder="Short description (optional)">
+              <textarea id="prof-sys" placeholder="System instructions for how this AI should behave…"></textarea>
+              <input id="prof-tools" type="text" placeholder="Allowed tool names comma-separated (leave blank for all approved tools)">
+              <button class="btn good" type="submit" style="width:fit-content;">Save Custom Profile</button>
+            </form>
+          </details>
+        </div>
+        <div class="card">
+          <h2>Available AI Profiles</h2>
+          <div id="profiles-grid" class="grid"></div>
+        </div>
+      </section>
 
-  <!-- TOOLS & STORE -->
-  <section id="tab-tools" class="view">
-    <div class="card">
-      <h2>Curated Tool Directory (1-Click Install)</h2>
-      <p class="muted">Pre-vetted open-source packages wrapped automatically into sandboxed tools.</p>
-      <div class="row" style="margin-bottom:12px;">
-        <input id="catalog-search" type="text" placeholder="Search tools &amp; MCP packs (e.g. sympy, sql, code, pdf)…" style="flex:1; min-width:200px;">
-        <select id="catalog-cat" style="width:auto;">
-          <option value="">All Categories</option>
-          <option value="math">Math &amp; Calculus</option>
-          <option value="database">Databases (SQL)</option>
-          <option value="code">Code &amp; Git</option>
-          <option value="documents">Documents</option>
-          <option value="data">Data &amp; Tables</option>
-          <option value="creative">Creative</option>
-          <option value="dev">Developer</option>
-          <option value="web">Media &amp; Web</option>
-        </select>
-      </div>
-      <h3 style="margin:8px 0 6px; font-size:14px;">Ready-to-Connect MCP Servers (Math, SQL DB, Code Knowledge)</h3>
-      <div id="mcp-pack-grid" class="grid" style="margin-bottom:14px;"></div>
-      <h3 style="margin:8px 0 6px; font-size:14px;">Curated GitHub Packages</h3>
-      <div id="catalog-grid" class="grid"></div>
-    </div>
+      <!-- KNOWLEDGE -->
+      <section id="tab-knowledge" class="view">
+        <div class="grid">
+          <div class="card">
+            <h2>Documents (Scoped to Active Profile)</h2>
+            <p class="muted">Docs indexed here stay organized under <code id="rag-ns-label">(global)</code>.</p>
+            <form id="rag-index-form" style="display:grid; gap:8px;">
+              <input id="rag-title" type="text" placeholder="Document title (e.g. biology_ch1.txt)">
+              <textarea id="rag-text" placeholder="Paste study notes, specs, or reference text to index…"></textarea>
+              <button class="btn good" type="submit">Save to Document Memory</button>
+            </form>
+            <hr style="border:0; border-top:1px solid var(--border); margin:14px 0;">
+            <form id="rag-query-form" class="row">
+              <input id="rag-q" type="text" placeholder="Search your documents…" style="flex:1;">
+              <button class="btn primary" type="submit">Search Docs</button>
+            </form>
+            <div id="rag-results" style="margin-top:10px;"></div>
+            <div id="rag-docs-list" class="muted" style="margin-top:10px;"></div>
+          </div>
 
-    <div class="card">
-      <h2>Install From Any GitHub Link</h2>
-      <p class="muted">Paste a GitHub repository URL. Baxx downloads the archive safely, inspects what functions/classes/commands it exposes, and translates permissions into plain English before installing.</p>
-      <form id="github-form" class="row">
-        <input id="github-url" type="url" placeholder="https://github.com/owner/repository" style="flex:1; min-width:240px;">
-        <button class="btn primary" type="submit">Fetch &amp; Inspect</button>
-      </form>
-      <details style="margin-top: 12px;">
-        <summary class="muted" style="cursor:pointer;">Or upload a local .zip / .tar.gz archive</summary>
-        <form id="upload-form" class="row" style="margin-top:10px;">
-          <input id="upload-file" type="file" accept=".zip,.tar.gz,.tgz" style="width:auto;">
-          <button class="btn" type="submit">Inspect Archive</button>
-        </form>
-      </details>
-    </div>
+          <div class="card">
+            <h2>Personal Notes Vault</h2>
+            <p class="muted">Save plain Markdown notes in your local vault.</p>
+            <form id="note-save-form" style="display:grid; gap:8px;">
+              <input id="note-name" type="text" placeholder="Note name (e.g. project_ideas.md)">
+              <textarea id="note-content" placeholder="Write your note…"></textarea>
+              <div class="row">
+                <label class="muted"><input id="note-append" type="checkbox"> Append to existing note</label>
+                <button class="btn good" type="submit">Save Note</button>
+              </div>
+            </form>
+            <hr style="border:0; border-top:1px solid var(--border); margin:14px 0;">
+            <div class="row">
+              <input id="note-search-q" type="text" placeholder="Search notes…" style="flex:1;">
+              <button class="btn" id="btn-note-search" type="button">Find</button>
+            </div>
+            <div id="notes-list" class="row" style="margin-top:10px; gap:6px;"></div>
+            <pre id="note-viewer" class="out" style="display:none; margin-top:8px;"></pre>
+          </div>
+        </div>
 
-    <div id="proposal-card" class="card" style="display:none; border-color:var(--accent);"></div>
+        <div class="card">
+          <h2>Web Research</h2>
+          <p class="muted">Gather and summarize live sources when Research permission allows internet access.</p>
+          <form id="research-form" class="row">
+            <input id="research-q" type="text" placeholder="What would you like Baxx to research online?" style="flex:1; min-width:200px;">
+            <label class="muted"><input id="research-deep" type="checkbox"> Deep research</label>
+            <button class="btn primary" type="submit">Run Research</button>
+          </form>
+          <div id="research-out" style="margin-top:12px;"></div>
+        </div>
+      </section>
 
-    <div class="card">
-      <h2>Installed Tools &amp; Plain-English Permissions</h2>
-      <p class="muted">Every tool stays isolated inside Baxx's OS sandbox unless you grant broader access.</p>
-      <div id="installed-tools"></div>
-      <details style="margin-top:14px;">
-        <summary class="muted" style="cursor:pointer;">Recent Security Activity Log</summary>
-        <div id="audit-list" style="margin-top:8px;"></div>
-      </details>
-    </div>
-  </section>
+      <!-- TOOLS & STORE -->
+      <section id="tab-tools" class="view">
+        <div class="card">
+          <h2>Curated Tool &amp; MCP Directory</h2>
+          <p class="muted">Pre-vetted MCP servers and open-source Git packages wrapped inside Baxx's OS sandbox.</p>
+          <div class="row" style="margin-bottom:12px;">
+            <input id="catalog-search" type="text" placeholder="Search tools &amp; MCP packs (e.g. sympy, sql, code, pdf)…" style="flex:1; min-width:180px;">
+            <select id="catalog-cat" style="width:auto;">
+              <option value="">All Categories</option>
+              <option value="math">Math &amp; Calculus</option>
+              <option value="database">Databases (SQL)</option>
+              <option value="code">Code &amp; Git</option>
+              <option value="documents">Documents</option>
+              <option value="data">Data &amp; Tables</option>
+              <option value="creative">Creative</option>
+              <option value="dev">Developer</option>
+              <option value="web">Media &amp; Web</option>
+            </select>
+          </div>
+          <h3>Ready-to-Connect MCP Servers (Math, SQL DB, Code Knowledge)</h3>
+          <div id="mcp-pack-grid" class="grid" style="margin-bottom:16px;"></div>
+          <h3>Curated GitHub Packages</h3>
+          <div id="catalog-grid" class="grid"></div>
+        </div>
 
-  <!-- ENGINE & SETUP -->
-  <section id="tab-setup" class="view">
-    <div class="card">
-      <h2>Your Hardware &amp; Local AI Readiness</h2>
-      <div id="setup-summary" style="margin-bottom:12px;"></div>
-      <div class="row" style="margin-bottom:14px;">
-        <button class="btn primary" id="btn-install-engine" type="button">Install Local Engine (llama-server)</button>
-        <select id="model-select" style="width:auto; min-width:260px;"></select>
-        <button class="btn good" id="btn-download-model" type="button">Download Selected Model</button>
-      </div>
-      <div id="setup-models-list"></div>
-    </div>
-  </section>
-</main>
+        <div class="card">
+          <h2>Install From Any GitHub Link or Archive</h2>
+          <p class="muted">Inspect repository functions, classes, and permissions in plain English before installing.</p>
+          <form id="github-form" class="row">
+            <input id="github-url" type="url" placeholder="https://github.com/owner/repository" style="flex:1; min-width:200px;">
+            <button class="btn primary" type="submit">Fetch &amp; Inspect</button>
+          </form>
+          <details style="margin-top: 12px;">
+            <summary class="muted" style="cursor:pointer;">Or upload a local .zip / .tar.gz archive</summary>
+            <form id="upload-form" class="row" style="margin-top:10px;">
+              <input id="upload-file" type="file" accept=".zip,.tar.gz,.tgz" style="width:auto;">
+              <button class="btn" type="submit">Inspect Archive</button>
+            </form>
+          </details>
+        </div>
+
+        <div id="proposal-card" class="card" style="display:none; border-color:var(--accent);"></div>
+
+        <div class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+            <h2 style="margin:0;">Installed Tools &amp; Live Permissions</h2>
+            <input id="tools-filter" type="text" placeholder="Filter installed tools…" style="width:auto; min-width:190px; padding:6px 10px;">
+          </div>
+          <p class="muted">Every tool stays isolated inside Baxx's OS sandbox unless you grant broader access.</p>
+          <div id="installed-tools"></div>
+          <details style="margin-top:14px;" open>
+            <summary class="muted" style="cursor:pointer;">Real-Time Security Activity Feed</summary>
+            <div id="audit-list" style="margin-top:8px; display:grid; gap:4px;"></div>
+          </details>
+        </div>
+      </section>
+
+      <!-- ENGINE & SETUP -->
+      <section id="tab-setup" class="view">
+        <div class="card">
+          <h2>Hardware &amp; Local AI Readiness</h2>
+          <div id="setup-summary" style="margin-bottom:12px;"></div>
+          <div class="row" style="margin-bottom:14px;">
+            <button class="btn primary" id="btn-install-engine" type="button">Install Local Engine (llama-server)</button>
+            <select id="model-select" style="width:auto; min-width:220px;"></select>
+            <button class="btn good" id="btn-download-model" type="button">Download Selected Model</button>
+          </div>
+          <div id="setup-models-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<div id="toast-stack" class="toast-stack" aria-live="polite"></div>
 
 <script>
 const CSRF = (document.querySelector('meta[name="baxx-csrf"]') || {}).content || "";
+const CHAT_STORAGE_KEY = "baxx_chat_history_v1";
 let currentProposal = null;
 let lastPromptMessage = "";
+let activeChatAbort = null;
+let lastEventSeq = -1;
+let lastToolsFilter = "";
+let cachedTools = [];
+let chatHistory = [];
 
-function esc(v) {
-  return String(v == null ? "" : v)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+function toast(msg, kind = "ok", ttlMs = 5500) {
+  const stack = document.getElementById("toast-stack");
+  if (!stack) return;
+  const el = document.createElement("div");
+  el.className = "toast " + (kind === "err" ? "err" : "ok");
+  const txt = document.createElement("span");
+  txt.textContent = msg;
+  const x = document.createElement("button");
+  x.type = "button";
+  x.textContent = "×";
+  x.onclick = () => el.remove();
+  el.appendChild(txt);
+  el.appendChild(x);
+  stack.appendChild(el);
+  if (ttlMs > 0) setTimeout(() => { if (el.parentNode) el.remove(); }, ttlMs);
 }
-
-function banner(msg, kind = "ok") {
-  const el = document.getElementById("banner");
-  el.textContent = msg;
-  el.className = "status-banner show " + (kind === "err" ? "err" : "ok");
-  setTimeout(() => { el.className = "status-banner"; }, 7000);
-}
+function banner(msg, kind = "ok") { toast(msg, kind); }
 
 async function apiGet(url) {
   const res = await fetch(url, { credentials: "same-origin" });
@@ -414,6 +613,11 @@ function tierBadgeClass(tier) {
   return "pill warn";
 }
 
+function closeDrawer() {
+  document.getElementById("sidebar").classList.remove("open");
+  document.getElementById("sidebar-backdrop").classList.remove("open");
+}
+
 function activateTab(tabName) {
   document.querySelectorAll("#tab-bar button").forEach(b => {
     b.classList.toggle("active", b.dataset.tab === tabName);
@@ -421,22 +625,114 @@ function activateTab(tabName) {
   document.querySelectorAll("main > section.view").forEach(v => {
     v.classList.toggle("active", v.id === "tab-" + tabName);
   });
+  closeDrawer();
 }
 
 document.getElementById("tab-bar").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-tab]");
-  if (!btn) return;
-  activateTab(btn.dataset.tab);
+  if (btn) activateTab(btn.dataset.tab);
 });
+document.getElementById("btn-drawer").addEventListener("click", () => {
+  document.getElementById("sidebar").classList.toggle("open");
+  document.getElementById("sidebar-backdrop").classList.toggle("open");
+});
+document.getElementById("sidebar-backdrop").addEventListener("click", closeDrawer);
+
+function applyLiveSnapshot(snap) {
+  if (!snap || typeof snap !== "object") return;
+  const sb = document.getElementById("hdr-sandbox");
+  const sbSide = document.getElementById("sb-sandbox");
+  const sbLabel = snap.bwrap_active ? "OS Isolated (bwrap)" : (snap.sandbox_mode || "auto");
+  if (sb) {
+    sb.textContent = "Sandbox: " + sbLabel;
+    sb.className = snap.bwrap_active ? "pill ok" : "pill warn";
+  }
+  if (sbSide) sbSide.textContent = snap.bwrap_active ? "bwrap Active" : sbLabel;
+
+  const rtEl = document.getElementById("sb-runtime");
+  if (rtEl) {
+    rtEl.textContent = snap.runtime_running ? "Running (warm)" : "Standby (lazy)";
+    rtEl.style.color = snap.runtime_running ? "var(--green)" : "var(--muted)";
+  }
+
+  const mcpList = snap.mcp_servers || [];
+  const cntEl = document.getElementById("sb-mcp-count");
+  if (cntEl) cntEl.textContent = String(mcpList.filter(m => m.enabled).length) + " / " + String(mcpList.length);
+  const chipBox = document.getElementById("sb-mcp-list");
+  if (chipBox) {
+    chipBox.innerHTML = "";
+    mcpList.forEach(m => {
+      const sp = document.createElement("span");
+      sp.className = "mcp-chip" + (m.connected ? " live" : (m.enabled ? " on" : ""));
+      sp.title = (m.connected ? "Connected" : (m.enabled ? "Enabled" : "Locked")) + " • " + m.tools + " tools";
+      sp.textContent = m.name + (m.connected ? " ●" : "");
+      chipBox.appendChild(sp);
+    });
+  }
+
+  if (snap.active_profile) {
+    document.getElementById("hdr-profile").textContent = "Profile: " + snap.active_profile.name;
+    document.getElementById("chat-profile-name").textContent = snap.active_profile.name;
+    document.getElementById("chat-profile-desc").textContent = snap.active_profile.description || "";
+  }
+
+  if (Array.isArray(snap.audit_tail)) {
+    renderAuditTail(snap.audit_tail);
+  }
+
+  if (typeof snap.seq === "number" && snap.seq !== lastEventSeq) {
+    const hadPrev = lastEventSeq !== -1;
+    lastEventSeq = snap.seq;
+    if (hadPrev) {
+      refreshTools().catch(() => {});
+      refreshProfiles().catch(() => {});
+    }
+  }
+}
+
+function renderAuditTail(events) {
+  const abox = document.getElementById("audit-list");
+  if (!abox) return;
+  abox.innerHTML = "";
+  const list = (events || []).slice(0, 14);
+  if (!list.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted";
+    empty.textContent = "No security events logged yet.";
+    abox.appendChild(empty);
+    return;
+  }
+  list.forEach(ev => {
+    const row = document.createElement("div");
+    row.className = "cap-item";
+    row.style.padding = "6px 9px";
+    row.style.fontSize = "0.81rem";
+    const outcome = String(ev.outcome || "");
+    row.style.borderLeft = "3px solid " + (outcome === "deny" || outcome === "fail" ? "var(--red)" : (outcome === "allow" || outcome === "ok" ? "var(--green)" : "var(--accent)"));
+    row.textContent = (ev.event || "") + " • " + (ev.tool || "") + " • " + outcome + (ev.reason ? (" (" + ev.reason + ")") : "");
+    abox.appendChild(row);
+  });
+}
+
+let eventSource = null;
+function connectEventStream() {
+  if (typeof EventSource === "undefined") return;
+  if (eventSource) eventSource.close();
+  const badge = document.getElementById("live-badge");
+  const txt = document.getElementById("live-text");
+  eventSource = new EventSource("/api/events");
+  eventSource.addEventListener("snapshot", (ev) => {
+    if (badge) badge.className = "live-badge";
+    if (txt) txt.textContent = "Live";
+    try { applyLiveSnapshot(JSON.parse(ev.data)); } catch (e) {}
+  });
+  eventSource.onerror = () => {
+    if (badge) badge.className = "live-badge warn";
+    if (txt) txt.textContent = "Reconnecting";
+  };
+}
 
 async function refreshHealthAndSetup() {
-  try {
-    const h = await apiGet("/api/health");
-    const sb = document.getElementById("hdr-sandbox");
-    sb.textContent = h.bwrap_active ? "Sandbox: OS Isolated (bwrap)" : ("Sandbox: " + (h.sandbox_mode || "auto"));
-    sb.className = h.bwrap_active ? "pill ok" : "pill warn";
-  } catch (e) {}
-
   try {
     const s = await apiGet("/api/setup/status");
     const hdr = document.getElementById("hdr-setup");
@@ -452,7 +748,7 @@ async function refreshHealthAndSetup() {
     p2.className = "muted";
     p2.textContent = "Detected hardware: " + (hw.ram_gb || "?") + " GB RAM"
       + (hw.gpu_name ? (" • GPU: " + hw.gpu_name + " (" + hw.vram_gb + " GB VRAM)") : " • CPU mode")
-      + " • Recommended: " + ((s.recommended_model || {}).name || "") + " (" + ((s.recommended_model || {}).reason || "") + ")";
+      + " • Recommended: " + ((s.recommended_model || {}).name || "");
     box.appendChild(p1);
     box.appendChild(p2);
 
@@ -486,6 +782,8 @@ async function refreshProfiles() {
   document.getElementById("chat-profile-name").textContent = active.name;
   document.getElementById("chat-profile-desc").textContent = active.description || "";
   document.getElementById("rag-ns-label").textContent = active.rag_namespace || "(all documents)";
+  const badgeP = document.getElementById("badge-profiles");
+  if (badgeP) badgeP.textContent = String((data.profiles || []).length);
 
   const sel = document.getElementById("chat-profile-select");
   sel.innerHTML = "";
@@ -519,10 +817,13 @@ async function refreshProfiles() {
     useBtn.textContent = p.id === data.active_id ? "Active" : "Switch To AI";
     useBtn.disabled = p.id === data.active_id;
     useBtn.onclick = async () => {
-      await apiPost("/api/profiles/activate", { id: p.id });
-      banner("Switched active AI profile to " + p.name);
-      await refreshProfiles();
-      await refreshRagDocs();
+      useBtn.disabled = true;
+      try {
+        await apiPost("/api/profiles/activate", { id: p.id });
+        toast("Switched active AI profile to " + p.name);
+        await refreshProfiles();
+        await refreshRagDocs();
+      } catch (err) { toast(err.message, "err"); useBtn.disabled = false; }
     };
     actions.appendChild(useBtn);
 
@@ -532,9 +833,12 @@ async function refreshProfiles() {
       delBtn.className = "btn danger";
       delBtn.textContent = "Delete";
       delBtn.onclick = async () => {
-        await apiPost("/api/profiles/delete", { id: p.id });
-        banner("Deleted profile " + p.name);
-        await refreshProfiles();
+        delBtn.disabled = true;
+        try {
+          await apiPost("/api/profiles/delete", { id: p.id });
+          toast("Deleted profile " + p.name);
+          await refreshProfiles();
+        } catch (err) { toast(err.message, "err"); delBtn.disabled = false; }
       };
       actions.appendChild(delBtn);
     }
@@ -550,10 +854,10 @@ async function refreshProfiles() {
 document.getElementById("chat-profile-select").addEventListener("change", async (e) => {
   try {
     const res = await apiPost("/api/profiles/activate", { id: e.target.value });
-    banner("Switched profile to " + res.profile.name);
+    toast("Switched profile to " + res.profile.name);
     await refreshProfiles();
     await refreshRagDocs();
-  } catch (err) { banner(err.message, "err"); }
+  } catch (err) { toast(err.message, "err"); }
 });
 
 function makeCopyButton(getText, label = "Copy") {
@@ -585,9 +889,7 @@ function appendInlineMarkdown(parent, text) {
   let last = 0;
   let m;
   while ((m = tokenRe.exec(text)) !== null) {
-    if (m.index > last) {
-      parent.appendChild(document.createTextNode(text.slice(last, m.index)));
-    }
+    if (m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
     const tok = m[0];
     if (tok.startsWith("**") && tok.endsWith("**")) {
       const st = document.createElement("strong");
@@ -616,11 +918,8 @@ function appendInlineMarkdown(parent, text) {
       const lm = tok.match(/^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/);
       if (lm) {
         const a = document.createElement("a");
-        a.href = lm[2];
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        a.style.color = "var(--accent)";
-        a.textContent = lm[1];
+        a.href = lm[2]; a.target = "_blank"; a.rel = "noopener noreferrer";
+        a.style.color = "var(--accent)"; a.textContent = lm[1];
         parent.appendChild(a);
       } else {
         parent.appendChild(document.createTextNode(tok));
@@ -628,9 +927,120 @@ function appendInlineMarkdown(parent, text) {
     }
     last = m.index + tok.length;
   }
-  if (last < text.length) {
-    parent.appendChild(document.createTextNode(text.slice(last)));
+  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+}
+
+function buildHtmlTable(headers, rows) {
+  const wrap = document.createElement("div");
+  wrap.className = "table-wrap";
+  const tbl = document.createElement("table");
+  tbl.className = "data-table";
+  const thead = document.createElement("thead");
+  const trH = document.createElement("tr");
+  headers.forEach(h => {
+    const th = document.createElement("th");
+    th.textContent = String(h);
+    trH.appendChild(th);
+  });
+  thead.appendChild(trH);
+  tbl.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  rows.forEach(r => {
+    const tr = document.createElement("tr");
+    headers.forEach((h, idx) => {
+      const td = document.createElement("td");
+      const val = Array.isArray(r) ? r[idx] : r[h];
+      td.textContent = val === undefined || val === null ? "" : String(val);
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  tbl.appendChild(tbody);
+  wrap.appendChild(tbl);
+  return wrap;
+}
+
+function tryRenderStructuredMcp(rawText) {
+  const s = String(rawText || "").trim();
+  if (!s.startsWith("{") && !s.startsWith("[")) return null;
+  let obj;
+  try { obj = JSON.parse(s); } catch (e) { return null; }
+  if (!obj || typeof obj !== "object") return null;
+
+  const box = document.createElement("div");
+  box.className = "md-body";
+
+  if (Array.isArray(obj.columns) && Array.isArray(obj.rows) && obj.rows.length) {
+    const info = document.createElement("p");
+    info.className = "muted";
+    info.textContent = (obj.db_name ? (obj.db_name + " • ") : "") + obj.rows.length + " row(s)" + (obj.truncated ? " (truncated)" : "");
+    box.appendChild(info);
+    box.appendChild(buildHtmlTable(obj.columns, obj.rows));
+  } else if (Array.isArray(obj.solutions)) {
+    const grid = document.createElement("div");
+    grid.className = "mcp-kv-grid";
+    obj.solutions.forEach((sol, idx) => {
+      const item = document.createElement("div");
+      item.className = "mcp-kv";
+      const k = document.createElement("div");
+      k.className = "mcp-kv-k";
+      k.textContent = "Solution " + (idx + 1);
+      const v = document.createElement("div");
+      v.className = "mcp-kv-v";
+      v.textContent = Object.entries(sol).map(([vr, dt]) => vr + " = " + (dt && dt.value ? dt.value.text : JSON.stringify(dt))).join(", ");
+      item.appendChild(k); item.appendChild(v);
+      grid.appendChild(item);
+    });
+    box.appendChild(grid);
+  } else if (obj.derivative || obj.result || obj.matrix) {
+    const grid = document.createElement("div");
+    grid.className = "mcp-kv-grid";
+    Object.entries(obj).forEach(([kName, val]) => {
+      const item = document.createElement("div");
+      item.className = "mcp-kv";
+      const k = document.createElement("div");
+      k.className = "mcp-kv-k"; k.textContent = kName;
+      const v = document.createElement("div");
+      v.className = "mcp-kv-v";
+      v.textContent = (val && typeof val === "object" && val.text) ? val.text : (typeof val === "object" ? JSON.stringify(val) : String(val));
+      item.appendChild(k); item.appendChild(v);
+      grid.appendChild(item);
+    });
+    box.appendChild(grid);
+  } else if (Array.isArray(obj.symbols)) {
+    const hdr = document.createElement("p");
+    hdr.innerHTML = "";
+    hdr.textContent = (obj.path || "File") + " (" + obj.total_lines + " lines)";
+    box.appendChild(hdr);
+    const rows = obj.symbols.map(sym => [sym.kind, sym.name + "(" + (sym.args || []).join(", ") + ")", "L" + sym.line, sym.doc || ""]);
+    box.appendChild(buildHtmlTable(["Kind", "Symbol", "Line", "Doc"], rows));
+  } else {
+    const grid = document.createElement("div");
+    grid.className = "mcp-kv-grid";
+    Object.entries(obj).slice(0, 12).forEach(([kName, val]) => {
+      const item = document.createElement("div");
+      item.className = "mcp-kv";
+      const k = document.createElement("div");
+      k.className = "mcp-kv-k"; k.textContent = kName;
+      const v = document.createElement("div");
+      v.className = "mcp-kv-v";
+      v.textContent = Array.isArray(val) ? val.map(x => (typeof x === "object" ? JSON.stringify(x) : String(x))).join(", ") : String(val);
+      item.appendChild(k); item.appendChild(v);
+      grid.appendChild(item);
+    });
+    box.appendChild(grid);
   }
+
+  const det = document.createElement("details");
+  det.style.marginTop = "6px";
+  const sum = document.createElement("summary");
+  sum.className = "muted"; sum.style.cursor = "pointer"; sum.textContent = "View Raw JSON";
+  const pre = document.createElement("pre");
+  pre.className = "out"; pre.textContent = JSON.stringify(obj, null, 2);
+  det.appendChild(sum); det.appendChild(pre);
+  box.appendChild(det);
+  return box;
 }
 
 function looksLikeAsciiArt(text) {
@@ -641,14 +1051,16 @@ function looksLikeAsciiArt(text) {
 }
 
 function renderMarkdownSafe(text) {
+  const structured = tryRenderStructuredMcp(text);
+  if (structured) return structured;
+
   const wrap = document.createElement("div");
   wrap.className = "md-body";
-  let raw = String(text || "").replace(/\r\n/g, "\n");
-  // Normalize accidental inline code fences emitted by small local models (e.g. "done! ```python def f():")
-  raw = raw
+  let raw = String(text || "").replace(/\r\n/g, "\n")
     .replace(/([^\n])```/g, "$1\n```")
     .replace(/```([A-Za-z0-9_+-]+)[ \t]+(?=[^\n])/g, "```$1\n")
     .replace(/(^|\n)```\s+([^\n]+)/g, "$1```\n$2");
+
   if (looksLikeAsciiArt(raw)) {
     const pre = document.createElement("pre");
     pre.className = "ascii-art";
@@ -658,10 +1070,7 @@ function renderMarkdownSafe(text) {
   }
 
   const lines = raw.split("\n");
-  let i = 0;
-  let listEl = null;
-  let listTag = "";
-  let paraLines = [];
+  let i = 0, listEl = null, listTag = "", paraLines = [];
 
   function flushPara() {
     if (!paraLines.length) return;
@@ -673,9 +1082,7 @@ function renderMarkdownSafe(text) {
     wrap.appendChild(p);
     paraLines = [];
   }
-  function flushList() {
-    if (listEl) { wrap.appendChild(listEl); listEl = null; listTag = ""; }
-  }
+  function flushList() { if (listEl) { wrap.appendChild(listEl); listEl = null; listTag = ""; } }
 
   while (i < lines.length) {
     const line = lines[i];
@@ -685,34 +1092,33 @@ function renderMarkdownSafe(text) {
       const lang = fence[1] || "code";
       const codeLines = [];
       i++;
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) {
-        codeLines.push(lines[i]);
-        i++;
-      }
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) { codeLines.push(lines[i]); i++; }
       const codeText = codeLines.join("\n");
-      const box = document.createElement("div");
-      box.className = "code-wrap";
-      const bar = document.createElement("div");
-      bar.className = "code-bar";
-      const lspan = document.createElement("span");
-      lspan.textContent = lang;
-      bar.appendChild(lspan);
-      bar.appendChild(makeCopyButton(() => codeText, "Copy code"));
+      const box = document.createElement("div"); box.className = "code-wrap";
+      const bar = document.createElement("div"); bar.className = "code-bar";
+      const lspan = document.createElement("span"); lspan.textContent = lang;
+      bar.appendChild(lspan); bar.appendChild(makeCopyButton(() => codeText, "Copy code"));
       const pre = document.createElement("pre");
-      const codeEl = document.createElement("code");
-      codeEl.textContent = codeText;
-      pre.appendChild(codeEl);
-      box.appendChild(bar);
-      box.appendChild(pre);
+      const codeEl = document.createElement("code"); codeEl.textContent = codeText;
+      pre.appendChild(codeEl); box.appendChild(bar); box.appendChild(pre);
       wrap.appendChild(box);
-      i++;
-      continue;
+      i++; continue;
     }
 
     const trim = line.trim();
-    if (!trim) {
+    if (!trim) { flushPara(); flushList(); i++; continue; }
+
+    if (trim.startsWith("|") && i + 1 < lines.length && /^\|[\s:|-]+\|?$/.test(lines[i + 1].trim())) {
       flushPara(); flushList();
-      i++;
+      const parseRow = r => r.replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      const headers = parseRow(trim);
+      i += 2;
+      const tRows = [];
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        tRows.push(parseRow(lines[i].trim()));
+        i++;
+      }
+      wrap.appendChild(buildHtmlTable(headers, tRows));
       continue;
     }
 
@@ -721,9 +1127,7 @@ function renderMarkdownSafe(text) {
       flushPara(); flushList();
       const h = document.createElement(hm[1].length <= 2 ? "h3" : "h4");
       appendInlineMarkdown(h, hm[2]);
-      wrap.appendChild(h);
-      i++;
-      continue;
+      wrap.appendChild(h); i++; continue;
     }
 
     const ulm = trim.match(/^(?:[-*•])\s+(.+)$/);
@@ -731,10 +1135,7 @@ function renderMarkdownSafe(text) {
       flushPara();
       if (listTag !== "ul") { flushList(); listTag = "ul"; listEl = document.createElement("ul"); }
       const li = document.createElement("li");
-      appendInlineMarkdown(li, ulm[1]);
-      listEl.appendChild(li);
-      i++;
-      continue;
+      appendInlineMarkdown(li, ulm[1]); listEl.appendChild(li); i++; continue;
     }
 
     const olm = trim.match(/^\d+(?:\.|(?:\s*[-—]))\s+(.+)$/);
@@ -742,52 +1143,22 @@ function renderMarkdownSafe(text) {
       flushPara();
       if (listTag !== "ol") { flushList(); listTag = "ol"; listEl = document.createElement("ol"); }
       const li = document.createElement("li");
-      appendInlineMarkdown(li, olm[1]);
-      listEl.appendChild(li);
-      i++;
-      continue;
+      appendInlineMarkdown(li, olm[1]); listEl.appendChild(li); i++; continue;
     }
 
     flushList();
     paraLines.push(line);
     i++;
   }
-  flushPara();
-  flushList();
+  flushPara(); flushList();
   return wrap;
 }
 
-function renderChatWelcome() {
-  const log = document.getElementById("chat-log");
-  log.innerHTML = "";
-  const div = document.createElement("div");
-  div.className = "msg baxx";
-  const head = document.createElement("div");
-  head.className = "msg-head";
-  const r = document.createElement("span");
-  r.className = "msg-role";
-  r.textContent = "Baxx Assistant";
-  head.appendChild(r);
-  div.appendChild(head);
-  div.appendChild(renderMarkdownSafe("Ask me anything, write code, query your **AI Profile** documents, or switch tools in **Tools & Store**."));
-  const chips = document.createElement("div");
-  chips.className = "starter-chips";
-  ["What can you do?", "Calculate 18% tip on 2450", "Write a Python function to parse CSV cleanly", "Explain how local RAG works"].forEach(prompt => {
-    const cb = document.createElement("button");
-    cb.type = "button";
-    cb.className = "chip-btn";
-    cb.textContent = prompt;
-    cb.onclick = () => {
-      document.getElementById("chat-input").value = prompt;
-      document.getElementById("chat-form").requestSubmit();
-    };
-    chips.appendChild(cb);
-  });
-  div.appendChild(chips);
-  log.appendChild(div);
+function saveChatSession() {
+  try { sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatHistory.slice(-40))); } catch (e) {}
 }
 
-function appendChatBubble(text, who) {
+function createBubbleElement(who, text, metaText = "") {
   const log = document.getElementById("chat-log");
   const div = document.createElement("div");
   div.className = "msg " + (who === "user" ? "user" : "baxx");
@@ -799,120 +1170,233 @@ function appendChatBubble(text, who) {
     const role = document.createElement("span");
     role.className = "msg-role";
     const pname = (document.getElementById("chat-profile-name") || {}).textContent || "Baxx";
-    role.textContent = "Baxx • " + pname;
+    role.textContent = "Baxx • " + pname + (metaText ? (" • " + metaText) : "");
     head.appendChild(role);
-    head.appendChild(makeCopyButton(() => text, "Copy"));
+    const bodyWrap = document.createElement("div");
+    bodyWrap.className = "bubble-body";
+    bodyWrap.appendChild(renderMarkdownSafe(text));
+    head.appendChild(makeCopyButton(() => div.dataset.rawText || text, "Copy"));
+    div.dataset.rawText = text;
     div.appendChild(head);
-    div.appendChild(renderMarkdownSafe(text));
+    div.appendChild(bodyWrap);
   }
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
   return div;
 }
 
-function showThinkingIndicator() {
+function appendChatBubble(text, who, record = true, metaText = "") {
+  if (record) {
+    chatHistory.push({ who, text, metaText });
+    saveChatSession();
+  }
+  return createBubbleElement(who, text, metaText);
+}
+
+function renderChatWelcome() {
   const log = document.getElementById("chat-log");
+  log.innerHTML = "";
   const div = document.createElement("div");
   div.className = "msg baxx";
-  const row = document.createElement("div");
-  row.className = "thinking-dots";
-  row.innerHTML = "<span></span><span></span><span></span>";
-  const lbl = document.createElement("span");
-  lbl.style.marginLeft = "8px";
-  lbl.style.background = "transparent";
-  lbl.style.width = "auto";
-  lbl.style.height = "auto";
-  lbl.textContent = "Baxx is thinking…";
-  row.appendChild(lbl);
-  div.appendChild(row);
+  const head = document.createElement("div");
+  head.className = "msg-head";
+  const r = document.createElement("span");
+  r.className = "msg-role";
+  r.textContent = "Baxx Real-Time Workbench";
+  head.appendChild(r);
+  div.appendChild(head);
+  div.appendChild(renderMarkdownSafe("Ask anything, run **SymPy math**, query/insert **SQLite databases**, or inspect code/Git in real time."));
+  const chips = document.createElement("div");
+  chips.className = "starter-chips";
+  [
+    "Solve x^2 - 5*x + 6 = 0",
+    "Integrate x^2 from 0 to 3",
+    "Show git summary and symbols in core/profiles.py",
+    "List databases and tables in data/databases",
+  ].forEach(prompt => {
+    const cb = document.createElement("button");
+    cb.type = "button"; cb.className = "chip-btn"; cb.textContent = prompt;
+    cb.onclick = () => {
+      document.getElementById("chat-input").value = prompt;
+      document.getElementById("chat-form").requestSubmit();
+    };
+    chips.appendChild(cb);
+  });
+  div.appendChild(chips);
   log.appendChild(div);
-  log.scrollTop = log.scrollHeight;
-  return div;
+}
+
+function showApprovalPrompt(ap) {
+  const approvalBox = document.getElementById("chat-approval");
+  approvalBox.innerHTML = "";
+  const txt = document.createElement("div");
+  txt.textContent = 'Permission requested: Baxx wants to run "' + ap.tool + '"' + (ap.detail ? (" (" + ap.detail + ")") : "") + ".";
+  const row = document.createElement("div");
+  row.className = "row"; row.style.marginTop = "8px";
+  const onceBtn = document.createElement("button");
+  onceBtn.type = "button"; onceBtn.className = "btn primary"; onceBtn.textContent = "Allow Once";
+  onceBtn.onclick = async () => { await sendChat(lastPromptMessage, [ap.tool, ap.capability].filter(Boolean)); };
+  const alwaysBtn = document.createElement("button");
+  alwaysBtn.type = "button"; alwaysBtn.className = "btn good"; alwaysBtn.textContent = "Always Allow";
+  alwaysBtn.onclick = async () => {
+    try {
+      await apiPost("/api/tools/approve", { tool: ap.tool, policy: "allow" });
+      await refreshTools();
+      await sendChat(lastPromptMessage, [ap.tool]);
+    } catch (err) { toast(err.message, "err"); }
+  };
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button"; cancelBtn.className = "btn"; cancelBtn.textContent = "Keep Blocked";
+  cancelBtn.onclick = () => { approvalBox.style.display = "none"; };
+  row.appendChild(onceBtn); row.appendChild(alwaysBtn); row.appendChild(cancelBtn);
+  approvalBox.appendChild(txt); approvalBox.appendChild(row);
+  approvalBox.style.display = "block";
 }
 
 async function sendChat(msg, approvedTools = []) {
   const approvalBox = document.getElementById("chat-approval");
   approvalBox.style.display = "none";
   lastPromptMessage = msg;
-  const loader = showThinkingIndicator();
-  let res;
+
+  const statusBar = document.getElementById("chat-live-status");
+  const phaseText = document.getElementById("chat-phase-text");
+  const elapsedEl = document.getElementById("chat-elapsed");
+  const sendBtn = document.getElementById("chat-send");
+  if (activeChatAbort) activeChatAbort.abort();
+  activeChatAbort = new AbortController();
+
+  statusBar.classList.add("show");
+  phaseText.textContent = "Connecting…";
+  sendBtn.disabled = true;
+  const startedAt = performance.now();
+  const timerId = setInterval(() => {
+    elapsedEl.textContent = ((performance.now() - startedAt) / 1000).toFixed(1) + "s";
+  }, 100);
+
+  let streamBubble = null;
+  let streamedRaw = "";
+
   try {
-    res = await apiPost("/api/chat", { message: msg, approved_tools: approvedTools });
+    const res = await fetch("/api/chat/stream", {
+      method: "POST",
+      credentials: "same-origin",
+      signal: activeChatAbort.signal,
+      headers: { "Content-Type": "application/json", "X-Baxx-CSRF": CSRF },
+      body: JSON.stringify({ message: msg, approved_tools: approvedTools }),
+    });
+    if (!res.ok || !res.body) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || ("HTTP " + res.status));
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalDone = null;
+    let approvalEvt = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split("\n\n");
+      buffer = blocks.pop() || "";
+
+      for (const blk of blocks) {
+        let evName = "message";
+        const dataLines = [];
+        blk.split("\n").forEach(ln => {
+          if (ln.startsWith("event:")) evName = ln.slice(6).trim();
+          else if (ln.startsWith("data:")) dataLines.push(ln.slice(5).trim());
+        });
+        if (!dataLines.length) continue;
+        let obj;
+        try { obj = JSON.parse(dataLines.join("\n")); } catch (e) { continue; }
+
+        if (evName === "status" && obj.message) {
+          phaseText.textContent = obj.message;
+        } else if (evName === "tool" && obj.message) {
+          phaseText.textContent = obj.message;
+        } else if (evName === "delta" && obj.text) {
+          streamedRaw += obj.text;
+          if (!streamBubble) streamBubble = createBubbleElement("baxx", streamedRaw);
+          else {
+            streamBubble.dataset.rawText = streamedRaw;
+            const body = streamBubble.querySelector(".bubble-body");
+            if (body) { body.textContent = streamedRaw; }
+            const log = document.getElementById("chat-log");
+            log.scrollTop = log.scrollHeight;
+          }
+        } else if (evName === "approval") {
+          approvalEvt = obj;
+        } else if (evName === "done") {
+          finalDone = obj;
+        } else if (evName === "error") {
+          throw new Error(obj.error || "Stream failed");
+        }
+      }
+    }
+
+    const finalText = (finalDone && finalDone.reply) ? finalDone.reply : (streamedRaw || "(done)");
+    const dur = (finalDone && finalDone.duration_ms) ? (Math.round(finalDone.duration_ms) + " ms") : "";
+    if (streamBubble) {
+      streamBubble.dataset.rawText = finalText;
+      const body = streamBubble.querySelector(".bubble-body");
+      if (body) { body.innerHTML = ""; body.appendChild(renderMarkdownSafe(finalText)); }
+      chatHistory.push({ who: "baxx", text: finalText, metaText: dur });
+      saveChatSession();
+    } else if (finalText) {
+      appendChatBubble(finalText, "baxx", true, dur);
+    }
+
+    const ap = (finalDone && finalDone.approval_needed) || approvalEvt;
+    if (ap) showApprovalPrompt(ap);
+  } catch (err) {
+    if (err.name === "AbortError") toast("Request cancelled.", "err");
+    else throw err;
   } finally {
-    if (loader && loader.parentNode) loader.parentNode.removeChild(loader);
-  }
-  if (res.reply) appendChatBubble(res.reply, "baxx");
-  if (res.approval_needed) {
-    const ap = res.approval_needed;
-    approvalBox.innerHTML = "";
-    const txt = document.createElement("div");
-    txt.textContent = "Permission requested: Baxx wants to run \"" + ap.tool + "\"" + (ap.detail ? (" (" + ap.detail + ")") : "") + ".";
-    const row = document.createElement("div");
-    row.className = "row";
-    row.style.marginTop = "8px";
-    const onceBtn = document.createElement("button");
-    onceBtn.type = "button";
-    onceBtn.className = "btn primary";
-    onceBtn.textContent = "Allow Once";
-    onceBtn.onclick = async () => {
-      await sendChat(lastPromptMessage, [ap.tool, ap.capability].filter(Boolean));
-    };
-    const alwaysBtn = document.createElement("button");
-    alwaysBtn.type = "button";
-    alwaysBtn.className = "btn good";
-    alwaysBtn.textContent = "Always Allow";
-    alwaysBtn.onclick = async () => {
-      await apiPost("/api/tools/approve", { tool: ap.tool, policy: "allow" });
-      await sendChat(lastPromptMessage, [ap.tool]);
-      await refreshTools();
-    };
-    const denyBtn = document.createElement("button");
-    denyBtn.type = "button";
-    denyBtn.className = "btn danger";
-    denyBtn.textContent = "Keep Blocked";
-    denyBtn.onclick = () => { approvalBox.style.display = "none"; };
-    row.appendChild(onceBtn);
-    row.appendChild(alwaysBtn);
-    row.appendChild(denyBtn);
-    approvalBox.appendChild(txt);
-    approvalBox.appendChild(row);
-    approvalBox.style.display = "block";
+    clearInterval(timerId);
+    statusBar.classList.remove("show");
+    sendBtn.disabled = false;
+    activeChatAbort = null;
   }
 }
 
-const chatInp = document.getElementById("chat-input");
-chatInp.addEventListener("input", () => {
-  chatInp.style.height = "auto";
-  chatInp.style.height = Math.min(150, chatInp.scrollHeight) + "px";
+document.getElementById("chat-stop").addEventListener("click", () => {
+  if (activeChatAbort) activeChatAbort.abort();
 });
-chatInp.addEventListener("keydown", (e) => {
+
+const chatInput = document.getElementById("chat-input");
+chatInput.addEventListener("input", () => {
+  chatInput.style.height = "auto";
+  chatInput.style.height = Math.min(chatInput.scrollHeight, 150) + "px";
+});
+chatInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     document.getElementById("chat-form").requestSubmit();
   }
 });
 
-document.getElementById("btn-new-chat").addEventListener("click", async () => {
-  try { await apiPost("/api/chat", { message: "/clear-short" }); } catch (e) {}
-  renderChatWelcome();
-});
-
 document.getElementById("chat-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const inp = document.getElementById("chat-input");
-  const msg = inp.value.trim();
+  const msg = chatInput.value.trim();
   if (!msg) return;
-  inp.value = "";
-  inp.style.height = "auto";
+  const log = document.getElementById("chat-log");
+  if (!chatHistory.length && log.querySelector(".starter-chips")) log.innerHTML = "";
   appendChatBubble(msg, "user");
-  const btn = document.getElementById("chat-send");
-  btn.disabled = true;
+  chatInput.value = "";
+  chatInput.style.height = "auto";
   try { await sendChat(msg, []); }
-  catch (err) { appendChatBubble("Error: " + err.message, "baxx"); }
-  finally { btn.disabled = false; chatInp.focus(); }
+  catch (err) { toast(err.message, "err"); }
 });
 
-renderChatWelcome();
+document.getElementById("btn-new-chat").addEventListener("click", () => {
+  chatHistory = [];
+  saveChatSession();
+  document.getElementById("chat-approval").style.display = "none";
+  renderChatWelcome();
+});
 
 document.getElementById("profile-prompt-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -920,37 +1404,39 @@ document.getElementById("profile-prompt-form").addEventListener("submit", async 
   if (!goal) return;
   try {
     const res = await apiPost("/api/profiles", { mode: "from_prompt", prompt: goal });
+    toast("Created AI profile: " + res.profile.name);
     document.getElementById("profile-goal").value = "";
-    banner("Created & activated AI Profile: " + res.profile.name);
     await refreshProfiles();
     await refreshRagDocs();
-  } catch (err) { banner(err.message, "err"); }
+  } catch (err) { toast(err.message, "err"); }
 });
 
 document.getElementById("profile-manual-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const tools = document.getElementById("prof-tools").value.split(",").map(s => s.trim()).filter(Boolean);
   try {
-    const tools = document.getElementById("prof-tools").value.split(",").map(s => s.trim()).filter(Boolean);
     const res = await apiPost("/api/profiles", {
+      mode: "manual",
       name: document.getElementById("prof-name").value.trim(),
       description: document.getElementById("prof-desc").value.trim(),
       system_prompt: document.getElementById("prof-sys").value.trim(),
       allowed_tools: tools,
-      activate: true,
     });
-    banner("Saved AI Profile: " + res.profile.name);
+    toast("Saved profile: " + res.profile.name);
     await refreshProfiles();
-  } catch (err) { banner(err.message, "err"); }
+    await refreshRagDocs();
+  } catch (err) { toast(err.message, "err"); }
 });
 
 async function refreshRagDocs() {
   try {
     const data = await apiGet("/api/rag");
-    const box = document.getElementById("rag-docs-list");
+    document.getElementById("rag-ns-label").textContent = data.namespace || "(all documents)";
     const docs = data.documents || [];
+    const box = document.getElementById("rag-docs-list");
     box.textContent = docs.length
-      ? ("Indexed in active profile (" + docs.length + "): " + docs.map(d => d.title + " (" + (d.chunks != null ? d.chunks + " chunks" : ((d.char_count || 0) + " chars")) + ")").join(", "))
-      : "No documents indexed in this profile yet.";
+      ? ("Indexed in active profile (" + docs.length + "): " + docs.map(d => d.title + " (" + d.chunks + " chunks)").join(", "))
+      : "No documents indexed in this AI profile yet.";
   } catch (e) {}
 }
 
@@ -961,11 +1447,10 @@ document.getElementById("rag-index-form").addEventListener("submit", async (e) =
       title: document.getElementById("rag-title").value.trim(),
       text: document.getElementById("rag-text").value,
     });
-    banner("Indexed " + res.chunks + " chunk(s) into " + res.source);
-    document.getElementById("rag-title").value = "";
+    toast("Indexed " + res.chunks + " chunk(s) into " + (res.source || "profile docs"));
     document.getElementById("rag-text").value = "";
     await refreshRagDocs();
-  } catch (err) { banner(err.message, "err"); }
+  } catch (err) { toast(err.message, "err"); }
 });
 
 document.getElementById("rag-query-form").addEventListener("submit", async (e) => {
@@ -980,18 +1465,12 @@ document.getElementById("rag-query-form").addEventListener("submit", async (e) =
       return;
     }
     res.results.forEach(r => {
-      const d = document.createElement("div");
-      d.className = "cap-item";
-      const h = document.createElement("strong");
-      h.textContent = r.title + " (score " + r.score + ")";
-      const p = document.createElement("p");
-      p.className = "muted";
-      p.textContent = r.content;
-      d.appendChild(h);
-      d.appendChild(p);
-      box.appendChild(d);
+      const d = document.createElement("div"); d.className = "cap-item";
+      const h = document.createElement("strong"); h.textContent = r.title + " (score " + r.score + ")";
+      const p = document.createElement("p"); p.className = "muted"; p.textContent = r.content;
+      d.appendChild(h); d.appendChild(p); box.appendChild(d);
     });
-  } catch (err) { banner(err.message, "err"); }
+  } catch (err) { toast(err.message, "err"); }
 });
 
 async function refreshNotes() {
@@ -1001,15 +1480,13 @@ async function refreshNotes() {
     box.innerHTML = "";
     (data.notes || []).forEach(n => {
       const b = document.createElement("button");
-      b.type = "button";
-      b.className = "btn";
-      b.style.margin = "0 6px 6px 0";
-      b.textContent = n;
+      b.type = "button"; b.className = "btn"; b.style.margin = "0 6px 6px 0"; b.textContent = n;
       b.onclick = async () => {
-        const nd = await apiGet("/api/notes?name=" + encodeURIComponent(n));
-        const v = document.getElementById("note-viewer");
-        v.style.display = "block";
-        v.textContent = nd.content || "";
+        try {
+          const nd = await apiGet("/api/notes?name=" + encodeURIComponent(n));
+          const v = document.getElementById("note-viewer");
+          v.style.display = "block"; v.textContent = nd.content || "";
+        } catch (err) { toast(err.message, "err"); }
       };
       box.appendChild(b);
     });
@@ -1024,9 +1501,9 @@ document.getElementById("note-save-form").addEventListener("submit", async (e) =
       content: document.getElementById("note-content").value,
       append: document.getElementById("note-append").checked,
     });
-    banner(res.message || "Note saved.");
+    toast(res.message || "Note saved.");
     await refreshNotes();
-  } catch (err) { banner(err.message, "err"); }
+  } catch (err) { toast(err.message, "err"); }
 });
 
 document.getElementById("btn-note-search").addEventListener("click", async () => {
@@ -1038,7 +1515,7 @@ document.getElementById("btn-note-search").addEventListener("click", async () =>
     v.textContent = (res.matches || []).length
       ? res.matches.map(m => m.note + ": " + m.snippet).join("\n")
       : "No matching notes found.";
-  } catch (err) { banner(err.message, "err"); }
+  } catch (err) { toast(err.message, "err"); }
 });
 
 document.getElementById("research-form").addEventListener("submit", async (e) => {
@@ -1047,62 +1524,40 @@ document.getElementById("research-form").addEventListener("submit", async (e) =>
   if (!q) return;
   const out = document.getElementById("research-out");
   out.innerHTML = "";
-  const spin = document.createElement("div");
-  spin.className = "thinking-dots";
+  const spin = document.createElement("div"); spin.className = "thinking-dots";
   spin.innerHTML = "<span></span><span></span><span></span>";
-  const lbl = document.createElement("span");
-  lbl.style.marginLeft = "8px"; lbl.style.background = "transparent"; lbl.style.width = "auto"; lbl.style.height = "auto";
+  const lbl = document.createElement("span"); lbl.style.marginLeft = "8px";
   lbl.textContent = "Searching live web & verifying sources…";
-  spin.appendChild(lbl);
-  out.appendChild(spin);
+  spin.appendChild(lbl); out.appendChild(spin);
   try {
     const res = await apiPost("/api/research", {
       query: q,
       deep: document.getElementById("research-deep").checked,
     });
     out.innerHTML = "";
-    const panel = document.createElement("div");
-    panel.className = "msg baxx";
-    panel.style.maxWidth = "100%";
-    const head = document.createElement("div");
-    head.className = "msg-head";
-    const title = document.createElement("span");
-    title.className = "msg-role";
-    title.textContent = "Grounded Research Summary";
-    head.appendChild(title);
-    head.appendChild(makeCopyButton(() => res.answer || "", "Copy answer"));
-    panel.appendChild(head);
-    panel.appendChild(renderMarkdownSafe(res.answer || "(no answer)"));
+    const panel = document.createElement("div"); panel.className = "msg baxx"; panel.style.maxWidth = "100%";
+    const head = document.createElement("div"); head.className = "msg-head";
+    const title = document.createElement("span"); title.className = "msg-role"; title.textContent = "Grounded Research Summary";
+    head.appendChild(title); head.appendChild(makeCopyButton(() => res.answer || "", "Copy answer"));
+    panel.appendChild(head); panel.appendChild(renderMarkdownSafe(res.answer || "(no answer)"));
     out.appendChild(panel);
 
     const srcs = (res.sources || []).filter(s => s.url && /^https?:\/\//i.test(s.url));
     if (srcs.length) {
-      const grid = document.createElement("div");
-      grid.className = "source-grid";
+      const grid = document.createElement("div"); grid.className = "source-grid";
       srcs.forEach((s, idx) => {
-        const a = document.createElement("a");
-        a.className = "source-card";
-        a.href = s.url;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        const top = document.createElement("div");
-        top.className = "muted";
-        top.style.fontSize = "0.75rem";
+        const a = document.createElement("a"); a.className = "source-card";
+        a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+        const top = document.createElement("div"); top.className = "muted"; top.style.fontSize = "0.75rem";
         try { top.textContent = "S" + (idx + 1) + " • " + new URL(s.url).hostname; }
         catch (err) { top.textContent = "S" + (idx + 1); }
         const st = document.createElement("strong");
-        st.style.display = "block";
-        st.style.fontSize = "0.86rem";
-        st.style.marginTop = "2px";
+        st.style.display = "block"; st.style.fontSize = "0.86rem"; st.style.marginTop = "2px";
         st.textContent = s.title || s.url;
-        a.appendChild(top);
-        a.appendChild(st);
+        a.appendChild(top); a.appendChild(st);
         if (s.snippet) {
-          const sn = document.createElement("div");
-          sn.className = "muted";
-          sn.style.fontSize = "0.78rem";
-          sn.style.marginTop = "4px";
-          sn.textContent = s.snippet.slice(0, 120);
+          const sn = document.createElement("div"); sn.className = "muted"; sn.style.fontSize = "0.78rem";
+          sn.style.marginTop = "4px"; sn.textContent = s.snippet.slice(0, 120);
           a.appendChild(sn);
         }
         grid.appendChild(a);
@@ -1115,73 +1570,38 @@ document.getElementById("research-form").addEventListener("submit", async (e) =>
 function renderProposal(prop) {
   currentProposal = prop;
   const card = document.getElementById("proposal-card");
-  card.innerHTML = "";
-  card.style.display = "block";
-
-  const h = document.createElement("h2");
-  h.textContent = "Review Before Installing: " + (prop.tool_name || prop.baxx_tool || "tool");
-  const badge = document.createElement("span");
-  badge.className = tierBadgeClass(prop.trust_tier);
+  card.innerHTML = ""; card.style.display = "block";
+  const h = document.createElement("h2"); h.textContent = "Review Before Installing: " + (prop.tool_name || prop.baxx_tool || "tool");
+  const badge = document.createElement("span"); badge.className = tierBadgeClass(prop.trust_tier);
   badge.textContent = (prop.trust_label || "Offline & Read-Only") + " — " + (prop.trust_summary || "");
-
-  const pDesc = document.createElement("p");
-  pDesc.className = "muted";
+  const pDesc = document.createElement("p"); pDesc.className = "muted";
   pDesc.textContent = "Type: " + (prop.detected_kind || "python") + " • " + (prop.description || "");
-
-  const nameRow = document.createElement("div");
-  nameRow.style.margin = "10px 0";
-  const nameInp = document.createElement("input");
-  nameInp.id = "prop-name";
-  nameInp.type = "text";
-  nameInp.value = prop.tool_name || "";
+  const nameRow = document.createElement("div"); nameRow.style.margin = "10px 0";
+  const nameInp = document.createElement("input"); nameInp.id = "prop-name"; nameInp.type = "text"; nameInp.value = prop.tool_name || "";
   nameRow.appendChild(nameInp);
-
-  card.appendChild(h);
-  card.appendChild(badge);
-  card.appendChild(pDesc);
+  card.appendChild(h); card.appendChild(badge); card.appendChild(pDesc);
 
   const warns = (prop.plain_warnings && prop.plain_warnings.length) ? prop.plain_warnings : (prop.security_warnings || []);
   if (warns.length) {
-    const wBox = document.createElement("div");
-    wBox.className = "cap-item";
-    wBox.style.borderColor = "var(--amber)";
-    wBox.textContent = "Safety summary: " + warns.join(" • ");
-    card.appendChild(wBox);
+    const wBox = document.createElement("div"); wBox.className = "cap-item"; wBox.style.borderColor = "var(--amber)";
+    wBox.textContent = "Safety summary: " + warns.join(" • "); card.appendChild(wBox);
   }
-
-  const caps = document.createElement("div");
-  caps.className = "cap-list";
-  const funcs = prop.exported_functions && prop.exported_functions.length
-    ? prop.exported_functions
-    : (prop.proposed_capabilities || []).map(n => ({ name: n, args: [], doc: "" }));
+  const caps = document.createElement("div"); caps.className = "cap-list";
+  const funcs = prop.exported_functions && prop.exported_functions.length ? prop.exported_functions : (prop.proposed_capabilities || []).map(n => ({ name: n, args: [], doc: "" }));
   funcs.forEach(c => {
-    const item = document.createElement("div");
-    item.className = "cap-item";
+    const item = document.createElement("div"); item.className = "cap-item";
     item.textContent = c.name + " (" + (c.args || []).join(", ") + ")" + (c.doc ? (" — " + c.doc) : "");
     caps.appendChild(item);
   });
-  card.appendChild(caps);
+  card.appendChild(caps); card.appendChild(nameRow);
 
-  card.appendChild(nameRow);
-
-  const opts = document.createElement("div");
-  opts.className = "row";
-  opts.style.marginBottom = "10px";
+  const opts = document.createElement("div"); opts.className = "row"; opts.style.marginBottom = "10px";
   opts.innerHTML = '<label class="muted"><input id="prop-deps" type="checkbox" checked> Install dependencies in private .venv</label>'
     + '<label class="muted"><input id="prop-smoke" type="checkbox" checked> Run automatic sandboxed startup check</label>';
   card.appendChild(opts);
-  if (prop.dependencies && prop.dependencies.length) {
-    const depNote = document.createElement("p");
-    depNote.className = "muted";
-    depNote.textContent = "Packages to install privately: " + prop.dependencies.slice(0, 8).join(", ");
-    card.appendChild(depNote);
-  }
 
-  const btns = document.createElement("div");
-  btns.className = "row";
-  const installBtn = document.createElement("button");
-  installBtn.type = "button";
-  installBtn.className = "btn good";
+  const btns = document.createElement("div"); btns.className = "row";
+  const installBtn = document.createElement("button"); installBtn.type = "button"; installBtn.className = "btn good";
   installBtn.textContent = "Install Safely (Blocked Until Approved)";
   installBtn.onclick = async () => {
     installBtn.disabled = true;
@@ -1193,25 +1613,18 @@ function renderProposal(prop) {
         install_deps: document.getElementById("prop-deps").checked,
         run_smoke_test: document.getElementById("prop-smoke").checked,
       });
-      card.style.display = "none";
-      currentProposal = null;
-      banner("Installed " + res.tool + " (" + (res.smoke_test && res.smoke_test.ok ? "smoke test passed" : "ready for permission") + "). Choose 'Ask before running' or 'Always allowed' below.");
+      card.style.display = "none"; currentProposal = null;
+      toast("Installed " + res.tool + " (" + (res.smoke_test && res.smoke_test.ok ? "smoke test passed" : "ready for permission") + ").");
       await refreshTools();
-    } catch (err) { banner(err.message, "err"); }
+    } catch (err) { toast(err.message, "err"); }
     finally { installBtn.disabled = false; }
   };
-  const cancelBtn = document.createElement("button");
-  cancelBtn.type = "button";
-  cancelBtn.className = "btn";
-  cancelBtn.textContent = "Cancel";
+  const cancelBtn = document.createElement("button"); cancelBtn.type = "button"; cancelBtn.className = "btn"; cancelBtn.textContent = "Cancel";
   cancelBtn.onclick = async () => {
-    await apiPost("/api/repo/cancel", { staging_id: prop.staging_id });
-    card.style.display = "none";
-    currentProposal = null;
+    try { await apiPost("/api/repo/cancel", { staging_id: prop.staging_id }); } catch (e) {}
+    card.style.display = "none"; currentProposal = null;
   };
-  btns.appendChild(installBtn);
-  btns.appendChild(cancelBtn);
-  card.appendChild(btns);
+  btns.appendChild(installBtn); btns.appendChild(cancelBtn); card.appendChild(btns);
 }
 
 async function refreshCatalog() {
@@ -1223,39 +1636,24 @@ async function refreshCatalog() {
   if (packGrid) {
     packGrid.innerHTML = "";
     (data.packs || []).forEach(pack => {
-      const card = document.createElement("div");
-      card.className = "cap-item";
-      const h = document.createElement("strong");
-      h.textContent = (pack.title || pack.name) + " [mcp:" + pack.name + "]";
-      const b = document.createElement("span");
-      b.className = tierBadgeClass(pack.trust_tier);
-      b.style.marginLeft = "8px";
+      const card = document.createElement("div"); card.className = "cap-item";
+      const h = document.createElement("strong"); h.textContent = (pack.title || pack.name) + " [mcp:" + pack.name + "]";
+      const b = document.createElement("span"); b.className = tierBadgeClass(pack.trust_tier); b.style.marginLeft = "8px";
       b.textContent = pack.trust_label || "Offline & Read-Only";
-      const d = document.createElement("p");
-      d.className = "muted";
-      d.textContent = pack.description;
-      const toolsLine = document.createElement("p");
-      toolsLine.className = "muted";
-      toolsLine.style.fontSize = "12px";
+      const d = document.createElement("p"); d.className = "muted"; d.textContent = pack.description;
+      const toolsLine = document.createElement("p"); toolsLine.className = "muted"; toolsLine.style.fontSize = "0.78rem";
       toolsLine.textContent = "Tools: " + ((pack.tools_preview || []).join(", ") || "discovered on connect");
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn primary";
-      btn.textContent = "Add MCP (Locked)";
+      const btn = document.createElement("button"); btn.type = "button"; btn.className = "btn primary"; btn.textContent = "Add MCP (Locked)";
       btn.onclick = async () => {
-        btn.disabled = true;
+        btn.disabled = true; btn.textContent = "Adding…";
         try {
           const res = await apiPost("/api/catalog/install-mcp", { pack_id: pack.id });
-          banner("Added " + res.tool + " (locked by default). Choose 'Ask before running' or 'Always allowed' below.");
+          toast("Added " + res.tool + " (locked by default). Choose permission below.");
           await refreshTools();
-        } catch (err) { banner(err.message, "err"); }
-        finally { btn.disabled = false; }
+        } catch (err) { toast(err.message, "err"); }
+        finally { btn.disabled = false; btn.textContent = "Add MCP (Locked)"; }
       };
-      card.appendChild(h);
-      card.appendChild(b);
-      card.appendChild(d);
-      card.appendChild(toolsLine);
-      card.appendChild(btn);
+      card.appendChild(h); card.appendChild(b); card.appendChild(d); card.appendChild(toolsLine); card.appendChild(btn);
       packGrid.appendChild(card);
     });
   }
@@ -1263,58 +1661,49 @@ async function refreshCatalog() {
   const grid = document.getElementById("catalog-grid");
   grid.innerHTML = "";
   (data.entries || []).forEach(item => {
-    const card = document.createElement("div");
-    card.className = "cap-item";
-    const h = document.createElement("strong");
-    h.textContent = item.name + " [" + item.category + "]";
-    const b = document.createElement("span");
-    b.className = tierBadgeClass(item.trust_tier);
-    b.style.marginLeft = "8px";
+    const card = document.createElement("div"); card.className = "cap-item";
+    const h = document.createElement("strong"); h.textContent = item.name + " [" + item.category + "]";
+    const b = document.createElement("span"); b.className = tierBadgeClass(item.trust_tier); b.style.marginLeft = "8px";
     b.textContent = item.trust_label || (item.trust_tier === "network" ? "Needs Internet Access" : "Offline & Read-Only");
-    const d = document.createElement("p");
-    d.className = "muted";
-    d.textContent = item.description;
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "btn primary";
-    btn.textContent = "Fetch & Review";
+    const d = document.createElement("p"); d.className = "muted"; d.textContent = item.description;
+    const btn = document.createElement("button"); btn.type = "button"; btn.className = "btn primary"; btn.textContent = "Fetch & Review";
     btn.onclick = async () => {
-      btn.disabled = true;
+      btn.disabled = true; btn.textContent = "Fetching…";
       try {
         const res = await apiPost("/api/repo/fetch-url", { catalog_id: item.id });
         renderProposal(res.proposal);
         document.getElementById("proposal-card").scrollIntoView({ behavior: "smooth" });
-      } catch (err) { banner(err.message, "err"); }
-      finally { btn.disabled = false; }
+      } catch (err) { toast(err.message, "err"); }
+      finally { btn.disabled = false; btn.textContent = "Fetch & Review"; }
     };
-    card.appendChild(h);
-    card.appendChild(b);
-    card.appendChild(d);
-    card.appendChild(btn);
+    card.appendChild(h); card.appendChild(b); card.appendChild(d); card.appendChild(btn);
     grid.appendChild(card);
   });
 }
 
 document.getElementById("catalog-search").addEventListener("input", () => { refreshCatalog(); });
 document.getElementById("catalog-cat").addEventListener("change", () => { refreshCatalog(); });
+document.getElementById("tools-filter").addEventListener("input", (e) => {
+  lastToolsFilter = e.target.value.trim().toLowerCase();
+  renderInstalledTools(cachedTools);
+});
 
 document.getElementById("github-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const url = document.getElementById("github-url").value.trim();
   if (!url) return;
   try {
-    banner("Fetching repository archive cleanly…");
+    toast("Fetching repository archive cleanly…");
     const res = await apiPost("/api/repo/fetch-url", { url });
     renderProposal(res.proposal);
-  } catch (err) { banner(err.message, "err"); }
+  } catch (err) { toast(err.message, "err"); }
 });
 
 document.getElementById("upload-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = document.getElementById("upload-file").files[0];
-  if (!f) { banner("Please choose a .zip or .tar.gz file first.", "err"); return; }
-  const fd = new FormData();
-  fd.append("archive", f);
+  if (!f) { toast("Please choose a .zip or .tar.gz file first.", "err"); return; }
+  const fd = new FormData(); fd.append("archive", f);
   try {
     const res = await fetch("/api/repo/inspect", {
       method: "POST", credentials: "same-origin",
@@ -1323,165 +1712,174 @@ document.getElementById("upload-form").addEventListener("submit", async (e) => {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Upload failed");
     renderProposal(data.proposal);
-  } catch (err) { banner(err.message, "err"); }
+  } catch (err) { toast(err.message, "err"); }
 });
 
-async function refreshTools() {
-  const data = await apiGet("/api/tools");
+function renderInstalledTools(tools) {
   const list = document.getElementById("installed-tools");
   list.innerHTML = "";
-  const tools = data.tools || [];
-  if (!tools.length) {
-    list.innerHTML = '<p class="muted">No custom tools installed yet. Pick one from the directory above!</p>';
+  const badgeT = document.getElementById("badge-tools");
+  if (badgeT) badgeT.textContent = String((tools || []).length);
+
+  const visible = (tools || []).filter(t => !lastToolsFilter || String(t.name || "").toLowerCase().includes(lastToolsFilter) || String(t.description || "").toLowerCase().includes(lastToolsFilter));
+  if (!visible.length) {
+    list.innerHTML = '<p class="muted">No matching tools found.</p>';
+    return;
   }
-  tools.forEach(t => {
-    const box = document.createElement("div");
-    box.className = "cap-item";
-    const top = document.createElement("div");
-    top.className = "row";
-    top.style.justifyContent = "space-between";
+
+  visible.forEach(t => {
+    const box = document.createElement("div"); box.className = "cap-item"; box.style.marginBottom = "8px";
+    const top = document.createElement("div"); top.className = "row"; top.style.justifyContent = "space-between";
     const left = document.createElement("div");
-    const title = document.createElement("strong");
-    title.textContent = t.name;
-    const badge = document.createElement("span");
-    badge.className = tierBadgeClass(t.trust_tier);
-    badge.style.marginLeft = "8px";
-    badge.textContent = t.trust_label || "Offline & Read-Only";
-    const perm = document.createElement("span");
-    perm.className = "pill";
-    perm.style.marginLeft = "6px";
+    const title = document.createElement("strong"); title.textContent = t.name;
+    const badge = document.createElement("span"); badge.className = tierBadgeClass(t.trust_tier);
+    badge.style.marginLeft = "8px"; badge.textContent = t.trust_label || "Offline & Read-Only";
+    const perm = document.createElement("span"); perm.className = "pill"; perm.style.marginLeft = "6px";
     perm.textContent = t.permission_label || t.permission || "deny";
-    left.appendChild(title);
-    left.appendChild(badge);
-    left.appendChild(perm);
+    left.appendChild(title); left.appendChild(badge); left.appendChild(perm);
 
-    const actions = document.createElement("div");
-    actions.className = "row";
-
-    const sel = document.createElement("select");
-    sel.style.width = "auto";
+    const actions = document.createElement("div"); actions.className = "row";
+    const prevPerm = t.permission || "deny";
+    const sel = document.createElement("select"); sel.style.width = "auto";
     [["deny", "Blocked (off)"], ["ask", "Ask before running"], ["allow", "Always allowed"]].forEach(([val, lbl]) => {
-      const o = document.createElement("option");
-      o.value = val; o.textContent = lbl;
-      if ((t.permission || "deny") === val) o.selected = true;
+      const o = document.createElement("option"); o.value = val; o.textContent = lbl;
+      if (prevPerm === val) o.selected = true;
       sel.appendChild(o);
     });
     sel.onchange = async () => {
-      if (sel.value === "deny") {
-        await apiPost("/api/tools/deny", { tool: t.name });
-      } else {
-        await apiPost("/api/tools/approve", { tool: t.name, policy: sel.value });
-      }
-      banner("Updated permission for " + t.name);
-      await refreshTools();
+      const nextVal = sel.value;
+      sel.disabled = true;
+      try {
+        if (nextVal === "deny") await apiPost("/api/tools/deny", { tool: t.name });
+        else await apiPost("/api/tools/approve", { tool: t.name, policy: nextVal });
+        toast("Updated permission for " + t.name + " → " + nextVal);
+        await refreshTools();
+      } catch (err) {
+        sel.value = prevPerm;
+        toast(t.name + ": " + err.message, "err", 9000);
+      } finally { sel.disabled = false; }
     };
     actions.appendChild(sel);
 
     if (t.installed_from_repo || String(t.name || "").startsWith("mcp:")) {
       const smokeBtn = document.createElement("button");
-      smokeBtn.type = "button";
-      smokeBtn.className = "btn";
-      smokeBtn.textContent = "Test Tool";
+      smokeBtn.type = "button"; smokeBtn.className = "btn"; smokeBtn.textContent = "Test Tool";
       smokeBtn.onclick = async () => {
-        const res = await apiPost("/api/tools/smoke-test", { tool: t.name });
-        const count = (res.discovered_tools || []).length;
-        banner(res.ok ? (t.name + " test passed: " + count + " capability(s) ready") : (res.error || "Test failed"), res.ok ? "ok" : "err");
+        smokeBtn.disabled = true; smokeBtn.textContent = "Testing…";
+        try {
+          const res = await apiPost("/api/tools/smoke-test", { tool: t.name });
+          const count = (res.discovered_tools || []).length;
+          toast(res.ok ? (t.name + " passed: " + count + " tool(s) ready") : (res.error || "Test failed"), res.ok ? "ok" : "err");
+        } catch (err) { toast(err.message, "err"); }
+        finally { smokeBtn.disabled = false; smokeBtn.textContent = "Test Tool"; }
       };
       actions.appendChild(smokeBtn);
 
       if (t.installed_from_repo && !t.isolated_venv) {
         const envBtn = document.createElement("button");
-        envBtn.type = "button";
-        envBtn.className = "btn primary";
-        envBtn.textContent = "Install Deps (.venv)";
+        envBtn.type = "button"; envBtn.className = "btn primary"; envBtn.textContent = "Install Deps (.venv)";
         envBtn.onclick = async () => {
           envBtn.disabled = true;
           try {
             const res = await apiPost("/api/tools/provision-env", { tool: t.name });
-            banner("Private .venv ready for " + t.name + " (" + (res.installed_packages || []).length + " packages)");
+            toast("Private .venv ready for " + t.name + " (" + (res.installed_packages || []).length + " packages)");
             await refreshTools();
-          } catch (err) { banner(err.message, "err"); }
+          } catch (err) { toast(err.message, "err"); }
           finally { envBtn.disabled = false; }
         };
         actions.appendChild(envBtn);
       }
 
       const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "btn danger";
-      delBtn.textContent = "Uninstall";
+      delBtn.type = "button"; delBtn.className = "btn danger"; delBtn.textContent = "Uninstall";
       delBtn.onclick = async () => {
-        await apiPost("/api/tools/uninstall", { tool: t.name });
-        banner("Uninstalled " + t.name);
-        await refreshTools();
+        delBtn.disabled = true;
+        try {
+          await apiPost("/api/tools/uninstall", { tool: t.name });
+          toast("Uninstalled " + t.name);
+          await refreshTools();
+        } catch (err) { toast(err.message, "err"); delBtn.disabled = false; }
       };
       actions.appendChild(delBtn);
     } else {
-      const bi = document.createElement("span");
-      bi.className = "pill";
-      bi.textContent = "Built-in";
+      const bi = document.createElement("span"); bi.className = "pill"; bi.textContent = "Built-in";
       actions.appendChild(bi);
     }
 
-    top.appendChild(left);
-    top.appendChild(actions);
-    box.appendChild(top);
+    top.appendChild(left); top.appendChild(actions); box.appendChild(top);
+    if (Array.isArray(t.capabilities) && t.capabilities.length) {
+      const capsRow = document.createElement("div");
+      capsRow.className = "muted";
+      capsRow.style.fontSize = "0.78rem";
+      capsRow.style.marginTop = "6px";
+      capsRow.textContent = "Capabilities: " + t.capabilities.map(c => c.split(":").pop()).join(", ");
+      box.appendChild(capsRow);
+    }
     list.appendChild(box);
   });
+}
 
+async function refreshTools() {
+  const data = await apiGet("/api/tools");
+  cachedTools = data.tools || [];
+  renderInstalledTools(cachedTools);
   try {
     const aud = await apiGet("/api/audit");
-    const abox = document.getElementById("audit-list");
-    abox.innerHTML = "";
-    (aud.events || []).slice(0, 12).forEach(ev => {
-      const row = document.createElement("div");
-      row.className = "muted";
-      row.textContent = (ev.event || "") + " • " + (ev.tool || "") + " • " + (ev.outcome || "") + " (" + (ev.reason || "") + ")";
-      abox.appendChild(row);
-    });
+    renderAuditTail(aud.events || []);
   } catch (e) {}
 }
 
 document.getElementById("btn-install-engine").addEventListener("click", async () => {
   const b = document.getElementById("btn-install-engine");
-  b.disabled = true;
+  b.disabled = true; b.textContent = "Installing Engine…";
   try {
-    banner("Downloading prebuilt llama-server engine…");
     const res = await apiPost("/api/setup/install-engine", {});
-    banner(res.already_installed ? ("Engine already installed at " + res.path) : ("Engine installed at " + res.path));
+    toast("Engine ready (" + (res.path || "installed") + ")");
     await refreshHealthAndSetup();
-  } catch (err) { banner(err.message, "err"); }
-  finally { b.disabled = false; }
+  } catch (err) { toast(err.message, "err"); }
+  finally { b.disabled = false; b.textContent = "Install Local Engine (llama-server)"; }
 });
 
 document.getElementById("btn-download-model").addEventListener("click", async () => {
   const b = document.getElementById("btn-download-model");
-  const modelId = document.getElementById("model-select").value;
-  b.disabled = true;
+  b.disabled = true; b.textContent = "Downloading Model…";
   try {
-    banner("Downloading local AI model (this may take a few minutes)…");
-    const res = await apiPost("/api/setup/download-model", { model_id: modelId });
-    banner("Model ready: " + res.path);
+    const mid = document.getElementById("model-select").value;
+    toast("Downloading local model " + mid + "…");
+    const res = await apiPost("/api/setup/download-model", { model_id: mid });
+    toast("Downloaded model cleanly (" + Math.round((res.bytes || 0) / 1048576) + " MB)");
     await refreshHealthAndSetup();
-  } catch (err) { banner(err.message, "err"); }
-  finally { b.disabled = false; }
+  } catch (err) { toast(err.message, "err"); }
+  finally { b.disabled = false; b.textContent = "Download Selected Model"; }
 });
 
 document.getElementById("btn-shutdown").addEventListener("click", async () => {
   try {
     await apiPost("/api/ui/shutdown", {});
-    document.body.innerHTML = '<div style="padding:40px; text-align:center;"><h2>Baxx Web UI Locked &amp; Closed</h2><p>You can close this browser tab.</p></div>';
-  } catch (err) { banner(err.message, "err"); }
+    if (eventSource) eventSource.close();
+    toast("Baxx Workbench closed & locked cleanly. You may close this browser tab.");
+  } catch (err) { toast(err.message, "err"); }
 });
 
-(async function init() {
-  await Promise.allSettled([
+(async () => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(CHAT_STORAGE_KEY) || "[]");
+    if (Array.isArray(saved) && saved.length) {
+      chatHistory = saved;
+      saved.forEach(item => createBubbleElement(item.who, item.text, item.metaText || ""));
+    } else {
+      renderChatWelcome();
+    }
+  } catch (e) { renderChatWelcome(); }
+
+  connectEventStream();
+  await Promise.all([
     refreshHealthAndSetup(),
     refreshProfiles(),
-    refreshCatalog(),
-    refreshTools(),
     refreshRagDocs(),
     refreshNotes(),
+    refreshCatalog(),
+    refreshTools(),
   ]);
 })();
 </script>
