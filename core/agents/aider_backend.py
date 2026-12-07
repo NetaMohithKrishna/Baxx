@@ -274,6 +274,7 @@ class AiderBackend(AgentBackend):
 
         deadline = time.time() + timeout
         failures: list[str] = []
+        has_cloud = any(e.provider.api_key_env is not None for e in resolution.entries)
 
         for entry in resolution.entries:
             remaining = int(deadline - time.time())
@@ -283,7 +284,7 @@ class AiderBackend(AgentBackend):
                 )
                 continue
 
-            if self.skip_local_on_retry and entry.provider.api_key_env is None:
+            if self.skip_local_on_retry and has_cloud and entry.provider.api_key_env is None:
                 failures.append(
                     f"{entry.provider.name}:{entry.model.id} "
                     "(local skipped on retry)"

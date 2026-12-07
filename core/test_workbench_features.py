@@ -1152,6 +1152,30 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                 ex = AgentExecutor(workspace=ws, interactive=False, dry_run=True)
                 res_code = ex._run_tests_for_targets(["snake.py"], TodoKind.CODE)
                 self.assertTrue(res_code.passed, res_code.output)
+
+                # Test target extraction prioritizes matching module stem over unrelated *.py
+                (ws / "other.py").write_text("import nonexistent_pkg\n", encoding="utf-8")
+                t_targets = ex._extract_target_files("Create tests in test_snake.py", kind=TodoKind.TEST)
+                self.assertEqual(t_targets[0], "test_snake.py")
+                self.assertIn("snake.py", t_targets)
+                self.assertNotIn("other.py", t_targets)
+
+                # Local-only mode still retries using local provider even if skip_local_on_retry=True
+                from core.agents.aider_backend import AiderBackend
+                from core.agents.base import AgentResult
+                ab = AiderBackend(chain="fix", skip_local_on_retry=True)
+                local_entry = SimpleNamespace(
+                    provider=SimpleNamespace(name="local", api_key_env=None),
+                    model=SimpleNamespace(id="baxx-local-qwen2.5-7b"),
+                )
+                with patch.object(ab, "_get_resolver") as mock_res:
+                    mock_res.return_value.resolve.return_value = SimpleNamespace(
+                        entries=[local_entry], rejections=[],
+                    )
+                    with patch.object(ab, "_run_single_aider", return_value=AgentResult(ok=True, agent="aider", task="t", output="Applied edit")) as mock_single:
+                        r_retry = ab.run("fix it", cwd=str(ws), files=["snake.py"])
+                self.assertTrue(r_retry.ok)
+                mock_single.assert_called_once()
             finally:
                 b.shutdown()
 

@@ -78,7 +78,9 @@ class ExecutionResult:
                 f"({item.status.value})"
             )
             if item.error:
-                lines.append(f"      error: {item.error[:200]}")
+                err_txt = item.error.strip()
+                snippet = err_txt if len(err_txt) <= 280 else ("…" + err_txt[-280:])
+                lines.append(f"      error: {snippet}")
         return "\n".join(lines)
 
 
@@ -261,11 +263,22 @@ class AgentExecutor:
             has_existing = any((self.workspace / v).exists() for v in valid)
 
             if is_test_task:
-                # Authoring tests needs both existing tests and module sources.
-                for pattern in ("test_*.py", "*.py"):
-                    for f in sorted(self.workspace.glob(pattern)):
-                        if f.name not in valid:
-                            valid.append(f.name)
+                # Prefer matching module under test (e.g. test_snake_game.py -> snake_game.py)
+                matched_mods: list[str] = []
+                for v in list(valid):
+                    bn = Path(v).name
+                    stem = bn[5:-3] if bn.startswith("test_") and bn.endswith(".py") else (bn[:-8] if bn.endswith("_test.py") else "")
+                    if stem:
+                        cand_mod = f"{stem}.py"
+                        if (self.workspace / cand_mod).is_file() and cand_mod not in valid:
+                            matched_mods.append(cand_mod)
+                if matched_mods:
+                    valid.extend(matched_mods)
+                else:
+                    for pattern in ("test_*.py", "*.py"):
+                        for f in sorted(self.workspace.glob(pattern)):
+                            if f.name not in valid:
+                                valid.append(f.name)
             elif has_existing or kind in (TodoKind.FIX, TodoKind.COMPLEX):
                 # Editing existing code: attach test files for verification context.
                 for f in sorted(self.workspace.glob("test_*.py")):
@@ -468,6 +481,14 @@ class AgentExecutor:
         # the failure, and pass it as part of the aider task. Without
         # this, aider receives only "Fix bug in X" which is too vague.
         aider_task = item.description
+        if item.kind == TodoKind.CODE and any(f.endswith(".py") for f in self._extract_target_files(item.description, kind=item.kind)):
+            low_desc = (item.description or "").lower()
+            if "pygame" not in low_desc and "flask" not in low_desc and "fastapi" not in low_desc:
+                aider_task = (
+                    f"{item.description}\n\n"
+                    "Use Python standard library only (no pygame or uninstalled third-party packages), "
+                    "and guard interactive loops under `if __name__ == '__main__':` so unit tests can import cleanly."
+                )
         if item.kind == TodoKind.FIX:
             pre_test = self._run_tests()
             pre_output = (pre_test.output or "").strip()
