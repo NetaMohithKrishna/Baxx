@@ -105,6 +105,10 @@ class QuotaTracker:
         }
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        try:
+            tmp.chmod(0o600)
+        except OSError:
+            pass
         tmp.replace(self.path)
 
     def _get(self, name: str) -> ProviderQuota:

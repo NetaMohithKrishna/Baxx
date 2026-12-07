@@ -1179,6 +1179,28 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
             finally:
                 b.shutdown()
 
+    def test_restricted_file_permissions(self):
+        import stat
+        from core.installer.catalog import _build_pack_config, get_mcp_pack
+        from core.providers.quota import QuotaTracker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            q_path = ws / "providers" / "quota.json"
+            qt = QuotaTracker(path=q_path)
+            qt.record("groq")
+            self.assertTrue(q_path.exists())
+            self.assertEqual(stat.S_IMODE(q_path.stat().st_mode), 0o600)
+
+            pack = get_mcp_pack("mcp_sqlite_npx")
+            self.assertIsNotNone(pack)
+            with patch("core.installer.catalog.shutil.which", return_value="/usr/bin/npx"):
+                cfg = _build_pack_config(pack, ws, enabled=False, cache_dir=ws / "npm_cache")
+            db_path = ws / "data" / "databases" / "workspace.db"
+            self.assertTrue(db_path.exists())
+            self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
+            self.assertIn(str(db_path), cfg.command)
+
 
 if __name__ == "__main__":
     unittest.main()

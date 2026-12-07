@@ -287,7 +287,19 @@ def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool, cache
         npx_bin = shutil.which("npx")
         if not npx_bin:
             raise ValueError("npx is not installed on this machine; Node.js/npm is required for npx MCP packs.")
-        target_arg = str((root / str(pack.get("db_file") or pack.get("ro_subpath") or ".")).resolve())
+        db_rel = str(pack.get("db_file") or "").strip()
+        if db_rel:
+            db_path = (root / db_rel).resolve()
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            if not db_path.exists():
+                db_path.touch()
+            try:
+                db_path.chmod(0o600)
+            except OSError:
+                pass
+            target_arg = str(db_path)
+        else:
+            target_arg = str((root / str(pack.get("ro_subpath") or ".")).resolve())
         pkg = str(pack["package"])
         bin_name = str(pack.get("bin_name") or "").strip()
         if bin_name:
