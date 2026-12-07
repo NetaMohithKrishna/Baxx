@@ -1102,7 +1102,12 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                 self.assertIn("3", out)
 
                 db_dir = ws / "dbs"
-                with patch.dict(os.environ, {"BAXX_DB_DIR": str(db_dir)}):
+                db_dir.mkdir(parents=True, exist_ok=True)
+                sql_cfg = mcp.get_server("sqlite_db")
+                sql_cfg.env["BAXX_DB_DIR"] = str(db_dir)
+                sql_cfg.rw_paths = [str(db_dir)]
+                mcp.add_server(sql_cfg)
+                if True:
                     ok_ct, out_ct, rt_ct = b._try_mcp_tool_call(
                         "Create a table tasks in demo.db with id integer primary key, title text, done integer and insert 2 rows",
                         None,
@@ -1113,11 +1118,29 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     self.assertTrue(parsed_ct.get("created"))
                     self.assertEqual(parsed_ct.get("inserted_count"), 2)
 
+                    # Re-running the same create+insert prompt must auto-increment PK without IntegrityError
+                    ok_ct2, out_ct2, _ = b._try_mcp_tool_call(
+                        "Create a table tasks in demo.db with id integer primary key, title text, done integer and insert 2 rows",
+                        None,
+                    )
+                    self.assertTrue(ok_ct2, out_ct2)
+                    self.assertEqual(json.loads(out_ct2).get("inserted_count"), 2)
+
                     ok_q, out_q, rt_q = b._try_mcp_tool_call("Query all rows from tasks in demo.db", None)
                     self.assertTrue(ok_q)
                     self.assertEqual(rt_q, "mcp:sqlite_db")
                     parsed_q = json.loads(out_q)
-                    self.assertEqual(parsed_q.get("count"), 2)
+                    self.assertEqual(parsed_q.get("count"), 4)
+
+                # "Search code for ..." routes to code_intel rather than web research
+                install_mcp_pack(
+                    "code_intel", mcp_manager=mcp, integration_manager=im,
+                    capability_registry=cr, activation_manager=am, permission_policy=gate.policy, auto_approve=True,
+                )
+                buf_sc = io.StringIO()
+                with contextlib.redirect_stdout(buf_sc):
+                    b.handle("Search code for install_mcp_pack")
+                self.assertIn("catalog.py", buf_sc.getvalue())
                 mcp.close_all()
             finally:
                 b.shutdown()

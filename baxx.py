@@ -980,6 +980,17 @@ class Baxx:
             # ------------------------------------------
 
             if intent == "search_request":
+                if re.match(
+                    r"^(?:search\s+(?:the\s+|repo\s+)?code|grep\s+(?:the\s+)?code|find\s+in\s+(?:the\s+)?code)\b",
+                    user_input.strip(),
+                    flags=re.IGNORECASE,
+                ):
+                    mcp_ok, mcp_out, mcp_route = self._try_mcp_tool_call(user_input, request)
+                    if mcp_ok:
+                        request.route = mcp_route
+                        print(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
+                        self._record_turn(user_input, mcp_out)
+                        return
 
                 try:
                     normalized = (
@@ -1602,12 +1613,15 @@ class Baxx:
                 ]
                 if ins_cnt_raw and _can("sqlite_db", "insert_rows"):
                     n_rows = min(max(int(ins_cnt_raw), 1), 10)
+                    has_non_pk = any("PRIMARY KEY" not in c["constraints"] for c in cols_spec)
                     rows_payload: list[dict] = []
                     for idx in range(1, n_rows + 1):
-                        row_obj: dict[str, Any] = {}
+                        row_obj: dict = {}
                         for col in cols_spec:
+                            if col["type"] == "INTEGER" and "PRIMARY KEY" in col["constraints"] and has_non_pk:
+                                continue
                             if col["type"] == "INTEGER":
-                                row_obj[col["name"]] = idx if ("PRIMARY KEY" in col["constraints"] or col["name"].lower() == "id") else (idx % 2)
+                                row_obj[col["name"]] = idx if col["name"].lower() == "id" else (idx % 2)
                             elif col["type"] in ("REAL", "NUMERIC"):
                                 row_obj[col["name"]] = float(idx)
                             else:
