@@ -1142,6 +1142,16 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     b.handle("Search code for install_mcp_pack")
                 self.assertIn("catalog.py", buf_sc.getvalue())
                 mcp.close_all()
+
+                # Scoped coding-agent tests ignore unrelated broken test_calculator.py in agent-sandbox
+                from core.agents.agent_executor import AgentExecutor
+                from core.agents.todo import TodoKind
+
+                (ws / "test_calculator.py").write_text("def test_bad():\n    assert 4 == 6\n", encoding="utf-8")
+                (ws / "snake.py").write_text("def move():\n    return 1\n", encoding="utf-8")
+                ex = AgentExecutor(workspace=ws, interactive=False, dry_run=True)
+                res_code = ex._run_tests_for_targets(["snake.py"], TodoKind.CODE)
+                self.assertTrue(res_code.passed, res_code.output)
             finally:
                 b.shutdown()
 

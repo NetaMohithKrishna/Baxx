@@ -344,6 +344,7 @@ def make_handler(app: BaxxUIApp):
 
             with app._chat_lock:
                 prev_quiet = getattr(app.baxx, "quiet_telemetry", False)
+                prev_web_ui = getattr(app.baxx, "_in_web_ui", False)
                 pol = app.pol
                 prev_confirm = getattr(pol, "confirm_interactive", None) if pol else None
                 rt = getattr(app.baxx, "runtime", None)
@@ -352,6 +353,7 @@ def make_handler(app: BaxxUIApp):
                 prev_llm_gen = getattr(llm_obj, "generate", None) if llm_obj is not None else None
                 mcp_obj = app.mcp
                 prev_mcp_call = getattr(mcp_obj, "call_tool", None) if mcp_obj is not None else None
+                prev_coding_fn = getattr(app.baxx, "_handle_coding_task", None)
 
                 def _web_confirm(tool: str, capability: str | None = None, detail: str = "") -> bool:
                     nonlocal pending_approval
@@ -404,9 +406,15 @@ def make_handler(app: BaxxUIApp):
                     assert prev_llm_gen is not None
                     return prev_llm_gen(prompt, *a, **kw)
 
+                def _coding_hook(prompt_text: str, *a: Any, **kw: Any) -> Any:
+                    _emit("status", {"phase": "agent", "message": "Running autonomous coding agent (planning & editing)…"})
+                    assert prev_coding_fn is not None
+                    return prev_coding_fn(prompt_text, *a, **kw)
+
                 try:
                     _emit("status", {"phase": "routing", "message": "Analyzing prompt & tools…"})
                     app.baxx.quiet_telemetry = True
+                    app.baxx._in_web_ui = True
                     if pol is not None and prev_confirm is not None:
                         pol.confirm_interactive = _web_confirm
                     if emit is not None and prev_rt_start is not None:
@@ -415,11 +423,14 @@ def make_handler(app: BaxxUIApp):
                         mcp_obj.call_tool = _mcp_call_hook
                     if emit is not None and prev_llm_gen is not None:
                         llm_obj.generate = _llm_gen_hook
+                    if emit is not None and prev_coding_fn is not None:
+                        app.baxx._handle_coding_task = _coding_hook
 
                     with contextlib.redirect_stdout(buf):
                         app.baxx.handle(msg)
                 finally:
                     app.baxx.quiet_telemetry = prev_quiet
+                    app.baxx._in_web_ui = prev_web_ui
                     if pol is not None and prev_confirm is not None:
                         pol.confirm_interactive = prev_confirm
                     if rt is not None and prev_rt_start is not None:
@@ -428,6 +439,8 @@ def make_handler(app: BaxxUIApp):
                         mcp_obj.call_tool = prev_mcp_call
                     if llm_obj is not None and prev_llm_gen is not None:
                         llm_obj.generate = prev_llm_gen
+                    if prev_coding_fn is not None:
+                        app.baxx._handle_coding_task = prev_coding_fn
 
             raw_reply = _extract_baxx_reply(buf.getvalue())
             if not raw_reply and streamed_parts:

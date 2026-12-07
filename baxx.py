@@ -1824,7 +1824,11 @@ class Baxx:
         for item in todo.items:
             print(f"  [{item.id}] ({item.kind.value}) {item.description}")
 
-        interactive = _sys.stdin.isatty()
+        interactive = (
+            _sys.stdin.isatty()
+            and not getattr(self, "_in_web_ui", False)
+            and getattr(self, "_ui_server", None) is None
+        )
         print(f"[agent] executing (interactive={interactive})...")
         try:
             ex = AgentExecutor(
@@ -1839,7 +1843,7 @@ class Baxx:
             return
 
         print()
-        print(result.format_human())
+        print(f"Baxx:\n{result.format_human()}")
 
     def _record_turn(
         self,

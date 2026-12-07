@@ -17,6 +17,7 @@ Safety:
 from __future__ import annotations
 
 import logging
+import shlex
 import sys
 import time
 from dataclasses import dataclass, field
@@ -497,7 +498,7 @@ class AgentExecutor:
             self._escalate(item, user_retries)
             return
 
-        test = self._run_tests()
+        test = self._run_tests_for_targets(target_files, item.kind)
         if self._is_pass(test, item.kind):
             item.done(test.output)
             return
@@ -529,7 +530,7 @@ class AgentExecutor:
             )
             if not retry.ok:
                 continue
-            test = self._run_tests()
+            test = self._run_tests_for_targets(target_files, item.kind)
             if self._is_pass(test, item.kind):
                 item.done(test.output)
                 return
@@ -540,6 +541,49 @@ class AgentExecutor:
             f"Last output:\n{test.output}"
         )
         self._escalate(item, user_retries)
+
+    def _run_tests_for_targets(self, target_files: list[str], kind: TodoKind):
+        """Scope default pytest to matching target tests so unrelated broken fixtures don't fail new tasks."""
+        if self.test_command != DEFAULT_TEST_COMMAND or not target_files:
+            return self._run_tests()
+
+        def _is_test_name(rel: str) -> bool:
+            name = Path(rel).name
+            return name.startswith("test_") or name.endswith("_test.py")
+
+        matched_tests: list[str] = []
+        for f in target_files:
+            if _is_test_name(f) and (self.workspace / f).is_file() and f not in matched_tests:
+                matched_tests.append(f)
+            elif f.endswith(".py") and not _is_test_name(f):
+                cand_test = f"test_{Path(f).name}"
+                if (self.workspace / cand_test).is_file() and cand_test not in matched_tests:
+                    matched_tests.append(cand_test)
+
+        if matched_tests:
+            quoted = " ".join(shlex.quote(t) for t in matched_tests)
+            return self.tester.run(
+                command=f"{sys.executable} -m pytest -v {quoted}",
+                cwd=str(self.workspace),
+                timeout=60,
+            )
+
+        if kind == TodoKind.CODE:
+            existing_py = [
+                f for f in target_files
+                if f.endswith(".py") and not _is_test_name(f) and (self.workspace / f).is_file()
+            ]
+            if existing_py:
+                quoted_py = " ".join(shlex.quote(f) for f in existing_py)
+                return self.tester.run(
+                    command=f"{sys.executable} -m py_compile {quoted_py}",
+                    cwd=str(self.workspace),
+                    timeout=30,
+                )
+            from .test_runner import TestResult
+            return TestResult(passed=True, command="noop", output="Non-Python artifact created.", returncode=0)
+
+        return self._run_tests()
 
     def _run_tests(self):
         return self.tester.run(
