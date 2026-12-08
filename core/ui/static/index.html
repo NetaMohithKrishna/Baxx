@@ -788,6 +788,7 @@ let cachedTools = [];
 let chatHistory = [];
 let activeChatId = "";
 let cachedChatsView = null;
+let isRemoteClient = false;
 
 function toast(msg, kind = "ok", ttlMs = 5500) {
   const stack = document.getElementById("toast-stack");
@@ -1004,6 +1005,14 @@ function connectEventStream() {
 
 async function refreshHealthAndSetup() {
   try {
+    try {
+      const h = await apiGet("/api/health");
+      isRemoteClient = Boolean(h && h.is_remote_client);
+      const sdBtn = document.getElementById("btn-shutdown");
+      if (sdBtn) {
+        sdBtn.textContent = isRemoteClient ? "Disconnect (Standby)" : "Close & Lock UI";
+      }
+    } catch (e) {}
     const s = await apiGet("/api/setup/status");
     const hdr = document.getElementById("hdr-setup");
     hdr.textContent = s.ready ? "AI Engine: Ready" : "AI Engine: Setup Needed";
@@ -2946,8 +2955,20 @@ document.getElementById("btn-save-privacy").addEventListener("click", async () =
 
 document.getElementById("btn-shutdown").addEventListener("click", async () => {
   try {
-    await apiPost("/api/ui/shutdown", {});
+    if (isRemoteClient) {
+      await apiPost("/api/remote/disconnect", {});
+      if (eventSource) eventSource.close();
+      toast("Disconnected. Laptop tunnel stays on standby — reopen your link anytime.");
+      window.location.replace("/");
+      return;
+    }
+    const res = await apiPost("/api/ui/shutdown", {});
     if (eventSource) eventSource.close();
+    if (res && res.standby) {
+      toast("Disconnected. Laptop tunnel stays on standby.");
+      window.location.replace("/");
+      return;
+    }
     toast("Baxx Workbench closed & locked cleanly. You may close this browser tab.");
   } catch (err) { toast(err.message, "err"); }
 });

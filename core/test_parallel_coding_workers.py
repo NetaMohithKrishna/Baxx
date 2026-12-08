@@ -709,6 +709,161 @@ class ParallelCodingWorkerTests(unittest.TestCase):
                 self.assertTrue(dummy_proc.terminated)
                 b.shutdown()
 
+    def test_remote_multi_session_standby_tool_reuse_and_ram_wait(self):
+        import http.client
+        import json
+        import re as _re
+        import threading
+        import time as _time
+        from baxx import Baxx
+        from core.ui.server import start_ui_server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                "BAXX_MIN_FREE_RAM_MB": "128",
+            }
+            with patch.dict(os.environ, env, clear=False):
+                ram_state = {"mb": 40}  # start with low free RAM
+                b = Baxx()
+                b.quiet_telemetry = True
+
+                # Ensure a lazy (integrated, not yet active) tool exists without double-opening
+                if not b.integration_manager.is_integrated("obsidian"):
+                    b.integration_manager.discover("obsidian", description="Obsidian vault")
+                    b.integration_manager.proposal("obsidian")
+                    b.integration_manager.approve("obsidian", capabilities=["obsidian_read"])
+                    b.integration_manager.registry.mark_integrated("obsidian")
+                    b.capability_registry.register(capability="obsidian_read", tool_name="obsidian", resource_name="obsidian")
+                if b.activation_manager.is_active("obsidian"):
+                    b.activation_manager.deactivate_tool("obsidian")
+
+                srv, url = start_ui_server(
+                    baxx=b,
+                    port=0,
+                    background=True,
+                    remote_mode=True,
+                    remote_token="multi-pass-123",
+                    ram_probe=lambda: ram_state["mb"],
+                )
+                app = srv._baxx_ui_app
+                port = int(url.rsplit(":", 1)[1])
+                host = "standby-test.trycloudflare.com"
+                origin = f"https://{host}"
+                try:
+                    # 1. Remote mode has no idle timeout (`idle_timeout=0.0` default)
+                    self.assertFalse(app._closed.is_set())
+
+                    def _open_device_session(ua: str) -> tuple[str, str]:
+                        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        c.request("GET", "/?token=multi-pass-123", headers={"Host": host, "User-Agent": ua, "X-Forwarded-Proto": "https"})
+                        r = c.getresponse()
+                        r.read()
+                        self.assertEqual(r.status, 302)
+                        ck = (r.getheader("Set-Cookie") or "").split(";", 1)[0]
+                        c.close()
+
+                        c2 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                        c2.request("GET", "/", headers={"Host": host, "Cookie": ck})
+                        r2 = c2.getresponse()
+                        html = r2.read().decode("utf-8")
+                        c2.close()
+                        csrf = _re.search(r'<meta name="baxx-csrf" content="([^"]+)">', html).group(1)
+                        return ck, csrf
+
+                    # 2. Multiple devices get independent sessions sharing one Baxx instance
+                    ck1, csrf = _open_device_session("MobileDeviceA")
+                    ck2, _ = _open_device_session("MobileDeviceB")
+                    self.assertNotEqual(ck1, ck2)
+                    self.assertEqual(len(app.remote_sessions), 2)
+
+                    # 3. Mobile disconnect puts ONLY that device into standby (other stays active; 0 active => standby)
+                    d1 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    d1.request("POST", "/api/remote/disconnect", body="{}", headers={"Host": host, "Origin": origin, "Cookie": ck1, "X-Baxx-CSRF": csrf, "Content-Type": "application/json"})
+                    r_d1 = json.loads(d1.getresponse().read().decode("utf-8"))
+                    d1.close()
+                    self.assertTrue(r_d1["disconnected"])
+                    self.assertFalse(r_d1["standby"])
+                    self.assertEqual(len(app.remote_sessions), 1)
+
+                    # Device 2 calling /api/ui/shutdown remotely enters standby instead of killing laptop server!
+                    d2 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    d2.request("POST", "/api/ui/shutdown", body="{}", headers={"Host": host, "Origin": origin, "Cookie": ck2, "X-Baxx-CSRF": csrf, "Content-Type": "application/json"})
+                    r_d2 = json.loads(d2.getresponse().read().decode("utf-8"))
+                    d2.close()
+                    self.assertTrue(r_d2["standby"])
+                    self.assertFalse(app._closed.is_set())
+                    self.assertEqual(len(app.remote_sessions), 0)
+
+                    # Mobile user clicks the link again from standby -> immediately works!
+                    ck3, _ = _open_device_session("MobileDeviceA-Reconnect")
+                    self.assertEqual(len(app.remote_sessions), 1)
+
+                    # 4. RAM low => waits until free RAM is available, opens lazy tool ONCE, second caller reuses it!
+                    orig_activate = b.activation_manager.activate_tool
+                    activate_calls = []
+
+                    def _counting_activate(*a, **kw):
+                        activate_calls.append(a[0] if a else "")
+                        return orig_activate(*a, **kw)
+
+                    events_seen = []
+
+                    def _free_ram_soon():
+                        _time.sleep(0.35)
+                        ram_state["mb"] = 1024
+
+                    threading.Thread(target=_free_ram_soon, daemon=True).start()
+                    with patch.object(b.activation_manager, "activate_tool", side_effect=_counting_activate):
+                        out1 = app.ensure_tool_usable(
+                            "obsidian",
+                            ["obsidian_read"],
+                            wait_timeout=5.0,
+                            emit=lambda ev, obj: events_seen.append((ev, obj)),
+                        )
+                        out2 = app.ensure_tool_usable("obsidian", ["obsidian_read"], wait_timeout=5.0)
+                    self.assertTrue(out1["ok"], out1)
+                    self.assertFalse(out1["reused"])
+                    self.assertTrue(any(obj.get("phase") == "waiting_ram" for _, obj in events_seen))
+                    self.assertTrue(out2["ok"])
+                    self.assertTrue(out2["reused"])
+                    self.assertEqual(len(activate_calls), 1)
+
+                    # 5. Concurrent chat/tool busy lock => second mobile device waits cleanly until free
+                    chat_events = []
+                    assert app._chat_lock.acquire(blocking=False)
+
+                    def _release_lock_soon():
+                        _time.sleep(0.35)
+                        app._chat_lock.release()
+
+                    threading.Thread(target=_release_lock_soon, daemon=True).start()
+                    got_slot = app.acquire_chat_slot(emit=lambda ev, obj: chat_events.append((ev, obj)), wait_timeout=5.0)
+                    self.assertTrue(got_slot)
+                    self.assertTrue(any(obj.get("phase") == "waiting" for _, obj in chat_events))
+                    app._chat_lock.release()
+
+                    # 6. Laptop-side shutdown cuts off server & revokes all remote sessions
+                    loc = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    loc.request("POST", "/api/ui/shutdown", body="{}", headers={"Host": f"127.0.0.1:{port}", "X-Baxx-CSRF": csrf, "Content-Type": "application/json"})
+                    loc_res = json.loads(loc.getresponse().read().decode("utf-8"))
+                    loc.close()
+                    self.assertFalse(loc_res["standby"])
+                    self.assertTrue(app._closed.is_set())
+                    self.assertEqual(len(app.remote_sessions), 0)
+                finally:
+                    app._closed.set()
+                    app.notify_change()
+                    try:
+                        srv.shutdown()
+                        srv.server_close()
+                    except Exception:
+                        pass
+                    b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

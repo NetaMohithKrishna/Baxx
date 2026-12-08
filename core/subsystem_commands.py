@@ -795,7 +795,7 @@ def _cmd_ui(baxx, rest):
                     baxx=baxx,
                     port=cand,
                     background=True,
-                    idle_timeout=3600.0,
+                    idle_timeout=0.0,
                     remote_mode=True,
                 )
             else:

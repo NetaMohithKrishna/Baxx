@@ -157,6 +157,7 @@ class BaxxUIApp:
         remote_enabled: bool = False,
         remote_token: str | None = None,
         allowed_remote_hosts: set[str] | None = None,
+        ram_probe: Any = None,
     ) -> None:
         if baxx is None:
             from baxx import Baxx
@@ -176,20 +177,195 @@ class BaxxUIApp:
         self.allowed_remote_hosts = {
             h.strip().lower() for h in (allowed_remote_hosts or set()) if h and h.strip()
         }
-        self.remote_sessions: set[str] = set()
+        self.remote_sessions: dict[str, dict[str, Any]] = {}
         self.remote_fail_count = 0
+        self._ram_probe = ram_probe
         self.last_activity = time.monotonic()
         self.httpd: ThreadingHTTPServer | None = None
         self._closed = threading.Event()
         self._chat_lock = threading.Lock()
+        self._tool_lock = threading.RLock()
+        self._sessions_lock = threading.Lock()
         self._event_cond = threading.Condition()
         self._event_seq = 0
 
-    def issue_remote_session(self) -> str:
+    def issue_remote_session(self, user_agent: str = "") -> str:
         sid = secrets.token_urlsafe(24)
-        self.remote_sessions.add(sid)
-        self.remote_fail_count = 0
+        now = time.time()
+        with self._sessions_lock:
+            self.remote_sessions[sid] = {
+                "created_at": now,
+                "last_seen": now,
+                "user_agent": str(user_agent or "")[:120],
+            }
+            self.remote_fail_count = 0
+        self.notify_change()
         return sid
+
+    def revoke_remote_session(self, sid: str | None = None) -> int:
+        with self._sessions_lock:
+            if sid:
+                for k in list(self.remote_sessions.keys()):
+                    if secrets.compare_digest(sid, k):
+                        self.remote_sessions.pop(k, None)
+                        break
+            remaining = len(self.remote_sessions)
+        self.notify_change()
+        return remaining
+
+    def revoke_all_remote_sessions(self) -> None:
+        with self._sessions_lock:
+            self.remote_sessions.clear()
+        self.notify_change()
+
+    def available_ram_mb(self) -> int:
+        if callable(self._ram_probe):
+            return max(0, int(self._ram_probe()))
+        meminfo = Path("/proc/meminfo")
+        if meminfo.is_file():
+            try:
+                for line in meminfo.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.startswith("MemAvailable:"):
+                        kb = int(line.split()[1])
+                        return max(0, kb // 1024)
+            except Exception:
+                pass
+        return 4096
+
+    def _wait_for_ram(
+        self,
+        min_free_mb: int,
+        label: str = "tool",
+        wait_timeout: float | None = None,
+        emit: Any = None,
+    ) -> bool:
+        if min_free_mb <= 0:
+            return True
+        if wait_timeout is None:
+            wait_timeout = float(os.environ.get("BAXX_RAM_WAIT_TIMEOUT_S", "120"))
+        deadline = time.monotonic() + max(0.0, float(wait_timeout))
+        notified = False
+        while not self._closed.is_set():
+            avail = self.available_ram_mb()
+            if avail >= min_free_mb:
+                return True
+            # Best-effort reclaim of idle unowned resources while waiting
+            rm = getattr(getattr(self.baxx, "activation_manager", None), "resource_manager", None)
+            if rm is not None and callable(getattr(rm, "release_idle", None)):
+                try:
+                    rm.release_idle()
+                except Exception:
+                    pass
+                avail = self.available_ram_mb()
+                if avail >= min_free_mb:
+                    return True
+            if time.monotonic() >= deadline:
+                return False
+            if not notified and emit is not None:
+                emit("status", {
+                    "phase": "waiting_ram",
+                    "message": f"Waiting for free RAM before running {label} ({avail} MB free, need {min_free_mb} MB)…",
+                })
+                notified = True
+            self._closed.wait(timeout=0.35)
+        return False
+
+    def ensure_tool_usable(
+        self,
+        tool_name: str,
+        capabilities: list[str] | None = None,
+        *,
+        required_ram_mb: int | None = None,
+        wait_timeout: float | None = None,
+        emit: Any = None,
+    ) -> dict[str, Any]:
+        """Reuse an already-active/in-use tool or lazily activate once RAM is free."""
+        am = self.am
+        if am is None:
+            return {"ok": False, "state": "unavailable", "message": "Activation manager unavailable."}
+
+        with self._tool_lock:
+            rec = am.get_record(tool_name) if hasattr(am, "get_record") else None
+            if rec is not None and getattr(getattr(rec, "state", None), "value", None) == "active":
+                return {
+                    "ok": True,
+                    "reused": True,
+                    "state": "active",
+                    "message": f"Tool '{tool_name}' already active (shared across sessions).",
+                }
+
+            need_mb = required_ram_mb
+            if need_mb is None:
+                rm = getattr(am, "resource_manager", None)
+                cr = self.cr
+                est = 0
+                if rm is not None and cr is not None:
+                    seen_res: set[str] = set()
+                    for b in cr.all():
+                        if b.tool_name == tool_name and b.resource_name not in seen_res:
+                            seen_res.add(b.resource_name)
+                            try:
+                                res = rm.registry.get(b.resource_name)
+                                if res is not None and not getattr(res, "running", False):
+                                    est += int(getattr(getattr(res, "spec", None), "memory_estimate_mb", 0) or 0)
+                            except Exception:
+                                pass
+                min_floor = int(os.environ.get("BAXX_MIN_FREE_RAM_MB", "128"))
+                need_mb = est if est > 0 else min_floor
+
+            if not self._wait_for_ram(need_mb, label=tool_name, wait_timeout=wait_timeout, emit=emit):
+                avail = self.available_ram_mb()
+                return {
+                    "ok": False,
+                    "state": "waiting_ram_timeout",
+                    "message": f"Timed out waiting for free RAM for '{tool_name}' ({avail} MB free, need {need_mb} MB).",
+                }
+
+            res = am.activate_tool(tool_name, capabilities) if capabilities else am.activate_tool(tool_name)
+            return {
+                "ok": res.success,
+                "reused": False,
+                "state": res.state.value,
+                "message": res.message,
+            }
+
+    def acquire_chat_slot(
+        self,
+        emit: Any = None,
+        wait_timeout: float | None = None,
+    ) -> bool:
+        """Wait cleanly if another device holds the runtime/tool or if cold-start RAM is low."""
+        if wait_timeout is None:
+            wait_timeout = float(os.environ.get("BAXX_TURN_WAIT_TIMEOUT_S", "300"))
+        deadline = time.monotonic() + max(1.0, float(wait_timeout))
+        notified_busy = False
+        while not self._closed.is_set():
+            got = self._chat_lock.acquire(blocking=False)
+            if not got:
+                if not notified_busy and emit is not None:
+                    emit("status", {
+                        "phase": "waiting",
+                        "message": "Tool / AI is currently busy with another session — waiting until free…",
+                    })
+                    notified_busy = True
+                if time.monotonic() >= deadline:
+                    return False
+                got = self._chat_lock.acquire(timeout=0.2)
+            if got:
+                # Once lock is held, check cold-start RAM only if local LLM runtime isn't already loaded
+                rt = getattr(self.baxx, "runtime", None)
+                rt_proc = getattr(rt, "process", None) if rt is not None else None
+                rt_running = rt_proc is not None and rt_proc.poll() is None
+                if rt_running:
+                    return True
+                min_free = int(os.environ.get("BAXX_MIN_FREE_RAM_MB", "128"))
+                if self._wait_for_ram(min_free, label="runtime/tool", wait_timeout=max(0.5, deadline - time.monotonic()), emit=emit):
+                    return True
+                self._chat_lock.release()
+                return False
+            if time.monotonic() >= deadline:
+                return False
+        return False
 
     def touch(self) -> None:
         self.last_activity = time.monotonic()
@@ -243,6 +419,10 @@ class BaxxUIApp:
             "sandbox_mode": os.environ.get("BAXX_MCP_SANDBOX", "auto"),
             "bwrap_active": is_bwrap_available(),
             "runtime_running": runtime_running,
+            "remote_enabled": self.remote_enabled,
+            "remote_sessions_count": len(self.remote_sessions),
+            "remote_standby": bool(self.remote_enabled and len(self.remote_sessions) == 0),
+            "available_ram_mb": self.available_ram_mb(),
             "active_account": self._serialize_account(active_acct),
             "accounts_count": len(self.accounts.list_accounts()),
             "reports_count": len(self.reports.list_reports(limit=100)),
@@ -258,11 +438,21 @@ class BaxxUIApp:
         if self._closed.is_set():
             return
         self._closed.set()
-        self.notify_change()
+        self.revoke_all_remote_sessions()
         srv = self.httpd
         b = self.baxx
 
         def _stop() -> None:
+            tproc = getattr(b, "_ui_tunnel_proc", None) if b is not None else None
+            if tproc is not None:
+                try:
+                    tproc.terminate()
+                    tproc.wait(timeout=3)
+                except Exception:
+                    try:
+                        tproc.kill()
+                    except Exception:
+                        pass
             try:
                 if srv is not None:
                     srv.shutdown()
@@ -274,6 +464,8 @@ class BaxxUIApp:
                     b._ui_server = None
                     b._ui_url = None
                     b._ui_keep = False
+                    b._ui_tunnel_proc = None
+                    b._ui_remote_url = None
                 except Exception:
                     pass
 
@@ -443,6 +635,18 @@ def make_handler(app: BaxxUIApp):
                 for h in ("CF-Connecting-IP", "X-Forwarded-Host", "X-Forwarded-For")
             )
 
+        def _extract_remote_cookie_sid(self) -> str:
+            raw_cookie = self.headers.get("Cookie") or ""
+            if not raw_cookie:
+                return ""
+            c = SimpleCookie()
+            try:
+                c.load(raw_cookie)
+                morsel = c.get(_REMOTE_COOKIE_NAME)
+                return morsel.value if morsel else ""
+            except Exception:
+                return ""
+
         def _is_remote_authenticated(self) -> bool:
             if not app.remote_enabled or not app.remote_token:
                 return False
@@ -450,23 +654,20 @@ def make_handler(app: BaxxUIApp):
             if auth.lower().startswith("bearer "):
                 if secrets.compare_digest(auth[7:].strip(), app.remote_token):
                     return True
-            raw_cookie = self.headers.get("Cookie") or ""
-            if raw_cookie:
-                c = SimpleCookie()
-                try:
-                    c.load(raw_cookie)
-                    morsel = c.get(_REMOTE_COOKIE_NAME)
-                    sid = morsel.value if morsel else ""
-                    if sid and any(secrets.compare_digest(sid, s) for s in list(app.remote_sessions)):
-                        return True
-                except Exception:
-                    pass
+            sid = self._extract_remote_cookie_sid()
+            if sid:
+                with app._sessions_lock:
+                    for k, meta in list(app.remote_sessions.items()):
+                        if secrets.compare_digest(sid, k):
+                            meta["last_seen"] = time.time()
+                            return True
             return False
 
-        def _remote_cookie_header(self, sid: str) -> str:
+        def _remote_cookie_header(self, sid: str, max_age: int | None = None) -> str:
             proto = (self.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
             sec = "; Secure" if proto == "https" else ""
-            return f"{_REMOTE_COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax{sec}"
+            age = f"; Max-Age={max_age}" if max_age is not None else ""
+            return f"{_REMOTE_COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax{age}{sec}"
 
         def _check_local_host(self) -> bool:
             host_hdr = self._req_host()
@@ -572,7 +773,11 @@ def make_handler(app: BaxxUIApp):
                 if emit is not None:
                     emit(ev, data_obj)
 
-            with app._chat_lock:
+            if not app.acquire_chat_slot(emit=emit):
+                raise RuntimeError(
+                    "Timed out waiting for active tool / free RAM. Please retry in a moment."
+                )
+            if True:
                 prev_quiet = getattr(app.baxx, "quiet_telemetry", False)
                 prev_web_ui = getattr(app.baxx, "_in_web_ui", False)
                 prev_suppress_chat = getattr(app.baxx, "_suppress_chat_store", False)
@@ -681,6 +886,7 @@ def make_handler(app: BaxxUIApp):
                         llm_obj.generate = prev_llm_gen
                     if prev_coding_fn is not None:
                         app.baxx._handle_coding_task = prev_coding_fn
+                    app._chat_lock.release()
 
             raw_reply = _extract_baxx_reply(buf.getvalue())
             if not raw_reply and streamed_parts:
@@ -769,7 +975,7 @@ def make_handler(app: BaxxUIApp):
                         qs = parse_qs(parsed.query)
                         q_tok = (qs.get("token") or [""])[0].strip()
                         if q_tok and app.remote_token and secrets.compare_digest(q_tok, app.remote_token):
-                            sid = app.issue_remote_session()
+                            sid = app.issue_remote_session(self.headers.get("User-Agent") or "")
                             self.send_response(HTTPStatus.FOUND)
                             self.send_header("Set-Cookie", self._remote_cookie_header(sid))
                             self.send_header("Location", "/")
@@ -787,8 +993,13 @@ def make_handler(app: BaxxUIApp):
                     return
 
                 if path == "/api/health":
-                    if self._is_remote_request() and not self._is_remote_authenticated():
-                        self._send_json({"ok": True, "remote_auth_required": True})
+                    is_rem = self._is_remote_request()
+                    if is_rem and not self._is_remote_authenticated():
+                        self._send_json({
+                            "ok": True,
+                            "remote_auth_required": True,
+                            "remote_standby": bool(app.remote_enabled and len(app.remote_sessions) == 0),
+                        })
                         return
                     from core.mcp.client import is_bwrap_available
                     self._send_json({
@@ -797,6 +1008,9 @@ def make_handler(app: BaxxUIApp):
                         "sandbox_mode": os.environ.get("BAXX_MCP_SANDBOX", "auto"),
                         "bwrap_active": is_bwrap_available(),
                         "remote_enabled": app.remote_enabled,
+                        "is_remote_client": is_rem,
+                        "remote_sessions_count": len(app.remote_sessions),
+                        "remote_standby": bool(app.remote_enabled and len(app.remote_sessions) == 0),
                     })
                     return
 
@@ -1032,8 +1246,8 @@ def make_handler(app: BaxxUIApp):
                     app.remote_fail_count += 1
                     self._send_json({"error": "Invalid remote passcode"}, HTTPStatus.FORBIDDEN)
                     return
-                sid = app.issue_remote_session()
-                body = json.dumps({"ok": True}).encode("utf-8")
+                sid = app.issue_remote_session(self.headers.get("User-Agent") or "")
+                body = json.dumps({"ok": True, "remote_sessions_count": len(app.remote_sessions)}).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -1189,8 +1403,8 @@ def make_handler(app: BaxxUIApp):
                             )
                             return
                         caps = [b.capability for b in app.cr.all() if b.tool_name == tool] if app.cr else None
-                        r = app.am.activate_tool(tool, caps) if caps else app.am.activate_tool(tool)
-                        self._send_json({"ok": r.success, "state": r.state.value, "message": r.message})
+                        out = app.ensure_tool_usable(tool, caps)
+                        self._send_json(out, HTTPStatus.OK if out.get("ok") else HTTPStatus.SERVICE_UNAVAILABLE)
                     else:
                         r = app.am.deactivate(tool)
                         self._send_json({"ok": r.success, "state": r.state.value, "message": r.message})
@@ -1666,8 +1880,50 @@ def make_handler(app: BaxxUIApp):
                     self._send_json(res)
                     return
 
+                if path == "/api/remote/disconnect":
+                    sid = self._extract_remote_cookie_sid()
+                    if data.get("all"):
+                        app.revoke_all_remote_sessions()
+                        remaining = 0
+                    else:
+                        remaining = app.revoke_remote_session(sid)
+                    payload = {
+                        "ok": True,
+                        "disconnected": True,
+                        "standby": app.remote_enabled and remaining == 0,
+                        "remote_sessions_count": remaining,
+                    }
+                    body = json.dumps(payload).encode("utf-8")
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Set-Cookie", self._remote_cookie_header("", max_age=0))
+                    self._send_security_headers()
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
                 if path == "/api/ui/shutdown":
-                    self._send_json({"closing": True})
+                    if self._is_remote_request():
+                        # Mobile disconnect puts the laptop UI/tunnel in standby instead of terminating it
+                        sid = self._extract_remote_cookie_sid()
+                        remaining = app.revoke_remote_session(sid)
+                        payload = {
+                            "closing": True,
+                            "disconnected": True,
+                            "standby": app.remote_enabled and remaining == 0,
+                            "remote_sessions_count": remaining,
+                        }
+                        body = json.dumps(payload).encode("utf-8")
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "application/json; charset=utf-8")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.send_header("Set-Cookie", self._remote_cookie_header("", max_age=0))
+                        self._send_security_headers()
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    self._send_json({"closing": True, "standby": False})
                     app.request_shutdown()
                     return
 
@@ -1751,10 +2007,11 @@ def start_ui_server(
     port: int = 8765,
     background: bool = True,
     host: str | None = None,
-    idle_timeout: float = 600.0,
+    idle_timeout: float | None = None,
     remote_mode: bool = False,
     remote_token: str | None = None,
     allowed_remote_hosts: set[str] | None = None,
+    ram_probe: Any = None,
 ) -> tuple[ThreadingHTTPServer, str]:
     """Start the Baxx Tool Installer & Permissions UI server (defaults to 127.0.0.1)."""
     bind_host = (host or os.environ.get("BAXX_UI_BIND", "127.0.0.1")).strip()
@@ -1768,11 +2025,13 @@ def start_ui_server(
         if h.strip()
     }
     use_remote = bool(remote_mode or env_remote or remote_token or env_token)
+    effective_idle = (0.0 if use_remote else 600.0) if idle_timeout is None else float(idle_timeout)
     app = BaxxUIApp(
         baxx=baxx,
         remote_enabled=use_remote,
         remote_token=remote_token or env_token,
         allowed_remote_hosts=allowed_remote_hosts or env_hosts,
+        ram_probe=ram_probe,
     )
     httpd = _BaxxHTTPServer((bind_host, port), make_handler(app))
     httpd._baxx_ui_app = app  # type: ignore[attr-defined]
@@ -1780,11 +2039,11 @@ def start_ui_server(
     actual_port = httpd.server_address[1]
     url = f"http://127.0.0.1:{actual_port}"
 
-    if idle_timeout and idle_timeout > 0:
+    if effective_idle > 0:
         def _idle_watchdog() -> None:
             while not app._closed.is_set():
-                time.sleep(min(15.0, max(0.5, idle_timeout / 4.0)))
-                if time.monotonic() - app.last_activity >= idle_timeout:
+                time.sleep(min(15.0, max(0.5, effective_idle / 4.0)))
+                if time.monotonic() - app.last_activity >= effective_idle:
                     app.request_shutdown()
                     break
 
@@ -1807,12 +2066,14 @@ def start_ui_server(
 
 
 if __name__ == "__main__":
+    import signal as _signal
     import sys as _sys
     p = int(os.environ.get("BAXX_UI_PORT", "8765"))
     want_remote = "--remote" in _sys.argv[1:] or os.environ.get("BAXX_UI_REMOTE", "").strip().lower() in ("1", "true", "yes")
     if want_remote:
         srv, base_url = start_ui_server(port=p, background=True, idle_timeout=0.0, remote_mode=True)
-        tok = srv._baxx_ui_app.remote_token  # type: ignore[attr-defined]
+        ui_app = srv._baxx_ui_app  # type: ignore[attr-defined]
+        tok = ui_app.remote_token
         actual_port = srv.server_address[1]
         print(f"Baxx Remote UI listening at {base_url}")
         print(f"Remote Passcode: {tok}")
@@ -1821,17 +2082,35 @@ if __name__ == "__main__":
             print(f"Mobile Tunnel URL: {turl}/?token={tok}")
         else:
             print(f"Tunnel not auto-started ({terr}); run: cloudflared tunnel --url http://127.0.0.1:{actual_port}")
+
+        def _cutoff(*_a: Any) -> None:
+            ui_app._closed.set()
+            ui_app.revoke_all_remote_sessions()
+
+        for _sig_name in ("SIGINT", "SIGTERM", "SIGHUP"):
+            _sig = getattr(_signal, _sig_name, None)
+            if _sig is not None:
+                try:
+                    _signal.signal(_sig, _cutoff)
+                except (OSError, ValueError):
+                    pass
         try:
-            while not srv._baxx_ui_app._closed.is_set():  # type: ignore[attr-defined]
+            while not ui_app._closed.is_set():
                 time.sleep(0.5)
         except KeyboardInterrupt:
             pass
         finally:
+            ui_app._closed.set()
+            ui_app.revoke_all_remote_sessions()
             if tproc is not None:
                 try:
                     tproc.terminate()
+                    tproc.wait(timeout=3)
                 except Exception:
-                    pass
+                    try:
+                        tproc.kill()
+                    except Exception:
+                        pass
             srv.shutdown()
             srv.server_close()
     else:
