@@ -332,14 +332,63 @@ class Baxx:
     # MAIN LOOP
     # ==================================================
 
+    @staticmethod
+    def _configure_tty_readline() -> None:
+        """Enable GNU readline editing and bracketed paste on interactive TTYs."""
+        import sys as _sys
+
+        if not _sys.stdin.isatty():
+            return
+        try:
+            import readline
+
+            readline.parse_and_bind("set enable-bracketed-paste on")
+        except Exception:
+            pass
+
+    @staticmethod
+    def _read_repl_input() -> str:
+        """Read one prompt from the user, coalescing immediately buffered pasted lines."""
+        import fcntl as _fcntl
+        import select as _select
+        import struct as _struct
+        import sys as _sys
+        import termios as _termios
+
+        first = input("Baxx > ")
+        chunks = [first]
+        if getattr(_sys.stdin, "isatty", lambda: False)():
+            try:
+                fd = _sys.stdin.fileno()
+                total_chars = len(first)
+                for _ in range(32):
+                    ready, _, _ = _select.select([fd], [], [], 0.02)
+                    if not ready:
+                        break
+                    avail = _struct.unpack("i", _fcntl.ioctl(fd, _termios.FIONREAD, b"\x00" * 4))[0]
+                    if avail <= 0:
+                        break
+                    raw = os.read(fd, min(avail, 16384 - total_chars))
+                    if not raw:
+                        break
+                    text = raw.decode(getattr(_sys.stdin, "encoding", None) or "utf-8", errors="replace")
+                    if text:
+                        chunks.append(text.lstrip("\r\n").rstrip("\r\n"))
+                        total_chars += len(text)
+                    if total_chars >= 16384:
+                        break
+            except Exception:
+                pass
+        return "\n".join(c for c in chunks if c != "" or len(chunks) == 1).strip()
+
     def loop(self):
+
+        self._configure_tty_readline()
 
         while self.running:
 
             try:
-                user_input = input(
-                    "Baxx > "
-                ).strip()
+                user_input = self._read_repl_input()
 
             except EOFError:
                 break

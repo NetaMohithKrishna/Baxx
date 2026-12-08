@@ -5,6 +5,8 @@ memory secret filtering, coding-agent gating, and MCP argument sanitization.
 from __future__ import annotations
 
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -198,6 +200,93 @@ class SecurityGuardTests(unittest.TestCase):
             finally:
                 b.shutdown()
                 mem_mod.MEMORY_FILE = old
+
+    def test_repl_multiline_paste_and_tty_confirmation(self):
+        if sys.platform == "win32":
+            self.skipTest("POSIX PTY required")
+        import fcntl
+        import pty
+        import select
+        import subprocess
+        import termios
+        import time
+
+        repo_root = str(Path(__file__).resolve().parents[2])
+        child_code = (
+            "from baxx import Baxx\n"
+            "from core.integration.security import PermissionPolicy\n"
+            "Baxx._configure_tty_readline()\n"
+            "val = Baxx._read_repl_input()\n"
+            "ok = PermissionPolicy.confirm_interactive('coding_agent', detail=val[:80])\n"
+            "print(f'RESULT={val!r}|{ok}', flush=True)\n"
+        )
+
+        def _run_pty(chunks):
+            m, s = pty.openpty()
+
+            def _attach_tty():
+                os.setsid()
+                fcntl.ioctl(s, termios.TIOCSCTTY, 0)
+
+            proc = subprocess.Popen(
+                [sys.executable, "-c", child_code],
+                cwd=repo_root,
+                stdin=s,
+                stdout=s,
+                stderr=s,
+                close_fds=True,
+                preexec_fn=_attach_tty,
+            )
+            os.close(s)
+            out = b""
+            prompt_deadline = time.time() + 10.0
+            while time.time() < prompt_deadline:
+                ready, _, _ = select.select([m], [], [], 0.2)
+                if ready:
+                    try:
+                        chunk = os.read(m, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    out += chunk
+                    if b"Baxx > " in out:
+                        break
+            for delay, data in chunks:
+                os.write(m, data)
+                time.sleep(delay)
+            deadline = time.time() + 5.0
+            while time.time() < deadline:
+                ready, _, _ = select.select([m], [], [], 0.25)
+                if ready:
+                    try:
+                        chunk = os.read(m, 4096)
+                        if not chunk:
+                            break
+                        out += chunk
+                    except OSError:
+                        break
+                elif proc.poll() is not None:
+                    break
+            os.close(m)
+            proc.wait(timeout=2)
+            return out.decode(errors="replace")
+
+        expected = "Build snake in snake_game.py and tests in\n  test_snake_game.py"
+        # Bracketed multiline paste + confirmation
+        out_bracketed = _run_pty([
+            (0.2, b"\x1b[200~" + expected.encode() + b"\x1b[201~"),
+            (0.3, b"\n"),
+            (0.25, b"y\n"),
+        ])
+        self.assertIn(f"RESULT={expected!r}|True", out_bracketed)
+
+        # Raw multiline paste without trailing newline + confirmation
+        out_raw = _run_pty([
+            (0.4, expected.encode()),
+            (0.25, b"yes\n"),
+        ])
+        self.assertIn(f"RESULT={expected!r}|True", out_raw)
 
 
 if __name__ == "__main__":

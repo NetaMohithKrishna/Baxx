@@ -638,8 +638,20 @@ class PermissionPolicy:
         if not sys.stdin.isatty():
             return False
         target = capability or tool
-        extra = f" ({detail})" if detail else ""
+        clean_detail = " ".join(detail.split()) if detail else ""
+        extra = f" ({clean_detail})" if clean_detail else ""
         try:
+            # Discard buffered leftover bytes (e.g. unconsumed paste/keystrokes) before prompting
+            # so confirmation only reads an explicit user decision typed for this prompt.
+            try:
+                import termios
+
+                fd = sys.stdin.fileno()
+                termios.tcflush(fd, termios.TCIFLUSH)
+                sys.stdout.write("\n")
+            except Exception:
+                pass
+            sys.stdout.flush()
             ans = input(f"[SECURITY] Allow {target}{extra}? [y/N]: ").strip().lower()
             return ans in ("y", "yes")
         except (EOFError, KeyboardInterrupt):
