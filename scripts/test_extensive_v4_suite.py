@@ -133,8 +133,16 @@ def run_angle_1_prompts() -> None:
     print("[1/3] Running Prompt-Wise Battery (NLU, injections, accounts, scoping, commands)...", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         ws = Path(tmp)
+        env_patch = patch.dict(
+            os.environ,
+            {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+            },
+        )
+        env_patch.start()
         b = Baxx()
-        b.account_manager = AccountManager(path=ws / "accounts.json", accounts_root=ws / "accounts")
         b.quiet_telemetry = True
         llm_invocations = 0
 
@@ -273,6 +281,7 @@ def run_angle_1_prompts() -> None:
                 )
         finally:
             b.shutdown()
+            env_patch.stop()
 
 
 # ===========================================================================

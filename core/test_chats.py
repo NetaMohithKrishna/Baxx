@@ -79,8 +79,15 @@ class MultiChatTests(unittest.TestCase):
                     payload = json.load(fh)
                 self.assertEqual(len(payload["messages"]), 2)
 
-            # Switching back to oldest compressed chat decompresses and preserves messages
+            # Explicit rename, search (across compressed .gz & raw), takeaway, save & delete choices
             oldest_id = view["archived"][-1]["id"]
+            renamed = cs.rename_chat(oldest_id, "Algebra Homework Session")
+            self.assertEqual(renamed["title"], "Algebra Homework Session")
+            search_hits = cs.search_chats("Question 1")
+            self.assertTrue(any(h["id"] == oldest_id and h["compressed"] for h in search_hits))
+            takeaway = cs.suggest_takeaway(oldest_id)
+            self.assertIn("Algebra Homework Session", takeaway)
+
             reopened = cs.switch_chat(oldest_id)
             self.assertEqual(reopened["id"], oldest_id)
             self.assertEqual(len(reopened["messages"]), 2)
@@ -92,6 +99,20 @@ class MultiChatTests(unittest.TestCase):
             target_del = view["recent"][1]["id"]
             self.assertTrue(cs.delete_chat(target_del))
             self.assertEqual(cs.list_view()["total_count"], 4)
+
+    def test_security_audit_logger_rotation(self):
+        from core.integration.security import SecurityAuditLogger
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "audit.jsonl"
+            logger = SecurityAuditLogger(path=log_path)
+            logger.MAX_BYTES = 1500
+            logger.KEEP_LINES = 5
+            for idx in range(40):
+                logger.log("gate", f"tool_{idx}", "allow", reason="test rotation", detail=f"entry {idx}")
+            lines = log_path.read_text(encoding="utf-8").splitlines()
+            self.assertLessEqual(len(lines), 15)
+            self.assertIn("tool_39", lines[-1])
 
     def test_cli_chats_command_and_account_isolation(self):
         from baxx import Baxx
@@ -111,17 +132,22 @@ class MultiChatTests(unittest.TestCase):
                         second_id = b.chat_store.get_active_chat()["id"]
                         self.assertNotEqual(first_id, second_id)
                         self.assertTrue(handle_subsystem_command(b, "/chats list"))
-                        self.assertTrue(handle_subsystem_command(b, f"/chats save {first_id}"))
+                        self.assertTrue(handle_subsystem_command(b, f"/chats rename {first_id} Renamed CLI Chat"))
+                        self.assertTrue(handle_subsystem_command(b, "/chats search Renamed CLI"))
+                        self.assertTrue(handle_subsystem_command(b, f"/chats remember {first_id}"))
                         self.assertTrue(handle_subsystem_command(b, f"/chats finish {second_id}"))
                         self.assertTrue(handle_subsystem_command(b, f"/chats use {first_id}"))
                         self.assertTrue(handle_subsystem_command(b, f"/chats delete {second_id}"))
 
                     txt = out.getvalue()
                     self.assertIn("Previous chat ended:", txt)
-                    self.assertIn("Saved chat", txt)
+                    self.assertIn("Renamed CLI Chat", txt)
+                    self.assertIn("Matching Chats", txt)
+                    self.assertIn("Stored takeaway in long-term memory.", txt)
                     self.assertIn("Chat Summary", txt)
                     self.assertIn(f"Deleted chat {second_id}", txt)
                     self.assertTrue(b.chat_store.get_chat(first_id)["saved"])
+                    self.assertTrue(any("Renamed CLI Chat" in item.get("text", "") for item in b.memory.long))
 
                     # Switch to a new account: chats must not mix across accounts
                     acct2 = b.account_manager.create_account("Work")
@@ -182,7 +208,16 @@ class MultiChatTests(unittest.TestCase):
                     prev_fetched = _get(f"/api/chats?id={c1}")["chat"]
                     self.assertEqual(len(prev_fetched["messages"]), 2)
 
-                    # Save c1, finish & delete c2
+                    # Rename, search, save, remember takeaway on c1; finish & delete c2
+                    res_ren = _post("/api/chats/rename", {"id": c1, "title": "Math Addition Session"})
+                    self.assertEqual(res_ren["chat"]["title"], "Math Addition Session")
+                    res_search = _get("/api/chats/search?q=33")
+                    self.assertTrue(any(h["id"] == c1 for h in res_search["results"]))
+                    res_rem = _post("/api/chats/remember", {"id": c1})
+                    self.assertTrue(res_rem["ok"])
+                    self.assertTrue(res_rem["stored"])
+                    self.assertTrue(any("Math Addition Session" in m.get("text", "") for m in b.memory.long))
+
                     res_save = _post("/api/chats/save", {"id": c1})
                     self.assertTrue(res_save["chat"]["saved"])
                     res_fin = _post("/api/chats/finish", {"id": c2})
@@ -193,6 +228,8 @@ class MultiChatTests(unittest.TestCase):
                     html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
                     self.assertIn("Recent Chats (Max 3)", html)
                     self.assertIn("End Chat &amp; Summarize", html)
+                    self.assertIn("Save Takeaway to Memory", html)
+                    self.assertIn("id=\"chat-search-input\"", html)
                     self.assertIn("id=\"chat-summary-prompt\"", html)
                 finally:
                     srv.shutdown()

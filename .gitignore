@@ -49,7 +49,18 @@ Thumbs.db
 
 # Local research/cache data
 data/*.db
+data/accounts.json
+data/accounts/
+data/audit.jsonl
+data/chats/
+data/databases/
+data/installed_tools/
+data/mcp/
+data/persona.json
 data/rag/
+data/reports.jsonl
+data/resources/
+data/staging/
 data/vault/
 data/test_results/
 agent-sandbox/

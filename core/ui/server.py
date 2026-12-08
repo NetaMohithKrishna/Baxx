@@ -753,6 +753,12 @@ def make_handler(app: BaxxUIApp):
                     })
                     return
 
+                if path == "/api/chats/search":
+                    qs = parse_qs(urlparse(self.path).query)
+                    q = (qs.get("q") or [""])[0]
+                    self._send_json({"ok": True, "query": q, "results": app.chats.search_chats(q)})
+                    return
+
                 if path == "/api/chats":
                     qs = parse_qs(urlparse(self.path).query)
                     cid = (qs.get("id") or [""])[0].strip()
@@ -1103,6 +1109,46 @@ def make_handler(app: BaxxUIApp):
                         return
                     app.notify_change()
                     self._send_json({"ok": True, "chat": saved, "view": cs.list_view()})
+                    return
+
+                if path == "/api/chats/rename":
+                    cs = app.chats
+                    cid = str(data.get("id") or "").strip() or cs.get_active_chat()["id"]
+                    title = str(data.get("title") or "").strip()
+                    try:
+                        updated = cs.rename_chat(cid, title)
+                    except (KeyError, ValueError) as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                        return
+                    app.notify_change()
+                    self._send_json({"ok": True, "chat": updated, "view": cs.list_view()})
+                    return
+
+                if path == "/api/chats/remember":
+                    cs = app.chats
+                    cid = str(data.get("id") or "").strip() or cs.get_active_chat()["id"]
+                    try:
+                        takeaway = str(data.get("takeaway") or "").strip() or cs.suggest_takeaway(cid)
+                        saved = cs.save_chat(cid)
+                    except KeyError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                        return
+                    stored = False
+                    mem = getattr(app.baxx, "memory", None)
+                    if mem is not None and hasattr(mem, "remember"):
+                        try:
+                            stored = bool(mem.remember(takeaway, category="chat_takeaway"))
+                        except PermissionError as exc:
+                            self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                            return
+                    app.notify_change()
+                    self._send_json({
+                        "ok": True,
+                        "stored": stored,
+                        "takeaway": takeaway,
+                        "chat": saved,
+                        "view": cs.list_view(),
+                    })
                     return
 
                 if path == "/api/chats/delete":

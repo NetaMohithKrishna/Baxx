@@ -137,7 +137,7 @@
   }
   .chat-item-btn {
     display: flex; align-items: center; justify-content: space-between; gap: 6px;
-    width: 100%; text-align: left; background: transparent;
+    flex: 1; min-width: 0; text-align: left; background: transparent;
     border: 1px solid transparent; color: var(--muted);
     padding: 6px 8px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 0.81rem;
     transition: background 0.14s, color 0.14s, border-color 0.14s;
@@ -146,6 +146,18 @@
   .chat-item-btn.active {
     background: var(--panel-2); border-color: var(--border-strong); color: var(--text); font-weight: 600;
   }
+  .chat-item-row { display: flex; align-items: center; gap: 4px; width: 100%; }
+  .chat-rename-btn {
+    background: transparent; border: 1px solid transparent; color: var(--muted);
+    padding: 4px 6px; border-radius: 7px; cursor: pointer; font-size: 0.74rem; flex-shrink: 0;
+  }
+  .chat-rename-btn:hover { color: var(--text); background: rgba(255,255,255,0.06); border-color: var(--border); }
+  .chat-search-input {
+    width: 100%; padding: 5px 8px; font-size: 0.78rem; border-radius: 7px;
+    background: var(--bg-elev); border: 1px solid var(--border); color: var(--text);
+    margin-bottom: 4px;
+  }
+  .chat-search-results { display: flex; flex-direction: column; gap: 3px; max-height: 150px; overflow-y: auto; margin-bottom: 4px; }
   .chat-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
   .chat-item-tag {
     font-size: 0.68rem; padding: 1px 6px; border-radius: 999px;
@@ -455,6 +467,8 @@
         <span>Recent Chats (Max 3)</span>
         <span id="badge-chats" class="nav-count">1</span>
       </div>
+      <input id="chat-search-input" class="chat-search-input" type="search" placeholder="Search all chats…">
+      <div id="chat-search-results" class="chat-search-results" style="display:none;"></div>
       <div id="chat-recent-list"></div>
       <div id="chat-archived-row" class="chat-archive-info"></div>
     </div>
@@ -1015,6 +1029,10 @@ async function onAccountSwitched() {
   document.getElementById("chat-approval").style.display = "none";
   const sp = document.getElementById("chat-summary-prompt");
   if (sp) { sp.style.display = "none"; sp.innerHTML = ""; }
+  const csi = document.getElementById("chat-search-input");
+  const csr = document.getElementById("chat-search-results");
+  if (csi) csi.value = "";
+  if (csr) { csr.style.display = "none"; csr.innerHTML = ""; }
   await Promise.all([
     refreshAccounts(),
     refreshTools(),
@@ -1894,6 +1912,17 @@ function showChatSummaryPrompt(summaryObj, headingText) {
       toast("Chat saved: " + (summaryObj.title || summaryObj.id));
     } catch (err) { toast(err.message, "err"); saveBtn.disabled = false; }
   };
+  const memBtn = document.createElement("button");
+  memBtn.type = "button"; memBtn.className = "btn primary"; memBtn.textContent = "Save Takeaway to Memory";
+  memBtn.onclick = async () => {
+    memBtn.disabled = true;
+    try {
+      const res = await apiPost("/api/chats/remember", { id: summaryObj.id });
+      hideChatSummaryPrompt();
+      if (res.view) renderChatsView(res.view, { loadMessages: false });
+      toast((res.stored ? "Saved chat & remembered takeaway: " : "Chat saved (already in memory): ") + (res.takeaway || ""));
+    } catch (err) { toast(err.message, "err"); memBtn.disabled = false; }
+  };
   const delBtn = document.createElement("button");
   delBtn.type = "button"; delBtn.className = "btn danger"; delBtn.textContent = "Delete Chat";
   delBtn.onclick = async () => {
@@ -1906,7 +1935,7 @@ function showChatSummaryPrompt(summaryObj, headingText) {
       toast("Deleted chat " + (summaryObj.title || summaryObj.id));
     } catch (err) { toast(err.message, "err"); delBtn.disabled = false; }
   };
-  row.appendChild(saveBtn); row.appendChild(delBtn);
+  row.appendChild(saveBtn); row.appendChild(memBtn); row.appendChild(delBtn);
   box.appendChild(top); box.appendChild(body); box.appendChild(ask); box.appendChild(row);
   box.style.display = "flex";
 }
@@ -1926,6 +1955,9 @@ function renderChatsView(view, opts = {}) {
   if (listEl) {
     listEl.innerHTML = "";
     recent.slice(0, 3).forEach(c => {
+      const wrap = document.createElement("div");
+      wrap.className = "chat-item-row";
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "chat-item-btn" + (c.id === activeChatId ? " active" : "");
@@ -1941,7 +1973,42 @@ function renderChatsView(view, opts = {}) {
         btn.appendChild(tag);
       }
       btn.onclick = () => switchToChat(c.id);
-      listEl.appendChild(btn);
+
+      const ren = document.createElement("button");
+      ren.type = "button";
+      ren.className = "chat-rename-btn";
+      ren.title = "Rename chat";
+      ren.textContent = "✎";
+      ren.onclick = (ev) => {
+        ev.stopPropagation();
+        wrap.innerHTML = "";
+        const inp = document.createElement("input");
+        inp.type = "text"; inp.value = c.title || ""; inp.className = "chat-search-input";
+        inp.style.marginBottom = "0"; inp.style.flex = "1";
+        const okBtn = document.createElement("button");
+        okBtn.type = "button"; okBtn.className = "chat-rename-btn"; okBtn.textContent = "✓";
+        const commitRename = async () => {
+          const nv = inp.value.trim();
+          if (!nv) { renderChatsView(cachedChatsView, { loadMessages: false }); return; }
+          try {
+            const res = await apiPost("/api/chats/rename", { id: c.id, title: nv });
+            if (res.view) renderChatsView(res.view, { loadMessages: false });
+          } catch (err) {
+            toast(err.message, "err");
+            renderChatsView(cachedChatsView, { loadMessages: false });
+          }
+        };
+        okBtn.onclick = commitRename;
+        inp.addEventListener("keydown", (ke) => {
+          if (ke.key === "Enter") { ke.preventDefault(); commitRename(); }
+          else if (ke.key === "Escape") renderChatsView(cachedChatsView, { loadMessages: false });
+        });
+        wrap.appendChild(inp); wrap.appendChild(okBtn);
+        inp.focus(); inp.select();
+      };
+
+      wrap.appendChild(btn); wrap.appendChild(ren);
+      listEl.appendChild(wrap);
     });
   }
 
@@ -2015,6 +2082,51 @@ async function finishCurrentChat() {
 document.getElementById("btn-new-chat").addEventListener("click", startNewChatSession);
 document.getElementById("btn-side-new-chat").addEventListener("click", startNewChatSession);
 document.getElementById("btn-end-chat").addEventListener("click", finishCurrentChat);
+
+let chatSearchTimer = null;
+const chatSearchInput = document.getElementById("chat-search-input");
+const chatSearchResults = document.getElementById("chat-search-results");
+if (chatSearchInput && chatSearchResults) {
+  chatSearchInput.addEventListener("input", () => {
+    const q = chatSearchInput.value.trim();
+    clearTimeout(chatSearchTimer);
+    if (!q) {
+      chatSearchResults.style.display = "none";
+      chatSearchResults.innerHTML = "";
+      return;
+    }
+    chatSearchTimer = setTimeout(async () => {
+      try {
+        const data = await apiGet("/api/chats/search?q=" + encodeURIComponent(q));
+        const hits = Array.isArray(data.results) ? data.results : [];
+        chatSearchResults.innerHTML = "";
+        if (!hits.length) {
+          const empty = document.createElement("div");
+          empty.className = "muted"; empty.style.fontSize = "0.75rem"; empty.style.padding = "2px 4px";
+          empty.textContent = "No matching chats.";
+          chatSearchResults.appendChild(empty);
+        } else {
+          hits.forEach(c => {
+            const btn = document.createElement("button");
+            btn.type = "button"; btn.className = "chat-item-btn";
+            btn.title = c.snippet || c.title || "";
+            const sp = document.createElement("span");
+            sp.className = "chat-item-title";
+            sp.textContent = (c.title || "Chat") + (c.compressed ? " (.gz)" : "");
+            btn.appendChild(sp);
+            btn.onclick = async () => {
+              chatSearchInput.value = "";
+              chatSearchResults.style.display = "none";
+              await switchToChat(c.id);
+            };
+            chatSearchResults.appendChild(btn);
+          });
+        }
+        chatSearchResults.style.display = "flex";
+      } catch (e) {}
+    }, 150);
+  });
+}
 
 document.getElementById("account-create-form").addEventListener("submit", async (e) => {
   e.preventDefault();

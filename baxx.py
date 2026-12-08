@@ -2616,7 +2616,7 @@ Integrations & Management:
 
 Memory & Accounts:
   /account [list|use|create|rename|delete]  Manage isolated user accounts
-  /chats [list|new|use|finish|save|delete]  Manage multi-chats, compression & summaries
+  /chats [list|new|use|finish|save|rename|search|remember|delete]  Manage multi-chats, search & takeaways
   /report [note|list|show|clear]    Store or inspect debug reports for incorrect/error turns
   /memory                           Show current memory state
   /persona [tone|express|name|city|reset]  View or customize Baxx persona & preferences

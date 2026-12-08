@@ -1039,6 +1039,44 @@ def _cmd_chats(baxx, rest):
             print(f"  Saved chat {saved['id']}: {saved.get('title')}")
         except KeyError as exc:
             print(f"  {exc}")
+    elif action in ("rename", "title"):
+        rparts = arg.split(maxsplit=1) if arg else []
+        if len(rparts) < 2:
+            print("  Usage: /chats rename <chat_id> <new title>")
+        else:
+            try:
+                updated = cs.rename_chat(rparts[0], rparts[1])
+                print(f"  Renamed chat {updated['id']} -> {updated.get('title')}")
+            except (KeyError, ValueError) as exc:
+                print(f"  {exc}")
+    elif action in ("search", "find", "grep"):
+        hits = cs.search_chats(arg)
+        if not hits:
+            print(f"  No chats matching {arg!r}.")
+        else:
+            print(f"  Matching Chats ({len(hits)}):")
+            for c in hits:
+                comp = " [.json.gz]" if c.get("compressed") else ""
+                print(f"  • {c['id']}  {c.get('title')}{comp} — {c.get('snippet')}")
+    elif action in ("remember", "promote", "takeaway"):
+        rparts = arg.split(maxsplit=1) if arg else []
+        if rparts and rparts[0].startswith("chat_"):
+            cid = rparts[0]
+            custom_note = rparts[1] if len(rparts) > 1 else ""
+        else:
+            cid = cs.get_active_chat()["id"]
+            custom_note = arg
+        try:
+            takeaway = (custom_note or "").strip() or cs.suggest_takeaway(cid)
+            stored = False
+            mem = getattr(baxx, "memory", None)
+            if mem is not None and hasattr(mem, "remember"):
+                stored = bool(mem.remember(takeaway, category="chat_takeaway"))
+            cs.save_chat(cid)
+            print(f"  Chat {cid} saved." + (" Stored takeaway in long-term memory." if stored else " Takeaway already in memory or skipped."))
+            print(f"  Takeaway: {takeaway}")
+        except (KeyError, PermissionError) as exc:
+            print(f"  {exc}")
     elif action in ("delete", "del", "rm", "remove"):
         target = arg or cs.get_active_chat()["id"]
         ok = cs.delete_chat(target)
@@ -1050,6 +1088,6 @@ def _cmd_chats(baxx, rest):
         else:
             print(f"  Chat {target!r} not found.")
     else:
-        print("  Usage: /chats [list | new | use <id> | finish [id] | save [id] | delete [id]]")
+        print("  Usage: /chats [list | new | use <id> | finish [id] | save [id] | rename <id> <title> | search <q> | remember [id] | delete [id]]")
     print()
 

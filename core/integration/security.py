@@ -511,10 +511,25 @@ def validate_mcp_arguments(
 
 
 class SecurityAuditLogger:
-    """Append-only JSONL audit logger for security decisions."""
+    """Append-only JSONL audit logger with automatic size-capped tail rotation."""
+
+    MAX_BYTES = 1_000_000
+    KEEP_LINES = 500
 
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else DEFAULT_AUDIT_PATH
+
+    def _rotate_if_needed(self) -> None:
+        try:
+            if self.path.exists() and self.path.stat().st_size > self.MAX_BYTES:
+                lines = self.path.read_text(encoding="utf-8", errors="replace").splitlines()
+                tail = lines[-self.KEEP_LINES :]
+                tmp = self.path.with_suffix(".tmp")
+                tmp.write_text("\n".join(tail) + ("\n" if tail else ""), encoding="utf-8")
+                os.chmod(tmp, 0o600)
+                tmp.replace(self.path)
+        except OSError:
+            pass
 
     def log(
         self,
@@ -526,6 +541,7 @@ class SecurityAuditLogger:
     ) -> None:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._rotate_if_needed()
             entry = {
                 "ts": round(time.time(), 3),
                 "event": event,

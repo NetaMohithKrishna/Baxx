@@ -321,6 +321,64 @@ class ChatStore:
         self._save_index()
         return self.get_chat(cid)
 
+    def rename_chat(self, chat_id: str, title: str) -> dict[str, Any]:
+        cid = (chat_id or "").strip()
+        if cid not in self._meta:
+            raise KeyError(f"Unknown chat: {chat_id!r}")
+        clean = redact_secrets(" ".join(str(title or "").split()))[:80].strip()
+        if not clean:
+            raise ValueError("Chat title cannot be empty.")
+        self._meta[cid]["title"] = clean
+        self._save_index()
+        return self.get_chat(cid)
+
+    def search_chats(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Search across both recent (.json) and compressed archived (.json.gz) chats."""
+        q = str(query or "").strip().lower()
+        results: list[dict[str, Any]] = []
+        for cid in self._ordered_ids():
+            meta = dict(self._meta[cid])
+            title = str(meta.get("title") or "")
+            summary = str(meta.get("summary") or "")
+            snippet = ""
+            matched = (not q) or (q in title.lower()) or (q in summary.lower())
+            if not matched or q:
+                for m in self._load_messages(cid):
+                    txt = str(m.get("text") or "")
+                    if q and q in txt.lower():
+                        matched = True
+                        flat = " ".join(txt.split())
+                        snippet = (flat[:95] + "…") if len(flat) > 96 else flat
+                        break
+            if matched:
+                if not snippet:
+                    snippet = summary or f"{meta.get('message_count', 0)} message(s)"
+                meta["snippet"] = snippet
+                results.append(meta)
+                if len(results) >= max(1, int(limit)):
+                    break
+        return results
+
+    def suggest_takeaway(self, chat_id: str | None = None) -> str:
+        """Build a concise one-line reusable takeaway suitable for long-term Memory.remember()."""
+        cid = chat_id or self.get_active_chat()["id"]
+        if cid not in self._meta:
+            raise KeyError(f"Unknown chat: {chat_id!r}")
+        meta = self._meta[cid]
+        if not meta.get("summary"):
+            self.summarize_chat(cid)
+        title = str(meta.get("title") or "Chat").strip()
+        msgs = self._load_messages(cid)
+        user_msgs = [" ".join(str(m.get("text") or "").split()) for m in msgs if m.get("who") == "user"]
+        baxx_msgs = [" ".join(str(m.get("text") or "").split()) for m in msgs if m.get("who") == "baxx"]
+        if user_msgs and baxx_msgs:
+            q = (user_msgs[-1][:70] + "…") if len(user_msgs[-1]) > 71 else user_msgs[-1]
+            a = (baxx_msgs[-1][:120] + "…") if len(baxx_msgs[-1]) > 121 else baxx_msgs[-1]
+            raw = f"[{title}] {q} -> {a}"
+        else:
+            raw = f"[{title}] {meta.get('summary') or 'Saved chat takeaway'}"
+        return redact_secrets(raw)[:240]
+
     def delete_chat(self, chat_id: str) -> bool:
         cid = (chat_id or "").strip()
         if cid not in self._meta:
