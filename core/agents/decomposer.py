@@ -108,7 +108,7 @@ CRITICAL for fix tasks:
 - Include: filename + function name + what the correct behavior should be.
 - Do NOT generate a separate "Run test" item — the executor runs tests
   automatically after each fix. One fix item is enough.
-
+{lessons_block}
 Now process:
 {task}
 
@@ -118,8 +118,15 @@ JSON:"""
 class TaskDecomposer:
     """LLM-backed task → TodoList converter with validation."""
 
-    def __init__(self, max_tokens: int = 400):
+    def __init__(
+        self,
+        max_tokens: int = 400,
+        report_manager=None,
+        lessons_store=None,
+    ):
         self.max_tokens = max_tokens
+        self.report_manager = report_manager
+        self.lessons_store = lessons_store
         self._llm = None
 
     def _get_llm(self):
@@ -128,7 +135,18 @@ class TaskDecomposer:
             self._llm = LLM()
         return self._llm
 
-    def decompose(self, task: str) -> TodoList:
+    def _load_lessons_block(self, task: str, lessons_context: str = "") -> str:
+        txt = (lessons_context or "").strip()
+        if not txt:
+            try:
+                from .lessons import CodingLessonsStore
+                store = self.lessons_store or CodingLessonsStore(report_manager=self.report_manager)
+                txt = store.format_for_prompt(task, limit=3, max_chars=420)
+            except Exception:
+                txt = ""
+        return f"\n{txt}\n" if txt else ""
+
+    def decompose(self, task: str, *, lessons_context: str = "") -> TodoList:
         task = (task or "").strip()
         if not task:
             raise ValueError("Task cannot be empty.")
@@ -139,6 +157,7 @@ class TaskDecomposer:
             task=task,
             max_items=MAX_ITEMS,
             max_desc=MAX_DESCRIPTION_CHARS,
+            lessons_block=self._load_lessons_block(task, lessons_context),
         )
 
         # Self-consistency: two runs at different temperatures.

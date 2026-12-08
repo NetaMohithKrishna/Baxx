@@ -113,6 +113,7 @@ class AgentExecutor:
         baxx: Any = None,
         report_manager: Any = None,
         cloud_code_fetcher: Any = None,
+        lessons_store: Any = None,
     ):
         self.workspace = Path(workspace).resolve()
         if not self.workspace.is_dir():
@@ -136,6 +137,7 @@ class AgentExecutor:
         self.baxx = baxx
         self.report_manager = report_manager
         self.cloud_code_fetcher = cloud_code_fetcher
+        self.lessons_store = lessons_store
         self._file_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._rt_lock = threading.Lock()
@@ -785,10 +787,44 @@ class AgentExecutor:
             snap["coding_execution"] = trace["coding_execution"]
             mgr = self._resolve_report_manager()
             saved = mgr.save_report(snap)
+            try:
+                store = self._resolve_lessons_store()
+                if store is not None:
+                    store.record_from_report(saved)
+            except Exception as exc:
+                logger.debug("Lesson extraction skipped: %s", exc)
             return saved.get("report_id"), str(getattr(mgr, "path", ""))
         except Exception as exc:
             logger.warning("Failed to stash failure report: %s", exc)
             return None, None
+
+    def _resolve_lessons_store(self):
+        if self.lessons_store is not None:
+            return self.lessons_store
+        from .lessons import CodingLessonsStore
+        mgr = self._resolve_report_manager()
+        self.lessons_store = CodingLessonsStore(report_manager=mgr)
+        return self.lessons_store
+
+    def _lessons_block_for_item(self, item: TodoItem, target_files: list[str]) -> str:
+        try:
+            store = self._resolve_lessons_store()
+            if store is None:
+                return ""
+            return store.format_for_prompt(item.description, files=target_files, limit=4)
+        except Exception as exc:
+            logger.debug("Lessons lookup skipped: %s", exc)
+            return ""
+
+    def _record_recovery_lesson(self, item: TodoItem, failure_summary: str, stage: str) -> None:
+        if not (failure_summary or "").strip():
+            return
+        try:
+            store = self._resolve_lessons_store()
+            if store is not None:
+                store.record_recovery(item, failure_summary, stage)
+        except Exception as exc:
+            logger.debug("Recovery lesson skipped: %s", exc)
 
     @staticmethod
     def _needs_test_authoring(description: str) -> bool:
@@ -863,8 +899,10 @@ class AgentExecutor:
 
         # ---- Stage 1: local instruct scaffold ----
         aider_local = self._aider_for_kind(TodoKind.CODE)  # coding chain
+        lessons_block = self._lessons_block_for_item(item, files)
+        lessons_note = f"\n\n{lessons_block}" if lessons_block else ""
         scaffold_task = (
-            f"{item.description}\n\n"
+            f"{item.description}{lessons_note}\n\n"
             "PRODUCE STRUCTURAL DRAFT ONLY:\n"
             "- Function/class signatures\n"
             "- Docstrings\n"
@@ -1037,6 +1075,11 @@ class AgentExecutor:
                     f"{pre_output[-1500:]}"
                 )
 
+        # Attach distilled lessons from previous failed coding reports BEFORE generating code
+        lessons_block = self._lessons_block_for_item(item, target_files)
+        if lessons_block:
+            aider_task = f"{aider_task}\n\n{lessons_block}"
+
         # Initial attempt (serialize writes per file so parallel workers never touch same file)
         run_kwargs = {"read_files": read_files} if isinstance(aider, DirectCodeBackend) and read_files else {}
         test = None
@@ -1079,6 +1122,7 @@ class AgentExecutor:
             failure_summary=last_error,
         )
         if recovered and cloud_test is not None:
+            self._record_recovery_lesson(item, last_error, "cloud_instruct_integration")
             item.done(cloud_test.output)
             return
         if cloud_test is not None:
@@ -1122,6 +1166,7 @@ class AgentExecutor:
                 continue
             test = self._run_tests_for_targets(target_files, item.kind)
             if self._is_pass(test, item.kind):
+                self._record_recovery_lesson(item, last_error, f"aider_retry_{attempt + 1}")
                 item.done(test.output)
                 return
             last_error = test.output or last_error

@@ -2187,9 +2187,11 @@ class Baxx:
         except Exception as exc:
             print(f"[agent] warning: llama-server not startable: {exc}")
 
-        print("[agent] decomposing on 7B...")
+        print("[agent] decomposing on 7B (with past coding lessons)...")
         try:
-            todo = TaskDecomposer().decompose(user_input)
+            todo = TaskDecomposer(
+                report_manager=getattr(self, "report_manager", None),
+            ).decompose(user_input)
         except Exception as exc:
             print(f"[agent] decomposer failed: {exc}")
             return

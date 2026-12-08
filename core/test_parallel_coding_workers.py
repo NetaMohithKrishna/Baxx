@@ -864,6 +864,104 @@ class ParallelCodingWorkerTests(unittest.TestCase):
                         pass
                     b.shutdown()
 
+    def test_self_correction_loop_extracts_lessons_and_injects_before_planning_and_coding(self):
+        import json
+        import stat
+        from types import SimpleNamespace
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.aider_backend import AgentResult
+        from core.agents.lessons import CodingLessonsStore
+        from core.agents.test_runner import TestResult
+        from core.agents.todo import TodoItem, TodoKind, TodoList
+        from core.reports import ReportManager
+
+        class _CaptureBackend:
+            def __init__(self, fail_first: bool = False) -> None:
+                self.prompts: list[str] = []
+                self.fail_first = fail_first
+
+            def run(self, task: str, cwd: str, timeout: int = 120, files=None, read_files=None) -> AgentResult:
+                self.prompts.append(task)
+                if self.fail_first and "Cloud API Reference Code:" not in task:
+                    return AgentResult(ok=False, agent="mock", task=task, output="", error="NameError: name 'score_val' is not defined")
+                Path(cwd, "game.py").write_text("def score():\n    return 1\n", encoding="utf-8")
+                return AgentResult(ok=True, agent="mock", task=task, output="wrote game.py")
+
+        class _BrokenPygameTester:
+            def run(self, command: str, cwd: str, timeout: int = 60) -> TestResult:
+                return TestResult(
+                    passed=False,
+                    command=command,
+                    output="FAILURES\nModuleNotFoundError: No module named 'pygame'\nTOKEN sk-secret1234567890abcd",
+                    returncode=1,
+                )
+
+        class _OkTester:
+            def run(self, command: str, cwd: str, timeout: int = 60) -> TestResult:
+                return TestResult(passed=True, command=command, output="1 passed", returncode=0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            rm = ReportManager(path=ws / "reports.jsonl")
+
+            # Run 1: fails -> stashes report -> auto-extracts distilled lesson (with secret redaction & 0600 perms)
+            ex_fail = AgentExecutor(
+                workspace=ws,
+                interactive=False,
+                max_aider_retries=0,
+                aider=_CaptureBackend(),
+                tester=_BrokenPygameTester(),
+                report_manager=rm,
+            )
+            todo1 = TodoList(
+                source_prompt="build snake game in game.py",
+                items=[TodoItem(id=1, description="Build snake game in game.py", kind=TodoKind.CODE, files=["game.py"])],
+            )
+            res1 = ex_fail.run(todo1)
+            self.assertFalse(res1.success)
+            self.assertIsNotNone(res1.report_id)
+
+            lessons_path = ws / "coding_lessons.jsonl"
+            self.assertTrue(lessons_path.is_file())
+            mode = stat.S_IMODE(lessons_path.stat().st_mode)
+            self.assertEqual(mode, 0o600)
+            raw_txt = lessons_path.read_text(encoding="utf-8")
+            self.assertNotIn("sk-secret1234567890abcd", raw_txt)
+            self.assertIn("pygame", raw_txt)
+
+            # Run 2: BEFORE planning & BEFORE coding, TaskDecomposer & AgentExecutor see the past lesson!
+            decomposer_prompts: list[str] = []
+            dec = TaskDecomposer(report_manager=rm)
+            fake_plan = json.dumps({"items": [{"description": "Write game.py without external packages", "kind": "code", "files": ["game.py"]}]})
+            with patch.object(dec, "_get_llm", return_value=SimpleNamespace(generate=lambda p, **kw: decomposer_prompts.append(p) or fake_plan)):
+                plan = dec.decompose("Create another arcade game in game.py")
+            self.assertEqual(len(plan.items), 1)
+            self.assertGreaterEqual(len(decomposer_prompts), 1)
+            self.assertIn("Lessons from past coding failures", decomposer_prompts[0])
+            self.assertIn("pygame", decomposer_prompts[0])
+
+            backend2 = _CaptureBackend(fail_first=True)
+            ex_next = AgentExecutor(
+                workspace=ws,
+                interactive=False,
+                max_aider_retries=1,
+                aider=backend2,
+                tester=_OkTester(),
+                report_manager=rm,
+                cloud_code_fetcher=lambda **kw: ("### FILE: game.py\n```python\ndef score():\n    return 1\n```", "groq:test"),
+            )
+            res2 = ex_next.run(plan)
+            self.assertTrue(res2.success, res2.summary)
+            # Initial instruct prompt MUST include the distilled lesson before writing code!
+            self.assertGreaterEqual(len(backend2.prompts), 1)
+            self.assertIn("Lessons from past coding failures", backend2.prompts[0])
+            self.assertIn("pygame", backend2.prompts[0])
+
+            # Recovery from NameError also stored as a new lesson cleanly
+            store = CodingLessonsStore(report_manager=rm)
+            all_lessons = store.list_lessons(limit=10)
+            self.assertTrue(any(l.get("error_type") == "NameError" and "score_val" in l.get("lesson", "") for l in all_lessons))
+
 
 if __name__ == "__main__":
     unittest.main()
