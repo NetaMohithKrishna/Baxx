@@ -1004,13 +1004,21 @@ def _cmd_chats(baxx, rest):
                 saved = " [saved]" if c.get("saved") else ""
                 print(f"    - {c['id']}  {c.get('title', 'Chat')} ({c.get('message_count', 0)} msgs, .json.gz){saved}")
     elif action in ("new", "create", "start"):
-        new_chat, prev_summary = cs.start_new_chat()
+        from core.chats import PendingFeedbackError
+        try:
+            new_chat, prev_summary = cs.start_new_chat(require_feedback=True)
+        except PendingFeedbackError as exc:
+            summ = exc.summary or {}
+            print(f"  Cannot jump to a new chat yet: '{summ.get('title', summ.get('id', 'current chat'))}' is not closed.")
+            print(f"  Summary: {summ.get('summary', '')}")
+            print(f"  Please submit feedback first: `/chats save {summ.get('id', '')}` | `/chats remember {summ.get('id', '')}` | `/chats delete {summ.get('id', '')}`.")
+            print()
+            return
         if hasattr(baxx, "sync_conversation_from_chat"):
             baxx.sync_conversation_from_chat([])
         if prev_summary:
             print(f"  Previous chat ended: {prev_summary['id']} — {prev_summary.get('title')}")
             print(f"  Summary: {prev_summary.get('summary')}")
-            print(f"  Keep or remove it? Run `/chats save {prev_summary['id']}` or `/chats delete {prev_summary['id']}`.")
         print(f"  Active chat: {new_chat['id']} ({new_chat.get('title', 'New Chat')})")
     elif action in ("use", "switch", "open"):
         if not arg:

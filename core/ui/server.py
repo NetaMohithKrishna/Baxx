@@ -1110,8 +1110,21 @@ def make_handler(app: BaxxUIApp):
                     return
 
                 if path == "/api/chats/new":
+                    from core.chats import PendingFeedbackError
                     cs = app.chats
-                    new_chat, prev_summary = cs.start_new_chat()
+                    try:
+                        new_chat, prev_summary = cs.start_new_chat(require_feedback=True)
+                    except PendingFeedbackError as exc:
+                        self._send_json(
+                            {
+                                "error": str(exc),
+                                "needs_feedback": True,
+                                "summary": exc.summary,
+                                "view": cs.list_view(),
+                            },
+                            HTTPStatus.CONFLICT,
+                        )
+                        return
                     if hasattr(app.baxx, "sync_conversation_from_chat"):
                         app.baxx.sync_conversation_from_chat([])
                     app.notify_change()
@@ -1157,13 +1170,19 @@ def make_handler(app: BaxxUIApp):
                 if path == "/api/chats/save":
                     cs = app.chats
                     cid = str(data.get("id") or "").strip() or cs.get_active_chat()["id"]
+                    feedback = str(data.get("feedback") or "").strip()
                     try:
-                        saved = cs.save_chat(cid)
+                        saved = cs.save_chat(cid, feedback=feedback)
                     except KeyError as exc:
                         self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
                         return
                     app.notify_change()
-                    self._send_json({"ok": True, "chat": saved, "view": cs.list_view()})
+                    self._send_json({
+                        "ok": True,
+                        "chat": saved,
+                        "ask_session_choice": True,
+                        "view": cs.list_view(),
+                    })
                     return
 
                 if path == "/api/chats/rename":
@@ -1182,9 +1201,10 @@ def make_handler(app: BaxxUIApp):
                 if path == "/api/chats/remember":
                     cs = app.chats
                     cid = str(data.get("id") or "").strip() or cs.get_active_chat()["id"]
+                    feedback = str(data.get("feedback") or "").strip()
                     try:
                         takeaway = str(data.get("takeaway") or "").strip() or cs.suggest_takeaway(cid)
-                        saved = cs.save_chat(cid)
+                        saved = cs.save_chat(cid, feedback=feedback)
                     except KeyError as exc:
                         self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
                         return
@@ -1202,6 +1222,7 @@ def make_handler(app: BaxxUIApp):
                         "stored": stored,
                         "takeaway": takeaway,
                         "chat": saved,
+                        "ask_session_choice": True,
                         "view": cs.list_view(),
                     })
                     return

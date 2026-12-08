@@ -10,10 +10,12 @@ Rules enforced:
 
 from __future__ import annotations
 
+import functools
 import gzip
 import json
 import os
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -25,9 +27,17 @@ DEFAULT_CHATS_DIR = BASE_DIR / "data" / "chats"
 RECENT_VISIBLE_LIMIT = 5
 
 
+class PendingFeedbackError(ValueError):
+    """Raised when trying to start a new chat while current chat awaits closing feedback."""
+
+    def __init__(self, message: str, summary: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.summary = summary
+
+
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_bytes(data)
     try:
         tmp.chmod(0o600)
@@ -40,10 +50,19 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
     _atomic_write_bytes(path, json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"))
 
 
+def _locked(fn):
+    @functools.wraps(fn)
+    def _wrapper(self, *args, **kwargs):
+        with self._lock:
+            return fn(self, *args, **kwargs)
+    return _wrapper
+
+
 class ChatStore:
-    """Manages isolated multi-chat sessions, gzip archiving (>3), and summaries."""
+    """Manages isolated multi-chat sessions, gzip archiving (>5), and summaries."""
 
     def __init__(self, chats_dir: str | Path | None = None) -> None:
+        self._lock = threading.RLock()
         env_dir = os.environ.get("BAXX_CHATS_DIR")
         self.chats_dir = Path(chats_dir) if chats_dir else (Path(env_dir) if env_dir else DEFAULT_CHATS_DIR)
         self.chats_dir.mkdir(parents=True, exist_ok=True)
@@ -153,6 +172,7 @@ class ChatStore:
             )
         ]
 
+    @_locked
     def enforce_compression(self, keep_recent: int = RECENT_VISIBLE_LIMIT) -> list[str]:
         """Keep at most `keep_recent` latest chats uncompressed; gzip older chats cleanly."""
         ordered = self._ordered_ids()
@@ -184,6 +204,9 @@ class ChatStore:
             "message_count": 0,
             "compressed": False,
             "saved": False,
+            "closed": False,
+            "needs_feedback": False,
+            "feedback": "",
             "summary": "",
             "bytes_on_disk": 0,
         }
@@ -191,6 +214,7 @@ class ChatStore:
         rec["bytes_on_disk"] = self._write_chat_payload(cid, [], compressed=False)
         return rec
 
+    @_locked
     def get_active_chat(self) -> dict[str, Any]:
         if not self._active_id or self._active_id not in self._meta:
             ordered = self._ordered_ids()
@@ -205,6 +229,7 @@ class ChatStore:
         meta["messages"] = self._load_messages(cid)
         return meta
 
+    @_locked
     def append_turn(
         self,
         user_text: str,
@@ -243,11 +268,15 @@ class ChatStore:
         meta["updated_at"] = now
         meta["message_count"] = len(msgs)
         meta["compressed"] = False
+        if msgs:
+            meta["closed"] = False
+            meta["needs_feedback"] = True
         meta["bytes_on_disk"] = self._write_chat_payload(target_id, msgs, compressed=False)
         self._active_id = target_id
         self.enforce_compression()
         return self.get_chat(target_id)
 
+    @_locked
     def get_chat(self, chat_id: str) -> dict[str, Any]:
         cid = (chat_id or "").strip()
         if cid not in self._meta:
@@ -256,6 +285,7 @@ class ChatStore:
         meta["messages"] = self._load_messages(cid)
         return meta
 
+    @_locked
     def switch_chat(self, chat_id: str) -> dict[str, Any]:
         cid = (chat_id or "").strip()
         if cid not in self._meta:
@@ -271,6 +301,7 @@ class ChatStore:
         out["was_compressed"] = was_compressed
         return out
 
+    @_locked
     def summarize_chat(self, chat_id: str | None = None) -> dict[str, Any]:
         cid = chat_id or self.get_active_chat()["id"]
         if cid not in self._meta:
@@ -302,12 +333,26 @@ class ChatStore:
         out["summary"] = summary
         return out
 
-    def start_new_chat(self) -> tuple[dict[str, Any], dict[str, Any] | None]:
-        """Create a fresh chat without deleting previous chat data; summarize previous if non-empty."""
+    def _chat_needs_feedback(self, chat: dict[str, Any]) -> bool:
+        count = int(chat.get("message_count") or len(chat.get("messages") or []) or 0)
+        if count <= 0:
+            return False
+        if "needs_feedback" in chat:
+            return bool(chat["needs_feedback"])
+        return not bool(chat.get("closed", False) or chat.get("saved", False))
+
+    @_locked
+    def start_new_chat(self, *, require_feedback: bool = True) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Create a fresh chat without deleting previous chat data; enforce feedback unless closed."""
         prev = self.get_active_chat()
         prev_summary: dict[str, Any] | None = None
         if prev.get("messages"):
             prev_summary = self.summarize_chat(prev["id"])
+            if require_feedback and self._chat_needs_feedback(prev):
+                raise PendingFeedbackError(
+                    "Current chat is not closed yet. Please give Save or Delete feedback before starting a new chat.",
+                    summary=prev_summary,
+                )
         elif prev["id"] in self._meta and len(self._meta) >= 1:
             # Reuse active empty New Chat stub instead of piling empty stubs
             return prev, None
@@ -318,16 +363,22 @@ class ChatStore:
         new_chat = self.get_chat(rec["id"])
         return new_chat, prev_summary
 
-    def save_chat(self, chat_id: str) -> dict[str, Any]:
+    @_locked
+    def save_chat(self, chat_id: str, feedback: str = "") -> dict[str, Any]:
         cid = (chat_id or "").strip()
         if cid not in self._meta:
             raise KeyError(f"Unknown chat: {chat_id!r}")
         if not self._meta[cid].get("summary"):
             self.summarize_chat(cid)
         self._meta[cid]["saved"] = True
+        self._meta[cid]["closed"] = True
+        self._meta[cid]["needs_feedback"] = False
+        if feedback:
+            self._meta[cid]["feedback"] = redact_secrets(str(feedback).strip())[:240]
         self._save_index()
         return self.get_chat(cid)
 
+    @_locked
     def rename_chat(self, chat_id: str, title: str) -> dict[str, Any]:
         cid = (chat_id or "").strip()
         if cid not in self._meta:
@@ -339,6 +390,7 @@ class ChatStore:
         self._save_index()
         return self.get_chat(cid)
 
+    @_locked
     def search_chats(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         """Search across both recent (.json) and compressed archived (.json.gz) chats."""
         q = str(query or "").strip().lower()
@@ -366,6 +418,7 @@ class ChatStore:
                     break
         return results
 
+    @_locked
     def suggest_takeaway(self, chat_id: str | None = None) -> str:
         """Build a concise one-line reusable takeaway suitable for long-term Memory.remember()."""
         cid = chat_id or self.get_active_chat()["id"]
@@ -386,6 +439,7 @@ class ChatStore:
             raw = f"[{title}] {meta.get('summary') or 'Saved chat takeaway'}"
         return redact_secrets(raw)[:240]
 
+    @_locked
     def delete_chat(self, chat_id: str) -> bool:
         cid = (chat_id or "").strip()
         if cid not in self._meta:
@@ -407,11 +461,24 @@ class ChatStore:
         self.enforce_compression()
         return True
 
+    @_locked
     def list_view(self) -> dict[str, Any]:
         ordered = [dict(self._meta[cid]) for cid in self._ordered_ids()]
+        for c in ordered:
+            c["needs_feedback"] = self._chat_needs_feedback(c)
         recent = ordered[:RECENT_VISIBLE_LIMIT]
         archived = ordered[RECENT_VISIBLE_LIMIT:]
         active = self.get_active_chat()
+        active["needs_feedback"] = self._chat_needs_feedback(active)
+        pending_chat = None
+        if active.get("needs_feedback"):
+            pending_chat = {
+                "id": active["id"],
+                "title": active.get("title", "Chat"),
+                "summary": active.get("summary") or self.summarize_chat(active["id"]).get("summary", ""),
+                "message_count": len(active.get("messages") or []),
+            }
+        non_empty = [c for c in ordered if int(c.get("message_count") or 0) > 0]
         return {
             "active_id": active["id"],
             "active_chat": active,
@@ -419,4 +486,6 @@ class ChatStore:
             "archived_count": len(archived),
             "archived": archived,
             "total_count": len(ordered),
+            "non_empty_count": len(non_empty),
+            "pending_feedback_chat": pending_chat,
         }

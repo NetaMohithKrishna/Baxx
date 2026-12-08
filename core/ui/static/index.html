@@ -1051,7 +1051,7 @@ async function onAccountSwitched() {
     refreshNotes(),
     refreshRagDocs(),
     refreshReports(),
-    refreshChats({ loadMessages: true }),
+    refreshChats({ loadMessages: true, askSessionChoice: true }),
   ]);
 }
 
@@ -2100,7 +2100,46 @@ function hideChatSummaryPrompt() {
   box.innerHTML = "";
 }
 
-function showChatSummaryPrompt(summaryObj, headingText) {
+function showSessionNextPrompt(view, headingText) {
+  const box = document.getElementById("chat-summary-prompt");
+  if (!box || !view) return;
+  const nonEmpty = (view.recent || []).filter(c => (c.message_count || 0) > 0);
+  if (!nonEmpty.length && !(view.archived || []).length) {
+    hideChatSummaryPrompt();
+    return;
+  }
+  box.innerHTML = "";
+  const top = document.createElement("div");
+  top.style.display = "flex"; top.style.justifyContent = "space-between"; top.style.alignItems = "center"; top.style.gap = "8px";
+  const title = document.createElement("strong");
+  title.textContent = headingText || "Continue a previous chat or start a New Chat?";
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button"; dismissBtn.className = "btn"; dismissBtn.style.padding = "2px 8px"; dismissBtn.textContent = "×";
+  dismissBtn.onclick = hideChatSummaryPrompt;
+  top.appendChild(title); top.appendChild(dismissBtn);
+
+  const row = document.createElement("div");
+  row.className = "row";
+  row.style.flexWrap = "wrap";
+  const newBtn = document.createElement("button");
+  newBtn.type = "button"; newBtn.className = "btn primary"; newBtn.textContent = "+ Start New Chat";
+  newBtn.onclick = () => startNewChatSession();
+  row.appendChild(newBtn);
+
+  nonEmpty.slice(0, 3).forEach(c => {
+    const cb = document.createElement("button");
+    cb.type = "button"; cb.className = "btn";
+    cb.textContent = 'Continue "' + (c.title || c.id) + '" (' + (c.message_count || 0) + " msgs)";
+    cb.onclick = () => switchToChat(c.id);
+    row.appendChild(cb);
+  });
+
+  box.appendChild(top);
+  box.appendChild(row);
+  box.style.display = "flex";
+}
+
+function showChatSummaryPrompt(summaryObj, headingText, opts = {}) {
   const box = document.getElementById("chat-summary-prompt");
   if (!box || !summaryObj) return;
   box.innerHTML = "";
@@ -2119,7 +2158,15 @@ function showChatSummaryPrompt(summaryObj, headingText) {
 
   const ask = document.createElement("div");
   ask.style.fontSize = "0.83rem";
-  ask.textContent = "Do you want to save this chat or delete it?";
+  ask.textContent = opts.required
+    ? "This chat is not closed yet. Please give closing feedback (Save or Delete) before starting a New Chat:"
+    : "Do you want to save this chat or delete it?";
+
+  const fbInput = document.createElement("input");
+  fbInput.type = "text";
+  fbInput.placeholder = "Optional closing feedback (e.g. helpful, issue note)…";
+  fbInput.style.width = "100%";
+  fbInput.style.fontSize = "0.82rem";
 
   const row = document.createElement("div");
   row.className = "row";
@@ -2128,10 +2175,10 @@ function showChatSummaryPrompt(summaryObj, headingText) {
   saveBtn.onclick = async () => {
     saveBtn.disabled = true;
     try {
-      const res = await apiPost("/api/chats/save", { id: summaryObj.id });
-      hideChatSummaryPrompt();
+      const res = await apiPost("/api/chats/save", { id: summaryObj.id, feedback: fbInput.value.trim() });
       if (res.view) renderChatsView(res.view, { loadMessages: false });
-      toast("Chat saved: " + (summaryObj.title || summaryObj.id));
+      toast("Chat saved & closed: " + (summaryObj.title || summaryObj.id));
+      showSessionNextPrompt(res.view || cachedChatsView, "Feedback recorded & chat closed — Continue a previous chat or start a New Chat?");
     } catch (err) { toast(err.message, "err"); saveBtn.disabled = false; }
   };
   const memBtn = document.createElement("button");
@@ -2139,10 +2186,10 @@ function showChatSummaryPrompt(summaryObj, headingText) {
   memBtn.onclick = async () => {
     memBtn.disabled = true;
     try {
-      const res = await apiPost("/api/chats/remember", { id: summaryObj.id });
-      hideChatSummaryPrompt();
+      const res = await apiPost("/api/chats/remember", { id: summaryObj.id, feedback: fbInput.value.trim() });
       if (res.view) renderChatsView(res.view, { loadMessages: false });
       toast((res.stored ? "Saved chat & remembered takeaway: " : "Chat saved (already in memory): ") + (res.takeaway || ""));
+      showSessionNextPrompt(res.view || cachedChatsView, "Feedback recorded & chat closed — Continue a previous chat or start a New Chat?");
     } catch (err) { toast(err.message, "err"); memBtn.disabled = false; }
   };
   const delBtn = document.createElement("button");
@@ -2152,13 +2199,13 @@ function showChatSummaryPrompt(summaryObj, headingText) {
     try {
       const wasActive = summaryObj.id === activeChatId;
       const res = await apiPost("/api/chats/delete", { id: summaryObj.id });
-      hideChatSummaryPrompt();
       if (res.view) renderChatsView(res.view, { loadMessages: wasActive });
       toast("Deleted chat " + (summaryObj.title || summaryObj.id));
+      showSessionNextPrompt(res.view || cachedChatsView, "Chat deleted — Continue a previous chat or start a New Chat?");
     } catch (err) { toast(err.message, "err"); delBtn.disabled = false; }
   };
   row.appendChild(saveBtn); row.appendChild(memBtn); row.appendChild(delBtn);
-  box.appendChild(top); box.appendChild(body); box.appendChild(ask); box.appendChild(row);
+  box.appendChild(top); box.appendChild(body); box.appendChild(ask); box.appendChild(fbInput); box.appendChild(row);
   box.style.display = "flex";
 }
 
@@ -2270,6 +2317,13 @@ async function refreshChats(opts = {}) {
   try {
     const view = await apiGet("/api/chats");
     renderChatsView(view, opts);
+    if (opts.askSessionChoice && view && view.non_empty_count > 0) {
+      if (view.pending_feedback_chat) {
+        showChatSummaryPrompt(view.pending_feedback_chat, "Open Chat (Feedback Needed to Close)", { required: false });
+      } else {
+        showSessionNextPrompt(view, "Session opened — Continue a previous chat or start a New Chat?");
+      }
+    }
   } catch (e) {}
 }
 
@@ -2288,7 +2342,22 @@ async function switchToChat(chatId) {
 
 async function startNewChatSession() {
   try {
-    const res = await apiPost("/api/chats/new", {});
+    const resp = await fetch("/api/chats/new", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", "X-Baxx-CSRF": CSRF },
+      body: "{}",
+    });
+    const res = await resp.json();
+    if (resp.status === 409 && res.needs_feedback && res.summary) {
+      if (res.view) renderChatsView(res.view, { loadMessages: false });
+      showChatSummaryPrompt(res.summary, "Close Chat & Submit Feedback First", { required: true });
+      activateTab("chat");
+      toast("Cannot jump to New Chat until closing feedback (Save or Delete) is submitted.", "err");
+      return;
+    }
+    if (!resp.ok) throw new Error(res.error || ("HTTP " + resp.status));
+
     document.getElementById("chat-approval").style.display = "none";
     if (res.view) renderChatsView(res.view, { loadMessages: true });
     else renderChatMessages([]);
@@ -2903,7 +2972,7 @@ document.getElementById("btn-clear-reports").addEventListener("click", async () 
   await Promise.all([
     refreshHealthAndSetup(),
     refreshAccounts(),
-    refreshChats({ loadMessages: true }),
+    refreshChats({ loadMessages: true, askSessionChoice: true }),
     refreshCatalog(),
     refreshTools(),
   ]);

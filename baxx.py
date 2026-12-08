@@ -456,6 +456,7 @@ class Baxx:
         print("Type /exit to quit.")
         print()
 
+        self._prompt_startup_chat_selection()
         self.running = True
 
         try:
@@ -466,6 +467,90 @@ class Baxx:
 
         finally:
             self.shutdown()
+
+    def _prompt_startup_chat_selection(self, input_fn=None) -> str | None:
+        """Ask the CLI user whether to continue an existing chat or start a new one."""
+        import sys as _sys
+        from core.chats import PendingFeedbackError
+
+        if input_fn is None and not getattr(_sys.stdin, "isatty", lambda: False)():
+            return None
+        cs = getattr(self, "chat_store", None)
+        if cs is None:
+            return None
+
+        view = cs.list_view()
+        recent_non_empty = [c for c in (view.get("recent") or []) if int(c.get("message_count") or 0) > 0]
+        archived = [c for c in (view.get("archived") or []) if int(c.get("message_count") or 0) > 0]
+        if not recent_non_empty and not archived:
+            return None
+
+        reader = input_fn or input
+        acct = self.account_manager.get_active() if getattr(self, "account_manager", None) else None
+        acct_label = acct.name if acct is not None else "Account 1"
+        print(f"Previous chats for {acct_label}:")
+        for idx, c in enumerate(recent_non_empty, start=1):
+            state = "saved" if c.get("saved") else ("needs feedback" if c.get("needs_feedback") else "open")
+            print(f"  [{idx}] Continue: {c.get('title', 'Chat')} ({c.get('message_count', 0)} msgs, {state})")
+        if archived:
+            print(f"  (+ {len(archived)} older compressed chat(s) available via `/chats search` or `/chats use <id>`)")
+        new_opt = len(recent_non_empty) + 1
+        print(f"  [{new_opt}] Start a New Chat")
+
+        try:
+            raw = str(reader(f"Choose chat [1-{new_opt}] (default 1): ") or "").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return None
+
+        choice = int(raw) if raw.isdigit() else 1
+        if 1 <= choice <= len(recent_non_empty):
+            target = recent_non_empty[choice - 1]
+            chat = cs.switch_chat(target["id"])
+            self.sync_conversation_from_chat(chat.get("messages") or [])
+            print(f"Continuing chat: {chat.get('title', chat['id'])} ({len(chat.get('messages') or [])} msgs)\n")
+            return chat["id"]
+
+        if choice == new_opt:
+            try:
+                new_chat, _ = cs.start_new_chat(require_feedback=True)
+                self.sync_conversation_from_chat([])
+                print(f"Started new chat: {new_chat['id']}\n")
+                return new_chat["id"]
+            except PendingFeedbackError as exc:
+                prev = exc.summary or cs.get_active_chat()
+                print(f"\nPrevious chat '{prev.get('title', prev['id'])}' is not closed yet.")
+                print(f"Summary: {prev.get('summary', '')}")
+                try:
+                    fb_raw = str(
+                        reader("Submit feedback to close: [s]ave, [r]emember takeaway, [d]elete, or [c]ancel (default s): ") or ""
+                    ).strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    print()
+                    return None
+                if fb_raw.startswith("c"):
+                    chat = cs.switch_chat(prev["id"])
+                    self.sync_conversation_from_chat(chat.get("messages") or [])
+                    print(f"Continuing chat: {chat.get('title', chat['id'])}\n")
+                    return chat["id"]
+                if fb_raw.startswith("d"):
+                    cs.delete_chat(prev["id"])
+                elif fb_raw.startswith("r"):
+                    takeaway = cs.suggest_takeaway(prev["id"])
+                    if getattr(self, "memory", None) is not None:
+                        try:
+                            self.memory.remember(takeaway, category="chat_takeaway")
+                        except PermissionError:
+                            pass
+                    cs.save_chat(prev["id"], feedback="remember_takeaway")
+                else:
+                    cs.save_chat(prev["id"], feedback="saved")
+                new_chat, _ = cs.start_new_chat(require_feedback=True)
+                self.sync_conversation_from_chat([])
+                print(f"Feedback recorded. Started new chat: {new_chat['id']}\n")
+                return new_chat["id"]
+
+        return None
 
     # ==================================================
     # MAIN LOOP

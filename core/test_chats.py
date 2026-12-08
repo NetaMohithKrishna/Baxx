@@ -19,7 +19,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from core.chats import RECENT_VISIBLE_LIMIT, ChatStore
+from core.chats import RECENT_VISIBLE_LIMIT, ChatStore, PendingFeedbackError
 from core.subsystem_commands import handle_subsystem_command
 from core.ui.server import BaxxUIApp, make_handler
 
@@ -44,7 +44,11 @@ class MultiChatTests(unittest.TestCase):
                 cs.append_turn(f"Question {i} about topic {i}", f"Detailed answer {i} for user.")
                 ids.append(cid)
                 if i < 7:
-                    new_chat, prev_summary = cs.start_new_chat()
+                    if i == 1:
+                        with self.assertRaises(PendingFeedbackError):
+                            cs.start_new_chat(require_feedback=True)
+                    cs.save_chat(cid, feedback=f"good session {i}")
+                    new_chat, prev_summary = cs.start_new_chat(require_feedback=True)
                     self.assertIsNotNone(prev_summary)
                     self.assertEqual(prev_summary["id"], cid)
                     self.assertIn("Exchanges:", prev_summary["summary"])
@@ -125,6 +129,11 @@ class MultiChatTests(unittest.TestCase):
                     with contextlib.redirect_stdout(out):
                         b.handle("2 + 3")
                         first_id = b.chat_store.get_active_chat()["id"]
+                        # Blocked without feedback first
+                        self.assertTrue(handle_subsystem_command(b, "/chats new"))
+                        self.assertEqual(b.chat_store.get_active_chat()["id"], first_id)
+                        # Give feedback via save, then /chats new succeeds
+                        self.assertTrue(handle_subsystem_command(b, f"/chats save {first_id}"))
                         self.assertTrue(handle_subsystem_command(b, "/chats new"))
                         b.handle("6 * 7")
                         second_id = b.chat_store.get_active_chat()["id"]
@@ -138,6 +147,7 @@ class MultiChatTests(unittest.TestCase):
                         self.assertTrue(handle_subsystem_command(b, f"/chats delete {second_id}"))
 
                     txt = out.getvalue()
+                    self.assertIn("Cannot jump to a new chat yet", txt)
                     self.assertIn("Previous chat ended:", txt)
                     self.assertIn("Renamed CLI Chat", txt)
                     self.assertIn("Matching Chats", txt)
@@ -146,6 +156,21 @@ class MultiChatTests(unittest.TestCase):
                     self.assertIn(f"Deleted chat {second_id}", txt)
                     self.assertTrue(b.chat_store.get_chat(first_id)["saved"])
                     self.assertTrue(any("Renamed CLI Chat" in item.get("text", "") for item in b.memory.long))
+
+                    # CLI startup chooser asks whether to continue existing chat or start new (with feedback)
+                    prompts_seen: list[str] = []
+
+                    def _fake_input_continue(prompt_str: str) -> str:
+                        prompts_seen.append(prompt_str)
+                        return "1"
+
+                    startup_out = io.StringIO()
+                    with contextlib.redirect_stdout(startup_out):
+                        chosen = b._prompt_startup_chat_selection(input_fn=_fake_input_continue)
+                    self.assertEqual(chosen, first_id)
+                    self.assertIn("Continue: Renamed CLI Chat", startup_out.getvalue())
+                    self.assertIn("Start a New Chat", startup_out.getvalue())
+                    self.assertTrue(any("Choose chat" in p for p in prompts_seen))
 
                     # Switch to a new account: chats must not mix across accounts
                     acct2 = b.account_manager.create_account("Work")
@@ -188,10 +213,24 @@ class MultiChatTests(unittest.TestCase):
                         with urllib.request.urlopen(req, timeout=5) as resp:
                             return json.loads(resp.read().decode("utf-8"))
 
+                    import urllib.error
                     # Send turns across multiple chats via /api/chat and /api/chats/*
                     r1 = _post("/api/chat", {"message": "11 + 22"})
                     self.assertTrue(r1["ok"])
                     c1 = r1["active_chat_id"]
+
+                    # Cannot jump to new chat while c1 is not closed with feedback -> HTTP 409
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_blk:
+                        _post("/api/chats/new", {})
+                    self.assertEqual(ctx_blk.exception.code, 409)
+                    err_body = json.loads(ctx_blk.exception.read().decode("utf-8"))
+                    self.assertTrue(err_body["needs_feedback"])
+                    self.assertEqual(err_body["summary"]["id"], c1)
+
+                    # Submit Save feedback -> unlocks new chat and offers session chooser
+                    res_fb = _post("/api/chats/save", {"id": c1, "feedback": "accurate math"})
+                    self.assertTrue(res_fb["ask_session_choice"])
+                    self.assertEqual(res_fb["chat"]["feedback"], "accurate math")
 
                     r_new = _post("/api/chats/new", {})
                     self.assertTrue(r_new["ok"])
@@ -223,10 +262,11 @@ class MultiChatTests(unittest.TestCase):
                     res_del = _post("/api/chats/delete", {"id": c2})
                     self.assertTrue(res_del["deleted"])
 
-                    # Create 6 more chats via API so c1 gets gzip-compressed (>5 recent),
+                    # Create 6 more chats via API (saving each with feedback) so c1 gets gzip-compressed (>5 recent),
                     # verify it is still searchable via /api/chats/search, and dynamically
                     # uncompressed & opened via /api/chats/switch
                     for k in range(3, 9):
+                        _post("/api/chats/save", {"feedback": f"done {k}"})
                         _post("/api/chats/new", {})
                         _post("/api/chat", {"message": f"{k} * 10"})
                     comp_hits = _get("/api/chats/search?q=Math%20Addition")
