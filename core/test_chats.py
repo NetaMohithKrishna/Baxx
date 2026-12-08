@@ -257,12 +257,15 @@ class MultiChatTests(unittest.TestCase):
             html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
             m_seg = re.search(r"function humanizeMathSegment\(s\) \{[\s\S]*?\n\}", html)
             m_md = re.search(r"function humanizeMathMarkdown\(rawText\) \{[\s\S]*?\n\}", html)
-            m_tbl = re.search(r"function buildHtmlTable\(headers, rows\) \{[\s\S]*?\n\}", html)
+            m_cap = re.search(r"const MAX_INLINE_TABLE_ROWS = \d+;", html)
+            m_tbl = re.search(r"function buildHtmlTable\([^)]*\) \{[\s\S]*?\n\}", html)
             m_bytes = re.search(r"function formatBytes\(n\) \{[\s\S]*?\n\}", html)
             m_hval = re.search(r"function formatHumanValue\(val\) \{[\s\S]*?\n\}", html)
             m_mcp = re.search(r"function tryRenderStructuredMcp\(rawText\) \{[\s\S]*?\n\}", html)
             self.assertIsNotNone(m_seg)
             self.assertIsNotNone(m_md)
+            self.assertIsNotNone(m_cap)
+            self.assertIsNotNone(m_tbl)
             self.assertIsNotNone(m_mcp)
             sample = (
                 "1. Identify coefficients\n"
@@ -291,7 +294,7 @@ class MultiChatTests(unittest.TestCase):
             })
             script = (
                 m_seg.group(0) + "\n" + m_md.group(0) + "\n"
-                + m_tbl.group(0) + "\n" + m_bytes.group(0) + "\n" + m_hval.group(0) + "\n" + m_mcp.group(0) + "\n"
+                + m_cap.group(0) + "\n" + m_tbl.group(0) + "\n" + m_bytes.group(0) + "\n" + m_hval.group(0) + "\n" + m_mcp.group(0) + "\n"
                 "const mkEl = (tag) => ({ tag, className: '', textContent: '', style: {}, children: [], appendChild(c){ this.children.push(c); } });\n"
                 "global.document = { createElement: mkEl };\n"
                 "const collectText = (n, skipPre=false) => (skipPre && n.tag === 'details') ? '' : ((n.textContent || '') + ' ' + (n.children || []).map(c => collectText(c, skipPre)).join(' '));\n"

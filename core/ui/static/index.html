@@ -348,6 +348,18 @@
     text-align: left; padding: 8px 11px; border-bottom: 1px solid var(--border);
   }
   table.data-table th { background: var(--panel); color: var(--text); font-weight: 600; }
+  .table-cap-note {
+    font-size: 0.79rem; color: var(--amber); padding: 7px 11px;
+    background: rgba(251, 191, 36, 0.08); border-bottom: 1px solid var(--border);
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .attachments-bar { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  .attachment-card {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 9px 12px; border-radius: 10px;
+    background: var(--panel); border: 1px solid rgba(138, 180, 248, 0.35);
+  }
+  .attachment-meta { font-size: 0.81rem; color: var(--text); }
   table.data-table tr:last-child td { border-bottom: 0; }
 
   .code-wrap {
@@ -1196,9 +1208,54 @@ function appendInlineMarkdown(parent, text) {
   if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
 }
 
-function buildHtmlTable(headers, rows) {
+const MAX_INLINE_TABLE_ROWS = 20;
+
+function buildHtmlTable(headers, rows, opts = {}) {
   const wrap = document.createElement("div");
   wrap.className = "table-wrap";
+  const allRows = Array.isArray(rows) ? rows : [];
+  const truncated = allRows.length > MAX_INLINE_TABLE_ROWS;
+  const shownRows = truncated ? allRows.slice(0, MAX_INLINE_TABLE_ROWS) : allRows;
+
+  if (truncated) {
+    const note = document.createElement("div");
+    note.className = "table-cap-note";
+    const msg = document.createElement("span");
+    msg.textContent = "Showing first " + MAX_INLINE_TABLE_ROWS + " of " + allRows.length + " rows in chat (full dataset available via attachment).";
+    note.appendChild(msg);
+    const btns = document.createElement("div");
+    btns.className = "row"; btns.style.gap = "6px";
+    [["xlsx", "Excel (.xlsx)"], ["docx", "Doc (.docx)"]].forEach(([fmt, lbl]) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "copy-btn"; b.textContent = lbl;
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const normRows = allRows.map(r => Array.isArray(r) ? r : headers.map(h => r[h]));
+          const res = await apiPost("/api/attachments/export", {
+            title: opts.title || "table_export",
+            headers,
+            rows: normRows,
+            format: fmt,
+          });
+          if (res.attachment && res.attachment.url) {
+            const a = document.createElement("a");
+            a.href = res.attachment.url;
+            a.download = res.attachment.filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            toast("Exported " + res.attachment.filename);
+          }
+        } catch (err) { toast(err.message, "err"); }
+        finally { b.disabled = false; }
+      };
+      btns.appendChild(b);
+    });
+    note.appendChild(btns);
+    wrap.appendChild(note);
+  }
+
   const tbl = document.createElement("table");
   tbl.className = "data-table";
   const thead = document.createElement("thead");
@@ -1212,7 +1269,7 @@ function buildHtmlTable(headers, rows) {
   tbl.appendChild(thead);
 
   const tbody = document.createElement("tbody");
-  rows.forEach(r => {
+  shownRows.forEach(r => {
     const tr = document.createElement("tr");
     headers.forEach((h, idx) => {
       const td = document.createElement("td");
@@ -1652,7 +1709,35 @@ function saveChatSession() {
   try { sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatHistory.slice(-40))); } catch (e) {}
 }
 
-function createBubbleElement(who, text, metaText = "", userPrompt = "") {
+function renderAttachmentsBlock(attachments) {
+  if (!Array.isArray(attachments) || !attachments.length) return null;
+  const bar = document.createElement("div");
+  bar.className = "attachments-bar";
+  attachments.forEach(att => {
+    if (!att || !att.url) return;
+    const card = document.createElement("div");
+    card.className = "attachment-card";
+    const info = document.createElement("div");
+    info.className = "attachment-meta";
+    const fmtLabel = String(att.format || "xlsx").toUpperCase();
+    info.textContent = "📎 " + (att.filename || "attachment")
+      + " (" + fmtLabel + " • " + (att.row_count || 0) + " rows • " + formatBytes(att.size_bytes || 0) + ")";
+    const dl = document.createElement("a");
+    dl.className = "btn primary";
+    dl.style.textDecoration = "none";
+    dl.style.padding = "5px 11px";
+    dl.style.fontSize = "0.78rem";
+    dl.href = att.url;
+    dl.download = att.filename || "";
+    dl.textContent = "Download " + fmtLabel;
+    card.appendChild(info);
+    card.appendChild(dl);
+    bar.appendChild(card);
+  });
+  return bar.children.length ? bar : null;
+}
+
+function createBubbleElement(who, text, metaText = "", userPrompt = "", attachments = []) {
   const log = document.getElementById("chat-log");
   const div = document.createElement("div");
   div.className = "msg " + (who === "user" ? "user" : "baxx");
@@ -1685,6 +1770,8 @@ function createBubbleElement(who, text, metaText = "", userPrompt = "") {
     const bodyWrap = document.createElement("div");
     bodyWrap.className = "bubble-body";
     bodyWrap.appendChild(renderMarkdownSafe(text));
+    const attBlock = renderAttachmentsBlock(attachments);
+    if (attBlock) bodyWrap.appendChild(attBlock);
 
     const repForm = document.createElement("div");
     repForm.style.display = "none";
@@ -1756,12 +1843,12 @@ function createBubbleElement(who, text, metaText = "", userPrompt = "") {
   return div;
 }
 
-function appendChatBubble(text, who, record = true, metaText = "", userPrompt = "") {
+function appendChatBubble(text, who, record = true, metaText = "", userPrompt = "", attachments = []) {
   if (record) {
-    chatHistory.push({ who, text, metaText, userPrompt });
+    chatHistory.push({ who, text, metaText, userPrompt, attachments });
     saveChatSession();
   }
-  return createBubbleElement(who, text, metaText, userPrompt);
+  return createBubbleElement(who, text, metaText, userPrompt, attachments);
 }
 
 function renderChatWelcome() {
@@ -1912,16 +1999,22 @@ async function sendChat(msg, approvedTools = []) {
     }
 
     const finalText = (finalDone && finalDone.reply) ? finalDone.reply : (streamedRaw || "(done)");
+    const finalAtts = (finalDone && Array.isArray(finalDone.attachments)) ? finalDone.attachments : [];
     const dur = (finalDone && finalDone.duration_ms) ? (Math.round(finalDone.duration_ms) + " ms") : "";
     if (streamBubble) {
       streamBubble.dataset.rawText = finalText;
       streamBubble.dataset.userPrompt = msg;
       const body = streamBubble.querySelector(".bubble-body");
-      if (body) { body.innerHTML = ""; body.appendChild(renderMarkdownSafe(finalText)); }
-      chatHistory.push({ who: "baxx", text: finalText, metaText: dur, userPrompt: msg });
+      if (body) {
+        body.innerHTML = "";
+        body.appendChild(renderMarkdownSafe(finalText));
+        const attBlock = renderAttachmentsBlock(finalAtts);
+        if (attBlock) body.appendChild(attBlock);
+      }
+      chatHistory.push({ who: "baxx", text: finalText, metaText: dur, userPrompt: msg, attachments: finalAtts });
       saveChatSession();
     } else if (finalText) {
-      appendChatBubble(finalText, "baxx", true, dur, msg);
+      appendChatBubble(finalText, "baxx", true, dur, msg, finalAtts);
     }
 
     const ap = (finalDone && finalDone.approval_needed) || approvalEvt;
@@ -1992,8 +2085,9 @@ function renderChatMessages(msgs) {
         text: item.text || "",
         metaText: item.metaText || "",
         userPrompt: item.userPrompt || "",
+        attachments: item.attachments || [],
       });
-      createBubbleElement(item.who || "user", item.text || "", item.metaText || "", item.userPrompt || "");
+      createBubbleElement(item.who || "user", item.text || "", item.metaText || "", item.userPrompt || "", item.attachments || []);
     });
   }
   saveChatSession();

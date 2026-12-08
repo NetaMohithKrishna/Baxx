@@ -212,6 +212,7 @@ class ChatStore:
         *,
         meta_text: str = "",
         chat_id: str | None = None,
+        attachments: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         target_id = chat_id or self.get_active_chat()["id"]
         if target_id not in self._meta:
@@ -225,13 +226,16 @@ class ChatStore:
         if clean_user:
             msgs.append({"who": "user", "text": clean_user, "metaText": "", "ts": now})
         if clean_baxx:
-            msgs.append({
+            baxx_entry: dict[str, Any] = {
                 "who": "baxx",
                 "text": clean_baxx,
                 "metaText": str(meta_text or ""),
                 "userPrompt": clean_user,
                 "ts": now,
-            })
+            }
+            if attachments:
+                baxx_entry["attachments"] = list(attachments)
+            msgs.append(baxx_entry)
 
         if (not meta.get("title") or meta.get("title") == "New Chat") and clean_user:
             first_line = " ".join(clean_user.split())

@@ -17,7 +17,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from core.installer import (
     RepoInstaller,
@@ -102,6 +102,7 @@ class BaxxUIApp:
         self._fixed_installer = installer
         self._account_installers: dict[str, RepoInstaller] = {}
         self._account_chats: dict[str, Any] = {}
+        self._account_attachments: dict[str, Any] = {}
         self.csrf_token = secrets.token_urlsafe(24)
         self.last_activity = time.monotonic()
         self.httpd: ThreadingHTTPServer | None = None
@@ -299,6 +300,16 @@ class BaxxUIApp:
                 except Exception:
                     pass
         return cs
+
+    @property
+    def attachments(self):
+        paths = self.account_paths
+        am = self._account_attachments.get(paths.account_id)
+        if am is None:
+            from core.attachments import AttachmentManager
+            am = AttachmentManager(attachments_dir=paths.attachments_dir)
+            self._account_attachments[paths.account_id] = am
+        return am
 
     def _serialize_account(self, acct) -> dict[str, Any]:
         d = dict(acct) if isinstance(acct, dict) else asdict(acct)
@@ -539,12 +550,21 @@ def make_handler(app: BaxxUIApp):
             duration_ms = round((time.perf_counter() - t0) * 1000.0, 1)
             meta_text = f"{int(round(duration_ms))} ms"
             saved_chat = None
+            exported_attachments: list[dict[str, Any]] = []
             if pending_approval is None:
+                try:
+                    exported_attachments = app.attachments.maybe_export_from_reply(
+                        raw_reply or "",
+                        user_prompt=msg,
+                    )
+                except Exception:
+                    exported_attachments = []
                 try:
                     saved_chat = app.chats.append_turn(
                         msg,
                         raw_reply or "(done)",
                         meta_text=meta_text,
+                        attachments=exported_attachments,
                     )
                 except Exception:
                     saved_chat = None
@@ -552,6 +572,7 @@ def make_handler(app: BaxxUIApp):
             return {
                 "ok": True,
                 "reply": raw_reply or "(done)",
+                "attachments": exported_attachments,
                 "approval_needed": pending_approval,
                 "active_account": app._serialize_account(active),
                 "active_chat_id": saved_chat["id"] if saved_chat else app.chats.get_active_chat()["id"],
@@ -772,6 +793,35 @@ def make_handler(app: BaxxUIApp):
                         self._send_json({"ok": True, "chat": chat})
                         return
                     self._send_json({"ok": True, **cs.list_view()})
+                    return
+
+                if path == "/api/attachments":
+                    self._send_json({
+                        "ok": True,
+                        "attachments": app.attachments.list_attachments(),
+                    })
+                    return
+
+                if path.startswith("/api/attachments/"):
+                    fname = unquote(path[len("/api/attachments/"):])
+                    fpath = app.attachments.get_path(fname)
+                    if fpath is None:
+                        self._send_json({"error": "Attachment not found in active account."}, HTTPStatus.NOT_FOUND)
+                        return
+                    raw_bytes = fpath.read_bytes()
+                    ext = fpath.suffix.lower()
+                    ctype = (
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                        if ext == ".xlsx"
+                        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    )
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(raw_bytes)))
+                    self.send_header("Content-Disposition", f'attachment; filename="{fpath.name}"')
+                    self._send_security_headers()
+                    self.end_headers()
+                    self.wfile.write(raw_bytes)
                     return
 
                 if path == "/api/reports":
@@ -1168,6 +1218,22 @@ def make_handler(app: BaxxUIApp):
                         app.baxx.sync_conversation_from_chat(active.get("messages") or [])
                     app.notify_change()
                     self._send_json({"ok": True, "deleted": True, "active_chat": active, "view": cs.list_view()})
+                    return
+
+                if path == "/api/attachments/export":
+                    title = str(data.get("title") or "data").strip()
+                    headers = [str(h) for h in (data.get("headers") or [])]
+                    rows = list(data.get("rows") or [])
+                    fmt = str(data.get("format") or "xlsx").strip().lower()
+                    if not headers:
+                        self._send_json({"error": "Table headers are required."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    try:
+                        att = app.attachments.create_table_attachment(title, headers, rows, fmt=fmt)
+                    except ValueError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                        return
+                    self._send_json({"ok": True, "attachment": att})
                     return
 
                 if path == "/api/reports":

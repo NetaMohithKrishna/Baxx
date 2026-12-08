@@ -65,6 +65,7 @@ class AccountPaths:
     databases_dir: Path
     reports_file: Path
     chats_dir: Path
+    attachments_dir: Path
 
     def to_dict(self) -> dict[str, str]:
         return {
@@ -85,6 +86,7 @@ class AccountPaths:
             "databases_dir": str(self.databases_dir),
             "reports_file": str(self.reports_file),
             "chats_dir": str(self.chats_dir),
+            "attachments_dir": str(self.attachments_dir),
         }
 
 
@@ -227,6 +229,7 @@ class AccountManager:
                 databases_dir=BASE_DIR / "data" / "databases",
                 reports_file=BASE_DIR / "data" / "reports.jsonl",
                 chats_dir=BASE_DIR / "data" / "chats",
+                attachments_dir=BASE_DIR / "data" / "attachments",
             )
 
         root = self.accounts_root / aid
@@ -248,6 +251,7 @@ class AccountManager:
             databases_dir=root / "databases",
             reports_file=root / "reports.jsonl",
             chats_dir=root / "chats",
+            attachments_dir=root / "attachments",
         )
 
     def _ensure_all_storages(self) -> None:
@@ -264,6 +268,7 @@ class AccountManager:
             paths.rag_db.parent,
             paths.databases_dir,
             paths.chats_dir,
+            paths.attachments_dir,
             paths.registry_file.parent,
             paths.activation_records_file.parent,
             paths.mcp_servers_file.parent,
