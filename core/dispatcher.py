@@ -51,11 +51,13 @@ class CapabilityDispatcher:
         capability_registry: CapabilityRegistry,
         integration_manager: IntegrationManager,
         tool_gate: ToolGate,
+        builtin_tools: tuple[str, ...] | None = None,
     ) -> None:
         self.baxx = baxx
         self.capability_registry = capability_registry
         self.integration_manager = integration_manager
         self.tool_gate = tool_gate
+        self._builtin_tools = builtin_tools
         self._bootstrap_builtins()
 
     def _bootstrap_builtins(self) -> None:
@@ -69,6 +71,9 @@ class CapabilityDispatcher:
             "rag": ["rag_query", "rag_index"],
             "coding_agent": ["coding_agent"],
         }
+        if self._builtin_tools is not None:
+            allowed_set = set(self._builtin_tools)
+            tools_caps = {t: caps for t, caps in tools_caps.items() if t in allowed_set}
         for tool, caps in tools_caps.items():
             try:
                 # Ensure tool is in INTEGRATED state in IntegrationRegistry
@@ -400,7 +405,8 @@ class CapabilityDispatcher:
 
         if capability in ("obsidian_read", "obsidian_write", "obsidian_list"):
             from tools.obsidian import ObsidianVault
-            vault = ObsidianVault()
+            acct_paths = getattr(self.baxx, "account_paths", None)
+            vault = ObsidianVault(vault_path=acct_paths.vault_dir) if acct_paths else ObsidianVault()
             if capability == "obsidian_list":
                 notes = vault.list_notes()
                 if not notes:
@@ -416,13 +422,11 @@ class CapabilityDispatcher:
 
         if capability in ("rag_query", "rag_index"):
             from tools.rag import LocalRAG
-            rag = LocalRAG()
-            pm = getattr(self.baxx, "profile_manager", None)
-            active_prof = pm.get_active() if pm else None
-            ns = (active_prof.rag_namespace or None) if active_prof else None
+            acct_paths = getattr(self.baxx, "account_paths", None)
+            rag = LocalRAG(db_path=acct_paths.rag_db) if acct_paths else LocalRAG()
             if capability == "rag_query":
                 q = data.get("query") or user_input
-                chunks = rag.query(q, top_k=3, source_prefix=ns)
+                chunks = rag.query(q, top_k=3)
                 if not chunks:
                     return "No relevant knowledge found in local database."
                 out = [f"Found {len(chunks)} relevant excerpt(s):"]
@@ -430,7 +434,7 @@ class CapabilityDispatcher:
                     out.append(f"• [{c['title']} | score={c['score']}]: {c['content'][:250]}...")
                 return "\n".join(out)
             elif capability == "rag_index":
-                default_target = str(pm.docs_dir(active_prof.id)) if (pm and ns) else "data/vault"
+                default_target = str(acct_paths.vault_dir) if acct_paths else "data/vault"
                 target = data.get("path") or default_target
                 res = rag.index_directory(target)
                 return f"Indexed {res['indexed_files']} file(s) ({res['total_chunks']} chunks) from {target}."

@@ -99,7 +99,8 @@ class BaxxUIApp:
             from baxx import Baxx
             baxx = Baxx()
         self.baxx = baxx
-        self.installer = installer or RepoInstaller()
+        self._fixed_installer = installer
+        self._account_installers: dict[str, RepoInstaller] = {}
         self.csrf_token = secrets.token_urlsafe(24)
         self.last_activity = time.monotonic()
         self.httpd: ThreadingHTTPServer | None = None
@@ -140,7 +141,7 @@ class BaxxUIApp:
                     "allow_network": bool(srv.allow_network),
                 })
 
-        active_prof = self.profiles.get_active()
+        active_acct = self.accounts.get_active()
         persona_mgr = self.persona
         pol = self.pol
         tools_summary = [
@@ -160,7 +161,8 @@ class BaxxUIApp:
             "sandbox_mode": os.environ.get("BAXX_MCP_SANDBOX", "auto"),
             "bwrap_active": is_bwrap_available(),
             "runtime_running": runtime_running,
-            "active_profile": self._serialize_profile(active_prof),
+            "active_account": self._serialize_account(active_acct),
+            "accounts_count": len(self.accounts.list_accounts()),
             "persona": persona_mgr.state.to_dict() if persona_mgr is not None else None,
             "mcp_servers": mcp_list,
             "tools_summary": tools_summary,
@@ -217,28 +219,61 @@ class BaxxUIApp:
         return getattr(self.baxx, "mcp_manager", None)
 
     @property
-    def profiles(self):
-        pm = getattr(self.baxx, "profile_manager", None)
-        if pm is None:
-            from core.profiles import ProfileManager
-            pm = ProfileManager()
+    def accounts(self):
+        am = getattr(self.baxx, "account_manager", None)
+        if am is None:
+            from core.accounts import AccountManager
+            am = AccountManager()
             if self.baxx is not None:
-                self.baxx.profile_manager = pm
-        return pm
+                self.baxx.account_manager = am
+        return am
+
+    @property
+    def account_paths(self):
+        ap = getattr(self.baxx, "account_paths", None)
+        if ap is not None:
+            return ap
+        return self.accounts.get_paths()
+
+    @property
+    def installer(self) -> RepoInstaller:
+        if self._fixed_installer is not None:
+            return self._fixed_installer
+        paths = self.account_paths
+        inst = self._account_installers.get(paths.account_id)
+        if inst is None:
+            inst = RepoInstaller(
+                staging_dir=paths.staging_dir,
+                install_dir=paths.installed_tools_dir,
+                audit_path=paths.audit_file,
+            )
+            self._account_installers[paths.account_id] = inst
+        return inst
+
+    def switch_account(self, account_id: str):
+        if hasattr(self.baxx, "switch_account"):
+            acct = self.baxx.switch_account(account_id)
+        else:
+            acct = self.accounts.set_active(account_id)
+        self.notify_change()
+        return acct
 
     @property
     def persona(self):
         pm = getattr(self.baxx, "persona", None)
         if pm is None:
             from core.persona import PersonaManager
-            pm = PersonaManager()
+            pm = PersonaManager(path=self.account_paths.persona_file)
             if self.baxx is not None:
                 self.baxx.persona = pm
         return pm
 
-    def _serialize_profile(self, prof) -> dict[str, Any]:
-        d = dict(prof) if isinstance(prof, dict) else asdict(prof)
-        d["docs_dir"] = str(self.profiles.docs_dir(d["id"]))
+    def _serialize_account(self, acct) -> dict[str, Any]:
+        d = dict(acct) if isinstance(acct, dict) else asdict(acct)
+        paths = self.accounts.get_paths(d["id"])
+        d["data_dir"] = str(paths.root)
+        d["vault_dir"] = str(paths.vault_dir)
+        d["rag_db"] = str(paths.rag_db)
         return d
 
     def read_audit_tail(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -463,13 +498,13 @@ def make_handler(app: BaxxUIApp):
             raw_reply = _extract_baxx_reply(buf.getvalue())
             if not raw_reply and streamed_parts:
                 raw_reply = "".join(streamed_parts).strip()
-            active = app.profiles.get_active()
+            active = app.accounts.get_active()
             app.notify_change()
             return {
                 "ok": True,
                 "reply": raw_reply or "(done)",
                 "approval_needed": pending_approval,
-                "active_profile": app._serialize_profile(active),
+                "active_account": app._serialize_account(active),
                 "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
@@ -583,13 +618,13 @@ def make_handler(app: BaxxUIApp):
                     })
                     return
 
-                if path == "/api/profiles":
-                    pm = app.profiles
-                    active = pm.get_active()
+                if path == "/api/accounts":
+                    am = app.accounts
+                    active = am.get_active()
                     self._send_json({
                         "active_id": active.id,
-                        "active": app._serialize_profile(active),
-                        "profiles": [app._serialize_profile(p) for p in pm.list_profiles()],
+                        "active": app._serialize_account(active),
+                        "accounts": [app._serialize_account(a) for a in am.list_accounts()],
                     })
                     return
 
@@ -599,13 +634,26 @@ def make_handler(app: BaxxUIApp):
                     name = (qs.get("name") or [""])[0].strip()
                     q = (qs.get("q") or [""])[0].strip()
                     folder = (qs.get("folder") or [""])[0].strip()
-                    vault = ObsidianVault()
+                    allowed, reason = (
+                        app.gate.check("obsidian", capability="obsidian_list", detail="ui")
+                        if app.gate else (True, "no-gate")
+                    )
+                    vault = ObsidianVault(vault_path=app.account_paths.vault_dir)
+                    if not allowed and app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                        self._send_json({
+                            "enabled": False,
+                            "reason": reason,
+                            "notes": [],
+                            "vault_root": str(vault.root),
+                        })
+                        return
                     if name:
-                        self._send_json({"name": name, "content": vault.read_note(name)})
+                        self._send_json({"enabled": True, "name": name, "content": vault.read_note(name)})
                     elif q:
-                        self._send_json({"query": q, "matches": vault.search_notes(q)})
+                        self._send_json({"enabled": True, "query": q, "matches": vault.search_notes(q)})
                     else:
                         self._send_json({
+                            "enabled": True,
                             "notes": vault.list_notes(folder),
                             "vault_root": str(vault.root),
                         })
@@ -613,15 +661,26 @@ def make_handler(app: BaxxUIApp):
 
                 if path == "/api/rag":
                     from tools.rag import LocalRAG
-                    rag = LocalRAG()
-                    active = app.profiles.get_active()
-                    ns = active.rag_namespace or None
+                    allowed, reason = (
+                        app.gate.check("rag", capability="rag_query", detail="ui")
+                        if app.gate else (True, "no-gate")
+                    )
+                    rag = LocalRAG(db_path=app.account_paths.rag_db)
+                    active = app.accounts.get_active()
+                    if not allowed and app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                        self._send_json({
+                            "enabled": False,
+                            "reason": reason,
+                            "status": rag.status(),
+                            "active_account_id": active.id,
+                            "documents": [],
+                        })
+                        return
                     self._send_json({
+                        "enabled": True,
                         "status": rag.status(),
-                        "active_profile_id": active.id,
-                        "active_namespace": ns or "",
-                        "documents": rag.list_documents(source_prefix=ns),
-                        "all_documents": rag.list_documents(),
+                        "active_account_id": active.id,
+                        "documents": rag.list_documents(),
                     })
                     return
 
@@ -730,6 +789,7 @@ def make_handler(app: BaxxUIApp):
                         activation_manager=app.am,
                         permission_policy=app.pol,
                         repo_installer=app.installer,
+                        data_root=app.account_paths.root,
                         auto_approve=False,
                     )
                     self._send_json(res)
@@ -738,6 +798,26 @@ def make_handler(app: BaxxUIApp):
                 if path == "/api/tools/approve":
                     tool = str(data.get("tool") or "").strip()
                     policy = str(data.get("policy") or "ask").strip().lower()
+                    optional_caps = {
+                        "obsidian": ["obsidian_read", "obsidian_write", "obsidian_list"],
+                        "rag": ["rag_query", "rag_index"],
+                        "coding_agent": ["coding_agent"],
+                    }
+                    if tool in optional_caps and app.im is not None and not app.im.is_integrated(tool):
+                        caps = optional_caps[tool]
+                        if app.im.registry.get(tool) is None:
+                            app.im.discover(tool, description=f"Built-in {tool} tool")
+                        app.im.proposal(tool)
+                        app.im.approve(tool, capabilities=caps)
+                        app.im.registry.mark_integrated(tool)
+                        if app.cr is not None:
+                            for cap in caps:
+                                try:
+                                    app.cr.register(capability=cap, tool_name=tool, resource_name=tool, priority=100)
+                                except Exception:
+                                    pass
+                        if app.am is not None and not app.am.is_active(tool):
+                            app.am.activate_tool(tool, caps)
                     res = app.installer.grant_permission(
                         baxx_tool=tool,
                         policy=policy,
@@ -747,6 +827,7 @@ def make_handler(app: BaxxUIApp):
                         mcp_manager=app.mcp,
                         permission_policy=app.pol,
                     )
+                    app.notify_change()
                     self._send_json(res)
                     return
 
@@ -836,47 +917,54 @@ def make_handler(app: BaxxUIApp):
                     self._send_json(self._run_chat_turn(msg, approved_once))
                     return
 
-                if path == "/api/profiles":
-                    pm = app.profiles
-                    prompt = str(data.get("prompt") or data.get("system_prompt") or "").strip()
+                if path == "/api/accounts":
+                    am = app.accounts
                     name = str(data.get("name") or "").strip()
-                    mode = str(data.get("mode") or "").strip().lower()
-                    if mode == "from_prompt" or (not name and prompt):
-                        avail = [
-                            getattr(t, "server_name", None) or getattr(t, "server", "")
-                            for t in app.mcp.all_tools()
-                        ] if app.mcp else []
-                        prof = pm.create_from_prompt(prompt, available_tools=sorted({a for a in avail if a}))
+                    desc = str(data.get("description") or "").strip()
+                    activate = bool(data.get("activate", True))
+                    acct = am.create_account(name=name, description=desc, activate=activate)
+                    if activate:
+                        acct = app.switch_account(acct.id)
                     else:
-                        if not name:
-                            self._send_json({"error": "Profile name or goal prompt is required."}, HTTPStatus.BAD_REQUEST)
-                            return
-                        allowed = data.get("allowed_tools") or []
-                        prof = pm.create_profile(
-                            name=name,
-                            system_prompt=prompt or f"You are {name}, a helpful local AI assistant.",
-                            description=str(data.get("description") or "").strip(),
-                            allowed_tools=[str(x).strip() for x in allowed if str(x).strip()],
-                            rag_namespace=data.get("rag_namespace"),
-                            activate=bool(data.get("activate", True)),
-                        )
+                        app.notify_change()
                     self._send_json({
                         "ok": True,
-                        "active_id": pm.get_active().id,
-                        "profile": app._serialize_profile(prof),
+                        "active_id": am.get_active().id,
+                        "account": app._serialize_account(acct),
                     })
                     return
 
-                if path == "/api/profiles/activate":
-                    pid = str(data.get("id") or "").strip()
-                    prof = app.profiles.set_active(pid)
-                    self._send_json({"ok": True, "active_id": prof.id, "profile": app._serialize_profile(prof)})
+                if path == "/api/accounts/activate":
+                    aid = str(data.get("id") or "").strip()
+                    try:
+                        acct = app.switch_account(aid)
+                    except KeyError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                        return
+                    self._send_json({"ok": True, "active_id": acct.id, "account": app._serialize_account(acct)})
                     return
 
-                if path == "/api/profiles/delete":
-                    pid = str(data.get("id") or "").strip()
-                    deleted = app.profiles.delete_profile(pid)
-                    self._send_json({"ok": True, "deleted": deleted, "active_id": app.profiles.get_active().id})
+                if path == "/api/accounts/rename":
+                    aid = str(data.get("id") or "").strip()
+                    new_name = str(data.get("name") or "").strip()
+                    try:
+                        acct = app.accounts.rename_account(aid, new_name)
+                    except (KeyError, ValueError) as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                        return
+                    app.notify_change()
+                    self._send_json({"ok": True, "account": app._serialize_account(acct)})
+                    return
+
+                if path == "/api/accounts/delete":
+                    aid = str(data.get("id") or "").strip()
+                    try:
+                        deleted = app.accounts.delete_account(aid, purge_data=bool(data.get("purge_data", True)))
+                    except ValueError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                        return
+                    active = app.switch_account(app.accounts.get_active().id)
+                    self._send_json({"ok": True, "deleted": deleted, "active_id": active.id})
                     return
 
                 if path == "/api/persona":
@@ -915,15 +1003,25 @@ def make_handler(app: BaxxUIApp):
                     if not name:
                         self._send_json({"error": "Note name is required."}, HTTPStatus.BAD_REQUEST)
                         return
-                    msg = ObsidianVault().write_note(name, content, append=bool(data.get("append", False)))
+                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                        allowed, reason = app.gate.check("obsidian", capability="obsidian_write", detail=name)
+                        if not allowed:
+                            self._send_json({"error": f"Obsidian tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                            return
+                    msg = ObsidianVault(vault_path=app.account_paths.vault_dir).write_note(
+                        name, content, append=bool(data.get("append", False))
+                    )
                     self._send_json({"ok": True, "message": msg, "name": name})
                     return
 
                 if path == "/api/rag/index":
                     from tools.rag import LocalRAG
-                    rag = LocalRAG()
-                    active = app.profiles.get_active()
-                    ns = str(data.get("namespace") if "namespace" in data else (active.rag_namespace or "")).strip()
+                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                        allowed, reason = app.gate.check("rag", capability="rag_index", detail="ui")
+                        if not allowed:
+                            self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                            return
+                    rag = LocalRAG(db_path=app.account_paths.rag_db)
                     directory = str(data.get("directory") or "").strip()
                     if directory:
                         res = rag.index_directory(directory)
@@ -935,23 +1033,25 @@ def make_handler(app: BaxxUIApp):
                         self._send_json({"error": "Provide both document title and text (or directory)."}, HTTPStatus.BAD_REQUEST)
                         return
                     safe_name = Path(title.replace("\\", "/")).name
-                    source = f"{ns}{safe_name}" if ns else safe_name
-                    chunks = rag.index_text(text=text, source=source, title=title)
-                    self._send_json({"ok": True, "source": source, "chunks": chunks})
+                    chunks = rag.index_text(text=text, source=safe_name, title=title)
+                    self._send_json({"ok": True, "source": safe_name, "chunks": chunks})
                     return
 
                 if path == "/api/rag/query":
                     from tools.rag import LocalRAG
-                    rag = LocalRAG()
+                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                        allowed, reason = app.gate.check("rag", capability="rag_query", detail="ui")
+                        if not allowed:
+                            self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                            return
+                    rag = LocalRAG(db_path=app.account_paths.rag_db)
                     query = str(data.get("query") or "").strip()
                     if not query:
                         self._send_json({"error": "Query cannot be empty."}, HTTPStatus.BAD_REQUEST)
                         return
-                    active = app.profiles.get_active()
-                    ns = data.get("namespace") if "namespace" in data else (active.rag_namespace or None)
                     top_k = max(1, min(10, int(data.get("top_k") or 4)))
-                    results = rag.query(query, top_k=top_k, source_prefix=ns or None)
-                    self._send_json({"ok": True, "query": query, "namespace": ns or "", "results": results})
+                    results = rag.query(query, top_k=top_k)
+                    self._send_json({"ok": True, "query": query, "results": results})
                     return
 
                 if path == "/api/research":

@@ -258,16 +258,28 @@ def get_mcp_pack(pack_id: str) -> dict[str, Any] | None:
     return None
 
 
-def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool, cache_dir: Path | None = None) -> Any:
+def _build_pack_config(
+    pack: dict[str, Any],
+    root: Path,
+    *,
+    enabled: bool,
+    cache_dir: Path | None = None,
+    data_root: Path | None = None,
+) -> Any:
     from core.mcp.models import MCPServerConfig
 
     ro_paths: list[str] = []
     rw_paths: list[str] = []
+    rw_root = Path(data_root).resolve() if data_root is not None else root
     if pack.get("ro_subpath"):
         ro_dir = (root / str(pack["ro_subpath"])).resolve()
         ro_paths.append(str(ro_dir))
+    rw_dir: Path | None = None
     if pack.get("rw_subpath"):
-        rw_dir = (root / str(pack["rw_subpath"])).resolve()
+        sub = str(pack["rw_subpath"])
+        if data_root is not None and sub.startswith("data/"):
+            sub = sub[len("data/"):]
+        rw_dir = (rw_root / sub).resolve()
         rw_dir.mkdir(parents=True, exist_ok=True)
         try:
             rw_dir.chmod(0o700)
@@ -283,13 +295,17 @@ def _build_pack_config(pack: dict[str, Any], root: Path, *, enabled: bool, cache
         if not script_path.is_file():
             raise FileNotFoundError(f"MCP server script not found: {script_path}")
         command = [sys.executable, str(script_path)]
+        if pack.get("name") == "sqlite_db" and rw_dir is not None and data_root is not None:
+            child_env["BAXX_DB_DIR"] = str(rw_dir)
     elif kind == "npx":
         npx_bin = shutil.which("npx")
         if not npx_bin:
             raise ValueError("npx is not installed on this machine; Node.js/npm is required for npx MCP packs.")
         db_rel = str(pack.get("db_file") or "").strip()
         if db_rel:
-            db_path = (root / db_rel).resolve()
+            if data_root is not None and db_rel.startswith("data/"):
+                db_rel = db_rel[len("data/"):]
+            db_path = (rw_root / db_rel).resolve()
             db_path.parent.mkdir(parents=True, exist_ok=True)
             if not db_path.exists():
                 db_path.touch()
@@ -342,6 +358,7 @@ def install_mcp_pack(
     permission_policy: Any = None,
     repo_installer: Any = None,
     base_dir: Path | None = None,
+    data_root: Path | None = None,
     auto_approve: bool = False,
     discover: bool = True,
 ) -> dict[str, Any]:
@@ -361,6 +378,7 @@ def install_mcp_pack(
         root,
         enabled=bool(auto_approve or local_sync),
         cache_dir=(root / "npm_cache") if base_dir is not None else None,
+        data_root=data_root,
     )
     mcp_manager.add_server(cfg)
 

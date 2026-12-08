@@ -43,7 +43,6 @@ class Baxx:
 
         self.router = Router()
         self.canonicalizer = Canonicalizer()
-        self.memory = Memory()
 
         self.conversation = Conversation(
             max_turns=6,
@@ -93,24 +92,62 @@ class Baxx:
             version=APP_VERSION,
         )
 
-        # --------------------------------------------------
-        # Dynamic Infrastructure Subsystems (Option 1 Stage 1)
-        # --------------------------------------------------
-        from core.integration.registry import IntegrationRegistry
+        from core.accounts import AccountManager
+        self.account_manager = AccountManager()
+        self.mcp_manager = None
+        self.memory = None
+        self.persona = None
+        self.account_paths = None
+        self._bind_account(self.account_manager.get_active().id)
+        self.quiet_telemetry = False
+
+        import logging as _logging
+        for _noisy in ("primp", "ddgs", "rquest", "httpx", "httpcore"):
+            _logging.getLogger(_noisy).setLevel(_logging.WARNING)
+
+    def _bind_account(self, account_id: str):
+        """Bind all tool, permission, memory, persona, and MCP subsystems to one isolated account."""
+        from core.accounts import GENERAL_TOOLS
+        from core.activation.manager import ActivationManager
+        from core.dispatcher import CapabilityDispatcher
         from core.integration.manager import IntegrationManager
+        from core.integration.registry import IntegrationRegistry
+        from core.integration.tool_gate import ToolGate, resolve_mode
+        from core.mcp import MCPManager
+        from core.persona import PersonaManager
         from core.resources.capabilities import CapabilityRegistry
         from core.resources.manager import ResourceManager
         from core.resources.registry import ResourceRegistry
-        from core.activation.manager import ActivationManager
-        from core.integration.tool_gate import ToolGate, resolve_mode
-        from core.dispatcher import CapabilityDispatcher
 
-        self.integration_registry = IntegrationRegistry()
-        self.integration_manager = IntegrationManager(
-            registry=self.integration_registry
+        if getattr(self, "mcp_manager", None) is not None:
+            try:
+                self.mcp_manager.close_all()
+            except Exception:
+                pass
+
+        acct = self.account_manager.get(account_id) or self.account_manager.get_active()
+        paths = self.account_manager.get_paths(acct.id)
+        self.account_paths = paths
+
+        mem_path = (
+            Path(os.environ["BAXX_MEMORY_FILE"])
+            if (acct.id == "account_1" and os.environ.get("BAXX_MEMORY_FILE"))
+            else paths.memory_file
         )
+        persona_path = (
+            Path(os.environ["BAXX_PERSONA_FILE"])
+            if (acct.id == "account_1" and os.environ.get("BAXX_PERSONA_FILE"))
+            else paths.persona_file
+        )
+
+        self.memory = Memory(path=mem_path)
+        self.persona = PersonaManager(path=persona_path)
+
+        self.integration_registry = IntegrationRegistry(path=paths.registry_file)
+        self.integration_manager = IntegrationManager(registry=self.integration_registry)
         self.capability_registry = CapabilityRegistry(
-            integration_registry=self.integration_registry
+            integration_registry=self.integration_registry,
+            path=paths.capabilities_file,
         )
         self.resource_registry = ResourceRegistry()
         self.resource_manager = ResourceManager(
@@ -121,11 +158,14 @@ class Baxx:
             self.integration_registry,
             self.capability_registry,
             self.resource_manager,
+            path=paths.activation_records_file,
         )
         self.tool_gate = ToolGate(
             activation=self.activation_manager,
             integration=self.integration_manager,
             mode=resolve_mode(),
+            permissions_path=paths.permissions_file,
+            audit_path=paths.audit_file,
         )
         self._tool_gate = self.tool_gate
         self._activation_manager = self.activation_manager
@@ -136,26 +176,34 @@ class Baxx:
             capability_registry=self.capability_registry,
             integration_manager=self.integration_manager,
             tool_gate=self.tool_gate,
+            builtin_tools=GENERAL_TOOLS if acct.general_only else None,
         )
 
-        from core.mcp import MCPManager
-        self.mcp_manager = MCPManager()
+        self.mcp_manager = MCPManager(config_path=paths.mcp_servers_file)
         self.mcp_manager.restore_approved_servers(
             integration_manager=self.integration_manager,
             capability_registry=self.capability_registry,
             activation_manager=self.activation_manager,
             permission_policy=self.tool_gate.policy,
         )
+        return acct
 
-        from core.profiles import ProfileManager
-        from core.persona import PersonaManager
-        self.profile_manager = ProfileManager()
-        self.persona = PersonaManager()
-        self.quiet_telemetry = False
+    def switch_account(self, account_id: str):
+        """Switch active user account cleanly with zero conversation, data, or tool leakage."""
+        import sys as _sys
 
-        import logging as _logging
-        for _noisy in ("primp", "ddgs", "rquest", "httpx", "httpcore"):
-            _logging.getLogger(_noisy).setLevel(_logging.WARNING)
+        acct = self.account_manager.set_active(account_id)
+        if hasattr(self, "conversation") and self.conversation is not None:
+            self.conversation.clear()
+        self.last_intent = None
+        self.last_memory_write = None
+        self._bind_account(acct.id)
+        try:
+            from core.integration.install import attach_gate
+            attach_gate(self, _sys.modules.get(__name__))
+        except Exception:
+            pass
+        return acct
 
     # ==================================================
     # SYSTEM PROMPT
@@ -1254,18 +1302,10 @@ class Baxx:
             "Use supplied facts and memory when relevant. "
             "Do not invent hardware specifications."
         ))
-        pm = getattr(self, "profile_manager", None)
-        active_profile = pm.get_active() if pm else None
-        if (
-            active_profile is not None
-            and active_profile.id != "general"
-            and (active_profile.system_prompt or "").strip()
-        ):
-            system = (
-                f"{base_system}\n\n"
-                f"[Active AI Profile: {active_profile.name}]\n"
-                f"{active_profile.system_prompt.strip()}"
-            )
+        am = getattr(self, "account_manager", None)
+        active_acct = am.get_active() if am else None
+        if active_acct is not None:
+            system = f"{base_system}\n\n[Active Account: {active_acct.name} ({active_acct.id})]"
         else:
             system = base_system
 
@@ -1496,7 +1536,6 @@ class Baxx:
             integration_manager=im,
             capability_registry=cr,
             permission_policy=pol,
-            profile_manager=getattr(self, "profile_manager", None),
             query=user_input,
         )
         if not tools_desc:
@@ -1593,19 +1632,6 @@ class Baxx:
         if mgr.resolve_tool(f"{server_name}:{tool_name}") is None:
             return False, "", ""
 
-        pm = getattr(self, "profile_manager", None)
-        if pm is not None:
-            prof = pm.get_active()
-            if prof.allowed_tools and not (
-                pm.tool_allowed_for_active(server_name)
-                or pm.tool_allowed_for_active(f"mcp:{server_name}")
-            ):
-                return (
-                    True,
-                    f"Tool {server_name!r} is not enabled for the active AI profile ({prof.name}).",
-                    f"mcp:{server_name}",
-                )
-
         # Step budget cap to prevent runaway MCP loops
         if telemetry_request is not None:
             count = getattr(telemetry_request, "_mcp_calls", 0)
@@ -1635,14 +1661,11 @@ class Baxx:
         q = (user_input or "").strip()
         if not q or len(q) > 260:
             return None
-        pm = getattr(self, "profile_manager", None)
 
         def _can(srv: str, tool: str) -> bool:
             if not mgr._is_server_in_cycle(srv, integration_manager=im, capability_registry=cr, permission_policy=pol):
                 return False
             if mgr.resolve_tool(f"{srv}:{tool}") is None:
-                return False
-            if pm is not None and not (pm.tool_allowed_for_active(srv) or pm.tool_allowed_for_active(f"mcp:{srv}")):
                 return False
             return True
 
@@ -2437,7 +2460,8 @@ Integrations & Management:
   /integration approve <name> <cap...>
   /integration status <name>
 
-Memory:
+Memory & Accounts:
+  /account [list|use|create|rename|delete]  Manage isolated user accounts
   /memory                           Show current memory state
   /persona [tone|express|name|city|reset]  View or customize Baxx persona & preferences
   /remember <text>                  Store long-term memory

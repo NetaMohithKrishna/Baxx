@@ -21,7 +21,6 @@ from unittest.mock import patch
 from core.llm import _format_chatml_if_raw
 from core.memory import Memory
 from core.persona import PersonaManager, VALID_EXPRESSIVENESS, VALID_TONES
-from core.profiles import ProfileManager
 from core.subsystem_commands import handle_subsystem_command
 from core.ui.server import BaxxUIApp, make_handler
 
@@ -204,13 +203,15 @@ class PersonaAndMultiTurnTests(unittest.TestCase):
 
     def test_persona_cli_and_ui_http_endpoints(self):
         with tempfile.TemporaryDirectory() as tmp:
+            from core.accounts import AccountManager
             pfile = Path(tmp) / "persona.json"
-            prof_file = Path(tmp) / "profiles.json"
+            acct_file = Path(tmp) / "accounts.json"
             pm = PersonaManager(path=pfile)
-            prof_mgr = ProfileManager(path=prof_file)
+            acct_mgr = AccountManager(path=acct_file, accounts_root=Path(tmp) / "accounts")
             fake_baxx = SimpleNamespace(
                 persona=pm,
-                profile_manager=prof_mgr,
+                account_manager=acct_mgr,
+                account_paths=acct_mgr.get_paths(),
                 integration_manager=None,
                 capability_registry=None,
                 activation_manager=None,

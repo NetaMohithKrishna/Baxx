@@ -12,7 +12,9 @@ class Memory:
         self,
         short_limit=8,
         very_short_limit=3,
+        path=None,
     ):
+        self.long_path = Path(path) if path else None
         self.short = deque(
             maxlen=short_limit
         )
@@ -23,13 +25,16 @@ class Memory:
 
         self.long = self._load_long()
 
+    def _storage_path(self) -> Path:
+        return self.long_path if self.long_path is not None else Path(MEMORY_FILE)
+
     # ==================================================
     # LONG-TERM STORAGE
     # ==================================================
 
     def _load_long(self):
 
-        path = Path(MEMORY_FILE)
+        path = self._storage_path()
 
         if not path.exists():
             return []
@@ -56,7 +61,7 @@ class Memory:
 
     def _save_long(self):
 
-        path = Path(MEMORY_FILE)
+        path = self._storage_path()
 
         path.parent.mkdir(
             parents=True,

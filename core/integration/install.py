@@ -138,8 +138,11 @@ def _wrap_module_globals(gate: Any, baxx_module: Any) -> None:
         fn = getattr(baxx_module, name, None)
         if not callable(fn):
             continue
+        orig = getattr(fn, "_baxx_orig_fn", fn)
         try:
-            setattr(baxx_module, name, gate.wrap(tool, fn))
+            wrapped = gate.wrap(tool, orig)
+            wrapped._baxx_orig_fn = orig
+            setattr(baxx_module, name, wrapped)
         except Exception as exc:
             logger.debug("wrap %s.%s failed: %s", baxx_module.__name__, name, exc)
 

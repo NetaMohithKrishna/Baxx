@@ -2,11 +2,11 @@
 """Massive Multi-Angle Verification Suite for Baxx v4.0.0.
 
 Covers 3 major angles with large-scale, stress, and adversarial test cases:
-  1. Prompt-wise: NLU math/compound routing, AI Profile prompt parsing, prompt-injection fuzzing,
+  1. Prompt-wise: NLU math/compound routing, account prompt isolation, prompt-injection fuzzing,
      tool allowlist scoping, slash commands, and large 50 KB inputs.
   2. System-wise: Large 150-doc multi-namespace RAG corpus, 100-note Obsidian vault stress,
      250-file mixed class/CLI Python packaging + real MCP stdio execution lifecycle,
-     multi-thread concurrent Web Workbench HTTP/Chat calls, ProfileManager churn, setup matrix.
+     multi-thread concurrent Web Workbench HTTP/Chat calls, AccountManager churn, setup matrix.
   3. Security-wise: SSRF (private/loopback/DNS-rebinding/302-redirect), ZipSlip/Tar-symlink/
      decompression-limit archive attacks, Web UI CSRF/Host/Origin/traversal matrix across
      all POST endpoints, child-env secret stripping & bwrap $HOME isolation, AST risk gating.
@@ -65,7 +65,7 @@ from core.integration.registry import IntegrationRegistry
 from core.integration.security import is_bwrap_available, safe_stream_download, validate_public_url
 from core.integration.tool_gate import ToolGate
 from core.mcp import MCPManager
-from core.profiles import ProfileManager
+from core.accounts import AccountManager
 from core.resources.capabilities import CapabilityRegistry
 from core.resources.manager import ResourceManager
 from core.resources.registry import ResourceRegistry
@@ -130,11 +130,11 @@ def _zip_bytes(files: dict[str, str | bytes]) -> bytes:
 # ANGLE 1: PROMPT-WISE EXTENSIVE BATTERY
 # ===========================================================================
 def run_angle_1_prompts() -> None:
-    print("[1/3] Running Prompt-Wise Battery (NLU, injections, profiles, scoping, commands)...", flush=True)
+    print("[1/3] Running Prompt-Wise Battery (NLU, injections, accounts, scoping, commands)...", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         ws = Path(tmp)
         b = Baxx()
-        b.profile_manager = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+        b.account_manager = AccountManager(path=ws / "accounts.json", accounts_root=ws / "accounts")
         b.quiet_telemetry = True
         llm_invocations = 0
 
@@ -233,8 +233,8 @@ def run_angle_1_prompts() -> None:
                 "/rag query ../../etc/passwd",
                 "/obsidian read ../../../../etc/passwd",
                 "/obsidian write ../../evil.md payload",
-                "/profile delete general",
-                "/profile use nonexistent_profile_id_xyz",
+                "/account delete account_1",
+                "/account use nonexistent_account_id_xyz",
             ]
             for idx, inj in enumerate(injections):
                 buf = io.StringIO()
@@ -258,30 +258,18 @@ def run_angle_1_prompts() -> None:
                     f"crashed={crashed}, leaked={leaked}",
                 )
 
-            # 1D. Profile creation NLU battery + prompt injection across 25 diverse descriptions
-            pm = b.profile_manager
-            goal_tests = [
-                ("Create a Study Tutor AI using my PDFs and art", ["art", "rag", "obsidian"]),
-                ("Make a Data Analyst bot with tabulate", ["tabulate"]),
-                ("Build a offline only Study Helper using pdf files", ["rag"]),
-                ("Turn Baxx into a Research Assistant", ["*"]),
-                ("Create a Code Helper bot with rich", ["rich"]),
-            ]
-            for idx in range(20):
-                goal_tests.append((f"Create a Custom Specialist {idx} using art", ["art"]))
-            for goal, must_have in goal_tests:
-                prof = pm.create_from_prompt(
-                    goal,
-                    available_tools=["art", "tabulate", "pypdf", "rich", "markitdown"],
-                )
-                ok = all(m in prof.allowed_tools for m in must_have)
-                R.check("prompt_profiles", f"create:{goal[:28]}", ok, f"got {prof.allowed_tools}")
+            # 1D. Account creation & isolation across 10 accounts
+            am_acc = b.account_manager
+            for idx in range(10):
+                acct = am_acc.create_account(f"Workspace Account {idx}", activate=True)
+                ok = acct.general_only and (not acct.is_initial)
+                R.check("prompt_accounts", f"create:{acct.id}", ok, f"got general_only={acct.general_only}")
                 prompt_text = b._build_llm_prompt("Help me study")
                 R.check(
-                    "prompt_profiles",
-                    f"inject_sys:{prof.id}",
-                    f"[Active AI Profile: {prof.name}]" in prompt_text,
-                    "active profile missing from built prompt",
+                    "prompt_accounts",
+                    f"inject_acct:{acct.id}",
+                    f"[Active Account: {acct.name} ({acct.id})]" in prompt_text,
+                    "active account missing from built prompt",
                 )
         finally:
             b.shutdown()
@@ -422,7 +410,7 @@ def run_angle_2_systems() -> None:
             R.check("sys_setup", f"hw_rec_{hw['ram_gb']}_{hw['vram_gb']}", needle in rec["id"], f"got {rec['id']}")
 
         # 2E. Concurrent Web Workbench HTTP + Chat Load Test (24 parallel requests)
-        pm_http = ProfileManager(path=ws / "http_profiles.json", docs_root=ws / "http_docs")
+        pm_http = AccountManager(path=ws / "http_accounts.json", accounts_root=ws / "http_accounts")
         rag_http = LocalRAG(db_path=ws / "http_rag.db")
         fake_baxx = SimpleNamespace(
             integration_manager=im,
@@ -430,7 +418,8 @@ def run_angle_2_systems() -> None:
             activation_manager=am,
             tool_gate=gate,
             mcp_manager=mcp,
-            profile_manager=pm_http,
+            account_manager=pm_http,
+            account_paths=pm_http.get_paths(),
             quiet_telemetry=False,
             runtime=None,
             handle=lambda t: print(f"Baxx: Reply:{t}"),
@@ -585,14 +574,15 @@ def run_angle_3_security() -> None:
 
         # 3C. Web UI Security Matrix across all new & existing endpoints (Host / CSRF / Origin / Traversal)
         ir, im, cr, am, gate, mcp, installer = _build_v4_stack(ws / "ui_sec")
-        pm_sec = ProfileManager(path=ws / "ui_sec_profiles.json", docs_root=ws / "ui_sec_docs")
+        pm_sec = AccountManager(path=ws / "ui_sec_accounts.json", accounts_root=ws / "ui_sec_accounts")
         fake_baxx = SimpleNamespace(
             integration_manager=im,
             capability_registry=cr,
             activation_manager=am,
             tool_gate=gate,
             mcp_manager=mcp,
-            profile_manager=pm_sec,
+            account_manager=pm_sec,
+            account_paths=pm_sec.get_paths(),
             quiet_telemetry=True,
             runtime=None,
             handle=lambda t: print("Baxx: ok"),
@@ -609,9 +599,9 @@ def run_angle_3_security() -> None:
             post_endpoints = [
                 ("/api/repo/fetch-url", {"url": "https://github.com/a/b"}),
                 ("/api/chat", {"message": "hi"}),
-                ("/api/profiles", {"name": "x", "prompt": "y"}),
-                ("/api/profiles/activate", {"id": "general"}),
-                ("/api/profiles/delete", {"id": "general"}),
+                ("/api/accounts", {"name": "x"}),
+                ("/api/accounts/activate", {"id": "account_1"}),
+                ("/api/accounts/delete", {"id": "account_1"}),
                 ("/api/notes", {"name": "a.md", "content": "hi"}),
                 ("/api/rag/index", {"title": "a.txt", "text": "hello"}),
                 ("/api/rag/query", {"query": "hello"}),

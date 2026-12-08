@@ -336,13 +336,13 @@
     </div>
 
     <div class="side-box">
-      <div class="side-box-title">Active AI Profile</div>
-      <select id="chat-profile-select" aria-label="Active AI profile"></select>
+      <div class="side-box-title">Active Account</div>
+      <select id="chat-account-select" aria-label="Active Account"></select>
     </div>
 
     <nav class="side-nav" id="tab-bar">
       <button type="button" class="active" data-tab="chat"><span>Chat</span></button>
-      <button type="button" data-tab="profiles"><span>AI Profiles</span><span class="nav-count" id="badge-profiles">0</span></button>
+      <button type="button" data-tab="accounts"><span>Accounts</span><span class="nav-count" id="badge-accounts">2</span></button>
       <button type="button" data-tab="knowledge"><span>Documents &amp; Notes</span></button>
       <button type="button" data-tab="tools"><span>Tools &amp; Store</span><span class="nav-count" id="badge-tools">0</span></button>
       <button type="button" data-tab="setup"><span>Engine &amp; Setup</span></button>
@@ -363,7 +363,7 @@
     <header class="topbar">
       <div class="topbar-left">
         <button class="drawer-btn" id="btn-drawer" type="button" aria-label="Toggle Menu">&#9776;</button>
-        <span id="hdr-profile" class="pill net">Profile: General Assistant</span>
+        <span id="hdr-account" class="pill net">Account: Account 1</span>
         <span id="hdr-sandbox" class="pill ok">Sandbox: Checking…</span>
       </div>
       <div class="topbar-right">
@@ -377,8 +377,8 @@
         <div class="card chat-card">
           <div class="chat-head">
             <div>
-              <strong id="chat-profile-name">General Assistant</strong>
-              <div class="muted" id="chat-profile-desc">Everyday local assistant with your approved tools.</div>
+              <strong id="chat-account-name">Account 1</strong>
+              <div class="muted" id="chat-account-desc">Isolated account with independent memory, tools, and permissions.</div>
             </div>
             <div class="row">
               <button class="btn" id="btn-new-chat" type="button">New Chat</button>
@@ -404,29 +404,20 @@
         </div>
       </section>
 
-      <!-- PROFILES -->
-      <section id="tab-profiles" class="view">
+      <!-- ACCOUNTS -->
+      <section id="tab-accounts" class="view">
         <div class="card">
-          <h2>Create an AI Persona in One Sentence</h2>
-          <p class="muted">Describe the AI you want (for example: "Create a tutor for calculus math and sql databases"). Baxx sets up its prompt, matching MCP/built-in tools, and scoped docs folder.</p>
-          <form id="profile-prompt-form" class="row">
-            <input id="profile-goal" type="text" placeholder="Describe the AI role you want…" style="flex:1; min-width:200px;">
-            <button class="btn primary" type="submit">Create AI Profile</button>
+          <h2>Create an Isolated Account</h2>
+          <p class="muted">Every new account starts cleanly with only general tools (calculator, date/time, facts, memory) and zero shared notes, RAG docs, memory, or external tools.</p>
+          <form id="account-create-form" style="display:grid; gap:10px; max-width:560px;">
+            <input id="account-name" type="text" placeholder="Account name (optional, e.g. Work or Study)">
+            <input id="account-desc" type="text" placeholder="Description (optional)">
+            <button class="btn primary" type="submit" style="width:fit-content;">Create New Account</button>
           </form>
-          <details style="margin-top: 12px;">
-            <summary class="muted" style="cursor:pointer;">Custom profile options (manual prompt &amp; tool selection)</summary>
-            <form id="profile-manual-form" style="margin-top:10px; display:grid; gap:10px;">
-              <input id="prof-name" type="text" placeholder="Profile name (e.g. Budget Coach)">
-              <input id="prof-desc" type="text" placeholder="Short description (optional)">
-              <textarea id="prof-sys" placeholder="System instructions for how this AI should behave…"></textarea>
-              <input id="prof-tools" type="text" placeholder="Allowed tool names comma-separated (leave blank for all approved tools)">
-              <button class="btn good" type="submit" style="width:fit-content;">Save Custom Profile</button>
-            </form>
-          </details>
         </div>
         <div class="card">
-          <h2>Available AI Profiles</h2>
-          <div id="profiles-grid" class="grid"></div>
+          <h2>Accounts (Strictly Isolated Data &amp; Tools)</h2>
+          <div id="accounts-grid" class="grid"></div>
         </div>
       </section>
 
@@ -434,8 +425,8 @@
       <section id="tab-knowledge" class="view">
         <div class="grid">
           <div class="card">
-            <h2>Documents (Scoped to Active Profile)</h2>
-            <p class="muted">Docs indexed here stay organized under <code id="rag-ns-label">(global)</code>.</p>
+            <h2>Documents (Isolated to Active Account)</h2>
+            <p class="muted">Docs indexed here are stored strictly inside <code id="rag-ns-label">account_1</code> (not shared across accounts).</p>
             <form id="rag-index-form" style="display:grid; gap:8px;">
               <input id="rag-title" type="text" placeholder="Document title (e.g. biology_ch1.txt)">
               <textarea id="rag-text" placeholder="Paste study notes, specs, or reference text to index…"></textarea>
@@ -638,13 +629,11 @@ document.getElementById("btn-drawer").addEventListener("click", () => {
 });
 document.getElementById("sidebar-backdrop").addEventListener("click", closeDrawer);
 
-function formatProfileDesc(prof) {
-  if (!prof) return "";
-  const tools = prof.allowed_tools || [];
-  const tTxt = (tools.length && tools[0] !== "*")
-    ? ("Allowed tools: " + tools.join(", "))
-    : "All approved tools enabled";
-  return (prof.description ? (prof.description + " • ") : "") + tTxt;
+function formatAccountDesc(acct, persona) {
+  if (!acct) return "";
+  const scope = acct.general_only ? "General tools only (isolated)" : "All existing tools enabled";
+  const moodTxt = (persona && persona.mood) ? (" • Mood: " + persona.mood) : "";
+  return (acct.description ? (acct.description + " • ") : "") + scope + moodTxt;
 }
 
 function applyLiveSnapshot(snap) {
@@ -679,10 +668,10 @@ function applyLiveSnapshot(snap) {
     });
   }
 
-  if (snap.active_profile) {
-    document.getElementById("hdr-profile").textContent = "Profile: " + snap.active_profile.name;
-    document.getElementById("chat-profile-name").textContent = snap.active_profile.name;
-    document.getElementById("chat-profile-desc").textContent = formatProfileDesc(snap.active_profile);
+  if (snap.active_account) {
+    document.getElementById("hdr-account").textContent = "Account: " + snap.active_account.name;
+    document.getElementById("chat-account-name").textContent = snap.active_account.name;
+    document.getElementById("chat-account-desc").textContent = formatAccountDesc(snap.active_account, snap.persona);
   }
 
   if (Array.isArray(snap.audit_tail)) {
@@ -694,7 +683,7 @@ function applyLiveSnapshot(snap) {
     lastEventSeq = snap.seq;
     if (hadPrev) {
       refreshTools().catch(() => {});
-      refreshProfiles().catch(() => {});
+      refreshAccounts().catch(() => {});
     }
   }
 }
@@ -784,59 +773,71 @@ async function refreshHealthAndSetup() {
   } catch (e) {}
 }
 
-async function refreshProfiles() {
-  const data = await apiGet("/api/profiles");
-  const active = data.active || { id: data.active_id, name: data.active_id, description: "" };
-  document.getElementById("hdr-profile").textContent = "Profile: " + active.name;
-  document.getElementById("chat-profile-name").textContent = active.name;
-  document.getElementById("chat-profile-desc").textContent = formatProfileDesc(active);
-  document.getElementById("rag-ns-label").textContent = active.rag_namespace || "(all documents)";
-  const badgeP = document.getElementById("badge-profiles");
-  if (badgeP) badgeP.textContent = String((data.profiles || []).length);
+async function onAccountSwitched() {
+  chatHistory = [];
+  saveChatSession();
+  document.getElementById("chat-approval").style.display = "none";
+  renderChatWelcome();
+  await Promise.all([
+    refreshAccounts(),
+    refreshTools(),
+    refreshNotes(),
+    refreshRagDocs(),
+  ]);
+}
 
-  const sel = document.getElementById("chat-profile-select");
+async function refreshAccounts() {
+  const data = await apiGet("/api/accounts");
+  const active = data.active || { id: data.active_id, name: data.active_id, description: "" };
+  document.getElementById("hdr-account").textContent = "Account: " + active.name;
+  document.getElementById("chat-account-name").textContent = active.name;
+  document.getElementById("chat-account-desc").textContent = formatAccountDesc(active);
+  document.getElementById("rag-ns-label").textContent = active.id;
+  const badgeA = document.getElementById("badge-accounts");
+  if (badgeA) badgeA.textContent = String((data.accounts || []).length);
+
+  const sel = document.getElementById("chat-account-select");
   sel.innerHTML = "";
-  const grid = document.getElementById("profiles-grid");
+  const grid = document.getElementById("accounts-grid");
   grid.innerHTML = "";
 
-  (data.profiles || []).forEach(p => {
+  (data.accounts || []).forEach(a => {
     const opt = document.createElement("option");
-    opt.value = p.id;
-    opt.textContent = p.name;
-    if (p.id === data.active_id) opt.selected = true;
+    opt.value = a.id;
+    opt.textContent = a.name + (a.general_only ? " (General Tools)" : " (All Tools)");
+    if (a.id === data.active_id) opt.selected = true;
     sel.appendChild(opt);
 
     const card = document.createElement("div");
     card.className = "cap-item";
     const h = document.createElement("strong");
-    h.textContent = p.name + (p.id === data.active_id ? " (Active)" : "");
+    h.textContent = a.name + (a.id === data.active_id ? " (Active)" : "");
     const desc = document.createElement("p");
     desc.className = "muted";
-    desc.textContent = p.description || p.system_prompt;
+    desc.textContent = a.description || "";
     const meta = document.createElement("p");
     meta.className = "muted";
-    meta.textContent = "Tools: " + ((p.allowed_tools && p.allowed_tools.length) ? p.allowed_tools.join(", ") : "All approved tools")
-      + " • Docs: " + (p.rag_namespace || "shared");
+    meta.textContent = "Tools: " + (a.general_only ? "General tools only" : "All workspace tools")
+      + " • Data: " + (a.data_dir || a.id);
     const actions = document.createElement("div");
     actions.className = "row";
 
     const useBtn = document.createElement("button");
     useBtn.type = "button";
-    useBtn.className = p.id === data.active_id ? "btn good" : "btn primary";
-    useBtn.textContent = p.id === data.active_id ? "Active" : "Switch To AI";
-    useBtn.disabled = p.id === data.active_id;
+    useBtn.className = a.id === data.active_id ? "btn good" : "btn primary";
+    useBtn.textContent = a.id === data.active_id ? "Active" : "Switch Account";
+    useBtn.disabled = a.id === data.active_id;
     useBtn.onclick = async () => {
       useBtn.disabled = true;
       try {
-        await apiPost("/api/profiles/activate", { id: p.id });
-        toast("Switched active AI profile to " + p.name);
-        await refreshProfiles();
-        await refreshRagDocs();
+        await apiPost("/api/accounts/activate", { id: a.id });
+        toast("Switched active account to " + a.name);
+        await onAccountSwitched();
       } catch (err) { toast(err.message, "err"); useBtn.disabled = false; }
     };
     actions.appendChild(useBtn);
 
-    if (!p.is_builtin) {
+    if (!a.is_initial) {
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "btn danger";
@@ -844,9 +845,9 @@ async function refreshProfiles() {
       delBtn.onclick = async () => {
         delBtn.disabled = true;
         try {
-          await apiPost("/api/profiles/delete", { id: p.id });
-          toast("Deleted profile " + p.name);
-          await refreshProfiles();
+          await apiPost("/api/accounts/delete", { id: a.id });
+          toast("Deleted account " + a.name);
+          await onAccountSwitched();
         } catch (err) { toast(err.message, "err"); delBtn.disabled = false; }
       };
       actions.appendChild(delBtn);
@@ -860,12 +861,11 @@ async function refreshProfiles() {
   });
 }
 
-document.getElementById("chat-profile-select").addEventListener("change", async (e) => {
+document.getElementById("chat-account-select").addEventListener("change", async (e) => {
   try {
-    const res = await apiPost("/api/profiles/activate", { id: e.target.value });
-    toast("Switched profile to " + res.profile.name);
-    await refreshProfiles();
-    await refreshRagDocs();
+    const res = await apiPost("/api/accounts/activate", { id: e.target.value });
+    toast("Switched account to " + res.account.name);
+    await onAccountSwitched();
   } catch (err) { toast(err.message, "err"); }
 });
 
@@ -1178,7 +1178,7 @@ function createBubbleElement(who, text, metaText = "") {
     head.className = "msg-head";
     const role = document.createElement("span");
     role.className = "msg-role";
-    const pname = (document.getElementById("chat-profile-name") || {}).textContent || "Baxx";
+    const pname = (document.getElementById("chat-account-name") || {}).textContent || "Baxx";
     role.textContent = "Baxx • " + pname + (metaText ? (" • " + metaText) : "");
     head.appendChild(role);
     const bodyWrap = document.createElement("div");
@@ -1220,7 +1220,7 @@ function renderChatWelcome() {
   [
     "Solve x^2 - 5*x + 6 = 0",
     "Integrate x^2 from 0 to 3",
-    "Show git summary and symbols in core/profiles.py",
+    "Show git summary and symbols in core/accounts.py",
     "List databases and tables in workspace.db",
   ].forEach(prompt => {
     const cb = document.createElement("button");
@@ -1418,45 +1418,34 @@ document.getElementById("btn-new-chat").addEventListener("click", () => {
   renderChatWelcome();
 });
 
-document.getElementById("profile-prompt-form").addEventListener("submit", async (e) => {
+document.getElementById("account-create-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const goal = document.getElementById("profile-goal").value.trim();
-  if (!goal) return;
   try {
-    const res = await apiPost("/api/profiles", { mode: "from_prompt", prompt: goal });
-    toast("Created AI profile: " + res.profile.name);
-    document.getElementById("profile-goal").value = "";
-    await refreshProfiles();
-    await refreshRagDocs();
-  } catch (err) { toast(err.message, "err"); }
-});
-
-document.getElementById("profile-manual-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const tools = document.getElementById("prof-tools").value.split(",").map(s => s.trim()).filter(Boolean);
-  try {
-    const res = await apiPost("/api/profiles", {
-      mode: "manual",
-      name: document.getElementById("prof-name").value.trim(),
-      description: document.getElementById("prof-desc").value.trim(),
-      system_prompt: document.getElementById("prof-sys").value.trim(),
-      allowed_tools: tools,
+    const res = await apiPost("/api/accounts", {
+      name: document.getElementById("account-name").value.trim(),
+      description: document.getElementById("account-desc").value.trim(),
+      activate: true,
     });
-    toast("Saved profile: " + res.profile.name);
-    await refreshProfiles();
-    await refreshRagDocs();
+    toast("Created & switched to account: " + res.account.name);
+    document.getElementById("account-name").value = "";
+    document.getElementById("account-desc").value = "";
+    await onAccountSwitched();
   } catch (err) { toast(err.message, "err"); }
 });
 
 async function refreshRagDocs() {
   try {
     const data = await apiGet("/api/rag");
-    document.getElementById("rag-ns-label").textContent = data.active_namespace || data.namespace || "(all documents)";
+    document.getElementById("rag-ns-label").textContent = data.active_account_id || "account_1";
     const docs = data.documents || [];
     const box = document.getElementById("rag-docs-list");
+    if (data.enabled === false) {
+      box.textContent = "RAG tool is disabled in this account (" + (data.reason || "general tools only") + "). Enable it in Tools & Store for this account.";
+      return;
+    }
     box.textContent = docs.length
-      ? ("Indexed in active profile (" + docs.length + "): " + docs.map(d => d.title + " (" + d.chunks + " chunks)").join(", "))
-      : "No documents indexed in this AI profile yet.";
+      ? ("Indexed in active account (" + docs.length + "): " + docs.map(d => d.title + " (" + d.chunks + " chunks)").join(", "))
+      : "No documents indexed in this account yet.";
   } catch (e) {}
 }
 
@@ -1467,7 +1456,7 @@ document.getElementById("rag-index-form").addEventListener("submit", async (e) =
       title: document.getElementById("rag-title").value.trim(),
       text: document.getElementById("rag-text").value,
     });
-    toast("Indexed " + res.chunks + " chunk(s) into " + (res.source || "profile docs"));
+    toast("Indexed " + res.chunks + " chunk(s) into active account RAG");
     document.getElementById("rag-text").value = "";
     await refreshRagDocs();
   } catch (err) { toast(err.message, "err"); }
@@ -1481,7 +1470,7 @@ document.getElementById("rag-query-form").addEventListener("submit", async (e) =
     const box = document.getElementById("rag-results");
     box.innerHTML = "";
     if (!(res.results || []).length) {
-      box.textContent = "No matching passages found in active profile documents.";
+      box.textContent = "No matching passages found in active account documents.";
       return;
     }
     res.results.forEach(r => {
@@ -1894,7 +1883,7 @@ document.getElementById("btn-shutdown").addEventListener("click", async () => {
 
   await Promise.all([
     refreshHealthAndSetup(),
-    refreshProfiles(),
+    refreshAccounts(),
     refreshCatalog(),
     refreshTools(),
   ]);

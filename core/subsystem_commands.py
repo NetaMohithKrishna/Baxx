@@ -41,8 +41,8 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/rag":        _cmd_rag,
         "/mcp":        _cmd_mcp,
         "/ui":         _cmd_ui,
-        "/profile":    _cmd_profile,
-        "/profiles":   _cmd_profile,
+        "/account":    _cmd_account,
+        "/accounts":   _cmd_account,
         "/persona":    _cmd_persona,
     }
 
@@ -353,7 +353,8 @@ def _cmd_nlu(baxx, rest):
 
 def _cmd_obsidian(baxx, rest: str):
     from tools.obsidian import ObsidianVault
-    vault = ObsidianVault()
+    acct_paths = getattr(baxx, "account_paths", None)
+    vault = ObsidianVault(vault_path=acct_paths.vault_dir) if acct_paths else ObsidianVault()
     parts = rest.strip().split(maxsplit=2)
     action = parts[0].lower() if parts else "list"
 
@@ -422,7 +423,8 @@ def _cmd_obsidian(baxx, rest: str):
 
 def _cmd_rag(baxx, rest: str):
     from tools.rag import LocalRAG
-    rag = LocalRAG()
+    acct_paths = getattr(baxx, "account_paths", None)
+    rag = LocalRAG(db_path=acct_paths.rag_db) if acct_paths else LocalRAG()
     parts = rest.strip().split(maxsplit=1)
     action = parts[0].lower() if parts else "status"
 
@@ -434,7 +436,8 @@ def _cmd_rag(baxx, rest: str):
         print(f"  Documents: {stat['documents']}")
         print(f"  Chunks   : {stat['chunks']}")
     elif action in ("index", "add"):
-        target = parts[1] if len(parts) > 1 else "data/vault"
+        default_dir = str(acct_paths.vault_dir) if acct_paths else "data/vault"
+        target = parts[1] if len(parts) > 1 else default_dir
         if not _check_gate(baxx, "rag", capability="rag_index", detail=target):
             return
         p = Path(target).resolve()
@@ -457,9 +460,7 @@ def _cmd_rag(baxx, rest: str):
         q = parts[1]
         if not _check_gate(baxx, "rag", capability="rag_query", detail=q[:80]):
             return
-        pm = getattr(baxx, "profile_manager", None)
-        ns = (pm.get_active().rag_namespace or None) if pm else None
-        results = rag.query(q, top_k=3, source_prefix=ns)
+        results = rag.query(q, top_k=3)
         if not results:
             print(f"  No relevant knowledge found for {q!r}")
         else:
@@ -777,14 +778,14 @@ def _cmd_ui(baxx, rest):
         print("  (Running in keep-open mode until '/ui stop' or '/exit'.)\n")
 
 
-def _cmd_profile(baxx, rest: str):
-    """List, switch, create, or delete AI Profiles (/profile [list|use <id>|create <goal>|delete <id>])."""
-    from core.profiles import ProfileManager
+def _cmd_account(baxx, rest: str):
+    """List, switch, create, rename, or delete isolated accounts (/account [list|use|create|rename|delete])."""
+    from core.accounts import AccountManager
 
-    pm = getattr(baxx, "profile_manager", None)
-    if pm is None:
-        pm = ProfileManager()
-        baxx.profile_manager = pm
+    am = getattr(baxx, "account_manager", None)
+    if am is None:
+        am = AccountManager()
+        baxx.account_manager = am
 
     text = (rest or "").strip()
     parts = text.split(maxsplit=1) if text else ["list"]
@@ -792,47 +793,53 @@ def _cmd_profile(baxx, rest: str):
     arg = parts[1].strip() if len(parts) > 1 else ""
 
     print()
-    if action in ("list", "ls", "status"):
-        active = pm.get_active()
-        print(f"  Active AI Profile: {active.name} ({active.id})")
-        for p in pm.list_profiles():
-            marker = "*" if p.id == active.id else " "
-            tools = ", ".join(p.allowed_tools) if p.allowed_tools else "all approved tools"
-            ns = p.rag_namespace or "all docs"
-            print(f"  [{marker}] {p.id}: {p.name} — {p.description}")
-            print(f"      Tools: {tools} | Docs: {ns}")
+    if action in ("list", "ls", "show", "status"):
+        active = am.get_active()
+        print(f"  Active Account: {active.name} ({active.id})")
+        for a in am.list_accounts():
+            marker = "*" if a.id == active.id else " "
+            scope = "general tools only" if a.general_only else "all tools"
+            print(f"  [{marker}] {a.id}: {a.name} — {a.description} ({scope})")
     elif action in ("use", "switch", "activate"):
         if not arg:
-            print("Usage: /profile use <profile_id>")
+            print("Usage: /account use <account_id>")
         else:
             try:
-                p = pm.set_active(arg)
-                print(f"  Switched AI Profile to: {p.name} ({p.id})")
+                if hasattr(baxx, "switch_account"):
+                    a = baxx.switch_account(arg)
+                else:
+                    a = am.set_active(arg)
+                print(f"  Switched to Account: {a.name} ({a.id})")
             except KeyError as exc:
                 print(f"  {exc}")
-    elif action in ("create", "new"):
-        if not arg:
-            print("Usage: /profile create <describe the AI you want, e.g. 'Study Tutor using PDFs'>")
-        else:
-            mgr = getattr(baxx, "mcp_manager", None)
-            avail = [
-                getattr(t, "server_name", None) or getattr(t, "server", "")
-                for t in mgr.all_tools()
-            ] if mgr else []
-            p = pm.create_from_prompt(arg, available_tools=sorted({a for a in avail if a}))
-            print(f"  Created & activated AI Profile: {p.name} ({p.id})")
-            print(f"  Docs folder: {pm.docs_dir(p.id)}")
-    elif action in ("delete", "rm"):
-        if not arg:
-            print("Usage: /profile delete <profile_id>")
+    elif action in ("create", "new", "add"):
+        a = am.create_account(name=arg, activate=True)
+        if hasattr(baxx, "switch_account"):
+            baxx.switch_account(a.id)
+        print(f"  Created & activated Account: {a.name} ({a.id}) [general tools only]")
+    elif action == "rename":
+        rtoks = arg.split(maxsplit=1)
+        if len(rtoks) < 2:
+            print("Usage: /account rename <account_id> <new_name>")
         else:
             try:
-                ok = pm.delete_profile(arg)
-                print(f"  Deleted profile {arg!r}." if ok else f"  Profile {arg!r} not found.")
+                a = am.rename_account(rtoks[0], rtoks[1])
+                print(f"  Renamed account {a.id} to: {a.name}")
+            except (KeyError, ValueError) as exc:
+                print(f"  {exc}")
+    elif action in ("delete", "rm"):
+        if not arg:
+            print("Usage: /account delete <account_id>")
+        else:
+            try:
+                ok = am.delete_account(arg, purge_data=True)
+                if ok and hasattr(baxx, "switch_account"):
+                    baxx.switch_account(am.get_active().id)
+                print(f"  Deleted account {arg!r}." if ok else f"  Account {arg!r} not found.")
             except ValueError as exc:
                 print(f"  {exc}")
     else:
-        print("Usage: /profile [list|use <id>|create <goal>|delete <id>]")
+        print("Usage: /account [list|use <id>|create [name]|rename <id> <name>|delete <id>]")
     print()
 
 

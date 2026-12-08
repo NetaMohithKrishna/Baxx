@@ -490,11 +490,10 @@ class MCPManager:
         integration_manager: Any = None,
         capability_registry: Any = None,
         permission_policy: Any = None,
-        profile_manager: Any = None,
         query: str = "",
         max_tools: int = 12,
     ) -> str:
-        """Compact description of verified, integrated MCP tools filtered for active profile & query."""
+        """Compact description of verified, integrated MCP tools filtered for query relevance."""
         import re as _re
 
         q_low = (query or "").strip().lower()
@@ -522,12 +521,6 @@ class MCPManager:
                 permission_policy=permission_policy,
             ):
                 continue
-            if profile_manager is not None:
-                if not (
-                    profile_manager.tool_allowed_for_active(sname)
-                    or profile_manager.tool_allowed_for_active(f"mcp:{sname}")
-                ):
-                    continue
             for t in self._tools_cache.get(sname, []):
                 props = list(((t.input_schema or {}).get("properties") or {}).keys())
                 args_str = ", ".join(props) if props else "none"

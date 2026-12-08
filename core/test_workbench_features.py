@@ -33,7 +33,7 @@ from core.integration.registry import IntegrationRegistry
 from core.integration.security import safe_stream_download
 from core.integration.tool_gate import ToolGate
 from core.mcp import MCPManager
-from core.profiles import ProfileManager
+from core.accounts import AccountManager
 from core.resources.capabilities import CapabilityRegistry
 from core.resources.manager import ResourceManager
 from core.resources.registry import ResourceRegistry
@@ -247,60 +247,67 @@ class TestClassAndCLIWrappingAndTrust(unittest.TestCase):
             self.assertIn("CLI_OK:world", res.text)
 
 
-class TestProfilesAndScopedRAG(unittest.TestCase):
-    def test_profile_manager_and_scoped_rag(self):
+class TestAccountsAndWorkbench(unittest.TestCase):
+    def test_account_manager_defaults_and_isolated_rag(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
-            pm = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
-            self.assertEqual(pm.get_active().id, "general")
+            am = AccountManager(path=ws / "accounts.json", accounts_root=ws / "accounts")
+            accts = am.list_accounts()
+            self.assertEqual([a.id for a in accts], ["account_1", "account_2"])
+            self.assertEqual(am.get_active().id, "account_1")
+            self.assertFalse(am.get("account_1").general_only)
+            self.assertTrue(am.get("account_2").general_only)
 
-            prof = pm.create_from_prompt(
-                "Create a Study Tutor using my PDFs and art",
-                available_tools=["art", "pypdf", "other_tool"],
-            )
-            mode = os.stat(ws / "profiles.json").st_mode & 0o777
+            mode = os.stat(ws / "accounts.json").st_mode & 0o777
             self.assertEqual(mode, 0o600)
-            self.assertEqual(pm.get_active().id, prof.id)
-            self.assertIn("pypdf", prof.allowed_tools)
-            self.assertIn("art", prof.allowed_tools)
-            self.assertTrue(pm.tool_allowed_for_active("pypdf"))
-            self.assertFalse(pm.tool_allowed_for_active("other_tool"))
-            self.assertTrue(prof.rag_namespace.endswith("/"))
 
-            self.assertFalse(pm.delete_profile("general"))
+            acct3 = am.create_account("Study Account", activate=True)
+            self.assertEqual(am.get_active().id, acct3.id)
+            self.assertTrue(acct3.general_only)
+            self.assertEqual(len(am.list_accounts()), 3)
 
-            rag = LocalRAG(db_path=ws / "rag.db")
-            rag.index_text("Mitochondria produces ATP energy.", source=f"{prof.rag_namespace}bio.txt", title="Bio")
-            rag.index_text("Q4 revenue exceeded target by 12 percent.", source="analyst/q4.txt", title="Q4")
+            with self.assertRaises(ValueError):
+                am.delete_account("account_1")
+            with self.assertRaises(ValueError):
+                am.delete_account("account_2")
 
-            scoped = rag.query("energy revenue", top_k=5, source_prefix=prof.rag_namespace)
-            self.assertEqual(len(scoped), 1)
-            self.assertEqual(scoped[0]["title"], "Bio")
-            all_hits = rag.query("energy revenue", top_k=5)
-            self.assertEqual(len(all_hits), 2)
-            listed = rag.list_documents(source_prefix=prof.rag_namespace)
-            self.assertEqual(len(listed), 1)
+            rag1 = LocalRAG(db_path=am.get_paths("account_1").rag_db)
+            rag2 = LocalRAG(db_path=am.get_paths("account_2").rag_db)
+            rag1.index_text("Mitochondria produces ATP energy.", source="bio.txt", title="Bio")
+            rag2.index_text("Q4 revenue exceeded target by 12 percent.", source="q4.txt", title="Q4")
 
-    def test_baxx_profile_prompt_and_quiet_telemetry(self):
+            self.assertEqual(len(rag1.list_documents()), 1)
+            self.assertEqual(rag1.query("mitochondria", top_k=5)[0]["title"], "Bio")
+            self.assertNotIn("Q4", [r["title"] for r in rag1.query("revenue", top_k=5)])
+            self.assertNotIn("Bio", [r["title"] for r in rag2.query("mitochondria", top_k=5)])
+
+    def test_baxx_account_prompt_and_quiet_telemetry(self):
         import contextlib
         from baxx import Baxx
 
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
-            b = Baxx()
-            try:
-                b.profile_manager = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
-                b.profile_manager.set_active("tutor")
-                prompt = b._build_llm_prompt("Explain derivatives cleanly")
-                self.assertIn("Active AI Profile: Study Tutor", prompt)
+            with patch.dict(
+                os.environ,
+                {
+                    "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                    "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                    "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                },
+            ):
+                b = Baxx()
+                try:
+                    b.switch_account("account_2")
+                    prompt = b._build_llm_prompt("Explain derivatives cleanly")
+                    self.assertIn("Active Account: Account 2 (account_2)", prompt)
 
-                b.quiet_telemetry = True
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    b.handle("/help")
-                self.assertNotIn("[TELEMETRY]", buf.getvalue())
-            finally:
-                b.shutdown()
+                    b.quiet_telemetry = True
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        b.handle("/help")
+                    self.assertNotIn("[TELEMETRY]", buf.getvalue())
+                finally:
+                    b.shutdown()
 
 
 class TestSetupWizard(unittest.TestCase):
@@ -336,8 +343,9 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
             ir, im, cr, am, gate, mcp, installer = _make_installer_stack(ws)
-            pm = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
-            rag = LocalRAG(db_path=ws / "rag.db")
+            pm = AccountManager(path=ws / "accounts.json", accounts_root=ws / "accounts")
+            gate.policy.set_tool_policy("rag", "allow", persist=True)
+            rag = LocalRAG(db_path=pm.get_paths("account_1").rag_db)
 
             def _fake_handle(text: str):
                 if text == "need-ask":
@@ -352,7 +360,8 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
                 activation_manager=am,
                 tool_gate=gate,
                 mcp_manager=mcp,
-                profile_manager=pm,
+                account_manager=pm,
+                account_paths=pm.get_paths("account_1"),
                 quiet_telemetry=False,
                 runtime=None,
                 handle=_fake_handle,
@@ -387,19 +396,18 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
                 st = get("/api/setup/status")
                 self.assertIn("recommended_model", st)
 
-                # Profile creation & GET /api/profiles listing with MCPToolSpec present
-                from core.mcp.models import MCPServerConfig, MCPToolSpec
-                mcp.add_server(MCPServerConfig(name="art", transport="stdio", command=["python3", "-c", "pass"]))
-                mcp._tools_cache["art"] = [MCPToolSpec(server_name="art", name="text2art", description="ASCII art")]
-                created = post("/api/profiles", {"mode": "from_prompt", "prompt": "Study Tutor for biology and art"})
-                pid = created["profile"]["id"]
-                self.assertEqual(created["active_id"], pid)
-                self.assertIn("art", created["profile"]["allowed_tools"])
-                listed_profiles = get("/api/profiles")
-                self.assertEqual(listed_profiles["active_id"], pid)
-                self.assertTrue(all("docs_dir" in p for p in listed_profiles["profiles"]))
+                # Account creation & GET /api/accounts listing
+                created = post("/api/accounts", {"name": "Research Lab", "description": "Isolated workspace"})
+                aid = created["account"]["id"]
+                self.assertEqual(created["active_id"], aid)
+                self.assertTrue(created["account"]["general_only"])
+                listed_accounts = get("/api/accounts")
+                self.assertEqual(listed_accounts["active_id"], aid)
+                self.assertTrue(all("data_dir" in a for a in listed_accounts["accounts"]))
+                post("/api/accounts/activate", {"id": "account_1"})
 
-                # Scoped RAG via API (isolated via patched LocalRAG default path)
+                # Scoped RAG via API (isolated to Account 1)
+                post("/api/tools/approve", {"tool": "rag", "policy": "allow"})
                 with patch("tools.rag.LocalRAG", return_value=rag):
                     idx = post("/api/rag/index", {"title": "cell.txt", "text": "Cells divide by mitosis."})
                     self.assertTrue(idx["ok"])
@@ -755,19 +763,15 @@ class TestBuiltinMCPServerPacks(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
             _ir, im, cr, am, gate, mcp, installer = _make_installer_stack(ws)
-            pm = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
-
-            prof = pm.create_from_prompt("Tutor for calculus math and sql database analysis")
-            self.assertIn("mcp:math_solver", prof.allowed_tools)
-            self.assertIn("mcp:sqlite_db", prof.allowed_tools)
-
+            pm = AccountManager(path=ws / "accounts.json", accounts_root=ws / "accounts")
             fake_baxx = SimpleNamespace(
                 integration_manager=im,
                 capability_registry=cr,
                 activation_manager=am,
                 tool_gate=gate,
                 mcp_manager=mcp,
-                profile_manager=pm,
+                account_manager=pm,
+                account_paths=pm.get_paths(),
                 quiet_telemetry=False,
                 runtime=None,
                 handle=lambda txt: print("Baxx: ok"),
@@ -837,10 +841,8 @@ class TestBuiltinMCPServerPacks(unittest.TestCase):
             # Also test direct helper with sqlite_db pack, code_intel pack, CLI /mcp, and npx env
             from core.subsystem_commands import _cmd_mcp
 
-            tutor_prof = pm.get("tutor")
-            analyst_prof = pm.get("analyst")
-            self.assertIn("mcp:math_solver", tutor_prof.allowed_tools)
-            self.assertIn("mcp:sqlite_db", analyst_prof.allowed_tools)
+            self.assertFalse(pm.get("account_1").general_only)
+            self.assertTrue(pm.get("account_2").general_only)
 
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
@@ -947,7 +949,7 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
             _ir, im, cr, am, gate, mcp, installer = _make_installer_stack(ws)
-            pm = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+            pm = AccountManager(path=ws / "accounts.json", accounts_root=ws / "accounts")
 
             class _FakeLLM:
                 def generate(self, prompt, *a, **kw):
@@ -972,7 +974,8 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                 activation_manager=am,
                 tool_gate=gate,
                 mcp_manager=mcp,
-                profile_manager=pm,
+                account_manager=pm,
+                account_paths=pm.get_paths(),
                 quiet_telemetry=False,
                 runtime=None,
                 llm=fake_llm,
@@ -1039,7 +1042,7 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     self.assertIn("text/event-stream", ev_resp.headers.get("Content-Type", ""))
                     ev_body = ev_resp.read().decode("utf-8")
                 self.assertIn("event: snapshot", ev_body)
-                self.assertIn("active_profile", ev_body)
+                self.assertIn("active_account", ev_body)
             finally:
                 app._closed.set()
                 app.notify_change()
@@ -1069,7 +1072,7 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                 b.capability_registry = cr
                 b.activation_manager = am
                 b.tool_gate = gate
-                b.profile_manager = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+                b.account_manager = AccountManager(path=ws / "accounts.json", accounts_root=ws / "accounts")
 
                 dispatched, _ = b.dispatcher.dispatch("calculation", "llm", {}, "Solve x^2 - 5*x + 6 = 0")
                 self.assertFalse(dispatched)
@@ -1083,18 +1086,15 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     "sqlite_db", mcp_manager=mcp, integration_manager=im,
                     capability_registry=cr, activation_manager=am, permission_policy=gate.policy, auto_approve=True,
                 )
-                b.profile_manager.set_active("tutor")
                 txt = mcp.format_tools_for_llm(
                     integration_manager=im,
                     capability_registry=cr,
                     permission_policy=gate.policy,
-                    profile_manager=b.profile_manager,
                     query="list databases",
                 )
+                self.assertIn("sqlite_db", txt)
                 self.assertIn("math_solver", txt)
-                self.assertNotIn("sqlite_db", txt)
 
-                b.profile_manager.set_active("general")
                 ok, out, route = b._try_mcp_tool_call("Solve x^2 - 5*x + 6 = 0", None)
                 self.assertTrue(ok)
                 self.assertEqual(route, "mcp:math_solver")
@@ -1261,8 +1261,7 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                 b.capability_registry = cr
                 b.activation_manager = am
                 b.tool_gate = gate
-                b.profile_manager = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
-                b.profile_manager.set_active("general")
+                b.account_manager = AccountManager(path=ws / "accounts.json", accounts_root=ws / "accounts")
 
                 from core.mcp.models import MCPServerConfig, MCPToolSpec
                 for pack_id in ("code_intel", "sqlite_db"):
@@ -1289,10 +1288,10 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                 )
 
                 # 1. Compound starter chip runs BOTH git_summary & inspect_symbols
-                ok_gs, out_gs, rt_gs = b._try_mcp_tool_call("Show git summary and symbols in core/profiles.py", None)
+                ok_gs, out_gs, rt_gs = b._try_mcp_tool_call("Show git summary and symbols in core/accounts.py", None)
                 self.assertTrue(ok_gs, out_gs)
                 self.assertEqual(rt_gs, "mcp:code_intel")
-                self.assertIn("ProfileManager", out_gs)
+                self.assertIn("AccountManager", out_gs)
                 self.assertIn("branch", out_gs)
 
                 # 2. Compound DB starter chip runs list_databases (+ list_tables)
@@ -1307,7 +1306,6 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     integration_manager=im,
                     capability_registry=cr,
                     permission_policy=gate.policy,
-                    profile_manager=b.profile_manager,
                     query="why do u want to be loyal?",
                 )
                 self.assertIn("ascii_art", shortlist)
@@ -1315,7 +1313,6 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     integration_manager=im,
                     capability_registry=cr,
                     permission_policy=gate.policy,
-                    profile_manager=b.profile_manager,
                     query="list all tables in sqlite database",
                 )
                 self.assertIn("sqlite_db", sql_list_str)
@@ -1323,7 +1320,6 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     integration_manager=im,
                     capability_registry=cr,
                     permission_policy=gate.policy,
-                    profile_manager=b.profile_manager,
                     query="express your current mood and feeling",
                 )
                 self.assertIn("ascii_art", mood_list)
