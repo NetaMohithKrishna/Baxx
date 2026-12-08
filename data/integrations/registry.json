@@ -28,14 +28,14 @@
       "calculation"
     ],
     "evidence": {
-      "total_uses": 337,
-      "successful_uses": 336,
+      "total_uses": 342,
+      "successful_uses": 341,
       "failed_uses": 1,
       "capability_usage": {
-        "calculation": 337
+        "calculation": 342
       },
       "workflow_usage": {
-        "interactive": 334,
+        "interactive": 339,
         "plan": 3
       }
     },
@@ -50,14 +50,14 @@
       "date_time"
     ],
     "evidence": {
-      "total_uses": 84,
-      "successful_uses": 84,
+      "total_uses": 86,
+      "successful_uses": 86,
       "failed_uses": 0,
       "capability_usage": {
-        "date_time": 84
+        "date_time": 86
       },
       "workflow_usage": {
-        "interactive": 84
+        "interactive": 86
       }
     },
     "confidence": 0.0
@@ -73,16 +73,16 @@
       "memory_write"
     ],
     "evidence": {
-      "total_uses": 80,
-      "successful_uses": 80,
+      "total_uses": 83,
+      "successful_uses": 83,
       "failed_uses": 0,
       "capability_usage": {
-        "memory_write": 28,
-        "memory_recall": 38,
+        "memory_write": 29,
+        "memory_recall": 40,
         "memory_delete": 14
       },
       "workflow_usage": {
-        "interactive": 79,
+        "interactive": 82,
         "plan": 1
       }
     },
@@ -97,14 +97,14 @@
       "factual_question"
     ],
     "evidence": {
-      "total_uses": 41,
-      "successful_uses": 41,
+      "total_uses": 43,
+      "successful_uses": 43,
       "failed_uses": 0,
       "capability_usage": {
-        "factual_question": 41
+        "factual_question": 43
       },
       "workflow_usage": {
-        "interactive": 41
+        "interactive": 43
       }
     },
     "confidence": 0.0
@@ -151,6 +151,146 @@
       "workflow_usage": {
         "interactive": 1
       }
+    },
+    "confidence": 0.0
+  },
+  "coding_agent": {
+    "name": "coding_agent",
+    "version": "",
+    "description": "Built-in coding_agent tool",
+    "state": "integrated",
+    "capabilities": [
+      "coding_agent"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "mcp:ascii_art": {
+    "name": "mcp:ascii_art",
+    "version": "",
+    "description": "----------",
+    "state": "integrated",
+    "capabilities": [
+      "mcp:ascii_art:aprint",
+      "mcp:ascii_art:art",
+      "mcp:ascii_art:decor",
+      "mcp:ascii_art:line",
+      "mcp:ascii_art:lprint",
+      "mcp:ascii_art:randart",
+      "mcp:ascii_art:set_default",
+      "mcp:ascii_art:text2art",
+      "mcp:ascii_art:tprint",
+      "mcp:ascii_art:tsave"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "mcp:math_solver": {
+    "name": "mcp:math_solver",
+    "version": "",
+    "description": "Exact symbolic equation solving, derivatives, integrals, series, and matrix linear algebra.",
+    "state": "integrated",
+    "capabilities": [
+      "mcp:math_solver:differentiate",
+      "mcp:math_solver:integrate_expr",
+      "mcp:math_solver:matrix_calc",
+      "mcp:math_solver:simplify_expr",
+      "mcp:math_solver:solve_equation"
+    ],
+    "evidence": {
+      "total_uses": 1,
+      "successful_uses": 1,
+      "failed_uses": 0,
+      "capability_usage": {
+        "mcp:math_solver:solve_equation": 1
+      },
+      "workflow_usage": {
+        "mcp": 1
+      }
+    },
+    "confidence": 0.0
+  },
+  "mcp:sqlite_db": {
+    "name": "mcp:sqlite_db",
+    "version": "",
+    "description": "Create tables, insert rows safely, inspect schemas, and run parameterized SQL inside data/databases/.",
+    "state": "integrated",
+    "capabilities": [
+      "mcp:sqlite_db:create_table",
+      "mcp:sqlite_db:describe_table",
+      "mcp:sqlite_db:insert_rows",
+      "mcp:sqlite_db:list_databases",
+      "mcp:sqlite_db:list_tables",
+      "mcp:sqlite_db:query_sql"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "mcp:code_intel": {
+    "name": "mcp:code_intel",
+    "version": "",
+    "description": "Inspect AST symbols, search repository code, map project files, and read git status/history safely.",
+    "state": "integrated",
+    "capabilities": [
+      "mcp:code_intel:git_summary",
+      "mcp:code_intel:inspect_symbols",
+      "mcp:code_intel:repo_map",
+      "mcp:code_intel:search_code"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
+    },
+    "confidence": 0.0
+  },
+  "mcp:mcp_filesystem_npx": {
+    "name": "mcp:mcp_filesystem_npx",
+    "version": "",
+    "description": "Upstream Node MCP server for read-only workspace inspection via npx.",
+    "state": "integrated",
+    "capabilities": [
+      "mcp:mcp_filesystem_npx:create_directory",
+      "mcp:mcp_filesystem_npx:directory_tree",
+      "mcp:mcp_filesystem_npx:edit_file",
+      "mcp:mcp_filesystem_npx:get_file_info",
+      "mcp:mcp_filesystem_npx:list_allowed_directories",
+      "mcp:mcp_filesystem_npx:list_directory",
+      "mcp:mcp_filesystem_npx:list_directory_with_sizes",
+      "mcp:mcp_filesystem_npx:move_file",
+      "mcp:mcp_filesystem_npx:read_file",
+      "mcp:mcp_filesystem_npx:read_media_file",
+      "mcp:mcp_filesystem_npx:read_multiple_files",
+      "mcp:mcp_filesystem_npx:read_text_file",
+      "mcp:mcp_filesystem_npx:search_files",
+      "mcp:mcp_filesystem_npx:write_file"
+    ],
+    "evidence": {
+      "total_uses": 0,
+      "successful_uses": 0,
+      "failed_uses": 0,
+      "capability_usage": {},
+      "workflow_usage": {}
     },
     "confidence": 0.0
   }

@@ -88,5 +88,245 @@
     "tool_name": "rag",
     "resource_name": "rag",
     "priority": 100
+  },
+  {
+    "capability": "coding_agent",
+    "tool_name": "coding_agent",
+    "resource_name": "coding_agent",
+    "priority": 100
+  },
+  {
+    "capability": "mcp:ascii_art:text2art",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:ascii_art:tprint",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:ascii_art:art",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:ascii_art:aprint",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:ascii_art:lprint",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:ascii_art:line",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:ascii_art:decor",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:ascii_art:randart",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:ascii_art:tsave",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:ascii_art:set_default",
+    "tool_name": "mcp:ascii_art",
+    "resource_name": "mcp:ascii_art",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:math_solver:solve_equation",
+    "tool_name": "mcp:math_solver",
+    "resource_name": "mcp:math_solver",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:math_solver:differentiate",
+    "tool_name": "mcp:math_solver",
+    "resource_name": "mcp:math_solver",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:math_solver:integrate_expr",
+    "tool_name": "mcp:math_solver",
+    "resource_name": "mcp:math_solver",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:math_solver:simplify_expr",
+    "tool_name": "mcp:math_solver",
+    "resource_name": "mcp:math_solver",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:math_solver:matrix_calc",
+    "tool_name": "mcp:math_solver",
+    "resource_name": "mcp:math_solver",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:sqlite_db:list_databases",
+    "tool_name": "mcp:sqlite_db",
+    "resource_name": "mcp:sqlite_db",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:sqlite_db:create_table",
+    "tool_name": "mcp:sqlite_db",
+    "resource_name": "mcp:sqlite_db",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:sqlite_db:list_tables",
+    "tool_name": "mcp:sqlite_db",
+    "resource_name": "mcp:sqlite_db",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:sqlite_db:describe_table",
+    "tool_name": "mcp:sqlite_db",
+    "resource_name": "mcp:sqlite_db",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:sqlite_db:insert_rows",
+    "tool_name": "mcp:sqlite_db",
+    "resource_name": "mcp:sqlite_db",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:sqlite_db:query_sql",
+    "tool_name": "mcp:sqlite_db",
+    "resource_name": "mcp:sqlite_db",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:code_intel:repo_map",
+    "tool_name": "mcp:code_intel",
+    "resource_name": "mcp:code_intel",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:code_intel:search_code",
+    "tool_name": "mcp:code_intel",
+    "resource_name": "mcp:code_intel",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:code_intel:inspect_symbols",
+    "tool_name": "mcp:code_intel",
+    "resource_name": "mcp:code_intel",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:code_intel:git_summary",
+    "tool_name": "mcp:code_intel",
+    "resource_name": "mcp:code_intel",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:read_file",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:read_text_file",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:read_media_file",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:read_multiple_files",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:write_file",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:edit_file",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:create_directory",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:list_directory",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:list_directory_with_sizes",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:directory_tree",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:move_file",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:search_files",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:get_file_info",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
+  },
+  {
+    "capability": "mcp:mcp_filesystem_npx:list_allowed_directories",
+    "tool_name": "mcp:mcp_filesystem_npx",
+    "resource_name": "mcp:mcp_filesystem_npx",
+    "priority": 50
   }
 ]

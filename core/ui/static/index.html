@@ -1059,16 +1059,119 @@ function looksLikeAsciiArt(text) {
   return indentedOrSymbol >= 2 && !lines.some(l => /^#{1,4}\s/.test(l));
 }
 
+function humanizeMathSegment(s) {
+  let out = String(s || "");
+  out = out.replace(/\\\[|\\\]|\\\(|\\\)|\$\$/g, " ");
+  out = out.replace(/\\(?:text|mathrm|mathbf|textbf)\{([^{}]*)\}/g, "$1");
+  out = out.replace(/\\(?:qquad|quad)/g, "  ").replace(/\\[,;:!]/g, " ");
+  out = out.replace(/\\(?:left|right)([()\[\]|.]?)/g, "$1");
+  const symMap = {
+    pm: "±", mp: "∓", times: "×", cdot: "·", div: "÷",
+    approx: "≈", neq: "≠", ne: "≠", leq: "≤", le: "≤", geq: "≥", ge: "≥",
+    infty: "∞", pi: "π", theta: "θ", alpha: "α", beta: "β", gamma: "γ", Delta: "Δ",
+  };
+  out = out.replace(/\\(pm|mp|times|cdot|div|approx|neq|ne|leq|le|geq|ge|infty|pi|theta|alpha|beta|gamma|Delta)\b/g, (_, k) => symMap[k] || k);
+
+  function extractBraced(str, startIdx) {
+    if (str[startIdx] !== "{") return null;
+    let depth = 0;
+    for (let i = startIdx; i < str.length; i++) {
+      if (str[i] === "{") depth++;
+      else if (str[i] === "}") {
+        depth--;
+        if (depth === 0) return [str.slice(startIdx + 1, i), i + 1];
+      }
+    }
+    return null;
+  }
+
+  for (let pass = 0; pass < 6; pass++) {
+    let changed = false;
+    const sqrtIdx = out.indexOf("\\sqrt{");
+    if (sqrtIdx !== -1) {
+      const grp = extractBraced(out, sqrtIdx + 5);
+      if (grp) {
+        out = out.slice(0, sqrtIdx) + "√(" + grp[0].trim() + ")" + out.slice(grp[1]);
+        changed = true;
+      }
+    }
+    const fracIdx = out.indexOf("\\frac{");
+    if (fracIdx !== -1) {
+      const numGrp = extractBraced(out, fracIdx + 5);
+      if (numGrp) {
+        let nextPos = numGrp[1];
+        while (nextPos < out.length && out[nextPos] === " ") nextPos++;
+        const denGrp = extractBraced(out, nextPos);
+        if (denGrp) {
+          const n = numGrp[0].trim();
+          const d = denGrp[0].trim();
+          const nWrap = /[+\-±\s]/.test(n) && !(n.startsWith("(") && n.endsWith(")")) ? `(${n})` : n;
+          const dWrap = (/^[0-9]+[A-Za-z]|[+\-±*/×÷\s]/.test(d)) && !(d.startsWith("(") && d.endsWith(")")) ? `(${d})` : d;
+          out = out.slice(0, fracIdx) + `${nWrap} / ${dWrap}` + out.slice(denGrp[1]);
+          changed = true;
+        }
+      }
+    }
+    if (!changed) break;
+  }
+
+  const supDigits = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹" };
+  const subDigits = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉" };
+  out = out.replace(/\^\{([0-9]+)\}|\^([0-9])\b/g, (_, g1, g2) => (g1 || g2).split("").map(c => supDigits[c] || c).join(""));
+  out = out.replace(/([A-Za-z])_\{([0-9]+)\}|([A-Za-z])_([0-9])\b/g, (_, a1, d1, a2, d2) => (a1 || a2) + (d1 || d2).split("").map(c => subDigits[c] || c).join(""));
+  return out.replace(/[ \t]{2,}/g, " ").replace(/^[ \t]+|[ \t]+$/gm, m => m.length <= 2 ? m : " ");
+}
+
+function humanizeMathMarkdown(rawText) {
+  const codeLangs = new Set(["python", "py", "javascript", "js", "typescript", "ts", "bash", "sh", "shell", "json", "sql", "c", "cpp", "java", "go", "rust", "html", "css", "yaml", "toml", "xml"]);
+  const protectedBlocks = [];
+  let text = String(rawText || "");
+  text = text.replace(/```([A-Za-z0-9_+-]*)\n([\s\S]*?)```/g, (full, lang, body) => {
+    const l = (lang || "").toLowerCase();
+    const looksLikeMathBlock =
+      (l === "markdown" || l === "md" || l === "latex" || l === "tex" || l === "math" || l === "")
+      && /(\\frac|\\sqrt|\\pm|\\left|\\right|=)/.test(body)
+      && !/\b(def |class |import |from |function |const |let |var |SELECT |CREATE )\b/.test(body);
+    if (looksLikeMathBlock) {
+      return "\n" + humanizeMathSegment(body.trim()) + "\n";
+    }
+    const keepCode = codeLangs.has(l) || !looksLikeMathBlock;
+    if (keepCode) {
+      const tok = "\uE000CODE" + protectedBlocks.length + "\uE000";
+      protectedBlocks.push(full);
+      return tok;
+    }
+    return full;
+  });
+
+  if (/\\(?:frac|sqrt|pm|times|div|approx|leq|geq|neq|text|quad|\[|\()/.test(text) || /\^[0-9]|[A-Za-z]_[0-9]/.test(text)) {
+    text = text.split("\n").map(line => {
+      if (line.includes("\uE000CODE")) return line;
+      if (/\\(?:frac|sqrt|pm|times|div|approx|leq|geq|neq|text|quad|\[|\()/.test(line) || /\^[0-9]|[A-Za-z]_[0-9]/.test(line)) {
+        return humanizeMathSegment(line);
+      }
+      return line;
+    }).join("\n");
+  }
+
+  protectedBlocks.forEach((blk, idx) => {
+    text = text.replace("\uE000CODE" + idx + "\uE000", blk);
+  });
+  return text;
+}
+
 function renderMarkdownSafe(text) {
   const structured = tryRenderStructuredMcp(text);
   if (structured) return structured;
 
   const wrap = document.createElement("div");
   wrap.className = "md-body";
-  let raw = String(text || "").replace(/\r\n/g, "\n")
-    .replace(/([^\n])```/g, "$1\n```")
-    .replace(/```([A-Za-z0-9_+-]+)[ \t]+(?=[^\n])/g, "```$1\n")
-    .replace(/(^|\n)```\s+([^\n]+)/g, "$1```\n$2");
+  let raw = humanizeMathMarkdown(
+    String(text || "").replace(/\r\n/g, "\n")
+      .replace(/([^\n])```/g, "$1\n```")
+      .replace(/```([A-Za-z0-9_+-]+)[ \t]+(?=[^\n])/g, "```$1\n")
+      .replace(/(^|\n)```\s+([^\n]+)/g, "$1```\n$2")
+  );
 
   if (looksLikeAsciiArt(raw)) {
     const pre = document.createElement("pre");
