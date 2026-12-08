@@ -31,7 +31,7 @@ class AccountsIsolationTests(unittest.TestCase):
             "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
         }
 
-    def test_initial_startup_has_two_accounts_and_account2_general_tools_only(self):
+    def test_initial_startup_has_only_account1_and_new_accounts_are_general_tools_only(self):
         from baxx import Baxx
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -41,10 +41,9 @@ class AccountsIsolationTests(unittest.TestCase):
                 b.quiet_telemetry = True
                 try:
                     accts = b.account_manager.list_accounts()
-                    self.assertEqual([a.id for a in accts], ["account_1", "account_2"])
+                    self.assertEqual([a.id for a in accts], ["account_1"])
                     self.assertEqual(b.account_manager.get_active().id, "account_1")
                     self.assertFalse(accts[0].general_only)
-                    self.assertTrue(accts[1].general_only)
 
                     # Account 1 owns non-general tools too (obsidian, rag, coding_agent)
                     self.assertTrue(b.integration_manager.is_integrated("obsidian"))
@@ -52,7 +51,10 @@ class AccountsIsolationTests(unittest.TestCase):
                     self.assertTrue(b.integration_manager.is_integrated("coding_agent"))
                     self.assertEqual(b.tool_gate.check("obsidian")[0], True)
 
-                    # Switch to Account 2: ONLY general tools exist & are allowed
+                    # Create Account 2 dynamically -> ONLY general tools exist & are allowed
+                    acct2 = b.account_manager.create_account()
+                    self.assertEqual(acct2.id, "account_2")
+                    self.assertTrue(acct2.general_only)
                     b.switch_account("account_2")
                     reg_names = {r.name for r in b.integration_registry.all()}
                     self.assertEqual(reg_names, set(GENERAL_TOOLS) | {"baxx_qwen7b"})
@@ -110,8 +112,9 @@ class AccountsIsolationTests(unittest.TestCase):
                     )
                     self.assertIn("Apollo", json.dumps(b.memory.current()))
 
-                    # Switch to Account 2 -> zero leakage of memory, persona, conversation, MCP servers, or permissions
-                    b.switch_account("account_2")
+                    # Create Account 2 -> zero leakage of memory, persona, conversation, MCP servers, or permissions
+                    acct2 = b.account_manager.create_account()
+                    b.switch_account(acct2.id)
                     self.assertEqual(b.conversation.get_messages(), [])
                     self.assertNotIn("Apollo", json.dumps(b.memory.current()))
                     self.assertEqual(b.persona.state.user_name, "")
@@ -176,9 +179,9 @@ class AccountsIsolationTests(unittest.TestCase):
                         with urllib.request.urlopen(req) as r:
                             return json.loads(r.read().decode("utf-8"))
 
-                    # Initial 2 accounts on startup
+                    # Initial startup has only account_1
                     listed = get("/api/accounts")
-                    self.assertEqual([a["id"] for a in listed["accounts"]], ["account_1", "account_2"])
+                    self.assertEqual([a["id"] for a in listed["accounts"]], ["account_1"])
                     self.assertEqual(listed["active_id"], "account_1")
 
                     # Account 1 can write a note & index RAG doc
@@ -202,9 +205,9 @@ class AccountsIsolationTests(unittest.TestCase):
                     self.assertIn("mcp:math_solver", tools_1)
                     self.assertIn("obsidian", tools_1)
 
-                    # Switch to Account 2 -> only general tools + baxx_qwen7b, obsidian blocked (403)
-                    sw = post("/api/accounts/activate", {"id": "account_2"})
-                    self.assertEqual(sw["active_id"], "account_2")
+                    # Create Account 2 -> only general tools + baxx_qwen7b, obsidian blocked (403)
+                    c2 = post("/api/accounts", {})
+                    self.assertEqual(c2["active_id"], "account_2")
                     tools_2 = {t["name"] for t in get("/api/tools")["tools"]}
                     self.assertEqual(tools_2, set(GENERAL_TOOLS) | {"baxx_qwen7b"})
                     self.assertNotIn("mcp:math_solver", tools_2)
@@ -225,7 +228,7 @@ class AccountsIsolationTests(unittest.TestCase):
                     self.assertEqual(notes_2_after["notes"], ["a2_only.md"])
                     self.assertNotIn("a1_secret.md", notes_2_after["notes"])
 
-                    # User creates Account 3, renames it, then deletes it cleanly
+                    # User creates Account 3, renames it, then deletes it cleanly (also can delete account_2)
                     c3 = post("/api/accounts", {"name": "Extra"})
                     aid3 = c3["account"]["id"]
                     self.assertTrue(c3["account"]["general_only"])
@@ -234,6 +237,9 @@ class AccountsIsolationTests(unittest.TestCase):
                     d3 = post("/api/accounts/delete", {"id": aid3})
                     self.assertTrue(d3["deleted"])
                     self.assertEqual(len(get("/api/accounts")["accounts"]), 2)
+                    d2 = post("/api/accounts/delete", {"id": "account_2"})
+                    self.assertTrue(d2["deleted"])
+                    self.assertEqual(len(get("/api/accounts")["accounts"]), 1)
                 finally:
                     app._closed.set()
                     app.notify_change()

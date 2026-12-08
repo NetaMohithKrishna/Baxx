@@ -1,12 +1,11 @@
 """Multi-account manager with strict per-account tool & data isolation.
 
-Initial startup provides strictly 2 accounts:
+Initial startup provides strictly 1 primary account:
   - account_1 ("Account 1"): active by default, owns all existing tools & workspace data.
-  - account_2 ("Account 2"): completely isolated secondary account with ONLY general tools
-    (calculator, date_time, facts, memory) and no external/optional tools or shared data.
 
-Users can create additional accounts (`account_3`, ...), switch between them cleanly,
-rename them, and manage tools/permissions independently for every account.
+Users can create additional accounts (`account_2`, `account_3`, or custom names) anytime;
+each new account starts completely isolated with ONLY general tools (calculator, date_time,
+facts, memory) and no shared memory, notes, RAG docs, or external tools.
 """
 
 from __future__ import annotations
@@ -146,14 +145,6 @@ class AccountManager:
                 is_initial=True,
                 created_at=now,
             ),
-            "account_2": Account(
-                id="account_2",
-                name="Account 2",
-                description="Isolated account with only general tools (calculator, date/time, facts, memory).",
-                general_only=True,
-                is_initial=True,
-                created_at=now + 0.001,
-            ),
         }
         self.active_id = "account_1"
 
@@ -189,11 +180,11 @@ class AccountManager:
                 name=str(raw.get("name") or aid)[:64],
                 description=str(raw.get("description") or "")[:200],
                 general_only=bool(raw.get("general_only", aid != "account_1")),
-                is_initial=bool(raw.get("is_initial", aid in ("account_1", "account_2"))),
+                is_initial=bool(raw.get("is_initial", aid == "account_1")),
                 created_at=float(raw.get("created_at") or time.time()),
             )
 
-        if "account_1" not in loaded or "account_2" not in loaded:
+        if "account_1" not in loaded:
             self._seed_initial_accounts()
             for aid, acct in loaded.items():
                 if aid not in self._accounts:
@@ -485,8 +476,8 @@ class AccountManager:
         acct = self._accounts.get(aid)
         if acct is None:
             return False
-        if acct.is_initial or aid in ("account_1", "account_2"):
-            raise ValueError(f"Initial account {aid!r} cannot be deleted.")
+        if acct.is_initial or aid == "account_1":
+            raise ValueError(f"Primary account {aid!r} cannot be deleted.")
         del self._accounts[aid]
         if self.active_id == aid:
             self.active_id = "account_1"

@@ -253,26 +253,26 @@ class TestAccountsAndWorkbench(unittest.TestCase):
             ws = Path(tmp)
             am = AccountManager(path=ws / "accounts.json", accounts_root=ws / "accounts")
             accts = am.list_accounts()
-            self.assertEqual([a.id for a in accts], ["account_1", "account_2"])
+            self.assertEqual([a.id for a in accts], ["account_1"])
             self.assertEqual(am.get_active().id, "account_1")
             self.assertFalse(am.get("account_1").general_only)
-            self.assertTrue(am.get("account_2").general_only)
 
             mode = os.stat(ws / "accounts.json").st_mode & 0o777
             self.assertEqual(mode, 0o600)
 
-            acct3 = am.create_account("Study Account", activate=True)
-            self.assertEqual(am.get_active().id, acct3.id)
+            acct2 = am.create_account("Study Account", activate=True)
+            self.assertEqual(am.get_active().id, acct2.id)
+            self.assertTrue(acct2.general_only)
+            acct3 = am.create_account("", activate=False)
             self.assertTrue(acct3.general_only)
             self.assertEqual(len(am.list_accounts()), 3)
 
             with self.assertRaises(ValueError):
                 am.delete_account("account_1")
-            with self.assertRaises(ValueError):
-                am.delete_account("account_2")
+            self.assertTrue(am.delete_account(acct3.id, purge_data=True))
 
             rag1 = LocalRAG(db_path=am.get_paths("account_1").rag_db)
-            rag2 = LocalRAG(db_path=am.get_paths("account_2").rag_db)
+            rag2 = LocalRAG(db_path=am.get_paths(acct2.id).rag_db)
             rag1.index_text("Mitochondria produces ATP energy.", source="bio.txt", title="Bio")
             rag2.index_text("Q4 revenue exceeded target by 12 percent.", source="q4.txt", title="Q4")
 
@@ -297,7 +297,8 @@ class TestAccountsAndWorkbench(unittest.TestCase):
             ):
                 b = Baxx()
                 try:
-                    b.switch_account("account_2")
+                    acct2 = b.account_manager.create_account()
+                    b.switch_account(acct2.id)
                     prompt = b._build_llm_prompt("Explain derivatives cleanly")
                     self.assertIn("Active Account: Account 2 (account_2)", prompt)
 
@@ -842,7 +843,8 @@ class TestBuiltinMCPServerPacks(unittest.TestCase):
             from core.subsystem_commands import _cmd_mcp
 
             self.assertFalse(pm.get("account_1").general_only)
-            self.assertTrue(pm.get("account_2").general_only)
+            acct2 = pm.create_account()
+            self.assertTrue(acct2.general_only)
 
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):

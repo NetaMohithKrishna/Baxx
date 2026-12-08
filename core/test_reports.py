@@ -105,8 +105,9 @@ class DebugReportTests(unittest.TestCase):
                     self.assertIn("runtime crashed test", auto_rep["error"])
                     self.assertEqual(auto_rep["prompt"], "tell me something creative")
 
-                    # 3. Switching to Account 2 keeps reports completely isolated
-                    b.switch_account("account_2")
+                    # 3. Switching to newly created Account 2 keeps reports completely isolated
+                    acct2 = b.account_manager.create_account()
+                    b.switch_account(acct2.id)
                     self.assertEqual(b.report_manager.list_reports(), [])
                     with contextlib.redirect_stdout(io.StringIO()):
                         b.handle("10 + 5")
