@@ -289,9 +289,7 @@ class LLM:
             "stop": [
                 "<|im_end|>",
                 "<|endoftext|>",
-                "\nUser:",
-                "\nAssistant:",
-                "\nBaxx:",
+                "<|im_start|>",
             ],
         }
 
