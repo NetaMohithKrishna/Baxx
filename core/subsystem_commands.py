@@ -43,6 +43,7 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/ui":         _cmd_ui,
         "/profile":    _cmd_profile,
         "/profiles":   _cmd_profile,
+        "/persona":    _cmd_persona,
     }
 
     # Lazy import so a broken providers package doesn't break all
@@ -832,5 +833,69 @@ def _cmd_profile(baxx, rest: str):
                 print(f"  {exc}")
     else:
         print("Usage: /profile [list|use <id>|create <goal>|delete <id>]")
+    print()
+
+
+def _cmd_persona(baxx, rest):
+    pm = getattr(baxx, "persona", None)
+    if pm is None:
+        from core.persona import PersonaManager
+        pm = PersonaManager()
+        baxx.persona = pm
+
+    tokens = rest.strip().split(None, 1)
+    action = tokens[0].lower() if tokens else "show"
+    arg = tokens[1].strip() if len(tokens) > 1 else ""
+
+    print()
+    if action in ("show", "status", ""):
+        s = pm.state
+        print(f"  User Name:       {s.user_name or '(unknown)'}")
+        print(f"  Location:        {s.location or '(unset)'}")
+        print(f"  Tone:            {s.tone}")
+        print(f"  Expressiveness:  {s.expressiveness}")
+        print(f"  Current Mood:    {s.mood}")
+        print(f"  Emojis/ASCII:    emojis={'on' if s.use_emojis else 'off'}, ascii_art={'on' if s.use_ascii_art else 'off'}")
+        if s.learned_preferences:
+            print(f"  Preferences ({len(s.learned_preferences)}):")
+            for pref in s.learned_preferences[-5:]:
+                print(f"    - {pref}")
+    elif action == "tone":
+        if not arg:
+            from core.persona import VALID_TONES
+            print(f"Usage: /persona tone <{'|'.join(VALID_TONES)}>")
+        else:
+            try:
+                s = pm.set_tone(arg)
+                print(f"  Updated tone to: {s.tone}")
+            except ValueError as exc:
+                print(f"  {exc}")
+    elif action in ("express", "expressiveness"):
+        if not arg:
+            from core.persona import VALID_EXPRESSIVENESS
+            print(f"Usage: /persona express <{'|'.join(VALID_EXPRESSIVENESS)}>")
+        else:
+            try:
+                s = pm.set_expressiveness(arg)
+                print(f"  Updated expressiveness to: {s.expressiveness} (emojis={'on' if s.use_emojis else 'off'}, ascii_art={'on' if s.use_ascii_art else 'off'})")
+            except ValueError as exc:
+                print(f"  {exc}")
+    elif action == "name":
+        try:
+            s = pm.set_user_name(arg)
+            print(f"  Updated user name to: {s.user_name or '(cleared)'}")
+        except ValueError as exc:
+            print(f"  {exc}")
+    elif action in ("city", "location"):
+        try:
+            s = pm.set_location(arg)
+            print(f"  Updated location to: {s.location or '(cleared)'}")
+        except ValueError as exc:
+            print(f"  {exc}")
+    elif action == "reset":
+        pm.reset()
+        print("  Reset persona state to defaults.")
+    else:
+        print("Usage: /persona [show|tone <val>|express <high|medium|low>|name <val>|city <val>|reset]")
     print()
 

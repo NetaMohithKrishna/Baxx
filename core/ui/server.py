@@ -141,6 +141,7 @@ class BaxxUIApp:
                 })
 
         active_prof = self.profiles.get_active()
+        persona_mgr = self.persona
         pol = self.pol
         tools_summary = [
             {
@@ -160,6 +161,7 @@ class BaxxUIApp:
             "bwrap_active": is_bwrap_available(),
             "runtime_running": runtime_running,
             "active_profile": self._serialize_profile(active_prof),
+            "persona": persona_mgr.state.to_dict() if persona_mgr is not None else None,
             "mcp_servers": mcp_list,
             "tools_summary": tools_summary,
             "audit_tail": self.read_audit_tail(12),
@@ -222,6 +224,16 @@ class BaxxUIApp:
             pm = ProfileManager()
             if self.baxx is not None:
                 self.baxx.profile_manager = pm
+        return pm
+
+    @property
+    def persona(self):
+        pm = getattr(self.baxx, "persona", None)
+        if pm is None:
+            from core.persona import PersonaManager
+            pm = PersonaManager()
+            if self.baxx is not None:
+                self.baxx.persona = pm
         return pm
 
     def _serialize_profile(self, prof) -> dict[str, Any]:
@@ -619,6 +631,16 @@ def make_handler(app: BaxxUIApp):
                     self._send_json(setup_status(runtime=rt))
                     return
 
+                if path == "/api/persona":
+                    from core.persona import VALID_EXPRESSIVENESS, VALID_TONES
+                    self._send_json({
+                        "ok": True,
+                        "persona": app.persona.state.to_dict(),
+                        "valid_tones": list(VALID_TONES),
+                        "valid_expressiveness": list(VALID_EXPRESSIVENESS),
+                    })
+                    return
+
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             except Exception as exc:
                 self._send_json({"error": f"{type(exc).__name__}: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -855,6 +877,35 @@ def make_handler(app: BaxxUIApp):
                     pid = str(data.get("id") or "").strip()
                     deleted = app.profiles.delete_profile(pid)
                     self._send_json({"ok": True, "deleted": deleted, "active_id": app.profiles.get_active().id})
+                    return
+
+                if path == "/api/persona":
+                    pm = app.persona
+                    try:
+                        if bool(data.get("reset", False)):
+                            pm.reset()
+                        if "tone" in data and data["tone"] is not None:
+                            pm.set_tone(str(data["tone"]))
+                        if "expressiveness" in data and data["expressiveness"] is not None:
+                            pm.set_expressiveness(str(data["expressiveness"]))
+                        if "user_name" in data and data["user_name"] is not None:
+                            pm.set_user_name(str(data["user_name"]))
+                        if "location" in data and data["location"] is not None:
+                            pm.set_location(str(data["location"]))
+                        changed_flags = False
+                        if "use_emojis" in data and data["use_emojis"] is not None:
+                            pm.state.use_emojis = bool(data["use_emojis"])
+                            changed_flags = True
+                        if "use_ascii_art" in data and data["use_ascii_art"] is not None:
+                            pm.state.use_ascii_art = bool(data["use_ascii_art"])
+                            changed_flags = True
+                        if changed_flags:
+                            pm._save()
+                    except ValueError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                        return
+                    app.notify_change()
+                    self._send_json({"ok": True, "persona": pm.state.to_dict()})
                     return
 
                 if path == "/api/notes":

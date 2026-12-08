@@ -943,6 +943,7 @@ def _hard_intent(
         re.search(
             r"\b(?:weather|temperature|forecast)\s+(?:in|for|at|of)\b|"
             r"\bweather\s+(?:today|tomorrow|right now|update|report)\b|"
+            r"(?:^|\b(?:what(?:'s| is)\s+the|how(?:'s| is)\s+the|check\s+(?:the\s+)?|tell\s+me\s+(?:the\s+)?|today'?s)\s+)(?:weather|forecast)\b|"
             r"\b(?:right now|currently)\b.*\b(?:economy|political|world|market|price|prices|weather|news|stock|version|score|match|happening|president|prime minister|rate|forecast|leader|election|traffic|aqi)\b|"
             r"\b(?:economy|political|world|market|price|prices|weather|news|stock|version|score|match|happening|president|prime minister|rate|forecast|leader|election|traffic|aqi)\b.*\b(?:right now|currently)\b|"
             r"\b(latest news|news recently|recent news|"

@@ -44,9 +44,40 @@ def _format_chatml_if_raw(prompt: str) -> str:
     cur_user = body[idx + len(marker) :].strip()
 
     prev_turn_blocks = ""
+    recent_marker = "\n\nRecent conversation:\n"
     prev_marker = "\n\nPrevious exchange:\nUser: "
+    ridx = head.rfind(recent_marker)
     pidx = head.rfind(prev_marker)
-    if pidx != -1:
+
+    if ridx != -1:
+        sys_block = head[:ridx].strip()
+        conv_text = head[ridx + len(recent_marker) :].strip()
+        if conv_text:
+            parsed_turns = []
+            current_role = None
+            current_lines = []
+            for line in conv_text.splitlines():
+                if line.startswith("User: "):
+                    if current_role is not None:
+                        parsed_turns.append((current_role, "\n".join(current_lines).strip()))
+                    current_role = "user"
+                    current_lines = [line[len("User: ") :]]
+                elif line.startswith("Assistant: "):
+                    if current_role is not None:
+                        parsed_turns.append((current_role, "\n".join(current_lines).strip()))
+                    current_role = "assistant"
+                    current_lines = [line[len("Assistant: ") :]]
+                else:
+                    current_lines.append(line)
+            if current_role is not None:
+                parsed_turns.append((current_role, "\n".join(current_lines).strip()))
+
+            prev_turn_blocks = "".join(
+                f"<|im_start|>{role}\n{text}<|im_end|>\n"
+                for role, text in parsed_turns
+                if text
+            )
+    elif pidx != -1:
         sys_block = head[:pidx].strip()
         prev_rest = head[pidx + len(prev_marker) :]
         if "\nAssistant: " in prev_rest:

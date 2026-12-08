@@ -46,8 +46,8 @@ class Baxx:
         self.memory = Memory()
 
         self.conversation = Conversation(
-            max_turns=2,
-            max_chars=3000,
+            max_turns=6,
+            max_chars=5000,
             system_prompt="",
         )
 
@@ -148,7 +148,9 @@ class Baxx:
         )
 
         from core.profiles import ProfileManager
+        from core.persona import PersonaManager
         self.profile_manager = ProfileManager()
+        self.persona = PersonaManager()
         self.quiet_telemetry = False
 
         import logging as _logging
@@ -559,6 +561,9 @@ class Baxx:
             # ------------------------------------------
             # Deterministic / LLM router
             # ------------------------------------------
+
+            if getattr(self, "persona", None):
+                self.persona.learn_from_message(user_input, memory=getattr(self, "memory", None))
 
             previous_user = self.conversation.last_user_message()
             previous_intent = self.last_intent
@@ -1066,6 +1071,13 @@ class Baxx:
                         if normalized != user_input
                         else self._clean_search_query(user_input)
                     )
+                    if (
+                        re.search(r"\b(?:weather|forecast|temperature)\b", research_query, re.I)
+                        and not re.search(r"\b(?:in|for|at)\s+[A-Za-z]", research_query, re.I)
+                        and getattr(self, "persona", None)
+                        and self.persona.state.location
+                    ):
+                        research_query = f"{research_query} in {self.persona.state.location}"
 
                     if self._is_deep_research_request(user_input):
                         request.route = "deep_research"
@@ -1179,6 +1191,7 @@ class Baxx:
         self,
         user_input: str,
         memory_context: str = "",
+        intent: str | None = None,
     ) -> str:
         """Build the smallest useful grounded prompt."""
 
@@ -1258,6 +1271,13 @@ class Baxx:
 
         parts = [system]
 
+        persona_mgr = getattr(self, "persona", None)
+        _intent_low = (intent or "").lower()
+        if persona_mgr is not None and _intent_low not in ("coding", "explanation", "comparison"):
+            persona_ctx = persona_mgr.build_persona_context()
+            if persona_ctx:
+                parts.append("Personalization & style:\n" + persona_ctx)
+
         if reference:
             parts.append("Trusted reference:\n" + reference)
 
@@ -1268,18 +1288,13 @@ class Baxx:
             messages = self.conversation.get_messages()
 
             if len(messages) >= 2:
-                previous_user = messages[-2]
-                previous_assistant = messages[-1]
-
-                if isinstance(previous_user, dict):
-                    previous_user_text = previous_user.get("content", "")
-                else:
-                    previous_user_text = previous_user.content
-
-                if isinstance(previous_assistant, dict):
-                    previous_assistant_text = previous_assistant.get("content", "")
-                else:
-                    previous_assistant_text = previous_assistant.content
+                history_msgs = messages[-8:]
+                previous_user = history_msgs[-2]
+                previous_user_text = (
+                    previous_user.get("content", "")
+                    if isinstance(previous_user, dict)
+                    else previous_user.content
+                )
 
                 followup_reference = get_reference(previous_user_text)
 
@@ -1299,11 +1314,26 @@ class Baxx:
                         "Relevant memory:\n" + followup_memory
                     )
 
-                parts.append(
-                    "Previous exchange:\n"
-                    f"User: {previous_user_text}\n"
-                    f"Assistant: {previous_assistant_text}"
-                )
+                if len(history_msgs) == 2:
+                    previous_assistant = history_msgs[-1]
+                    previous_assistant_text = (
+                        previous_assistant.get("content", "")
+                        if isinstance(previous_assistant, dict)
+                        else previous_assistant.content
+                    )
+                    parts.append(
+                        "Previous exchange:\n"
+                        f"User: {previous_user_text}\n"
+                        f"Assistant: {previous_assistant_text}"
+                    )
+                else:
+                    lines = []
+                    for msg in history_msgs:
+                        role = msg.get("role", "") if isinstance(msg, dict) else getattr(msg, "role", "")
+                        content = msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")
+                        label = "User" if role == "user" else "Assistant"
+                        lines.append(f"{label}: {content}")
+                    parts.append("Recent conversation:\n" + "\n".join(lines))
 
         parts.append("User: " + user_input.strip())
         parts.append("Assistant:")
@@ -1331,6 +1361,17 @@ class Baxx:
                 "our ",
                 "remember",
                 "memory",
+                "who am i",
+                "what is my name",
+                "what's my name",
+                "whats my name",
+                "my name",
+                "about me",
+                "where do i live",
+                "my city",
+                "my location",
+                "prefer",
+                "preference",
                 "what did i tell you",
                 "what do you remember",
                 "what do you know about my",
@@ -1349,13 +1390,14 @@ class Baxx:
             if intent == "memory_recall" or needs_memory:
                 memory_context = self.memory.build_context(
                     user_input,
-                    limit=2,
+                    limit=3,
                     long_only=True,
                 ).strip()
 
         prompt = self._build_llm_prompt(
             user_input,
             memory_context,
+            intent=intent,
         )
 
         print("Thinking...")
@@ -1376,7 +1418,7 @@ class Baxx:
             _mt = max(MAX_TOKENS, 512)
 
         _is_creative = (
-            _intent == "general_chat"
+            _intent in ("general_chat", "unknown", "feedback", "greeting", "")
             or bool(re.search(
                 r"\b(poem|haiku|sonnet|limerick|story|rap|song|joke|riddle|brainstorm|invent|dialogue|monologue)\b",
                 user_input,
@@ -2397,6 +2439,7 @@ Integrations & Management:
 
 Memory:
   /memory                           Show current memory state
+  /persona [tone|express|name|city|reset]  View or customize Baxx persona & preferences
   /remember <text>                  Store long-term memory
   /forget <text>                    Remove long-term memory
   /clear-short                      Clear short-term context
