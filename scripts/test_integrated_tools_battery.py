@@ -308,7 +308,7 @@ INTEGRATED_TOOLS_BATTERY: List[Tuple[str, str, str, str, str]] = [
 ]
 
 
-def run_single_prompt(baxx_instance: Any, prompt: str) -> Dict[str, Any]:
+def run_integrated_prompt(baxx_instance: Any, prompt: str) -> Dict[str, Any]:
     from core.telemetry import telemetry
 
     out_buf = io.StringIO()
@@ -397,7 +397,7 @@ def main():
                 "total_time_ms": 0.0,
             }
 
-        res = run_single_prompt(baxx, prompt)
+        res = run_integrated_prompt(baxx, prompt)
         res["category"] = cat
         res["tool_target"] = tool_target
         res["expected_route"] = expected_route

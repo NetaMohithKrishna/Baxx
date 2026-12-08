@@ -447,6 +447,88 @@ class CanonicalNLUAllScenariosTests(unittest.TestCase):
             summary = ex._summarize_test_failure("hdr\n=== FAILURES ===\n___ t ___\nE   AssertionError\n")
             self.assertIn("AssertionError", summary)
 
+    def test_guardrails_rollback_miniswe_fallback_and_orchestrator(self):
+        from core.agents.direct_backend import DirectCodeBackend
+        from core.agents.guardrails import WorkspaceSnapshot, validate_generated_python
+        from core.agents.miniswe_backend import MiniSWEBackend
+        from core.agents.orchestrator import AgentLoopConfig, CodingFeedbackLoop
+        from core.agents.test_runner import TestResult
+
+        # 1. AST safety guardrails block risky primitives & secrets, allow safe code
+        ok_bad, bad_issues = validate_generated_python(
+            "import os\nos.system('rm -rf /tmp/x')\nval = eval('1+1')\n",
+            task="create calculator",
+            filename="calc.py",
+        )
+        self.assertFalse(ok_bad)
+        self.assertGreaterEqual(len(bad_issues), 2)
+
+        ok_shell_allowed, _ = validate_generated_python(
+            "import subprocess\nsubprocess.run(['echo', 'hi'], check=True)\n",
+            task="create helper",
+            filename="helper.py",
+        )
+        self.assertTrue(ok_shell_allowed)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            orig = ws / "app.py"
+            orig.write_text("def ok():\n    return 1\n", encoding="utf-8")
+
+            # 2. DirectCodeBackend rejects dangerous AST before modifying existing file
+            dc = DirectCodeBackend(chain=None)
+            with mock.patch.object(
+                DirectCodeBackend,
+                "_chat_completion",
+                return_value="```python\nimport pickle\ndef ok():\n    return pickle.loads(b'x')\n```",
+            ):
+                blocked = dc.run("update app", cwd=str(ws), files=["app.py"])
+            self.assertFalse(blocked.ok)
+            self.assertIn("pickle.loads", blocked.error or "")
+            self.assertEqual(orig.read_text(encoding="utf-8"), "def ok():\n    return 1\n")
+
+            # 3. WorkspaceSnapshot rolls back modified and newly created files
+            snap = WorkspaceSnapshot(ws, ["app.py", "extra.py"])
+            orig.write_text("CORRUPT", encoding="utf-8")
+            (ws / "extra.py").write_text("TEMP", encoding="utf-8")
+            snap.rollback()
+            self.assertEqual(orig.read_text(encoding="utf-8"), "def ok():\n    return 1\n")
+            self.assertFalse((ws / "extra.py").exists())
+
+            # 4. MiniSWEBackend falls back cleanly when CLI binary missing or offline
+            mini = MiniSWEBackend(command="this-command-does-not-exist-xyz")
+            with mock.patch("core.providers.ChainResolver.resolve", return_value=None):
+                rev = mini.review("fix bug", cwd=str(ws), test_output="FAILED test_app.py")
+            self.assertTrue(rev.ok)
+            self.assertIn("Direct diagnostic review", rev.output)
+
+            # 5. CodingFeedbackLoop uses DirectCodeBackend and succeeds after review+repair
+            loop = CodingFeedbackLoop(workspace=ws, config=AgentLoopConfig(max_iterations=2))
+            self.assertIsInstance(loop.aider, DirectCodeBackend)
+            test_results = [
+                TestResult(passed=False, command="pytest", output="AssertionError: 1 != 2", returncode=1),
+                TestResult(passed=True, command="pytest", output="1 passed", returncode=0),
+            ]
+            with (
+                mock.patch.object(
+                    DirectCodeBackend,
+                    "_chat_completion",
+                    side_effect=[
+                        "```python\ndef ok():\n    return 1\n```",
+                        "```python\ndef ok():\n    return 2\n```",
+                    ],
+                ),
+                mock.patch.object(loop, "_run_test", side_effect=test_results),
+                mock.patch("core.providers.ChainResolver.resolve", return_value=None),
+                mock.patch.dict(os.environ, {"BAXX_CODING_BACKEND": "direct"}),
+            ):
+                # Use chain=None inside loop.aider so mocked _chat_completion runs locally
+                loop.aider.chain = None
+                loop_res = loop.run("implement ok() in app.py", "pytest")
+            self.assertTrue(loop_res.ok, loop_res.error)
+            self.assertEqual(loop_res.iterations, 2)
+            self.assertIn("return 2", orig.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

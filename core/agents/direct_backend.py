@@ -7,7 +7,6 @@ Python syntax via `ast.parse`, and applies updated files cleanly.
 
 from __future__ import annotations
 
-import ast
 import json
 import os
 import re
@@ -17,6 +16,7 @@ import urllib.request
 from pathlib import Path
 
 from .base import AgentBackend, AgentResult
+from .guardrails import WorkspaceSnapshot, validate_generated_python
 
 
 _FILE_BLOCK_RE = re.compile(
@@ -258,25 +258,34 @@ class DirectCodeBackend(AgentBackend):
 
         for rel, code in updates.items():
             if rel.endswith(".py"):
-                try:
-                    ast.parse(code, filename=rel)
-                except SyntaxError as exc:
+                ok_code, issues = validate_generated_python(
+                    code,
+                    task=task,
+                    filename=rel,
+                    check_undefined=True,
+                )
+                if not ok_code:
                     return AgentResult(
                         ok=False,
                         agent=self.name,
                         task=task,
                         output=content,
-                        data=extra_data or {},
-                        error=f"generated invalid Python in {rel}: {exc}",
+                        data={**(extra_data or {}), "guardrail_issues": issues},
+                        error=f"generated invalid Python in {rel}: {'; '.join(issues[:3])}",
                     )
 
         applied: list[str] = []
-        for rel, code in updates.items():
-            target = (ws / rel).resolve()
-            target.relative_to(ws)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(code, encoding="utf-8")
-            applied.append(rel)
+        snap = WorkspaceSnapshot(ws, list(updates.keys()))
+        try:
+            for rel, code in updates.items():
+                target = (ws / rel).resolve()
+                target.relative_to(ws)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(code, encoding="utf-8")
+                applied.append(rel)
+        except Exception:
+            snap.rollback()
+            raise
 
         summary = "\n".join(f"Applied edit to {f}" for f in applied)
         return AgentResult(
@@ -287,6 +296,29 @@ class DirectCodeBackend(AgentBackend):
             data={"applied_files": applied, **(extra_data or {})},
         )
 
+    @staticmethod
+    def _infer_workspace_files(ws: Path, task: str) -> list[str]:
+        """Infer safe workspace target files when callers omit explicit file lists."""
+        mentioned = re.findall(
+            r"[A-Za-z0-9_./-]+\.(?:py|js|ts|html|css|sh)\b",
+            task or "",
+        )
+        valid: list[str] = []
+        for m in mentioned:
+            clean = m.lstrip("/")
+            if not clean:
+                continue
+            try:
+                (ws / clean).resolve().relative_to(ws)
+            except ValueError:
+                continue
+            if clean not in valid:
+                valid.append(clean)
+        if valid:
+            return valid[:8]
+        existing = [f.name for f in sorted(ws.glob("*.py"))[:8]]
+        return existing or ["main.py"]
+
     def run(
         self,
         task: str,
@@ -295,12 +327,13 @@ class DirectCodeBackend(AgentBackend):
         files: list[str] | None = None,
         read_files: list[str] | None = None,
     ) -> AgentResult:
-        files = files or []
         read_files = read_files or []
         try:
-            ws = self._validate_workspace(cwd, [*files, *read_files])
+            ws = self._validate_workspace(cwd, [*(files or []), *read_files])
         except PermissionError as exc:
             return AgentResult(ok=False, agent=self.name, task=task, data={}, error=str(exc))
+        if not files:
+            files = self._infer_workspace_files(ws, task)
 
         if not self.chain:
             return self._run_candidate(

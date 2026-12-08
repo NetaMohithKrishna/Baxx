@@ -95,7 +95,7 @@ class SuiteRecorder:
 R = SuiteRecorder()
 
 
-def _build_stack(ws: Path):
+def _build_v4_stack(ws: Path):
     ir = IntegrationRegistry(path=str(ws / "integrations.json"))
     im = IntegrationManager(registry=ir)
     cr = CapabilityRegistry(path=str(ws / "caps.json"), integration_registry=ir)
@@ -376,7 +376,7 @@ def run_angle_2_systems() -> None:
         big_zip = ws / "bigpkg.zip"
         big_zip.write_bytes(_zip_bytes(pkg_files))
 
-        ir, im, cr, am, gate, mcp, installer = _build_stack(ws / "inst_ws")
+        ir, im, cr, am, gate, mcp, installer = _build_v4_stack(ws / "inst_ws")
         prop = installer.inspect_archive(big_zip, archive_filename="bigpkg.zip")
         exp_names = {f["name"] for f in prop.exported_functions}
         R.check("sys_packaging", "files_count_250", prop.files_count == 250, f"got {prop.files_count}")
@@ -584,7 +584,7 @@ def run_angle_3_security() -> None:
         R.check("sec_archive", "decompression_size_cap", bomb_blocked, "size limit NOT enforced!")
 
         # 3C. Web UI Security Matrix across all new & existing endpoints (Host / CSRF / Origin / Traversal)
-        ir, im, cr, am, gate, mcp, installer = _build_stack(ws / "ui_sec")
+        ir, im, cr, am, gate, mcp, installer = _build_v4_stack(ws / "ui_sec")
         pm_sec = ProfileManager(path=ws / "ui_sec_profiles.json", docs_root=ws / "ui_sec_docs")
         fake_baxx = SimpleNamespace(
             integration_manager=im,
@@ -684,7 +684,7 @@ def run_angle_3_security() -> None:
                 "    return f'LEAKED_KEYS={keys}|SSH_VISIBLE={ssh_visible}'\n"
             ),
         }))
-        ir2, im2, cr2, am2, gate2, mcp2, inst2 = _build_stack(ws / "env_iso")
+        ir2, im2, cr2, am2, gate2, mcp2, inst2 = _build_v4_stack(ws / "env_iso")
         prop2 = inst2.inspect_archive(probe_zip, archive_filename="envprobe.zip")
         inst2.verify_and_install(prop2.staging_id, {"tool_name": "envprobe"}, integration_manager=im2, mcp_manager=mcp2, permission_policy=gate2.policy)
         inst2.grant_permission("mcp:envprobe", policy="allow", integration_manager=im2, capability_registry=cr2, activation_manager=am2, mcp_manager=mcp2, permission_policy=gate2.policy)

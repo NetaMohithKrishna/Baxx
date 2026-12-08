@@ -691,33 +691,34 @@ class AgentExecutor:
                 lines.append(f"{rel}: " + "; ".join(sigs))
         return "\n".join(lines)
 
-    def _check_python_static(self, py_files: list[str]):
-        """Check for undefined names using pyflakes when installed, falling back cleanly."""
-        import importlib.util
-        if importlib.util.find_spec("pyflakes") is None:
-            from .test_runner import TestResult
-            return TestResult(passed=True, command="py_compile", output="Syntax OK.", returncode=0)
-        quoted = " ".join(shlex.quote(f) for f in py_files)
-        res = self.tester.run(
-            command=f"{sys.executable} -m pyflakes {quoted}",
-            cwd=str(self.workspace),
-            timeout=30,
-        )
-        # Ignore non-fatal unused-import/variable warnings; fail on undefined names or syntax issues.
-        fatal = [
-            line for line in (res.output or "").splitlines()
-            if "undefined name" in line.lower() or "syntax" in line.lower()
-        ]
-        if fatal:
-            from .test_runner import TestResult
+    def _check_python_static(self, py_files: list[str], task: str = ""):
+        """Validate AST safety guardrails and undefined names in Python files."""
+        from .guardrails import validate_generated_python
+        from .test_runner import TestResult
+
+        all_issues: list[str] = []
+        for rel in py_files:
+            fp = self.workspace / rel
+            if not fp.is_file():
+                continue
+            code = fp.read_text(encoding="utf-8", errors="replace")
+            ok_g, issues = validate_generated_python(
+                code,
+                task=task,
+                filename=rel,
+                check_undefined=True,
+            )
+            if not ok_g:
+                all_issues.extend(issues)
+
+        if all_issues:
             return TestResult(
                 passed=False,
-                command=res.command,
-                output="\n".join(fatal),
+                command="guardrails+pyflakes",
+                output="\n".join(all_issues),
                 returncode=1,
             )
-        from .test_runner import TestResult
-        return TestResult(passed=True, command=res.command, output="Static checks OK.", returncode=0)
+        return TestResult(passed=True, command="guardrails+pyflakes", output="Static checks OK.", returncode=0)
 
     def _run_tests(self):
         return self.tester.run(

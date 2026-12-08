@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .aider_backend import AiderBackend
 from .base import AgentResult
+from .direct_backend import DirectCodeBackend
 from .miniswe_backend import MiniSWEBackend
 from .test_runner import TestResult, TestRunner
 
@@ -73,7 +75,8 @@ class CodingFeedbackLoop:
             or AgentLoopConfig()
         )
 
-        self.aider = AiderBackend()
+        use_aider = os.environ.get("BAXX_CODING_BACKEND", "direct").strip().lower() == "aider"
+        self.aider = AiderBackend() if use_aider else DirectCodeBackend()
         self.reviewer = MiniSWEBackend()
         self.tester = TestRunner(
             default_timeout=(
@@ -166,15 +169,7 @@ This is a repair iteration.
                 ok=False,
                 iterations=0,
                 elapsed_seconds=0.0,
-                error="Aider is unavailable.",
-            )
-
-        if not self.reviewer.available():
-            return AgentLoopResult(
-                ok=False,
-                iterations=0,
-                elapsed_seconds=0.0,
-                error="mini-SWE-agent is unavailable.",
+                error="Coding backend is unavailable.",
             )
 
         # --------------------------------------------------
@@ -295,28 +290,17 @@ This is a repair iteration.
             # REVIEW
             # ----------------------------------------------
 
-            if self.reviewer.available():
-                review = self.reviewer.review(
-                    task=task,
-                    cwd=self.workspace,
-                    test_output=(
-                        test.output[-12000:]
-                    ),
-                    timeout=min(
-                        self.config.review_timeout,
-                        self._remaining(deadline),
-                    ),
-                )
-            else:
-                review = AgentResult(
-                    ok=True,
-                    agent="diagnostic_fallback",
-                    task=task,
-                    output=(
-                        "Mini-SWE reviewer not installed; providing direct test failure diagnostics:\n"
-                        f"{test.output[-8000:]}"
-                    ),
-                )
+            review = self.reviewer.review(
+                task=task,
+                cwd=self.workspace,
+                test_output=(
+                    test.output[-12000:]
+                ),
+                timeout=min(
+                    self.config.review_timeout,
+                    self._remaining(deadline),
+                ),
+            )
 
             history.append(
                 {

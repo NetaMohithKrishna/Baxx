@@ -36,6 +36,88 @@ class MiniSWEBackend(AgentBackend):
     def available(self) -> bool:
         return self._resolve_command() is not None
 
+    @staticmethod
+    def _fallback_diagnostic_review(
+        task: str,
+        cwd: str,
+        test_output: str,
+        timeout: int,
+        prior_error: str = "",
+    ) -> AgentResult:
+        """Read-only LLM diagnostic review when mini-SWE CLI is unavailable or errors out."""
+        ws = Path(cwd).resolve()
+        snippets: list[str] = []
+        for pyf in sorted(ws.glob("*.py"))[:4]:
+            try:
+                content = pyf.read_text(encoding="utf-8", errors="replace").strip()
+            except OSError:
+                continue
+            if content:
+                snippets.append(f"=== {pyf.name} ===\n{content[:1800]}")
+
+        fallback_text = (
+            f"Direct diagnostic review (mini-SWE fallback{': ' + prior_error if prior_error else ''}):\n"
+            f"{(test_output or '')[-2000:]}"
+        )
+        try:
+            from core.providers import (
+                ChainManager,
+                ChainResolver,
+                HealthChecker,
+                ProviderRegistry,
+                QuotaTracker,
+            )
+            from .direct_backend import DirectCodeBackend
+
+            resolver = ChainResolver(
+                registry=ProviderRegistry(),
+                chains=ChainManager(),
+                quota=QuotaTracker(),
+                health=HealthChecker(),
+            )
+            resolution = resolver.resolve("fix")
+            if resolution:
+                entry = resolution.entries[0]
+                api_key = "sk-local-dummy"
+                if entry.provider.api_key_env:
+                    api_key = os.environ.get(entry.provider.api_key_env, "")
+                if api_key or entry.provider.api_key_env is None:
+                    files_ctx = "\n\n".join(snippets)
+                    prompt = (
+                        f"Task:\n{task}\n\n"
+                        f"Test output:\n{(test_output or '')[-1500:]}\n\n"
+                        f"Workspace files:\n{files_ctx}\n\n"
+                        "Diagnose the failing file/function and give the exact minimal fix in 5 concise bullet lines."
+                    )
+                    diagnosis = DirectCodeBackend._chat_completion(
+                        base_url=entry.provider.base_url,
+                        api_key=api_key or "sk-local-dummy",
+                        model_id=entry.model.id,
+                        messages=[
+                            {"role": "system", "content": "You are a read-only code reviewer. Diagnose test failures concisely."},
+                            {"role": "user", "content": prompt},
+                        ],
+                        timeout=min(timeout, 45),
+                        max_tokens=350,
+                    )
+                    return AgentResult(
+                        ok=True,
+                        agent=f"{MiniSWEBackend.name}:fallback",
+                        task=task,
+                        output=diagnosis,
+                        data={"fallback": True, "provider": entry.provider.name, "model": entry.model.id},
+                    )
+        except Exception:
+            pass
+
+        return AgentResult(
+            ok=True,
+            agent=f"{MiniSWEBackend.name}:fallback",
+            task=task,
+            output=fallback_text,
+            data={"fallback": True},
+        )
+
     def review(
         self,
         task: str,
@@ -45,11 +127,8 @@ class MiniSWEBackend(AgentBackend):
     ) -> AgentResult:
         resolved = self._resolve_command()
         if not resolved:
-            return AgentResult(
-                ok=False,
-                agent=self.name,
-                task=task,
-                error="mini-SWE-agent is not installed.",
+            return self._fallback_diagnostic_review(
+                task, cwd, test_output, timeout, prior_error="mini-SWE-agent not installed"
             )
 
         source = Path(cwd).resolve()
@@ -175,33 +254,28 @@ Do not run any other command after that.
                         ),
                     )
 
-                return AgentResult(
-                    ok=process.returncode == 0,
-                    agent=self.name,
-                    task=task,
-                    output=output or "",
-                    data={
-                        "returncode": process.returncode,
-                        "review_workspace": str(
-                            review_dir
-                        ),
-                    },
-                    error=(
-                        None
-                        if process.returncode == 0
-                        else (
-                            f"mini-SWE exited with "
-                            f"code {process.returncode}."
-                        )
-                    ),
+                if process.returncode == 0 and "ModuleNotFoundError" not in (output or ""):
+                    return AgentResult(
+                        ok=True,
+                        agent=self.name,
+                        task=task,
+                        output=output or "",
+                        data={
+                            "returncode": process.returncode,
+                            "review_workspace": str(review_dir),
+                        },
+                    )
+                return self._fallback_diagnostic_review(
+                    task,
+                    cwd,
+                    test_output,
+                    timeout,
+                    prior_error=f"mini exited {process.returncode}",
                 )
 
             except (OSError, PermissionError) as exc:
-                return AgentResult(
-                    ok=False,
-                    agent=self.name,
-                    task=task,
-                    error=str(exc),
+                return self._fallback_diagnostic_review(
+                    task, cwd, test_output, timeout, prior_error=str(exc)
                 )
 
     def run(
