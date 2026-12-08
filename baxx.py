@@ -2519,6 +2519,16 @@ class Baxx:
             print(
                 "Active tools   : (none bootstrapped yet)"
             )
+        try:
+            from core.setup_wizard import cloud_fallback_status
+            cf = cloud_fallback_status()
+            provs = ", ".join(cf["cloud_providers_configured"]) or "none"
+            cf_state = "active" if cf["cloud_fallback_enabled"] else "blocked"
+            print(
+                f"Cloud fallback : {cf_state} (privacy={cf['privacy_level']}, keys={provs})"
+            )
+        except Exception:
+            pass
         print(
             "=======================\n"
         )
@@ -2677,6 +2687,7 @@ Memory & Accounts:
   /account [list|use|create|rename|delete]  Manage isolated user accounts
   /chats [list|new|use|finish|save|rename|search|remember|delete]  Manage multi-chats, search & takeaways
   /report [note|list|show|clear]    Store or inspect debug reports for incorrect/error turns
+  /privacy [level]                  View/set privacy level for cloud coding fallback (local_only|no_training|any_free|any)
   /memory                           Show current memory state
   /persona [tone|express|name|city|reset]  View or customize Baxx persona & preferences
   /remember <text>                  Store long-term memory

@@ -160,6 +160,39 @@ def _find_llama_server(runtime=None) -> str | None:
     return None
 
 
+def cloud_fallback_status() -> dict[str, Any]:
+    """Inspect active privacy level and configured cloud API providers for coding fallback."""
+    from core.providers import ProviderRegistry
+    from core.providers.chains import PRIVACY_LEVELS
+
+    raw = os.environ.get("BAXX_PRIVACY_LEVEL", "local_only").strip().lower()
+    level = raw if raw in PRIVACY_LEVELS else "local_only"
+    configured: list[str] = []
+    reg = ProviderRegistry()
+    for p in sorted(reg.list(), key=lambda x: x.name):
+        if p.enabled and p.api_key_env and os.environ.get(p.api_key_env, "").strip():
+            configured.append(p.name)
+    return {
+        "privacy_level": level,
+        "valid_privacy_levels": list(PRIVACY_LEVELS),
+        "cloud_providers_configured": configured,
+        "cloud_fallback_enabled": (level != "local_only") and bool(configured),
+    }
+
+
+def set_privacy_level(level: str) -> dict[str, Any]:
+    """Validate and update `BAXX_PRIVACY_LEVEL` at runtime."""
+    from core.providers.chains import PRIVACY_LEVELS
+
+    clean = (level or "").strip().lower()
+    if clean not in PRIVACY_LEVELS:
+        raise ValueError(
+            f"Invalid privacy_level {level!r}; expected one of {', '.join(PRIVACY_LEVELS)}"
+        )
+    os.environ["BAXX_PRIVACY_LEVEL"] = clean
+    return {"ok": True, **cloud_fallback_status()}
+
+
 def setup_status(models_dir: Path | None = None, runtime=None) -> dict[str, Any]:
     """Summarize whether Baxx has an AI engine, a downloaded model, and hardware fit."""
     mdir = models_dir or (BASE_DIR / "models")
@@ -192,6 +225,7 @@ def setup_status(models_dir: Path | None = None, runtime=None) -> dict[str, Any]
         "hardware": hw,
         "recommended_model": rec,
         "available_models": list(RECOMMENDED_MODELS),
+        **cloud_fallback_status(),
     }
 
 

@@ -406,6 +406,142 @@ class ParallelCodingWorkerTests(unittest.TestCase):
             self.assertEqual(captured[0]["api_key"], "test-groq-key")
             self.assertEqual(item.attempts[0]["stage"], "cloud_api_code")
 
+    def test_complex_todo_unifies_onto_cloud_then_instruct_integration(self):
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.aider_backend import AgentResult
+        from core.agents.test_runner import TestResult
+        from core.agents.todo import TodoItem, TodoKind, TodoList
+
+        class _DummyRuntime:
+            def __init__(self) -> None:
+                self.worker_active = False
+
+            def is_using_worker_model(self) -> bool:
+                return self.worker_active
+
+            def switch_to_worker_instruct(self, slots: int = 3) -> bool:
+                self.worker_active = True
+                return True
+
+            def restore_primary_model(self) -> bool:
+                self.worker_active = False
+                return True
+
+        class _ScaffoldThenIntegrateBackend:
+            def __init__(self, rt: _DummyRuntime) -> None:
+                self.rt = rt
+
+            def run(self, task: str, cwd: str, timeout: int = 120, files=None, read_files=None) -> AgentResult:
+                if "PRODUCE STRUCTURAL DRAFT ONLY:" in task:
+                    Path(cwd, "engine.py").write_text("def compute(x):\n    # TODO\n    return None\n", encoding="utf-8")
+                    return AgentResult(ok=True, agent="mock-instruct", task=task, output="scaffold")
+                if "Cloud API Reference Code:" in task:
+                    assert self.rt.worker_active
+                    Path(cwd, "engine.py").write_text("def compute(x):\n    return x * 2\n", encoding="utf-8")
+                    return AgentResult(ok=True, agent="mock-instruct", task=task, output="integrated")
+                return AgentResult(ok=False, agent="mock", task=task, error="unexpected")
+
+        class _VerifyTester:
+            def run(self, command: str, cwd: str, timeout: int = 60) -> TestResult:
+                src = (Path(cwd) / "engine.py").read_text(encoding="utf-8")
+                passed = "x * 2" in src
+                return TestResult(passed=passed, command=command, output="OK" if passed else "FAIL", returncode=0 if passed else 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rt = _DummyRuntime()
+            ex = AgentExecutor(
+                workspace=tmp,
+                interactive=False,
+                runtime=rt,
+                aider=_ScaffoldThenIntegrateBackend(rt),
+                tester=_VerifyTester(),
+                cloud_code_fetcher=lambda **kw: ("### FILE: engine.py\n```python\ndef compute(x):\n    return x * 2\n```", "groq:test"),
+            )
+            todo = TodoList(
+                source_prompt="build compute engine",
+                items=[TodoItem(id=1, description="Implement compute(x) in engine.py", kind=TodoKind.COMPLEX, files=["engine.py"])],
+            )
+            res = ex.run(todo)
+            self.assertTrue(res.success, res.summary)
+            self.assertFalse(rt.worker_active)
+            stages = [a["stage"] for a in res.items[0].attempts]
+            self.assertIn("local_scaffold", stages)
+            self.assertIn("cloud_api_code", stages)
+            self.assertIn("instruct_integrate_cloud", stages)
+            self.assertIn("test_after_instruct_integrate", stages)
+
+    def test_privacy_level_setup_api_cli_and_ui_coding_report_rendering(self):
+        import io
+        import json
+        import urllib.request
+        from contextlib import redirect_stdout
+        from baxx import Baxx
+        from core.setup_wizard import cloud_fallback_status, set_privacy_level
+        from core.subsystem_commands import handle_subsystem_command
+        from core.ui.server import start_ui_server
+
+        html_text = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("privacy-level-select", html_text)
+        self.assertIn("coding_execution", html_text)
+        self.assertIn("Coding Execution Failures", html_text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            env = {
+                "BAXX_PRIVACY_LEVEL": "local_only",
+                "GROQ_API_KEY": "test-groq-key",
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+            }
+            with patch.dict(os.environ, env, clear=False):
+                st0 = cloud_fallback_status()
+                self.assertEqual(st0["privacy_level"], "local_only")
+                self.assertFalse(st0["cloud_fallback_enabled"])
+                self.assertIn("groq", st0["cloud_providers_configured"])
+
+                with self.assertRaises(ValueError):
+                    set_privacy_level("invalid_mode")
+
+                b = Baxx()
+                b.quiet_telemetry = True
+                httpd, url = start_ui_server(baxx=b, port=0, background=True)
+                app = httpd._baxx_ui_app
+                try:
+                    with urllib.request.urlopen(f"{url}/") as r:
+                        import re as _re
+                        csrf = _re.search(r'<meta name="baxx-csrf" content="([^"]+)">', r.read().decode("utf-8")).group(1)
+
+                    req = urllib.request.Request(
+                        f"{url}/api/setup/privacy",
+                        data=json.dumps({"privacy_level": "any_free"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "X-Baxx-CSRF": csrf},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req) as r:
+                        res = json.loads(r.read().decode("utf-8"))
+                    self.assertTrue(res["ok"])
+                    self.assertEqual(res["privacy_level"], "any_free")
+                    self.assertTrue(res["cloud_fallback_enabled"])
+
+                    with urllib.request.urlopen(f"{url}/api/setup/status") as r:
+                        st1 = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(st1["privacy_level"], "any_free")
+                    self.assertTrue(st1["cloud_fallback_enabled"])
+
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        handled = handle_subsystem_command(b, "/privacy no_training")
+                    self.assertTrue(handled)
+                    self.assertIn("no_training", buf.getvalue())
+                    self.assertIn("ACTIVE", buf.getvalue())
+                finally:
+                    app._closed.set()
+                    app.notify_change()
+                    httpd.shutdown()
+                    httpd.server_close()
+                    b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

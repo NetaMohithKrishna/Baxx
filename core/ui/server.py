@@ -1464,6 +1464,14 @@ def make_handler(app: BaxxUIApp):
                     self._send_json(res)
                     return
 
+                if path == "/api/setup/privacy":
+                    from core.setup_wizard import set_privacy_level
+                    level = str(data.get("privacy_level") or "").strip()
+                    res = set_privacy_level(level)
+                    app.notify_change()
+                    self._send_json(res)
+                    return
+
                 if path == "/api/ui/shutdown":
                     self._send_json({"closing": True})
                     app.request_shutdown()

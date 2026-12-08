@@ -46,6 +46,7 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/chat":       _cmd_chats,
         "/chats":      _cmd_chats,
         "/persona":    _cmd_persona,
+        "/privacy":    _cmd_privacy,
         "/report":     _cmd_report,
         "/reports":    _cmd_report,
     }
@@ -935,9 +936,11 @@ def _cmd_report(baxx, rest: str):
             print(f"  Stored Debug Reports ({len(items)}) in {rm.path}:")
             for item in items:
                 p_snip = str(item.get("prompt") or "")[:48].replace("\n", " ")
+                ce = item.get("coding_execution") or {}
+                ce_note = f" failed={len(ce.get('failed_items') or [])}" if ce else ""
                 print(
                     f"  • {item.get('report_id')} [{item.get('reason')}] "
-                    f"route={item.get('route') or 'unknown'} prompt={p_snip!r}"
+                    f"route={item.get('route') or 'unknown'}{ce_note} prompt={p_snip!r}"
                 )
     elif action in ("show", "inspect", "view"):
         target = arg or "latest"
@@ -969,6 +972,30 @@ def _cmd_report(baxx, rest: str):
         print(f"  Tools / MCP Active : {len([t for t in saved.get('tools', []) if t.get('active')])} active tools, {len([m for m in saved.get('mcp_servers', []) if m.get('enabled')])} enabled MCP servers")
         print(f"  Telemetry          : {tel.get('total_tokens', 0)} tokens, {tel.get('total_time_ms', 0)} ms")
         print(f"  Stored at          : {rm.path}")
+    print()
+
+
+def _cmd_privacy(baxx, rest):
+    """View or set BAXX_PRIVACY_LEVEL for cloud API fallback (/privacy [local_only|no_training|any_free|any])."""
+    from core.setup_wizard import cloud_fallback_status, set_privacy_level
+
+    arg = (rest or "").strip().lower()
+    print()
+    if arg:
+        try:
+            st = set_privacy_level(arg)
+            print(f"  Privacy level set to : {st['privacy_level']}")
+        except ValueError as exc:
+            print(f"  Error: {exc}")
+            print()
+            return
+    else:
+        st = cloud_fallback_status()
+        print(f"  Privacy level        : {st['privacy_level']}  (options: {', '.join(st['valid_privacy_levels'])})")
+    provs = ", ".join(st["cloud_providers_configured"]) or "(none — set API keys in env)"
+    state = "ACTIVE" if st["cloud_fallback_enabled"] else "BLOCKED"
+    print(f"  Cloud providers (env): {provs}")
+    print(f"  Cloud coding fallback: {state}")
     print()
 
 

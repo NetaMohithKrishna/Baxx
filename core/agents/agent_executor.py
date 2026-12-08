@@ -223,7 +223,7 @@ class AgentExecutor:
         if self.dry_run or self.runtime is None or not self.use_worker_instruct:
             return False
         has_worker_tasks = any(
-            it.kind in (TodoKind.CODE, TodoKind.TEST)
+            it.kind in (TodoKind.CODE, TodoKind.TEST, TodoKind.COMPLEX)
             for it in todo_list.items
         )
         if not has_worker_tasks:
@@ -640,7 +640,7 @@ class AgentExecutor:
         failure_summary: str,
     ):
         """Fetch cloud code for a failed instruct subtask, let instruct integrate it, and test/debug."""
-        if item.kind not in (TodoKind.CODE, TodoKind.TEST):
+        if item.kind not in (TodoKind.CODE, TodoKind.TEST, TodoKind.COMPLEX):
             return False, None
 
         cloud_code = self._fetch_cloud_code_for_item(
@@ -652,7 +652,8 @@ class AgentExecutor:
         if not cloud_code:
             return False, None
 
-        instruct_aider = self._aider_for_kind(item.kind)
+        instruct_kind = TodoKind.CODE if item.kind == TodoKind.COMPLEX else item.kind
+        instruct_aider = self._aider_for_kind(instruct_kind)
         run_kwargs = {"read_files": read_files} if isinstance(instruct_aider, DirectCodeBackend) and read_files else {}
         files_label = ", ".join(aider_files or target_files)
         integrate_task = (
@@ -853,10 +854,14 @@ class AgentExecutor:
             item.done("[dry-run] skipped")
             return
 
-        files = self._extract_target_files(item.description, kind=item.kind)
+        files = self._extract_target_files(
+            item.description,
+            kind=item.kind,
+            explicit_files=getattr(item, "files", None),
+        )
         logger.info("complex handoff, target files: %s", files)
 
-        # ---- Stage 1: local scaffold ----
+        # ---- Stage 1: local instruct scaffold ----
         aider_local = self._aider_for_kind(TodoKind.CODE)  # coding chain
         scaffold_task = (
             f"{item.description}\n\n"
@@ -868,12 +873,19 @@ class AgentExecutor:
             "- 'return None' or 'pass' for stubs\n"
             "Do NOT implement the algorithm logic.\n"
         )
-        scaffold = aider_local.run(
-            task=scaffold_task,
-            cwd=str(self.workspace),
-            timeout=120,
-            files=files,
-        )
+        locks = self._acquire_files_lock(files)
+        for lk in locks:
+            lk.acquire()
+        try:
+            scaffold = aider_local.run(
+                task=scaffold_task,
+                cwd=str(self.workspace),
+                timeout=120,
+                files=files,
+            )
+        finally:
+            for lk in reversed(locks):
+                lk.release()
         self._record_aider_telemetry(scaffold)
         item.record_attempt(
             "local_scaffold", scaffold.output,
@@ -882,21 +894,40 @@ class AgentExecutor:
 
         if not scaffold.ok:
             logger.warning("local scaffold failed: %s", scaffold.error)
-            # Fall back to single-stage cloud (regular coding flow)
+            # Fall back to regular coding flow (includes cloud + instruct integration)
             self._execute_coding(item)
             return
 
-        # ---- Decide: does this need cloud? ----
+        # ---- Decide: does this need cloud completion / integration? ----
+        failure_summary = "Unresolved TODO stubs left by local scaffold."
         needs_cloud = self._has_unresolved_todos(files)
         if not needs_cloud:
-            # Local actually completed it — just verify
-            test = self._run_tests()
+            # Local actually completed it — verify target tests first
+            test = self._run_tests_for_targets(files, item.kind)
             if self._is_pass(test, item.kind):
                 item.done("local completed full implementation")
                 return
+            failure_summary = test.output or "local implementation failed tests"
             logger.info("local completed but tests fail; escalating to cloud")
 
-        # ---- Stage 2: cloud completes ----
+        # ---- Stage 2a: Cloud API code -> Instruct integration & debug ----
+        recovered, cloud_test = self._try_cloud_then_instruct_integration(
+            item=item,
+            aider_task=(
+                f"Complete all TODO comments and requirements in {', '.join(files)}.\n\n"
+                f"Requirements: {item.description}"
+            ),
+            aider_files=files,
+            target_files=files,
+            read_files=[],
+            failure_summary=failure_summary,
+        )
+        if recovered and cloud_test is not None:
+            item.done("local scaffold + cloud-instruct integration, tests pass")
+            return
+
+        # ---- Stage 2b: Fall back to 7B + FIX cloud-first completion ----
+        self._maybe_restore_primary_7b()
         aider_cloud = self._aider_for_kind(TodoKind.FIX)  # cloud-first chain
         complete_task = (
             f"Implement all TODO comments in: {', '.join(files)}\n\n"

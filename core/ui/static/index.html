@@ -746,6 +746,17 @@
             <button class="btn good" id="btn-download-model" type="button">Download Selected Model</button>
           </div>
           <div id="setup-models-list"></div>
+          <div class="row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border, #2d333b); align-items:center; flex-wrap:wrap;">
+            <label for="privacy-level-select" class="muted" style="margin-right:6px;">Cloud Fallback Privacy:</label>
+            <select id="privacy-level-select" style="width:auto; min-width:150px;">
+              <option value="local_only">local_only</option>
+              <option value="no_training">no_training</option>
+              <option value="any_free">any_free</option>
+              <option value="any">any</option>
+            </select>
+            <button class="btn" id="btn-save-privacy" type="button">Apply Privacy Mode</button>
+            <span id="cloud-fallback-badge" class="pill">Checking…</span>
+          </div>
         </div>
         <div class="card">
           <div class="row" style="justify-content:space-between; margin-bottom:8px;">
@@ -1031,6 +1042,25 @@ async function refreshHealthAndSetup() {
       ? ("Local models ready: " + installed.map(x => x.name + " (" + x.size_mb + " MB)").join(", "))
       : "No local .gguf model files downloaded yet.";
     ml.appendChild(info);
+
+    const privSel = document.getElementById("privacy-level-select");
+    const privBadge = document.getElementById("cloud-fallback-badge");
+    if (privSel && s.privacy_level) {
+      privSel.value = s.privacy_level;
+    }
+    if (privBadge) {
+      const provs = (s.cloud_providers_configured || []).join(", ");
+      if (s.cloud_fallback_enabled) {
+        privBadge.textContent = "Cloud Fallback Active (" + (provs || "configured") + ")";
+        privBadge.className = "pill ok";
+      } else if (s.privacy_level === "local_only") {
+        privBadge.textContent = "Blocked (privacy: local_only)";
+        privBadge.className = "pill warn";
+      } else {
+        privBadge.textContent = "No Cloud Keys Set (" + (s.privacy_level || "local_only") + ")";
+        privBadge.className = "pill warn";
+      }
+    }
   } catch (e) {}
 }
 
@@ -2904,6 +2934,16 @@ document.getElementById("btn-download-model").addEventListener("click", async ()
   finally { b.disabled = false; b.textContent = "Download Selected Model"; }
 });
 
+document.getElementById("btn-save-privacy").addEventListener("click", async () => {
+  const sel = document.getElementById("privacy-level-select");
+  const level = sel ? sel.value : "local_only";
+  try {
+    const res = await apiPost("/api/setup/privacy", { privacy_level: level });
+    toast("Privacy level set to " + (res.privacy_level || level) + (res.cloud_fallback_enabled ? " (cloud fallback active)" : ""));
+    await refreshHealthAndSetup();
+  } catch (err) { toast(err.message, "err"); }
+});
+
 document.getElementById("btn-shutdown").addEventListener("click", async () => {
   try {
     await apiPost("/api/ui/shutdown", {});
@@ -2944,6 +2984,34 @@ async function refreshReports() {
         + " • Tools: " + (item.tools || []).filter(t => t.active).length + " active";
       const pr = document.createElement("p");
       pr.textContent = "Prompt: " + String(item.prompt || "").slice(0, 140) + (item.note ? (" | Note: " + item.note) : "");
+      card.appendChild(h); card.appendChild(meta); card.appendChild(pr);
+
+      const ce = item.coding_execution;
+      if (ce && Array.isArray(ce.failed_items) && ce.failed_items.length) {
+        const failBox = document.createElement("div");
+        failBox.style.margin = "6px 0 8px 0";
+        failBox.style.padding = "8px 10px";
+        failBox.style.borderRadius = "6px";
+        failBox.style.border = "1px solid var(--border, #3a2b2b)";
+        const fh = document.createElement("strong");
+        fh.style.fontSize = "0.84rem";
+        fh.textContent = "Coding Execution Failures (" + ce.failed_items.length + ")" + (ce.summary ? (": " + ce.summary) : "");
+        failBox.appendChild(fh);
+        ce.failed_items.forEach(fi => {
+          const line = document.createElement("div");
+          line.className = "muted";
+          line.style.fontSize = "0.8rem";
+          line.style.marginTop = "4px";
+          const stages = Array.isArray(fi.attempts) ? fi.attempts.map(a => a.stage).filter(Boolean).join(" → ") : "";
+          const filesTxt = (Array.isArray(fi.files) && fi.files.length) ? (" [" + fi.files.join(", ") + "]") : "";
+          const errSnip = fi.error ? (" — " + String(fi.error).replace(/\s+/g, " ").slice(0, 160)) : "";
+          line.textContent = "• #" + fi.id + " (" + fi.kind + "/" + fi.status + ")" + filesTxt + " " + String(fi.description || "").slice(0, 100)
+            + (stages ? (" | Stages: " + stages) : "") + errSnip;
+          failBox.appendChild(line);
+        });
+        card.appendChild(failBox);
+      }
+
       const det = document.createElement("details");
       const sum = document.createElement("summary");
       sum.className = "muted"; sum.style.cursor = "pointer"; sum.textContent = "Inspect Full Debug JSON";
@@ -2951,7 +3019,7 @@ async function refreshReports() {
       pre.className = "out";
       pre.textContent = JSON.stringify(item, null, 2);
       det.appendChild(sum); det.appendChild(pre);
-      card.appendChild(h); card.appendChild(meta); card.appendChild(pr); card.appendChild(det);
+      card.appendChild(det);
       box.appendChild(card);
     });
   } catch (e) {}
