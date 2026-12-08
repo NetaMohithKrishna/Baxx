@@ -939,9 +939,13 @@ def _hard_intent(
     # Real-time / Freshness queries -> web search
     # --------------------------------------------------------
 
-    if not re.search(r"\b(tools?|capabilities|integrated|memory|remember)\b", s) and (
+    if not re.search(r"\b(tools?|capabilities|integrated|memory|remember|emoji)\b", s) and (
         re.search(
-            r"\b(right now|currently|latest news|news recently|recent news|"
+            r"\b(?:weather|temperature|forecast)\s+(?:in|for|at|of)\b|"
+            r"\bweather\s+(?:today|tomorrow|right now|update|report)\b|"
+            r"\b(?:right now|currently)\b.*\b(?:economy|political|world|market|price|prices|weather|news|stock|version|score|match|happening|president|prime minister|rate|forecast|leader|election|traffic|aqi)\b|"
+            r"\b(?:economy|political|world|market|price|prices|weather|news|stock|version|score|match|happening|president|prime minister|rate|forecast|leader|election|traffic|aqi)\b.*\b(?:right now|currently)\b|"
+            r"\b(latest news|news recently|recent news|"
             r"today'?s (?:top )?(?:news|headlines|tech news)|"
             r"current (?:price|prices|inflation|exchange rate|unemployment|interest rates?|"
             r"status|state|weather|version|president|prime minister|leader|oil prices?|tariffs?|geopolitics)|"

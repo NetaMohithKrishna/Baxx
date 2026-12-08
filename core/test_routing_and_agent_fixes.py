@@ -529,6 +529,16 @@ class CanonicalNLUAllScenariosTests(unittest.TestCase):
             self.assertEqual(loop_res.iterations, 2)
             self.assertIn("return 2", orig.read_text(encoding="utf-8"))
 
+    def test_weather_routes_to_search_and_emoji_right_now_stays_chat(self):
+        from core.nlu.canonicalizer import Canonicalizer
+
+        c = Canonicalizer()
+        bir_emoji = c.parse("give me an emoji which represents u right now")
+        self.assertNotEqual(bir_emoji.intent, "search_request")
+
+        bir_weather = c.parse("tell me the weather in kurnool,andhra pradesh,india")
+        self.assertEqual(bir_weather.intent, "search_request")
+
 
 if __name__ == "__main__":
     unittest.main()

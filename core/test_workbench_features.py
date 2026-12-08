@@ -1247,6 +1247,105 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
         finally:
             b.shutdown()
 
+    def test_compound_mcp_chips_ascii_gating_tools_question_and_mobile_warning(self):
+        from baxx import Baxx
+        from core.installer import install_mcp_pack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            b = Baxx()
+            try:
+                _ir, im, cr, am, gate, mcp, _inst = _make_installer_stack(ws)
+                b.mcp_manager = mcp
+                b.integration_manager = im
+                b.capability_registry = cr
+                b.activation_manager = am
+                b.tool_gate = gate
+                b.profile_manager = ProfileManager(path=ws / "profiles.json", docs_root=ws / "docs")
+                b.profile_manager.set_active("general")
+
+                from core.mcp.models import MCPServerConfig, MCPToolSpec
+                for pack_id in ("code_intel", "sqlite_db"):
+                    install_mcp_pack(
+                        pack_id,
+                        mcp_manager=mcp,
+                        integration_manager=im,
+                        capability_registry=cr,
+                        activation_manager=am,
+                        permission_policy=gate.policy,
+                        auto_approve=True,
+                    )
+                mcp.add_server(MCPServerConfig(name="ascii_art", transport="stdio", command=["/bin/true"], enabled=True))
+                mcp._tools_cache["ascii_art"] = [
+                    MCPToolSpec(server_name="ascii_art", name="text2art", description="ASCII art banner", input_schema={"properties": {"text": {"type": "string"}}})
+                ]
+                mcp.approve_server(
+                    "ascii_art",
+                    policy="allow",
+                    integration_manager=im,
+                    capability_registry=cr,
+                    activation_manager=am,
+                    permission_policy=gate.policy,
+                )
+
+                # 1. Compound starter chip runs BOTH git_summary & inspect_symbols
+                ok_gs, out_gs, rt_gs = b._try_mcp_tool_call("Show git summary and symbols in core/profiles.py", None)
+                self.assertTrue(ok_gs, out_gs)
+                self.assertEqual(rt_gs, "mcp:code_intel")
+                self.assertIn("ProfileManager", out_gs)
+                self.assertIn("branch", out_gs)
+
+                # 2. Compound DB starter chip runs list_databases (+ list_tables)
+                ok_db, out_db, rt_db = b._try_mcp_tool_call("List databases and tables in workspace.db", None)
+                self.assertTrue(ok_db, out_db)
+                self.assertEqual(rt_db, "mcp:sqlite_db")
+                self.assertIn("database_dir", out_db)
+
+                # 3. Conversational prompts never shortlist ascii_art
+                shortlist = mcp.format_tools_for_llm(
+                    integration_manager=im,
+                    capability_registry=cr,
+                    permission_policy=gate.policy,
+                    profile_manager=b.profile_manager,
+                    query="why do u want to be loyal?",
+                )
+                self.assertNotIn("ascii_art", shortlist)
+                art_list = mcp.format_tools_for_llm(
+                    integration_manager=im,
+                    capability_registry=cr,
+                    permission_policy=gate.policy,
+                    profile_manager=b.profile_manager,
+                    query="draw ascii art banner hello",
+                )
+                self.assertIn("ascii_art", art_list)
+
+                # 4. "what tools do u need?" must not dump raw Active MCP tools list
+                with patch.object(b.runtime, "start"), patch.object(b.llm, "generate", return_value="NONE"):
+                    ok_need, _, _ = b._try_mcp_tool_call("to assist me what tools do u need?", None)
+                self.assertFalse(ok_need)
+
+                # 5. Android prompt prints upfront native-SDK warning
+                from core.agents.todo import TodoItem, TodoKind, TodoList
+                from core.agents.agent_executor import ExecutionResult
+                fake_todo = TodoList(source_prompt="p", items=[TodoItem(id=1, description="d", kind=TodoKind.CODE)])
+                fake_todo.items[0].done("ok")
+                fake_exec = ExecutionResult(source_prompt="p", items=fake_todo.items, success=True, elapsed_seconds=0.1, summary="done=1")
+                buf_mob = io.StringIO()
+                with (
+                    patch.object(gate, "check", return_value=(True, "ok")),
+                    patch.object(b.runtime, "is_healthy", return_value=True),
+                    patch("core.agents.decomposer.TaskDecomposer.decompose", return_value=fake_todo),
+                    patch("core.agents.agent_executor.AgentExecutor.run", return_value=fake_exec),
+                    patch("shutil.which", return_value=None),
+                    patch.dict(os.environ, {"BAXX_AGENT_WORKSPACE": str(ws)}, clear=False),
+                    contextlib.redirect_stdout(buf_mob),
+                ):
+                    b._handle_coding_task("create an app that can work in android phone")
+                self.assertIn("No native Android/iOS SDK", buf_mob.getvalue())
+                mcp.close_all()
+            finally:
+                b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -150,6 +150,10 @@ class Baxx:
         self.profile_manager = ProfileManager()
         self.quiet_telemetry = False
 
+        import logging as _logging
+        for _noisy in ("primp", "ddgs", "rquest", "httpx", "httpcore"):
+            _logging.getLogger(_noisy).setLevel(_logging.WARNING)
+
     # ==================================================
     # SYSTEM PROMPT
     # ==================================================
@@ -1456,11 +1460,15 @@ class Baxx:
             return False, "", ""
 
         lowered_q = (user_input or "").strip().lower()
-        # If the user is asking *what* tools exist rather than asking to execute one, answer directly.
-        if re.search(
-            r"\b(?:is there any(?:thing)?|do you have|what tools|which tools|list tools|any tool)\b",
-            lowered_q,
-        ) and not re.search(r"\b(?:write|run|call|use|generate|draw|make|create|convert)\b", lowered_q):
+        # If the user is asking *what* tools exist rather than asking what new tools Baxx needs or to run one.
+        if (
+            re.search(
+                r"\b(?:is there any(?:thing)?|do you have|what tools|which tools|list tools|any tool)\b",
+                lowered_q,
+            )
+            and not re.search(r"\b(?:need|want|lack|missing|helpful|recommend|suggest|should you)\b", lowered_q)
+            and not re.search(r"\b(?:write|run|call|use|generate|draw|make|create|convert)\b", lowered_q)
+        ):
             return True, f"Active MCP tools:\n{tools_desc}", "mcp"
 
         fast_steps = self._match_builtin_mcp_intent(user_input, mgr, im, cr, pol)
@@ -1688,6 +1696,31 @@ class Baxx:
                     actions.append(("sqlite_db", "insert_rows", {"db_name": db_name, "table": tbl_name, "rows": rows_payload}))
                 return actions if len(actions) > 1 else actions[0]
 
+        m_git_sym = re.match(
+            r"^(?:show\s+)?git\s+(?:summary|status|log)\s+and\s+(?:inspect\s+)?symbols\s+in\s+([A-Za-z0-9_./-]+)$",
+            q,
+            flags=re.IGNORECASE,
+        )
+        if m_git_sym and _can("code_intel", "git_summary") and _can("code_intel", "inspect_symbols"):
+            return [
+                ("code_intel", "git_summary", {"limit": 10}),
+                ("code_intel", "inspect_symbols", {"path": m_git_sym.group(1)}),
+            ]
+
+        m_db_tbl = re.match(
+            r"^(?:list|show)\s+(?:all\s+)?(?:databases|dbs)\s+and\s+(?:list\s+)?tables(?:\s+(?:in|of|from)\s+([A-Za-z0-9_./-]+))?$",
+            q,
+            flags=re.IGNORECASE,
+        )
+        if m_db_tbl and _can("sqlite_db", "list_databases"):
+            raw_target = (m_db_tbl.group(1) or "").strip()
+            db_cand = Path(raw_target).name if raw_target.lower().endswith(".db") else "workspace.db"
+            actions_db: list[tuple] = [("sqlite_db", "list_databases", {})]
+            if _can("sqlite_db", "list_tables"):
+                if raw_target.lower().endswith(".db") or (Path("data/databases") / db_cand).is_file():
+                    actions_db.append(("sqlite_db", "list_tables", {"db_name": db_cand}))
+            return actions_db if len(actions_db) > 1 else actions_db[0]
+
         if re.match(r"^(?:show\s+)?git\s+(?:summary|status|log)$", q, flags=re.IGNORECASE) and _can("code_intel", "git_summary"):
             return ("code_intel", "git_summary", {"limit": 10})
 
@@ -1837,7 +1870,22 @@ class Baxx:
         Workspace precedence: BAXX_AGENT_WORKSPACE env > ./agent-sandbox > cwd.
         """
         import os as _os
+        import shutil as _shutil
         import sys as _sys
+
+        mobile_notice = ""
+        low_in = (user_input or "").lower()
+        if re.search(r"\b(android|ios|apk|ipa|play store|android phone|iphone|mobile app)\b", low_in):
+            has_mobile_sdk = any(
+                _shutil.which(cmd) is not None
+                for cmd in ("gradle", "adb", "flutter", "xcodebuild")
+            ) or bool(_os.environ.get("ANDROID_HOME") or _os.environ.get("ANDROID_SDK_ROOT"))
+            if not has_mobile_sdk:
+                mobile_notice = (
+                    "Warning: No native Android/iOS SDK (gradle, adb, flutter, ANDROID_HOME) "
+                    "detected on this machine. Building a standalone Python prototype instead of a compiled APK/IPA."
+                )
+                print(f"[agent] {mobile_notice}")
 
         from core.agents.agent_executor import AgentExecutor
         from core.agents.decomposer import TaskDecomposer
@@ -1901,7 +1949,8 @@ class Baxx:
             return
 
         print()
-        print(f"Baxx:\n{result.format_human()}")
+        prefix = f"{mobile_notice}\n\n" if mobile_notice else ""
+        print(f"Baxx:\n{prefix}{result.format_human()}")
 
     def _record_turn(
         self,
