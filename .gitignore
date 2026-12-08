@@ -59,6 +59,7 @@ data/installed_tools/
 data/mcp/
 data/persona.json
 data/rag/
+data/coding_lessons.jsonl
 data/reports.jsonl
 data/resources/
 data/staging/
