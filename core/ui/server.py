@@ -163,6 +163,7 @@ class BaxxUIApp:
             "runtime_running": runtime_running,
             "active_account": self._serialize_account(active_acct),
             "accounts_count": len(self.accounts.list_accounts()),
+            "reports_count": len(self.reports.list_reports(limit=100)),
             "persona": persona_mgr.state.to_dict() if persona_mgr is not None else None,
             "mcp_servers": mcp_list,
             "tools_summary": tools_summary,
@@ -267,6 +268,16 @@ class BaxxUIApp:
             if self.baxx is not None:
                 self.baxx.persona = pm
         return pm
+
+    @property
+    def reports(self):
+        rm = getattr(self.baxx, "report_manager", None)
+        if rm is None:
+            from core.reports import ReportManager
+            rm = ReportManager(path=self.account_paths.reports_file)
+            if self.baxx is not None:
+                self.baxx.report_manager = rm
+        return rm
 
     def _serialize_account(self, acct) -> dict[str, Any]:
         d = dict(acct) if isinstance(acct, dict) else asdict(acct)
@@ -499,12 +510,15 @@ def make_handler(app: BaxxUIApp):
             if not raw_reply and streamed_parts:
                 raw_reply = "".join(streamed_parts).strip()
             active = app.accounts.get_active()
+            last_trace = getattr(app.baxx, "_last_turn_trace", None)
+            tel_summary = last_trace.get("telemetry") if isinstance(last_trace, dict) else None
             app.notify_change()
             return {
                 "ok": True,
                 "reply": raw_reply or "(done)",
                 "approval_needed": pending_approval,
                 "active_account": app._serialize_account(active),
+                "telemetry": tel_summary,
                 "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1),
             }
 
@@ -697,6 +711,24 @@ def make_handler(app: BaxxUIApp):
                         "persona": app.persona.state.to_dict(),
                         "valid_tones": list(VALID_TONES),
                         "valid_expressiveness": list(VALID_EXPRESSIVENESS),
+                    })
+                    return
+
+                if path == "/api/reports":
+                    qs = parse_qs(urlparse(self.path).query)
+                    rid = (qs.get("id") or [""])[0].strip()
+                    rm = app.reports
+                    if rid:
+                        item = rm.get_report(rid)
+                        if item is None:
+                            self._send_json({"error": f"Report {rid!r} not found."}, HTTPStatus.NOT_FOUND)
+                            return
+                        self._send_json({"ok": True, "report": item, "path": str(rm.path)})
+                        return
+                    self._send_json({
+                        "ok": True,
+                        "path": str(rm.path),
+                        "reports": rm.list_reports(limit=50),
                     })
                     return
 
@@ -965,6 +997,43 @@ def make_handler(app: BaxxUIApp):
                         return
                     active = app.switch_account(app.accounts.get_active().id)
                     self._send_json({"ok": True, "deleted": deleted, "active_id": active.id})
+                    return
+
+                if path == "/api/reports":
+                    from core.reports import build_debug_snapshot
+                    reason = str(data.get("reason") or "incorrect_output").strip()
+                    note = str(data.get("note") or "").strip()
+                    prompt_ov = data.get("prompt")
+                    output_ov = data.get("output")
+                    err_ov = data.get("error")
+                    if hasattr(app.baxx, "report_last"):
+                        saved = app.baxx.report_last(
+                            reason=reason,
+                            note=note,
+                            prompt_override=str(prompt_ov) if prompt_ov is not None else None,
+                            output_override=str(output_ov) if output_ov is not None else None,
+                            error_override=str(err_ov) if err_ov is not None else None,
+                        )
+                    else:
+                        trace = getattr(app.baxx, "_last_turn_trace", None) or getattr(app.baxx, "_current_trace", None)
+                        entry = build_debug_snapshot(
+                            app.baxx,
+                            reason=reason,
+                            note=note,
+                            trace=trace,
+                            prompt_override=str(prompt_ov) if prompt_ov is not None else None,
+                            output_override=str(output_ov) if output_ov is not None else None,
+                            error_override=str(err_ov) if err_ov is not None else None,
+                        )
+                        saved = app.reports.save_report(entry)
+                    app.notify_change()
+                    self._send_json({"ok": True, "report": saved, "path": str(app.reports.path)})
+                    return
+
+                if path == "/api/reports/clear":
+                    cleared = app.reports.clear_reports()
+                    app.notify_change()
+                    self._send_json({"ok": True, "cleared": cleared})
                     return
 
                 if path == "/api/persona":

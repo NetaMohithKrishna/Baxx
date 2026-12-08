@@ -543,6 +543,17 @@
           </div>
           <div id="setup-models-list"></div>
         </div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+            <h2 style="margin:0;">Debug Reports (<span id="reports-count">0</span>)</h2>
+            <div class="row">
+              <button class="btn" id="btn-refresh-reports" type="button">Refresh</button>
+              <button class="btn danger" id="btn-clear-reports" type="button">Clear Reports</button>
+            </div>
+          </div>
+          <p class="muted">Stored bug, incorrect-output, or error reports for the active account (<code id="reports-path-label">data/reports.jsonl</code>) including prompt, telemetry, tools, and active systems.</p>
+          <div id="reports-list" style="display:grid; gap:8px;"></div>
+        </div>
       </section>
     </main>
   </div>
@@ -684,6 +695,7 @@ function applyLiveSnapshot(snap) {
     if (hadPrev) {
       refreshTools().catch(() => {});
       refreshAccounts().catch(() => {});
+      refreshReports().catch(() => {});
     }
   }
 }
@@ -783,6 +795,7 @@ async function onAccountSwitched() {
     refreshTools(),
     refreshNotes(),
     refreshRagDocs(),
+    refreshReports(),
   ]);
 }
 
@@ -1270,7 +1283,7 @@ function saveChatSession() {
   try { sessionStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(chatHistory.slice(-40))); } catch (e) {}
 }
 
-function createBubbleElement(who, text, metaText = "") {
+function createBubbleElement(who, text, metaText = "", userPrompt = "") {
   const log = document.getElementById("chat-log");
   const div = document.createElement("div");
   div.className = "msg " + (who === "user" ? "user" : "baxx");
@@ -1284,25 +1297,99 @@ function createBubbleElement(who, text, metaText = "") {
     const pname = (document.getElementById("chat-account-name") || {}).textContent || "Baxx";
     role.textContent = "Baxx • " + pname + (metaText ? (" • " + metaText) : "");
     head.appendChild(role);
+
+    const actions = document.createElement("div");
+    actions.className = "row";
+    actions.style.gap = "6px";
+    actions.appendChild(makeCopyButton(() => div.dataset.rawText || text, "Copy"));
+
+    const repBtn = document.createElement("button");
+    repBtn.type = "button";
+    repBtn.className = "copy-btn";
+    repBtn.textContent = "Report";
+    actions.appendChild(repBtn);
+    head.appendChild(actions);
+
     const bodyWrap = document.createElement("div");
     bodyWrap.className = "bubble-body";
     bodyWrap.appendChild(renderMarkdownSafe(text));
-    head.appendChild(makeCopyButton(() => div.dataset.rawText || text, "Copy"));
+
+    const repForm = document.createElement("div");
+    repForm.style.display = "none";
+    repForm.style.marginTop = "8px";
+    repForm.style.padding = "8px";
+    repForm.style.border = "1px solid var(--border)";
+    repForm.style.borderRadius = "8px";
+    repForm.style.background = "var(--panel-2, rgba(0,0,0,0.2))";
+    const repRow = document.createElement("div");
+    repRow.className = "row";
+    repRow.style.gap = "6px";
+    const sel = document.createElement("select");
+    sel.style.width = "auto";
+    [
+      ["incorrect_output", "Incorrect Output"],
+      ["error", "Error"],
+      ["unwanted_behavior", "Unwanted Manner"],
+      ["formatting", "Hard to Read"],
+      ["other", "Other"],
+    ].forEach(([val, lbl]) => {
+      const o = document.createElement("option");
+      o.value = val; o.textContent = lbl;
+      sel.appendChild(o);
+    });
+    const noteIn = document.createElement("input");
+    noteIn.type = "text";
+    noteIn.placeholder = "What went wrong? (optional)";
+    noteIn.style.flex = "1";
+    noteIn.style.minWidth = "140px";
+    const saveRep = document.createElement("button");
+    saveRep.type = "button"; saveRep.className = "btn danger"; saveRep.textContent = "Save Report";
+    const cancelRep = document.createElement("button");
+    cancelRep.type = "button"; cancelRep.className = "btn"; cancelRep.textContent = "Cancel";
+    repRow.appendChild(sel); repRow.appendChild(noteIn); repRow.appendChild(saveRep); repRow.appendChild(cancelRep);
+    repForm.appendChild(repRow);
+
+    repBtn.onclick = () => {
+      repForm.style.display = repForm.style.display === "none" ? "block" : "none";
+    };
+    cancelRep.onclick = () => { repForm.style.display = "none"; };
+    saveRep.onclick = async () => {
+      saveRep.disabled = true;
+      try {
+        const res = await apiPost("/api/reports", {
+          reason: sel.value,
+          note: noteIn.value.trim(),
+          prompt: div.dataset.userPrompt || userPrompt || lastPromptMessage || "",
+          output: div.dataset.rawText || text,
+        });
+        repForm.style.display = "none";
+        repBtn.textContent = "Reported ✓";
+        repBtn.disabled = true;
+        toast("Saved debug report " + (res.report && res.report.report_id ? res.report.report_id : "") + " (with telemetry & system state)");
+        await refreshReports();
+      } catch (err) {
+        toast(err.message, "err");
+        saveRep.disabled = false;
+      }
+    };
+
     div.dataset.rawText = text;
+    div.dataset.userPrompt = userPrompt || lastPromptMessage || "";
     div.appendChild(head);
     div.appendChild(bodyWrap);
+    div.appendChild(repForm);
   }
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
   return div;
 }
 
-function appendChatBubble(text, who, record = true, metaText = "") {
+function appendChatBubble(text, who, record = true, metaText = "", userPrompt = "") {
   if (record) {
-    chatHistory.push({ who, text, metaText });
+    chatHistory.push({ who, text, metaText, userPrompt });
     saveChatSession();
   }
-  return createBubbleElement(who, text, metaText);
+  return createBubbleElement(who, text, metaText, userPrompt);
 }
 
 function renderChatWelcome() {
@@ -1434,7 +1521,7 @@ async function sendChat(msg, approvedTools = []) {
           phaseText.textContent = obj.message;
         } else if (evName === "delta" && obj.text) {
           streamedRaw += obj.text;
-          if (!streamBubble) streamBubble = createBubbleElement("baxx", streamedRaw);
+          if (!streamBubble) streamBubble = createBubbleElement("baxx", streamedRaw, "", msg);
           else {
             streamBubble.dataset.rawText = streamedRaw;
             const body = streamBubble.querySelector(".bubble-body");
@@ -1457,12 +1544,13 @@ async function sendChat(msg, approvedTools = []) {
     const dur = (finalDone && finalDone.duration_ms) ? (Math.round(finalDone.duration_ms) + " ms") : "";
     if (streamBubble) {
       streamBubble.dataset.rawText = finalText;
+      streamBubble.dataset.userPrompt = msg;
       const body = streamBubble.querySelector(".bubble-body");
       if (body) { body.innerHTML = ""; body.appendChild(renderMarkdownSafe(finalText)); }
-      chatHistory.push({ who: "baxx", text: finalText, metaText: dur });
+      chatHistory.push({ who: "baxx", text: finalText, metaText: dur, userPrompt: msg });
       saveChatSession();
     } else if (finalText) {
-      appendChatBubble(finalText, "baxx", true, dur);
+      appendChatBubble(finalText, "baxx", true, dur, msg);
     }
 
     const ap = (finalDone && finalDone.approval_needed) || approvalEvt;
@@ -1973,12 +2061,68 @@ document.getElementById("btn-shutdown").addEventListener("click", async () => {
   } catch (err) { toast(err.message, "err"); }
 });
 
+async function refreshReports() {
+  try {
+    const data = await apiGet("/api/reports");
+    const items = data.reports || [];
+    const cntEl = document.getElementById("reports-count");
+    if (cntEl) cntEl.textContent = String(items.length);
+    const pathEl = document.getElementById("reports-path-label");
+    if (pathEl && data.path) pathEl.textContent = data.path;
+    const box = document.getElementById("reports-list");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!items.length) {
+      const em = document.createElement("div");
+      em.className = "muted";
+      em.textContent = "No debug reports stored for this account yet.";
+      box.appendChild(em);
+      return;
+    }
+    items.forEach(item => {
+      const card = document.createElement("div");
+      card.className = "cap-item";
+      const h = document.createElement("strong");
+      h.textContent = (item.report_id || "report") + " • [" + (item.reason || "issue") + "]";
+      const meta = document.createElement("p");
+      meta.className = "muted";
+      const tel = item.telemetry || {};
+      meta.textContent = "Route: " + (item.route || "unknown")
+        + " • Tokens: " + (tel.total_tokens || 0)
+        + " • Time: " + (tel.total_time_ms || 0) + " ms"
+        + " • Tools: " + (item.tools || []).filter(t => t.active).length + " active";
+      const pr = document.createElement("p");
+      pr.textContent = "Prompt: " + String(item.prompt || "").slice(0, 140) + (item.note ? (" | Note: " + item.note) : "");
+      const det = document.createElement("details");
+      const sum = document.createElement("summary");
+      sum.className = "muted"; sum.style.cursor = "pointer"; sum.textContent = "Inspect Full Debug JSON";
+      const pre = document.createElement("pre");
+      pre.className = "out";
+      pre.textContent = JSON.stringify(item, null, 2);
+      det.appendChild(sum); det.appendChild(pre);
+      card.appendChild(h); card.appendChild(meta); card.appendChild(pr); card.appendChild(det);
+      box.appendChild(card);
+    });
+  } catch (e) {}
+}
+
+document.getElementById("btn-refresh-reports").addEventListener("click", () => {
+  refreshReports().catch(() => {});
+});
+document.getElementById("btn-clear-reports").addEventListener("click", async () => {
+  try {
+    await apiPost("/api/reports/clear", {});
+    toast("Cleared debug reports for active account.");
+    await refreshReports();
+  } catch (err) { toast(err.message, "err"); }
+});
+
 (async () => {
   try {
     const saved = JSON.parse(sessionStorage.getItem(CHAT_STORAGE_KEY) || "[]");
     if (Array.isArray(saved) && saved.length) {
       chatHistory = saved;
-      saved.forEach(item => createBubbleElement(item.who, item.text, item.metaText || ""));
+      saved.forEach(item => createBubbleElement(item.who, item.text, item.metaText || "", item.userPrompt || ""));
     } else {
       renderChatWelcome();
     }
@@ -1992,6 +2136,7 @@ document.getElementById("btn-shutdown").addEventListener("click", async () => {
   ]);
   connectEventStream();
   refreshNotes().catch(() => {});
+  refreshReports().catch(() => {});
   setTimeout(() => { refreshRagDocs().catch(() => {}); }, 150);
 })();
 </script>

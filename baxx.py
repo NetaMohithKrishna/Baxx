@@ -98,7 +98,11 @@ class Baxx:
         self.mcp_manager = None
         self.memory = None
         self.persona = None
+        self.report_manager = None
         self.account_paths = None
+        self._current_trace = None
+        self._last_turn_trace = None
+        self.auto_report_errors = True
         self._bind_account(self.account_manager.get_active().id)
         self.quiet_telemetry = False
 
@@ -187,7 +191,45 @@ class Baxx:
             activation_manager=self.activation_manager,
             permission_policy=self.tool_gate.policy,
         )
+
+        from core.reports import ReportManager
+        reports_path = (
+            Path(os.environ["BAXX_REPORTS_FILE"])
+            if (acct.id == "account_1" and os.environ.get("BAXX_REPORTS_FILE"))
+            else paths.reports_file
+        )
+        self.report_manager = ReportManager(path=reports_path)
         return acct
+
+    def report_last(
+        self,
+        reason: str = "incorrect_output",
+        note: str = "",
+        prompt_override: str | None = None,
+        output_override: str | None = None,
+        error_override: str | None = None,
+        auto: bool = False,
+    ) -> dict:
+        """Capture and save a full debugging report for the most recent or given turn."""
+        from core.reports import ReportManager, build_debug_snapshot
+
+        rm = getattr(self, "report_manager", None)
+        if rm is None:
+            paths = getattr(self, "account_paths", None)
+            rm = ReportManager(path=paths.reports_file if paths else None)
+            self.report_manager = rm
+        trace = getattr(self, "_last_turn_trace", None) or getattr(self, "_current_trace", None)
+        entry = build_debug_snapshot(
+            self,
+            reason=reason,
+            note=note,
+            trace=trace,
+            prompt_override=prompt_override,
+            output_override=output_override,
+            error_override=error_override,
+            auto=auto,
+        )
+        return rm.save_report(entry)
 
     def switch_account(self, account_id: str):
         """Switch active user account cleanly with zero conversation, data, or tool leakage."""
@@ -198,6 +240,8 @@ class Baxx:
             self.conversation.clear()
         self.last_intent = None
         self.last_memory_write = None
+        self._current_trace = None
+        self._last_turn_trace = None
         self._bind_account(acct.id)
         try:
             from core.integration.install import attach_gate
@@ -482,6 +526,20 @@ class Baxx:
     def handle(self, user_input):
 
         request = telemetry.start_request()
+        is_report_cmd = (user_input or "").strip().lower().startswith("/report")
+        prev_trace = getattr(self, "_current_trace", None)
+        if not is_report_cmd:
+            self._current_trace = {
+                "user_prompt": user_input,
+                "route": None,
+                "intent": None,
+                "nlu": None,
+                "llm_prompt": None,
+                "mcp_calls": [],
+                "output": "",
+                "error": None,
+                "traceback": None,
+            }
 
         try:
 
@@ -712,6 +770,17 @@ class Baxx:
 
             if intent:
                 self.last_intent = intent
+
+            if not is_report_cmd and isinstance(getattr(self, "_current_trace", None), dict):
+                self._current_trace["intent"] = intent
+                self._current_trace["route"] = request.route
+                if isinstance(data, dict):
+                    self._current_trace["nlu"] = {
+                        "source": data.get("source"),
+                        "confidence": data.get("confidence"),
+                        "bir_route": getattr(data.get("bir"), "route", None),
+                        "entities": getattr(data.get("bir"), "entities", None),
+                    }
 
             # ------------------------------------------
             # GREETING / THANKS FAST-PATH
@@ -1212,6 +1281,17 @@ class Baxx:
         except LLMError as exc:
 
             request.error = str(exc)
+            if not is_report_cmd and isinstance(getattr(self, "_current_trace", None), dict):
+                self._current_trace["error"] = str(exc)
+                self._current_trace["output"] = f"LLM error: {exc}"
+                if getattr(self, "auto_report_errors", True):
+                    try:
+                        telemetry.finish_request()
+                        self._current_trace["telemetry"] = request.summary()
+                        self._last_turn_trace = dict(self._current_trace)
+                        self.report_last(reason="error", note="Auto-captured LLMError", error_override=str(exc), auto=True)
+                    except Exception:
+                        pass
 
             print(
                 f"Baxx: LLM error: {exc}"
@@ -1219,7 +1299,20 @@ class Baxx:
 
         except Exception as exc:
 
+            import traceback as _tb
             request.error = str(exc)
+            if not is_report_cmd and isinstance(getattr(self, "_current_trace", None), dict):
+                self._current_trace["error"] = f"{type(exc).__name__}: {exc}"
+                self._current_trace["traceback"] = _tb.format_exc()[-2000:]
+                self._current_trace["output"] = f"Error: {exc}"
+                if getattr(self, "auto_report_errors", True):
+                    try:
+                        telemetry.finish_request()
+                        self._current_trace["telemetry"] = request.summary()
+                        self._last_turn_trace = dict(self._current_trace)
+                        self.report_last(reason="error", note="Auto-captured exception", error_override=f"{type(exc).__name__}: {exc}", auto=True)
+                    except Exception:
+                        pass
 
             print(
                 f"Baxx: Error: {exc}"
@@ -1228,6 +1321,12 @@ class Baxx:
         finally:
 
             telemetry.finish_request()
+            if not is_report_cmd and isinstance(getattr(self, "_current_trace", None), dict):
+                self._current_trace["route"] = self._current_trace.get("route") or request.route
+                self._current_trace["telemetry"] = request.summary()
+                self._last_turn_trace = dict(self._current_trace)
+            if is_report_cmd:
+                self._current_trace = prev_trace
 
             if not getattr(self, "quiet_telemetry", False):
                 request.print_summary()
@@ -1379,7 +1478,10 @@ class Baxx:
         parts.append("User: " + user_input.strip())
         parts.append("Assistant:")
 
-        return "\n\n".join(parts)
+        built = "\n\n".join(parts)
+        if isinstance(getattr(self, "_current_trace", None), dict):
+            self._current_trace["llm_prompt"] = built
+        return built
 
     # ==================================================
     # LLM REQUEST
@@ -1570,6 +1672,13 @@ class Baxx:
                     tool_gate=gate,
                     integration_manager=im,
                 )
+                if isinstance(getattr(self, "_current_trace", None), dict):
+                    self._current_trace.setdefault("mcp_calls", []).append({
+                        "server": server_name,
+                        "tool": tool_name,
+                        "ok": res.ok,
+                        "error": res.error,
+                    })
                 if not res.ok:
                     return True, f"MCP tool error: {res.error}", f"mcp:{server_name}"
                 if res.text:
@@ -1647,6 +1756,13 @@ class Baxx:
             tool_gate=getattr(self, "tool_gate", None),
             integration_manager=getattr(self, "integration_manager", None),
         )
+        if isinstance(getattr(self, "_current_trace", None), dict):
+            self._current_trace.setdefault("mcp_calls", []).append({
+                "server": server_name,
+                "tool": tool_name,
+                "ok": res.ok,
+                "error": res.error,
+            })
         out = res.text if res.ok else f"MCP tool error: {res.error}"
         return True, out or "(done)", f"mcp:{server_name}"
 
@@ -2025,6 +2141,9 @@ class Baxx:
         user,
         assistant,
     ):
+
+        if isinstance(getattr(self, "_current_trace", None), dict):
+            self._current_trace["output"] = str(assistant or "")
 
         self.conversation.add_user(
             user
@@ -2463,6 +2582,7 @@ Integrations & Management:
 
 Memory & Accounts:
   /account [list|use|create|rename|delete]  Manage isolated user accounts
+  /report [note|list|show|clear]    Store or inspect debug reports for incorrect/error turns
   /memory                           Show current memory state
   /persona [tone|express|name|city|reset]  View or customize Baxx persona & preferences
   /remember <text>                  Store long-term memory

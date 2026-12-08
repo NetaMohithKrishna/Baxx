@@ -44,6 +44,8 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/account":    _cmd_account,
         "/accounts":   _cmd_account,
         "/persona":    _cmd_persona,
+        "/report":     _cmd_report,
+        "/reports":    _cmd_report,
     }
 
     # Lazy import so a broken providers package doesn't break all
@@ -904,5 +906,66 @@ def _cmd_persona(baxx, rest):
         print("  Reset persona state to defaults.")
     else:
         print("Usage: /persona [show|tone <val>|express <high|medium|low>|name <val>|city <val>|reset]")
+    print()
+
+
+def _cmd_report(baxx, rest: str):
+    """Store or inspect full debugging reports (/report [note|list|show <id|latest>|clear])."""
+    from core.reports import ReportManager, VALID_REPORT_REASONS, build_debug_snapshot
+
+    rm = getattr(baxx, "report_manager", None)
+    if rm is None:
+        paths = getattr(baxx, "account_paths", None)
+        rm = ReportManager(path=paths.reports_file if paths else None)
+        baxx.report_manager = rm
+
+    text = (rest or "").strip()
+    parts = text.split(maxsplit=1) if text else []
+    action = parts[0].lower() if parts else ""
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    print()
+    if action in ("list", "ls"):
+        items = rm.list_reports(limit=20)
+        if not items:
+            print(f"  No debug reports stored in {rm.path}.")
+        else:
+            print(f"  Stored Debug Reports ({len(items)}) in {rm.path}:")
+            for item in items:
+                p_snip = str(item.get("prompt") or "")[:48].replace("\n", " ")
+                print(
+                    f"  • {item.get('report_id')} [{item.get('reason')}] "
+                    f"route={item.get('route') or 'unknown'} prompt={p_snip!r}"
+                )
+    elif action in ("show", "inspect", "view"):
+        target = arg or "latest"
+        items = rm.list_reports(limit=50)
+        entry = (items[0] if items else None) if target == "latest" else rm.get_report(target)
+        if entry is None:
+            print(f"  Report {target!r} not found.")
+        else:
+            import json as _json
+            print(_json.dumps(entry, indent=2, ensure_ascii=False))
+    elif action == "clear":
+        ok = rm.clear_reports()
+        print("  Cleared debug reports for active account." if ok else "  No report file to clear.")
+    else:
+        reason = "incorrect_output"
+        note = text
+        if action in VALID_REPORT_REASONS:
+            reason = action
+            note = arg
+        if hasattr(baxx, "report_last"):
+            saved = baxx.report_last(reason=reason, note=note)
+        else:
+            trace = getattr(baxx, "_last_turn_trace", None) or getattr(baxx, "_current_trace", None)
+            entry = build_debug_snapshot(baxx, reason=reason, note=note, trace=trace)
+            saved = rm.save_report(entry)
+        tel = saved.get("telemetry") or {}
+        print(f"  Saved Debug Report : {saved.get('report_id')}")
+        print(f"  Account / Route    : {(saved.get('account') or {}).get('id', 'account_1')} / {saved.get('route') or 'unknown'}")
+        print(f"  Tools / MCP Active : {len([t for t in saved.get('tools', []) if t.get('active')])} active tools, {len([m for m in saved.get('mcp_servers', []) if m.get('enabled')])} enabled MCP servers")
+        print(f"  Telemetry          : {tel.get('total_tokens', 0)} tokens, {tel.get('total_time_ms', 0)} ms")
+        print(f"  Stored at          : {rm.path}")
     print()
 
