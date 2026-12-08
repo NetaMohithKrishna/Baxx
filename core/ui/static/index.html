@@ -130,6 +130,37 @@
   .mcp-chip.on { border-color: rgba(74,222,128,0.4); color: var(--green); }
   .mcp-chip.live { border-color: rgba(138,180,248,0.5); color: var(--accent); }
 
+  .chat-list-box {
+    display: flex; flex-direction: column; gap: 4px;
+    padding: 8px 6px; border-radius: 10px;
+    background: rgba(255,255,255,0.02); border: 1px solid var(--border);
+  }
+  .chat-item-btn {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    width: 100%; text-align: left; background: transparent;
+    border: 1px solid transparent; color: var(--muted);
+    padding: 6px 8px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 0.81rem;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+  }
+  .chat-item-btn:hover { background: rgba(255,255,255,0.05); color: var(--text); }
+  .chat-item-btn.active {
+    background: var(--panel-2); border-color: var(--border-strong); color: var(--text); font-weight: 600;
+  }
+  .chat-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+  .chat-item-tag {
+    font-size: 0.68rem; padding: 1px 6px; border-radius: 999px;
+    background: rgba(74,222,128,0.12); color: var(--green); flex-shrink: 0;
+  }
+  .chat-archive-info {
+    margin-top: 2px; font-size: 0.75rem; color: var(--muted);
+  }
+  .chat-archive-info summary { cursor: pointer; padding: 2px 4px; }
+  .summary-prompt-banner {
+    margin: 10px 0 4px; padding: 12px 14px; border-radius: 12px;
+    background: var(--panel-2); border: 1px solid rgba(138,180,248,0.4);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+
   /* MAIN STAGE */
   .stage { display: flex; flex-direction: column; min-width: 0; min-height: 100dvh; }
   header.topbar {
@@ -419,6 +450,15 @@
 
     <button class="new-chat-side-btn" id="btn-side-new-chat" type="button">+ New Chat</button>
 
+    <div class="chat-list-box" id="sidebar-chats-box">
+      <div class="side-box-title" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
+        <span>Recent Chats (Max 3)</span>
+        <span id="badge-chats" class="nav-count">1</span>
+      </div>
+      <div id="chat-recent-list"></div>
+      <div id="chat-archived-row" class="chat-archive-info"></div>
+    </div>
+
     <nav class="side-nav" id="tab-bar">
       <button type="button" class="active" data-tab="chat"><span>Chat</span></button>
       <button type="button" data-tab="accounts"><span>Accounts</span><span class="nav-count" id="badge-accounts">1</span></button>
@@ -461,9 +501,12 @@
               <div class="muted" id="chat-account-desc" style="font-size:0.8rem;">Isolated account with independent memory, tools, and permissions.</div>
             </div>
             <div class="row">
-              <button class="btn" id="btn-new-chat" type="button">Clear Chat</button>
+              <button class="btn" id="btn-end-chat" type="button">End Chat &amp; Summarize</button>
+              <button class="btn" id="btn-new-chat" type="button">+ New Chat</button>
             </div>
           </div>
+
+          <div id="chat-summary-prompt" class="summary-prompt-banner" style="display:none;"></div>
 
           <div id="chat-log" class="chat-log"></div>
 
@@ -706,6 +749,8 @@ let lastEventSeq = -1;
 let lastToolsFilter = "";
 let cachedTools = [];
 let chatHistory = [];
+let activeChatId = "";
+let cachedChatsView = null;
 
 function toast(msg, kind = "ok", ttlMs = 5500) {
   const stack = document.getElementById("toast-stack");
@@ -873,6 +918,7 @@ function applyLiveSnapshot(snap) {
       refreshTools().catch(() => {});
       refreshAccounts().catch(() => {});
       refreshReports().catch(() => {});
+      refreshChats({ loadMessages: false }).catch(() => {});
     }
   }
 }
@@ -964,15 +1010,18 @@ async function refreshHealthAndSetup() {
 
 async function onAccountSwitched() {
   chatHistory = [];
+  activeChatId = "";
   saveChatSession();
   document.getElementById("chat-approval").style.display = "none";
-  renderChatWelcome();
+  const sp = document.getElementById("chat-summary-prompt");
+  if (sp) { sp.style.display = "none"; sp.innerHTML = ""; }
   await Promise.all([
     refreshAccounts(),
     refreshTools(),
     refreshNotes(),
     refreshRagDocs(),
     refreshReports(),
+    refreshChats({ loadMessages: true }),
   ]);
 }
 
@@ -1334,14 +1383,14 @@ function humanizeMathMarkdown(rawText) {
     return full;
   });
 
-  if (/\\(?:frac|sqrt|pm|times|div|approx|leq|geq|neq|text|quad|\[|\()/.test(text) || /\^[0-9]|[A-Za-z]_[0-9]/.test(text)) {
+  if (/\\(?:frac|sqrt|pm|times|div|approx|leq|geq|neq|text|quad|\[|\]|\(|\))/.test(text) || /\$\$|\^[0-9]|[A-Za-z]_[0-9]/.test(text)) {
     text = text.split("\n").map(line => {
       if (line.includes("\uE000CODE")) return line;
-      if (/\\(?:frac|sqrt|pm|times|div|approx|leq|geq|neq|text|quad|\[|\()/.test(line) || /\^[0-9]|[A-Za-z]_[0-9]/.test(line)) {
+      if (/\\(?:frac|sqrt|pm|times|div|approx|leq|geq|neq|text|quad|\[|\]|\(|\))/.test(line) || /\$\$|\^[0-9]|[A-Za-z]_[0-9]/.test(line)) {
         return humanizeMathSegment(line);
       }
       return line;
-    }).join("\n");
+    }).join("\n").replace(/\n{3,}/g, "\n\n");
   }
 
   protectedBlocks.forEach((blk, idx) => {
@@ -1731,6 +1780,11 @@ async function sendChat(msg, approvedTools = []) {
 
     const ap = (finalDone && finalDone.approval_needed) || approvalEvt;
     if (ap) showApprovalPrompt(ap);
+    if (finalDone && finalDone.chats_view) {
+      renderChatsView(finalDone.chats_view, { loadMessages: false });
+    } else {
+      refreshChats({ loadMessages: false }).catch(() => {});
+    }
   } catch (err) {
     if (err.name === "AbortError") toast("Request cancelled.", "err");
     else if (err && err.message === "Failed to fetch") {
@@ -1778,15 +1832,189 @@ document.getElementById("chat-form").addEventListener("submit", async (e) => {
   }
 });
 
-function startNewChatSession() {
+function renderChatMessages(msgs) {
   chatHistory = [];
+  const log = document.getElementById("chat-log");
+  log.innerHTML = "";
+  const list = Array.isArray(msgs) ? msgs : [];
+  if (!list.length) {
+    renderChatWelcome();
+  } else {
+    list.forEach(item => {
+      chatHistory.push({
+        who: item.who || "user",
+        text: item.text || "",
+        metaText: item.metaText || "",
+        userPrompt: item.userPrompt || "",
+      });
+      createBubbleElement(item.who || "user", item.text || "", item.metaText || "", item.userPrompt || "");
+    });
+  }
   saveChatSession();
-  document.getElementById("chat-approval").style.display = "none";
-  renderChatWelcome();
-  activateTab("chat");
 }
+
+function hideChatSummaryPrompt() {
+  const box = document.getElementById("chat-summary-prompt");
+  if (!box) return;
+  box.style.display = "none";
+  box.innerHTML = "";
+}
+
+function showChatSummaryPrompt(summaryObj, headingText) {
+  const box = document.getElementById("chat-summary-prompt");
+  if (!box || !summaryObj) return;
+  box.innerHTML = "";
+  const top = document.createElement("div");
+  top.style.display = "flex"; top.style.justifyContent = "space-between"; top.style.alignItems = "center"; top.style.gap = "8px";
+  const title = document.createElement("strong");
+  title.textContent = (headingText || "Chat Summary") + ": " + (summaryObj.title || summaryObj.id);
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button"; dismissBtn.className = "btn"; dismissBtn.style.padding = "2px 8px"; dismissBtn.textContent = "×";
+  dismissBtn.onclick = hideChatSummaryPrompt;
+  top.appendChild(title); top.appendChild(dismissBtn);
+
+  const body = document.createElement("div");
+  body.className = "muted"; body.style.fontSize = "0.84rem";
+  body.textContent = summaryObj.summary || "No summary generated.";
+
+  const ask = document.createElement("div");
+  ask.style.fontSize = "0.83rem";
+  ask.textContent = "Do you want to save this chat or delete it?";
+
+  const row = document.createElement("div");
+  row.className = "row";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button"; saveBtn.className = "btn good"; saveBtn.textContent = "Save Chat";
+  saveBtn.onclick = async () => {
+    saveBtn.disabled = true;
+    try {
+      const res = await apiPost("/api/chats/save", { id: summaryObj.id });
+      hideChatSummaryPrompt();
+      if (res.view) renderChatsView(res.view, { loadMessages: false });
+      toast("Chat saved: " + (summaryObj.title || summaryObj.id));
+    } catch (err) { toast(err.message, "err"); saveBtn.disabled = false; }
+  };
+  const delBtn = document.createElement("button");
+  delBtn.type = "button"; delBtn.className = "btn danger"; delBtn.textContent = "Delete Chat";
+  delBtn.onclick = async () => {
+    delBtn.disabled = true;
+    try {
+      const wasActive = summaryObj.id === activeChatId;
+      const res = await apiPost("/api/chats/delete", { id: summaryObj.id });
+      hideChatSummaryPrompt();
+      if (res.view) renderChatsView(res.view, { loadMessages: wasActive });
+      toast("Deleted chat " + (summaryObj.title || summaryObj.id));
+    } catch (err) { toast(err.message, "err"); delBtn.disabled = false; }
+  };
+  row.appendChild(saveBtn); row.appendChild(delBtn);
+  box.appendChild(top); box.appendChild(body); box.appendChild(ask); box.appendChild(row);
+  box.style.display = "flex";
+}
+
+function renderChatsView(view, opts = {}) {
+  if (!view) return;
+  cachedChatsView = view;
+  const recent = Array.isArray(view.recent) ? view.recent : [];
+  const archived = Array.isArray(view.archived) ? view.archived : [];
+  const active = view.active_chat || null;
+  if (active && active.id) activeChatId = active.id;
+
+  const badgeC = document.getElementById("badge-chats");
+  if (badgeC) badgeC.textContent = String(view.total_count || recent.length);
+
+  const listEl = document.getElementById("chat-recent-list");
+  if (listEl) {
+    listEl.innerHTML = "";
+    recent.slice(0, 3).forEach(c => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chat-item-btn" + (c.id === activeChatId ? " active" : "");
+      btn.title = (c.title || "New Chat") + " (" + (c.message_count || 0) + " msgs)";
+      const sp = document.createElement("span");
+      sp.className = "chat-item-title";
+      sp.textContent = c.title || "New Chat";
+      btn.appendChild(sp);
+      if (c.saved) {
+        const tag = document.createElement("span");
+        tag.className = "chat-item-tag";
+        tag.textContent = "Saved";
+        btn.appendChild(tag);
+      }
+      btn.onclick = () => switchToChat(c.id);
+      listEl.appendChild(btn);
+    });
+  }
+
+  const archEl = document.getElementById("chat-archived-row");
+  if (archEl) {
+    archEl.innerHTML = "";
+    if (archived.length > 0) {
+      const det = document.createElement("details");
+      const sum = document.createElement("summary");
+      sum.textContent = archived.length + " compressed older chat(s) (.gz)";
+      det.appendChild(sum);
+      archived.forEach(c => {
+        const ab = document.createElement("button");
+        ab.type = "button"; ab.className = "chat-item-btn";
+        const sp = document.createElement("span");
+        sp.className = "chat-item-title";
+        sp.textContent = (c.title || "Chat") + (c.saved ? " ★" : "");
+        ab.appendChild(sp);
+        ab.onclick = () => switchToChat(c.id);
+        det.appendChild(ab);
+      });
+      archEl.appendChild(det);
+    }
+  }
+
+  if (opts.loadMessages && active) {
+    renderChatMessages(active.messages || []);
+  }
+}
+
+async function refreshChats(opts = {}) {
+  try {
+    const view = await apiGet("/api/chats");
+    renderChatsView(view, opts);
+  } catch (e) {}
+}
+
+async function switchToChat(chatId) {
+  try {
+    const res = await apiPost("/api/chats/switch", { id: chatId });
+    document.getElementById("chat-approval").style.display = "none";
+    hideChatSummaryPrompt();
+    if (res.view) renderChatsView(res.view, { loadMessages: true });
+    activateTab("chat");
+  } catch (err) { toast(err.message, "err"); }
+}
+
+async function startNewChatSession() {
+  try {
+    const res = await apiPost("/api/chats/new", {});
+    document.getElementById("chat-approval").style.display = "none";
+    if (res.view) renderChatsView(res.view, { loadMessages: true });
+    else renderChatMessages([]);
+    if (res.previous_summary) {
+      showChatSummaryPrompt(res.previous_summary, "Previous Chat Summary");
+    } else {
+      hideChatSummaryPrompt();
+    }
+    activateTab("chat");
+  } catch (err) { toast(err.message, "err"); }
+}
+
+async function finishCurrentChat() {
+  try {
+    const res = await apiPost("/api/chats/finish", { id: activeChatId });
+    if (res.view) renderChatsView(res.view, { loadMessages: false });
+    if (res.summary) showChatSummaryPrompt(res.summary, "Finished Chat Summary");
+  } catch (err) { toast(err.message, "err"); }
+}
+
 document.getElementById("btn-new-chat").addEventListener("click", startNewChatSession);
 document.getElementById("btn-side-new-chat").addEventListener("click", startNewChatSession);
+document.getElementById("btn-end-chat").addEventListener("click", finishCurrentChat);
 
 document.getElementById("account-create-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -2313,19 +2541,10 @@ document.getElementById("btn-clear-reports").addEventListener("click", async () 
 });
 
 (async () => {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem(CHAT_STORAGE_KEY) || "[]");
-    if (Array.isArray(saved) && saved.length) {
-      chatHistory = saved;
-      saved.forEach(item => createBubbleElement(item.who, item.text, item.metaText || "", item.userPrompt || ""));
-    } else {
-      renderChatWelcome();
-    }
-  } catch (e) { renderChatWelcome(); }
-
   await Promise.all([
     refreshHealthAndSetup(),
     refreshAccounts(),
+    refreshChats({ loadMessages: true }),
     refreshCatalog(),
     refreshTools(),
   ]);

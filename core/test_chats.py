@@ -1,0 +1,232 @@
+"""Tests for multi-chat persistence, max-3 recent + gzip compression, summaries, CLI /chats, Web API, and math cleanup."""
+
+from __future__ import annotations
+
+import contextlib
+import gzip
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import threading
+import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import patch
+
+from core.chats import RECENT_VISIBLE_LIMIT, ChatStore
+from core.subsystem_commands import handle_subsystem_command
+from core.ui.server import BaxxUIApp, make_handler
+
+
+class MultiChatTests(unittest.TestCase):
+    def _isolated_env(self, ws: Path) -> dict[str, str]:
+        return {
+            "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+            "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+            "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+        }
+
+    def test_chat_store_preserves_history_compresses_over_3_and_summarizes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cs = ChatStore(chats_dir=Path(tmp) / "chats")
+            ids: list[str] = []
+
+            # Create 5 distinct chats cleanly via append_turn + start_new_chat
+            for i in range(1, 6):
+                active = cs.get_active_chat()
+                if i == 1:
+                    cid = active["id"]
+                else:
+                    cid = active["id"]
+                cs.append_turn(f"Question {i} about topic {i}", f"Detailed answer {i} for user.")
+                ids.append(cid)
+                if i < 5:
+                    new_chat, prev_summary = cs.start_new_chat()
+                    self.assertIsNotNone(prev_summary)
+                    self.assertEqual(prev_summary["id"], cid)
+                    self.assertIn("Exchanges:", prev_summary["summary"])
+                    self.assertIn(f"Question {i}", prev_summary["summary"])
+                    self.assertNotEqual(new_chat["id"], cid)
+
+            view = cs.list_view()
+            self.assertEqual(view["total_count"], 5)
+            self.assertEqual(len(view["recent"]), RECENT_VISIBLE_LIMIT)
+            self.assertEqual(len(view["recent"]), 3)
+            self.assertEqual(view["archived_count"], 2)
+
+            # Previous chats are never auto-deleted; newest 3 are raw .json, oldest 2 are .json.gz
+            for c in view["recent"]:
+                raw_p = cs.chats_dir / f"{c['id']}.json"
+                gz_p = cs.chats_dir / f"{c['id']}.json.gz"
+                self.assertTrue(raw_p.exists())
+                self.assertFalse(gz_p.exists())
+                self.assertFalse(c["compressed"])
+
+            for c in view["archived"]:
+                raw_p = cs.chats_dir / f"{c['id']}.json"
+                gz_p = cs.chats_dir / f"{c['id']}.json.gz"
+                self.assertFalse(raw_p.exists())
+                self.assertTrue(gz_p.exists())
+                self.assertTrue(c["compressed"])
+                self.assertEqual(stat.S_IMODE(gz_p.stat().st_mode), 0o600)
+                with gzip.open(gz_p, "rt", encoding="utf-8") as fh:
+                    payload = json.load(fh)
+                self.assertEqual(len(payload["messages"]), 2)
+
+            # Switching back to oldest compressed chat decompresses and preserves messages
+            oldest_id = view["archived"][-1]["id"]
+            reopened = cs.switch_chat(oldest_id)
+            self.assertEqual(reopened["id"], oldest_id)
+            self.assertEqual(len(reopened["messages"]), 2)
+            self.assertIn("Question 1", reopened["messages"][0]["text"])
+
+            # Explicit save & delete choices
+            saved = cs.save_chat(oldest_id)
+            self.assertTrue(saved["saved"])
+            target_del = view["recent"][1]["id"]
+            self.assertTrue(cs.delete_chat(target_del))
+            self.assertEqual(cs.list_view()["total_count"], 4)
+
+    def test_cli_chats_command_and_account_isolation(self):
+        from baxx import Baxx
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            with patch.dict(os.environ, self._isolated_env(ws)):
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    out = io.StringIO()
+                    with contextlib.redirect_stdout(out):
+                        b.handle("2 + 3")
+                        first_id = b.chat_store.get_active_chat()["id"]
+                        self.assertTrue(handle_subsystem_command(b, "/chats new"))
+                        b.handle("6 * 7")
+                        second_id = b.chat_store.get_active_chat()["id"]
+                        self.assertNotEqual(first_id, second_id)
+                        self.assertTrue(handle_subsystem_command(b, "/chats list"))
+                        self.assertTrue(handle_subsystem_command(b, f"/chats save {first_id}"))
+                        self.assertTrue(handle_subsystem_command(b, f"/chats finish {second_id}"))
+                        self.assertTrue(handle_subsystem_command(b, f"/chats use {first_id}"))
+                        self.assertTrue(handle_subsystem_command(b, f"/chats delete {second_id}"))
+
+                    txt = out.getvalue()
+                    self.assertIn("Previous chat ended:", txt)
+                    self.assertIn("Saved chat", txt)
+                    self.assertIn("Chat Summary", txt)
+                    self.assertIn(f"Deleted chat {second_id}", txt)
+                    self.assertTrue(b.chat_store.get_chat(first_id)["saved"])
+
+                    # Switch to a new account: chats must not mix across accounts
+                    acct2 = b.account_manager.create_account("Work")
+                    b.switch_account(acct2.id)
+                    acct2_view = b.chat_store.list_view()
+                    self.assertEqual(acct2_view["total_count"], 1)
+                    self.assertNotEqual(acct2_view["active_id"], first_id)
+                    self.assertEqual(len(acct2_view["active_chat"]["messages"]), 0)
+                finally:
+                    b.shutdown()
+
+    def test_web_ui_chats_endpoints_and_math_humanizer(self):
+        from baxx import Baxx
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            with patch.dict(os.environ, self._isolated_env(ws)):
+                b = Baxx()
+                b.quiet_telemetry = True
+                app = BaxxUIApp(baxx=b)
+                srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+                t = threading.Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                base = f"http://127.0.0.1:{srv.server_port}"
+                try:
+                    def _get(path: str) -> dict:
+                        with urllib.request.urlopen(base + path, timeout=5) as resp:
+                            return json.loads(resp.read().decode("utf-8"))
+
+                    def _post(path: str, payload: dict) -> dict:
+                        req = urllib.request.Request(
+                            base + path,
+                            data=json.dumps(payload).encode("utf-8"),
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/json",
+                                "X-Baxx-CSRF": app.csrf_token,
+                            },
+                        )
+                        with urllib.request.urlopen(req, timeout=5) as resp:
+                            return json.loads(resp.read().decode("utf-8"))
+
+                    # Send turns across multiple chats via /api/chat and /api/chats/*
+                    r1 = _post("/api/chat", {"message": "11 + 22"})
+                    self.assertTrue(r1["ok"])
+                    c1 = r1["active_chat_id"]
+
+                    r_new = _post("/api/chats/new", {})
+                    self.assertTrue(r_new["ok"])
+                    self.assertIsNotNone(r_new["previous_summary"])
+                    self.assertEqual(r_new["previous_summary"]["id"], c1)
+
+                    r2 = _post("/api/chat", {"message": "9 * 9"})
+                    c2 = r2["active_chat_id"]
+                    self.assertNotEqual(c1, c2)
+
+                    # Previous chat data still exists
+                    prev_fetched = _get(f"/api/chats?id={c1}")["chat"]
+                    self.assertEqual(len(prev_fetched["messages"]), 2)
+
+                    # Save c1, finish & delete c2
+                    res_save = _post("/api/chats/save", {"id": c1})
+                    self.assertTrue(res_save["chat"]["saved"])
+                    res_fin = _post("/api/chats/finish", {"id": c2})
+                    self.assertIn("summary", res_fin["summary"])
+                    res_del = _post("/api/chats/delete", {"id": c2})
+                    self.assertTrue(res_del["deleted"])
+
+                    html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+                    self.assertIn("Recent Chats (Max 3)", html)
+                    self.assertIn("End Chat &amp; Summarize", html)
+                    self.assertIn("id=\"chat-summary-prompt\"", html)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+                    b.shutdown()
+
+        node = shutil.which("node")
+        if node:
+            html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+            m_seg = re.search(r"function humanizeMathSegment\(s\) \{[\s\S]*?\n\}", html)
+            m_md = re.search(r"function humanizeMathMarkdown\(rawText\) \{[\s\S]*?\n\}", html)
+            self.assertIsNotNone(m_seg)
+            self.assertIsNotNone(m_md)
+            sample = (
+                "1. Identify coefficients\n"
+                "2. Formula:\n\n"
+                " x = (-b ± √(b² - 4ac)) / (2a)\n"
+                "   \\]\n\n"
+                "3. Result:\n"
+                "\\[\n"
+                " x_1 = \\frac{5 + 1}{2} = 3\n"
+                "\\]\n"
+            )
+            script = (
+                m_seg.group(0) + "\n" + m_md.group(0) + "\n"
+                f"const out = humanizeMathMarkdown({json.dumps(sample)});\n"
+                "process.stdout.write(out);\n"
+            )
+            out = subprocess.check_output([node, "-e", script], text=True)
+            for stray in ("\\]", "\\[", "\\)", "\\("):
+                self.assertNotIn(stray, out)
+            self.assertIn("(5 + 1) / 2", out)
+            self.assertIn("x₁", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

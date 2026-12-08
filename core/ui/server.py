@@ -101,6 +101,7 @@ class BaxxUIApp:
         self.baxx = baxx
         self._fixed_installer = installer
         self._account_installers: dict[str, RepoInstaller] = {}
+        self._account_chats: dict[str, Any] = {}
         self.csrf_token = secrets.token_urlsafe(24)
         self.last_activity = time.monotonic()
         self.httpd: ThreadingHTTPServer | None = None
@@ -164,6 +165,8 @@ class BaxxUIApp:
             "active_account": self._serialize_account(active_acct),
             "accounts_count": len(self.accounts.list_accounts()),
             "reports_count": len(self.reports.list_reports(limit=100)),
+            "active_chat_id": self.chats.get_active_chat()["id"],
+            "chats_count": self.chats.list_view().get("total_count", 1),
             "persona": persona_mgr.state.to_dict() if persona_mgr is not None else None,
             "mcp_servers": mcp_list,
             "tools_summary": tools_summary,
@@ -278,6 +281,24 @@ class BaxxUIApp:
             if self.baxx is not None:
                 self.baxx.report_manager = rm
         return rm
+
+    @property
+    def chats(self):
+        cs = getattr(self.baxx, "chat_store", None)
+        if cs is not None:
+            return cs
+        paths = self.account_paths
+        cs = self._account_chats.get(paths.account_id)
+        if cs is None:
+            from core.chats import ChatStore
+            cs = ChatStore(chats_dir=paths.chats_dir)
+            self._account_chats[paths.account_id] = cs
+            if self.baxx is not None:
+                try:
+                    self.baxx.chat_store = cs
+                except Exception:
+                    pass
+        return cs
 
     def _serialize_account(self, acct) -> dict[str, Any]:
         d = dict(acct) if isinstance(acct, dict) else asdict(acct)
@@ -402,6 +423,7 @@ def make_handler(app: BaxxUIApp):
             with app._chat_lock:
                 prev_quiet = getattr(app.baxx, "quiet_telemetry", False)
                 prev_web_ui = getattr(app.baxx, "_in_web_ui", False)
+                prev_suppress_chat = getattr(app.baxx, "_suppress_chat_store", False)
                 pol = app.pol
                 prev_confirm = getattr(pol, "confirm_interactive", None) if pol else None
                 rt = getattr(app.baxx, "runtime", None)
@@ -479,6 +501,7 @@ def make_handler(app: BaxxUIApp):
                     _emit("status", {"phase": "routing", "message": "Analyzing prompt & tools…"})
                     app.baxx.quiet_telemetry = True
                     app.baxx._in_web_ui = True
+                    app.baxx._suppress_chat_store = True
                     if pol is not None and prev_confirm is not None:
                         pol.confirm_interactive = _web_confirm
                     if emit is not None and prev_rt_start is not None:
@@ -495,6 +518,7 @@ def make_handler(app: BaxxUIApp):
                 finally:
                     app.baxx.quiet_telemetry = prev_quiet
                     app.baxx._in_web_ui = prev_web_ui
+                    app.baxx._suppress_chat_store = prev_suppress_chat
                     if pol is not None and prev_confirm is not None:
                         pol.confirm_interactive = prev_confirm
                     if rt is not None and prev_rt_start is not None:
@@ -512,14 +536,29 @@ def make_handler(app: BaxxUIApp):
             active = app.accounts.get_active()
             last_trace = getattr(app.baxx, "_last_turn_trace", None)
             tel_summary = last_trace.get("telemetry") if isinstance(last_trace, dict) else None
+            duration_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            meta_text = f"Baxx • {active.name} • {int(round(duration_ms))} ms"
+            saved_chat = None
+            if pending_approval is None:
+                try:
+                    saved_chat = app.chats.append_turn(
+                        msg,
+                        raw_reply or "(done)",
+                        meta_text=meta_text,
+                    )
+                except Exception:
+                    saved_chat = None
             app.notify_change()
             return {
                 "ok": True,
                 "reply": raw_reply or "(done)",
                 "approval_needed": pending_approval,
                 "active_account": app._serialize_account(active),
+                "active_chat_id": saved_chat["id"] if saved_chat else app.chats.get_active_chat()["id"],
+                "active_chat_title": saved_chat.get("title", "New Chat") if saved_chat else None,
+                "chats_view": app.chats.list_view(),
                 "telemetry": tel_summary,
-                "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                "duration_ms": duration_ms,
             }
 
         def _send_html(self, html_bytes: bytes, status: int = HTTPStatus.OK) -> None:
@@ -712,6 +751,21 @@ def make_handler(app: BaxxUIApp):
                         "valid_tones": list(VALID_TONES),
                         "valid_expressiveness": list(VALID_EXPRESSIVENESS),
                     })
+                    return
+
+                if path == "/api/chats":
+                    qs = parse_qs(urlparse(self.path).query)
+                    cid = (qs.get("id") or [""])[0].strip()
+                    cs = app.chats
+                    if cid:
+                        try:
+                            chat = cs.get_chat(cid)
+                        except KeyError as exc:
+                            self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                            return
+                        self._send_json({"ok": True, "chat": chat})
+                        return
+                    self._send_json({"ok": True, **cs.list_view()})
                     return
 
                 if path == "/api/reports":
@@ -997,6 +1051,72 @@ def make_handler(app: BaxxUIApp):
                         return
                     active = app.switch_account(app.accounts.get_active().id)
                     self._send_json({"ok": True, "deleted": deleted, "active_id": active.id})
+                    return
+
+                if path == "/api/chats/new":
+                    cs = app.chats
+                    new_chat, prev_summary = cs.start_new_chat()
+                    if hasattr(app.baxx, "sync_conversation_from_chat"):
+                        app.baxx.sync_conversation_from_chat([])
+                    app.notify_change()
+                    self._send_json({
+                        "ok": True,
+                        "active_chat": new_chat,
+                        "previous_summary": prev_summary,
+                        "view": cs.list_view(),
+                    })
+                    return
+
+                if path == "/api/chats/switch":
+                    cid = str(data.get("id") or "").strip()
+                    cs = app.chats
+                    try:
+                        chat = cs.switch_chat(cid)
+                    except KeyError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                        return
+                    if hasattr(app.baxx, "sync_conversation_from_chat"):
+                        app.baxx.sync_conversation_from_chat(chat.get("messages") or [])
+                    app.notify_change()
+                    self._send_json({"ok": True, "chat": chat, "view": cs.list_view()})
+                    return
+
+                if path == "/api/chats/finish":
+                    cid = str(data.get("id") or "").strip() or None
+                    cs = app.chats
+                    try:
+                        summary = cs.summarize_chat(cid)
+                    except KeyError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                        return
+                    app.notify_change()
+                    self._send_json({"ok": True, "summary": summary, "view": cs.list_view()})
+                    return
+
+                if path == "/api/chats/save":
+                    cs = app.chats
+                    cid = str(data.get("id") or "").strip() or cs.get_active_chat()["id"]
+                    try:
+                        saved = cs.save_chat(cid)
+                    except KeyError as exc:
+                        self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
+                        return
+                    app.notify_change()
+                    self._send_json({"ok": True, "chat": saved, "view": cs.list_view()})
+                    return
+
+                if path == "/api/chats/delete":
+                    cs = app.chats
+                    cid = str(data.get("id") or "").strip() or cs.get_active_chat()["id"]
+                    deleted = cs.delete_chat(cid)
+                    if not deleted:
+                        self._send_json({"error": f"Chat {cid!r} not found."}, HTTPStatus.NOT_FOUND)
+                        return
+                    active = cs.get_active_chat()
+                    if hasattr(app.baxx, "sync_conversation_from_chat"):
+                        app.baxx.sync_conversation_from_chat(active.get("messages") or [])
+                    app.notify_change()
+                    self._send_json({"ok": True, "deleted": True, "active_chat": active, "view": cs.list_view()})
                     return
 
                 if path == "/api/reports":

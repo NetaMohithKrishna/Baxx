@@ -199,7 +199,33 @@ class Baxx:
             else paths.reports_file
         )
         self.report_manager = ReportManager(path=reports_path)
+
+        from core.chats import ChatStore
+        chats_path = (
+            Path(os.environ["BAXX_CHATS_DIR"])
+            if (acct.id == "account_1" and os.environ.get("BAXX_CHATS_DIR"))
+            else paths.chats_dir
+        )
+        self.chat_store = ChatStore(chats_dir=chats_path)
+        self.chat_store.get_active_chat()
         return acct
+
+    def sync_conversation_from_chat(self, messages: list[dict] | None = None) -> None:
+        """Replace in-memory short-term conversation with messages from a stored chat."""
+        if not hasattr(self, "conversation") or self.conversation is None:
+            return
+        self.conversation.clear()
+        for item in messages or []:
+            if not isinstance(item, dict):
+                continue
+            who = str(item.get("who") or "").strip().lower()
+            text = str(item.get("text") or "").strip()
+            if not text:
+                continue
+            if who == "user":
+                self.conversation.add_user(text)
+            elif who in ("baxx", "assistant"):
+                self.conversation.add_assistant(text)
 
     def report_last(
         self,
@@ -2158,6 +2184,14 @@ class Baxx:
             assistant,
         )
 
+        if not getattr(self, "_suppress_chat_store", False):
+            cs = getattr(self, "chat_store", None)
+            if cs is not None:
+                try:
+                    cs.append_turn(str(user or ""), str(assistant or ""))
+                except Exception:
+                    pass
+
     # ==================================================
     # MEMORY
     # ==================================================
@@ -2582,6 +2616,7 @@ Integrations & Management:
 
 Memory & Accounts:
   /account [list|use|create|rename|delete]  Manage isolated user accounts
+  /chats [list|new|use|finish|save|delete]  Manage multi-chats, compression & summaries
   /report [note|list|show|clear]    Store or inspect debug reports for incorrect/error turns
   /memory                           Show current memory state
   /persona [tone|express|name|city|reset]  View or customize Baxx persona & preferences

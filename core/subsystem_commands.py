@@ -43,6 +43,8 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/ui":         _cmd_ui,
         "/account":    _cmd_account,
         "/accounts":   _cmd_account,
+        "/chat":       _cmd_chats,
+        "/chats":      _cmd_chats,
         "/persona":    _cmd_persona,
         "/report":     _cmd_report,
         "/reports":    _cmd_report,
@@ -967,5 +969,87 @@ def _cmd_report(baxx, rest: str):
         print(f"  Tools / MCP Active : {len([t for t in saved.get('tools', []) if t.get('active')])} active tools, {len([m for m in saved.get('mcp_servers', []) if m.get('enabled')])} enabled MCP servers")
         print(f"  Telemetry          : {tel.get('total_tokens', 0)} tokens, {tel.get('total_time_ms', 0)} ms")
         print(f"  Stored at          : {rm.path}")
+    print()
+
+
+def _cmd_chats(baxx, rest):
+    """CLI handler for /chats [list|new|use|finish|save|delete]."""
+    from core.chats import ChatStore
+
+    cs = getattr(baxx, "chat_store", None)
+    if cs is None:
+        paths = getattr(baxx, "account_paths", None)
+        cs = ChatStore(chats_dir=paths.chats_dir if paths else None)
+        baxx.chat_store = cs
+
+    text = (rest or "").strip()
+    parts = text.split(maxsplit=1) if text else []
+    action = parts[0].lower() if parts else "list"
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    print()
+    if action in ("list", "ls", ""):
+        view = cs.list_view()
+        active_id = view["active_id"]
+        recent = view["recent"]
+        archived = view["archived"]
+        print(f"  Recent Chats (showing up to {len(recent)} / 3 latest):")
+        for c in recent:
+            mark = "*" if c["id"] == active_id else " "
+            saved = " [saved]" if c.get("saved") else ""
+            print(f"  {mark} {c['id']}  {c.get('title', 'New Chat')} ({c.get('message_count', 0)} msgs){saved}")
+        if archived:
+            print(f"  Archived (gzip compressed to save space): {len(archived)} older chat(s)")
+            for c in archived[:10]:
+                saved = " [saved]" if c.get("saved") else ""
+                print(f"    - {c['id']}  {c.get('title', 'Chat')} ({c.get('message_count', 0)} msgs, .json.gz){saved}")
+    elif action in ("new", "create", "start"):
+        new_chat, prev_summary = cs.start_new_chat()
+        if hasattr(baxx, "sync_conversation_from_chat"):
+            baxx.sync_conversation_from_chat([])
+        if prev_summary:
+            print(f"  Previous chat ended: {prev_summary['id']} — {prev_summary.get('title')}")
+            print(f"  Summary: {prev_summary.get('summary')}")
+            print(f"  Keep or remove it? Run `/chats save {prev_summary['id']}` or `/chats delete {prev_summary['id']}`.")
+        print(f"  Active chat: {new_chat['id']} ({new_chat.get('title', 'New Chat')})")
+    elif action in ("use", "switch", "open"):
+        if not arg:
+            print("  Usage: /chats use <chat_id>")
+        else:
+            try:
+                chat = cs.switch_chat(arg)
+                if hasattr(baxx, "sync_conversation_from_chat"):
+                    baxx.sync_conversation_from_chat(chat.get("messages") or [])
+                print(f"  Switched to chat {chat['id']}: {chat.get('title')} ({len(chat.get('messages') or [])} msgs)")
+            except KeyError as exc:
+                print(f"  {exc}")
+    elif action in ("finish", "end", "summary", "summarize"):
+        target = arg or cs.get_active_chat()["id"]
+        try:
+            summ = cs.summarize_chat(target)
+            print(f"  Chat Summary ({summ['id']} — {summ.get('title')}):")
+            print(f"  {summ.get('summary')}")
+            print(f"  Choose: `/chats save {summ['id']}` to save, or `/chats delete {summ['id']}` to delete.")
+        except KeyError as exc:
+            print(f"  {exc}")
+    elif action in ("save", "keep"):
+        target = arg or cs.get_active_chat()["id"]
+        try:
+            saved = cs.save_chat(target)
+            print(f"  Saved chat {saved['id']}: {saved.get('title')}")
+        except KeyError as exc:
+            print(f"  {exc}")
+    elif action in ("delete", "del", "rm", "remove"):
+        target = arg or cs.get_active_chat()["id"]
+        ok = cs.delete_chat(target)
+        if ok:
+            active = cs.get_active_chat()
+            if hasattr(baxx, "sync_conversation_from_chat"):
+                baxx.sync_conversation_from_chat(active.get("messages") or [])
+            print(f"  Deleted chat {target}. Active chat is now {active['id']}.")
+        else:
+            print(f"  Chat {target!r} not found.")
+    else:
+        print("  Usage: /chats [list | new | use <id> | finish [id] | save [id] | delete [id]]")
     print()
 
