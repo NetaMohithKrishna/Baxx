@@ -47,12 +47,11 @@ RULES:
 - Use "fix" when the request explicitly says "the test expects",
   "so the test passes", "the test fails", or otherwise references an
   existing failing test. The executor uses cloud-first for fix items.
-- Use "code" to create or modify implementation files.
+- Use "code" to create or modify implementation files. Keep a single-file script or small CLI app/game in ONE cohesive "code" item (do not split one small file across 3 items).
 - Use "test" to add or run verification tests.
 - Use "fix" only to repair a bug in existing code.
 - Use "info" for pure question-answering (no files touched).
 - Use "ask_user" when the request is too vague to act on.
-- Never combine multiple actions in one item.
 - Never include "delete", "remove", "wipe", or "drop" in a code item.
 
 EXAMPLES:
@@ -62,6 +61,13 @@ Output:
 {{"items": [
   {{"description": "Add factorial(n) to math_ops.py", "kind": "code"}},
   {{"description": "Add test_factorial to test_math_ops.py", "kind": "test"}}
+]}}
+
+User: "Create a tic tac toe game that can run on terminal"
+Output:
+{{"items": [
+  {{"description": "Implement playable terminal Tic Tac Toe game in main.py", "kind": "code"}},
+  {{"description": "Write unit tests for main.py in test_main.py", "kind": "test"}}
 ]}}
 
 User: "What is llama.cpp?"

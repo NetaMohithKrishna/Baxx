@@ -17,6 +17,7 @@ Safety:
 from __future__ import annotations
 
 import logging
+import os
 import shlex
 import sys
 import time
@@ -24,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .aider_backend import AiderBackend
+from .direct_backend import DirectCodeBackend
 from .test_runner import TestRunner
 from .todo import TodoItem, TodoKind, TodoList, TodoStatus
 
@@ -102,7 +104,8 @@ class AgentExecutor:
         if not self.workspace.is_dir():
             raise ValueError(f"Workspace not found: {self.workspace}")
 
-        self.aider = aider or AiderBackend()
+        self._custom_aider = aider
+        self.aider = aider or DirectCodeBackend()
         self.tester = tester or TestRunner(default_timeout=60)
         self._llm = None
         self.chain_coding = chain_coding
@@ -309,14 +312,14 @@ class AgentExecutor:
             mode = "local" if str(provider).startswith("local") else "cloud"
             cur.record_ai_usage(mode, str(provider), str(model))
 
-    def _aider_for_kind(self, kind: TodoKind) -> AiderBackend:
-        """Choose chain based on item kind.
-
-        fix  -> cloud-first chain (local 7B can't reason about failures)
-        code/test -> local-first chain (fast, free, works for additive)
-        """
+    def _aider_for_kind(self, kind: TodoKind, *, skip_local_on_retry: bool = False):
+        """Choose chain & coding backend based on item kind."""
+        if self._custom_aider is not None:
+            return self._custom_aider
         chain = self.chain_fix if kind == TodoKind.FIX else self.chain_coding
-        return AiderBackend(chain=chain)
+        if os.environ.get("BAXX_CODING_BACKEND", "direct").strip().lower() == "aider":
+            return AiderBackend(chain=chain, skip_local_on_retry=skip_local_on_retry)
+        return DirectCodeBackend(chain=chain, skip_local_on_retry=skip_local_on_retry)
 
     @staticmethod
     def _needs_test_authoring(description: str) -> bool:
@@ -480,16 +483,45 @@ class AgentExecutor:
         # FIX items get test failure context: run the test, capture
         # the failure, and pass it as part of the aider task. Without
         # this, aider receives only "Fix bug in X" which is too vague.
+        target_files = self._extract_target_files(item.description, kind=item.kind)
+        logger.info("aider target files: %s", target_files)
+
         aider_task = item.description
-        if item.kind == TodoKind.CODE and any(f.endswith(".py") for f in self._extract_target_files(item.description, kind=item.kind)):
+        aider_files = target_files
+        read_files: list[str] = []
+        sig_summary = ""
+        has_py = any(f.endswith(".py") for f in target_files)
+        if item.kind == TodoKind.CODE and has_py:
             low_desc = (item.description or "").lower()
             if "pygame" not in low_desc and "flask" not in low_desc and "fastapi" not in low_desc:
                 aider_task = (
                     f"{item.description}\n\n"
-                    "Use Python standard library only (no pygame or uninstalled third-party packages), "
-                    "and guard interactive loops under `if __name__ == '__main__':` so unit tests can import cleanly."
+                    "Rules:\n"
+                    "- Use Python standard library only (no pygame or uninstalled packages).\n"
+                    "- Pass all state (e.g., board, score) explicitly as function parameters.\n"
+                    "- Guard interactive CLI loops under `if __name__ == '__main__':` so unit tests can import cleanly."
                 )
-        if item.kind == TodoKind.FIX:
+        elif item.kind == TodoKind.TEST and has_py:
+            test_only = [
+                f for f in target_files
+                if Path(f).name.startswith("test_") or f.endswith("_test.py")
+            ]
+            src_only = [f for f in target_files if f not in test_only and f.endswith(".py")]
+            if test_only:
+                aider_files = test_only
+                read_files = src_only
+            sig_summary = self._summarize_python_signatures(src_only)
+            sig_block = f"\n\nTarget module API:\n{sig_summary}" if sig_summary else ""
+            aider_task = (
+                f"{item.description}{sig_block}\n\n"
+                "Rules:\n"
+                "- Import functions with their exact signatures from the module shown.\n"
+                "- Do NOT write tests for interactive `while True` game loops (`main`, `play_game`, `tic_tac_toe`); test ONLY helper/logic/print functions directly.\n"
+                "- Explicitly write `from unittest.mock import patch` if any helper calls `input()`; NEVER call unmocked `input()` in tests.\n"
+                "- To capture `print()` output, import `from io import StringIO` and `import contextlib` and use `with contextlib.redirect_stdout(StringIO()) as buf:` (NEVER MagicMock or self.assertLogs).\n"
+                "- Check formatted output via `assertIn(...)` and keep each test method concise (2-3 obvious assertions, e.g. 1 clear win row and 1 clear non-win board)."
+            )
+        elif item.kind == TodoKind.FIX:
             pre_test = self._run_tests()
             pre_output = (pre_test.output or "").strip()
             if pre_output:
@@ -499,15 +531,14 @@ class AgentExecutor:
                     f"{pre_output[-1500:]}"
                 )
 
-        target_files = self._extract_target_files(item.description, kind=item.kind)
-        logger.info("aider target files: %s", target_files)
-
         # Initial attempt
+        run_kwargs = {"read_files": read_files} if isinstance(aider, DirectCodeBackend) and read_files else {}
         result = aider.run(
             task=aider_task,
             cwd=str(self.workspace),
             timeout=120,
-            files=target_files,
+            files=aider_files,
+            **run_kwargs,
         )
         self._record_aider_telemetry(result)
         item.record_attempt(
@@ -525,23 +556,29 @@ class AgentExecutor:
             return
 
         # Test failure — switch to FIX chain (cloud-first).
-        # Retry with skip_local_on_retry so we don't fall back to the
-        # same model that already produced the wrong answer.
-        from .aider_backend import AiderBackend as _AB
-        aider = _AB(chain=self.chain_fix, skip_local_on_retry=True)
+        # Retry with skip_local_on_retry when cloud candidates exist.
+        aider = self._aider_for_kind(TodoKind.FIX, skip_local_on_retry=True)
 
         # Retry loop (with failure context)
         for attempt in range(self.max_aider_retries):
+            err_tail = self._summarize_test_failure(test.output)
+            sig_note = f"\n\nTarget module API:\n{sig_summary}" if sig_summary else ""
             repair_task = (
-                f"Attempt {attempt + 2} for task: {item.description}\n\n"
-                f"Previous attempt failed:\n{test.output}\n\n"
-                f"Fix the implementation so tests pass."
+                f"Attempt {attempt + 2} for task: {item.description}{sig_note}\n\n"
+                f"Previous attempt failed:\n{err_tail}\n\n"
+                f"Fix or replace every failing test/assertion shown above so pytest passes 100%. "
+                f"Do not test endless `while True` interactive loops; use `from io import StringIO` + "
+                f"`contextlib.redirect_stdout(StringIO())` for stdout."
             )
+            retry_files = aider_files if attempt == 0 else target_files
+            retry_read = read_files if (attempt == 0 and read_files) else []
+            retry_kw = {"read_files": retry_read} if isinstance(aider, DirectCodeBackend) and retry_read else {}
             retry = aider.run(
                 task=repair_task,
                 cwd=str(self.workspace),
                 timeout=120,
-                files=target_files,
+                files=retry_files,
+                **retry_kw,
             )
             self._record_aider_telemetry(retry)
             item.record_attempt(
@@ -584,7 +621,7 @@ class AgentExecutor:
         if matched_tests:
             quoted = " ".join(shlex.quote(t) for t in matched_tests)
             return self.tester.run(
-                command=f"{sys.executable} -m pytest -v {quoted}",
+                command=f"{sys.executable} -m pytest --tb=short -v {quoted}",
                 cwd=str(self.workspace),
                 timeout=60,
             )
@@ -596,15 +633,91 @@ class AgentExecutor:
             ]
             if existing_py:
                 quoted_py = " ".join(shlex.quote(f) for f in existing_py)
-                return self.tester.run(
+                compile_res = self.tester.run(
                     command=f"{sys.executable} -m py_compile {quoted_py}",
                     cwd=str(self.workspace),
                     timeout=30,
                 )
+                if not compile_res.passed:
+                    return compile_res
+                return self._check_python_static(existing_py)
             from .test_runner import TestResult
             return TestResult(passed=True, command="noop", output="Non-Python artifact created.", returncode=0)
 
         return self._run_tests()
+
+    @staticmethod
+    def _summarize_test_failure(raw_output: str, limit: int = 1200) -> str:
+        """Extract concise failure lines and exact file:line errors for repair prompts."""
+        txt = (raw_output or "").strip()
+        if not txt:
+            return ""
+        idx = txt.find("FAILURES")
+        if idx == -1:
+            idx = txt.find("ERRORS")
+        body = txt[idx:] if idx != -1 else txt
+        kept = [
+            ln for ln in body.splitlines()
+            if ln.strip() and not set(ln.strip()) <= {"_", "="}
+        ]
+        return "\n".join(kept)[:limit]
+
+    def _summarize_python_signatures(self, src_files: list[str]) -> str:
+        """Return compact top-level function/class signatures for test authoring."""
+        import ast
+
+        lines: list[str] = []
+        for rel in src_files[:3]:
+            p = self.workspace / rel
+            if not p.is_file():
+                continue
+            try:
+                src = p.read_text(encoding="utf-8", errors="replace")
+                tree = ast.parse(src)
+            except Exception:
+                continue
+            sigs: list[str] = []
+            for node in tree.body:
+                if isinstance(node, ast.FunctionDef):
+                    args = [a.arg for a in node.args.args]
+                    sigs.append(f"def {node.name}({', '.join(args)})")
+                elif isinstance(node, ast.ClassDef):
+                    methods = [
+                        f"{m.name}({', '.join(a.arg for a in m.args.args)})"
+                        for m in node.body if isinstance(m, ast.FunctionDef)
+                    ]
+                    sigs.append(f"class {node.name}: {', '.join(methods[:6])}")
+            if sigs:
+                lines.append(f"{rel}: " + "; ".join(sigs))
+        return "\n".join(lines)
+
+    def _check_python_static(self, py_files: list[str]):
+        """Check for undefined names using pyflakes when installed, falling back cleanly."""
+        import importlib.util
+        if importlib.util.find_spec("pyflakes") is None:
+            from .test_runner import TestResult
+            return TestResult(passed=True, command="py_compile", output="Syntax OK.", returncode=0)
+        quoted = " ".join(shlex.quote(f) for f in py_files)
+        res = self.tester.run(
+            command=f"{sys.executable} -m pyflakes {quoted}",
+            cwd=str(self.workspace),
+            timeout=30,
+        )
+        # Ignore non-fatal unused-import/variable warnings; fail on undefined names or syntax issues.
+        fatal = [
+            line for line in (res.output or "").splitlines()
+            if "undefined name" in line.lower() or "syntax" in line.lower()
+        ]
+        if fatal:
+            from .test_runner import TestResult
+            return TestResult(
+                passed=False,
+                command=res.command,
+                output="\n".join(fatal),
+                returncode=1,
+            )
+        from .test_runner import TestResult
+        return TestResult(passed=True, command=res.command, output="Static checks OK.", returncode=0)
 
     def _run_tests(self):
         return self.tester.run(

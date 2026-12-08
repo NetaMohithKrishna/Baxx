@@ -393,6 +393,60 @@ class CanonicalNLUAllScenariosTests(unittest.TestCase):
         finally:
             b.shutdown()
 
+    def test_direct_code_backend_aider_flags_and_static_check(self):
+        from core.agents.aider_backend import AiderBackend
+        from core.agents.direct_backend import DirectCodeBackend
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            # 1. DirectCodeBackend rejects traversal & syntax errors, applies valid code
+            dc = DirectCodeBackend(chain=None)
+            blocked = dc.run("write", cwd=str(ws), files=["../../etc/passwd"])
+            self.assertFalse(blocked.ok)
+            self.assertIn("outside workspace", blocked.error or "")
+
+            with mock.patch.object(
+                DirectCodeBackend,
+                "_chat_completion",
+                return_value="```python\ndef bad(:\n```",
+            ):
+                bad_syn = dc.run("write", cwd=str(ws), files=["app.py"])
+            self.assertFalse(bad_syn.ok)
+            self.assertIn("invalid Python", bad_syn.error or "")
+            self.assertFalse((ws / "app.py").exists())
+
+            with mock.patch.object(
+                DirectCodeBackend,
+                "_chat_completion",
+                return_value="```python\ndef add(a, b):\n    return a + b\n```",
+            ):
+                good = dc.run("write add", cwd=str(ws), files=["app.py"])
+            self.assertTrue(good.ok, good.error)
+            self.assertIn("return a + b", (ws / "app.py").read_text(encoding="utf-8"))
+
+            # 2. AiderBackend includes local model-settings & --no-auto-lint, rejects token-limit output
+            settings = AiderBackend._write_model_settings(ws, "baxx-local-qwen2.5-7b", 6144, is_local=True)
+            cfg_txt = settings.read_text(encoding="utf-8")
+            self.assertIn("edit_format: whole", cfg_txt)
+            self.assertNotIn("max_tokens:", cfg_txt)
+            cmd = AiderBackend._build_aider_command("/bin/aider", "task", "baxx-local-qwen2.5-7b", settings, ["app.py"])
+            self.assertIn("--no-auto-lint", cmd)
+            self.assertIn("--no-auto-commits", cmd)
+            self.assertIn("--model-settings-file", cmd)
+
+            # 3. AgentExecutor._check_python_static catches undefined names in CODE items
+            (ws / "buggy.py").write_text("def f():\n    return missing_var + 1\n", encoding="utf-8")
+            ex = AgentExecutor(workspace=ws, dry_run=True)
+            res_buggy = ex._run_tests_for_targets(["buggy.py"], TodoKind.CODE)
+            self.assertFalse(res_buggy.passed)
+            self.assertIn("missing_var", res_buggy.output)
+
+            res_ok = ex._run_tests_for_targets(["app.py"], TodoKind.CODE)
+            self.assertTrue(res_ok.passed, res_ok.output)
+
+            summary = ex._summarize_test_failure("hdr\n=== FAILURES ===\n___ t ___\nE   AssertionError\n")
+            self.assertIn("AssertionError", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

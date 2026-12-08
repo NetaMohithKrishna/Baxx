@@ -30,9 +30,8 @@ LLM_SERVER_URL = "http://127.0.0.1:8080"
 
 LLM_COMPLETION_ENDPOINT = f"{LLM_SERVER_URL}/completion"
 
-# Keep this deliberately small initially.
-# We will benchmark different values later.
-CONTEXT_SIZE = 2048
+# Sized so multi-file coding/repair prompts fit without truncating.
+CONTEXT_SIZE = 6144
 
 # Maximum generated tokens for a normal response.
 MAX_TOKENS = 256

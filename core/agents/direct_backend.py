@@ -1,0 +1,387 @@
+"""Lightweight direct LLM coding backend (no Aider/subprocess overhead).
+
+Calls Baxx's resolved provider `/chat/completions` endpoint directly with a
+minimal surgical prompt, validates target paths within the workspace, checks
+Python syntax via `ast.parse`, and applies updated files cleanly.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from .base import AgentBackend, AgentResult
+
+
+_FILE_BLOCK_RE = re.compile(
+    r"(?:^|\n)#{1,4}\s*FILE:\s*([^\n`]+?)\s*\n```[A-Za-z0-9_+-]*\n(.*?)```",
+    re.S,
+)
+_ANY_FENCE_RE = re.compile(r"```(?:[A-Za-z0-9_+-]+)?\s*\n(.*?)```", re.S)
+
+
+class DirectCodeBackend(AgentBackend):
+    """Low-overhead coding backend using direct OpenAI-compatible chat calls."""
+
+    name = "direct"
+
+    def __init__(
+        self,
+        chain: str | None = "coding",
+        per_candidate_timeout: int = 120,
+        skip_local_on_retry: bool = False,
+    ) -> None:
+        self.chain = chain
+        self.per_candidate_timeout = per_candidate_timeout
+        self.skip_local_on_retry = skip_local_on_retry
+        self._resolver = None
+
+    def available(self) -> bool:
+        return True
+
+    def _get_resolver(self):
+        if self._resolver is None:
+            from core.providers import (
+                ChainManager,
+                ChainResolver,
+                HealthChecker,
+                ProviderRegistry,
+                QuotaTracker,
+            )
+
+            self._resolver = ChainResolver(
+                registry=ProviderRegistry(),
+                chains=ChainManager(),
+                quota=QuotaTracker(),
+                health=HealthChecker(),
+            )
+        return self._resolver
+
+    @staticmethod
+    def _validate_workspace(cwd: str, files: list[str]) -> Path:
+        """Ensure all target paths stay inside the designated workspace."""
+        ws = Path(cwd).resolve()
+        ws.mkdir(parents=True, exist_ok=True)
+        for rel in files:
+            target = (ws / rel).resolve() if not Path(rel).is_absolute() else Path(rel).resolve()
+            try:
+                target.relative_to(ws)
+            except ValueError:
+                raise PermissionError(
+                    f"Code write restricted: file {rel!r} is outside workspace {ws}"
+                )
+        return ws
+
+    @staticmethod
+    def _chat_completion(
+        base_url: str,
+        api_key: str,
+        model_id: str,
+        messages: list[dict[str, str]],
+        timeout: int,
+        max_tokens: int | None = None,
+        temperature: float = 0.1,
+    ) -> str:
+        url = base_url.rstrip("/") + "/chat/completions"
+        payload: dict = {
+            "model": model_id,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")
+            except Exception:
+                pass
+            if exc.code == 400 and max_tokens is not None and "context" in err_body.lower():
+                payload.pop("max_tokens", None)
+                retry_req = urllib.request.Request(
+                    url,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": f"Bearer {api_key}",
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(retry_req, timeout=timeout) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace")
+            else:
+                raise urllib.error.HTTPError(exc.url, exc.code, f"{exc.reason} ({err_body[:200]})", exc.headers, None) from exc
+        obj = json.loads(raw)
+        choices = obj.get("choices") or []
+        if not choices:
+            raise ValueError("LLM returned no choices")
+        msg = choices[0].get("message") or {}
+        content = (msg.get("content") or "").strip()
+        if not content:
+            raise ValueError("LLM returned empty content")
+        return content
+
+    @staticmethod
+    def _extract_file_updates(
+        response: str,
+        allowed_files: list[str],
+    ) -> dict[str, str]:
+        """Parse either `### FILE: path` blocks or a single fenced code block."""
+        updates: dict[str, str] = {}
+        allowed_norm = {f.lstrip("./"): f for f in allowed_files}
+
+        for raw_path, code in _FILE_BLOCK_RE.findall(response):
+            clean = raw_path.strip().strip("`'\"").lstrip("./")
+            target = allowed_norm.get(clean)
+            if target is None and len(allowed_files) == 1:
+                target = allowed_files[0]
+            if target is not None:
+                updates[target] = code.rstrip() + "\n"
+
+        if updates:
+            return updates
+
+        if allowed_files:
+            blocks = _ANY_FENCE_RE.findall(response)
+            chosen = blocks[-1] if blocks else response
+            cleaned = chosen.strip()
+            if cleaned:
+                updates[allowed_files[0]] = cleaned + "\n"
+        return updates
+
+    @staticmethod
+    def _build_messages(
+        task: str,
+        ws: Path,
+        files: list[str],
+        read_files: list[str] | None = None,
+    ) -> list[dict[str, str]]:
+        multi = len(files) > 1
+        format_hint = (
+            "Output each modified file strictly as:\n### FILE: <filename>\n```python\n<full code>\n```"
+            if multi
+            else f"Output ONLY the complete updated code for `{files[0] if files else 'main.py'}` inside one ```python code block (no prose outside the block)."
+        )
+        sys_msg = (
+            "You are a precise Python software engineer. "
+            "Write complete, clean, runnable code with zero placeholders or ellipsis. "
+            f"{format_hint}"
+        )
+
+        ctx_parts: list[str] = []
+        seen: set[str] = set()
+        for rel, label in [
+            *((r, "REFERENCE (read-only)") for r in (read_files or [])),
+            *((f, "TARGET (to write/update)") for f in files),
+        ]:
+            if rel in seen:
+                continue
+            seen.add(rel)
+            fp = ws / rel
+            if fp.is_file():
+                text = fp.read_text(encoding="utf-8", errors="replace").strip()
+                if text:
+                    ctx_parts.append(f"=== {label}: {rel} ===\n```python\n{text}\n```")
+
+        ctx_block = ("\n\n".join(ctx_parts) + "\n\n") if ctx_parts else ""
+        user_msg = f"{ctx_block}TASK:\n{task}"
+        return [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg},
+        ]
+
+    def _run_candidate(
+        self,
+        *,
+        task: str,
+        ws: Path,
+        base_url: str,
+        api_key: str,
+        model_id: str,
+        is_local: bool,
+        timeout: int,
+        files: list[str],
+        read_files: list[str] | None,
+        extra_data: dict | None = None,
+    ) -> AgentResult:
+        messages = self._build_messages(task, ws, files, read_files=read_files)
+        max_tok = 900 if is_local else 2048
+        temp = 0.25 if (is_local and self.skip_local_on_retry) else 0.1
+        try:
+            content = self._chat_completion(
+                base_url=base_url,
+                api_key=api_key,
+                model_id=model_id,
+                messages=messages,
+                timeout=timeout,
+                max_tokens=max_tok,
+                temperature=temp,
+            )
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, ValueError, OSError) as exc:
+            return AgentResult(
+                ok=False,
+                agent=self.name,
+                task=task,
+                data=extra_data or {},
+                error=f"{type(exc).__name__}: {exc}",
+            )
+
+        updates = self._extract_file_updates(content, files)
+        if files and not updates:
+            return AgentResult(
+                ok=False,
+                agent=self.name,
+                task=task,
+                output=content,
+                data=extra_data or {},
+                error="no code block returned for target file(s)",
+            )
+
+        for rel, code in updates.items():
+            if rel.endswith(".py"):
+                try:
+                    ast.parse(code, filename=rel)
+                except SyntaxError as exc:
+                    return AgentResult(
+                        ok=False,
+                        agent=self.name,
+                        task=task,
+                        output=content,
+                        data=extra_data or {},
+                        error=f"generated invalid Python in {rel}: {exc}",
+                    )
+
+        applied: list[str] = []
+        for rel, code in updates.items():
+            target = (ws / rel).resolve()
+            target.relative_to(ws)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(code, encoding="utf-8")
+            applied.append(rel)
+
+        summary = "\n".join(f"Applied edit to {f}" for f in applied)
+        return AgentResult(
+            ok=True,
+            agent=self.name,
+            task=task,
+            output=f"{summary}\n\n{content}" if summary else content,
+            data={"applied_files": applied, **(extra_data or {})},
+        )
+
+    def run(
+        self,
+        task: str,
+        cwd: str,
+        timeout: int = 300,
+        files: list[str] | None = None,
+        read_files: list[str] | None = None,
+    ) -> AgentResult:
+        files = files or []
+        read_files = read_files or []
+        try:
+            ws = self._validate_workspace(cwd, [*files, *read_files])
+        except PermissionError as exc:
+            return AgentResult(ok=False, agent=self.name, task=task, data={}, error=str(exc))
+
+        if not self.chain:
+            return self._run_candidate(
+                task=task,
+                ws=ws,
+                base_url=os.environ.get("OPENAI_API_BASE", "http://127.0.0.1:8080/v1"),
+                api_key=os.environ.get("OPENAI_API_KEY", "sk-local-dummy"),
+                model_id="baxx-local-qwen2.5-7b",
+                is_local=True,
+                timeout=min(self.per_candidate_timeout, timeout),
+                files=files,
+                read_files=read_files,
+                extra_data={"provider": "local", "model": "baxx-local-qwen2.5-7b"},
+            )
+
+        resolver = self._get_resolver()
+        resolution = resolver.resolve(self.chain)
+        if not resolution:
+            reasons = "; ".join(
+                f"{r.provider_name}:{r.model_id} ({r.reason})"
+                for r in resolution.rejections[:5]
+            )
+            return AgentResult(
+                ok=False,
+                agent=self.name,
+                task=task,
+                data={"chain": self.chain, "rejections": reasons},
+                error=f"no usable candidates in chain {self.chain!r}: {reasons}",
+            )
+
+        deadline = time.time() + timeout
+        failures: list[str] = []
+        has_cloud = any(e.provider.api_key_env is not None for e in resolution.entries)
+
+        for entry in resolution.entries:
+            remaining = int(deadline - time.time())
+            if remaining < 10:
+                failures.append(f"{entry.provider.name}:{entry.model.id} (out of time)")
+                continue
+
+            is_local = entry.provider.api_key_env is None
+            if self.skip_local_on_retry and has_cloud and is_local:
+                failures.append(f"{entry.provider.name}:{entry.model.id} (local skipped on retry)")
+                continue
+
+            api_key = "sk-local-dummy"
+            if entry.provider.api_key_env:
+                api_key = os.environ.get(entry.provider.api_key_env, "")
+                if not api_key:
+                    failures.append(f"{entry.provider.name}:{entry.model.id} (missing {entry.provider.api_key_env})")
+                    continue
+
+            result = self._run_candidate(
+                task=task,
+                ws=ws,
+                base_url=entry.provider.base_url,
+                api_key=api_key,
+                model_id=entry.model.id,
+                is_local=is_local,
+                timeout=min(self.per_candidate_timeout, remaining),
+                files=files,
+                read_files=read_files,
+                extra_data={
+                    "provider": entry.provider.name,
+                    "model": entry.model.id,
+                    "chain": self.chain,
+                },
+            )
+            if result.ok:
+                try:
+                    resolver.quota.record(entry.provider.name)
+                except Exception:
+                    pass
+                return result
+            failures.append(f"{entry.provider.name}:{entry.model.id} ({result.error or 'failed'})")
+
+        summary = "; ".join(failures)
+        return AgentResult(
+            ok=False,
+            agent=self.name,
+            task=task,
+            data={"chain": self.chain, "failures": summary},
+            error=f"all {len(resolution.entries)} chain candidates for {self.chain!r} failed: {summary}",
+        )

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from core.config import (
+    CONTEXT_SIZE,
     MAX_TOKENS,
     APP_NAME,
     APP_VERSION,
@@ -52,7 +53,7 @@ class Baxx:
 
         self.runtime = LLMRuntime(
             threads=6,
-            context_size=2048,
+            context_size=CONTEXT_SIZE,
         )
 
         self.llm = LLM()
@@ -1883,7 +1884,7 @@ class Baxx:
             ex = AgentExecutor(
                 workspace=workspace,
                 interactive=interactive,
-                max_aider_retries=1,
+                max_aider_retries=2,
                 max_total_seconds=300,
             )
             result = ex.run(todo)

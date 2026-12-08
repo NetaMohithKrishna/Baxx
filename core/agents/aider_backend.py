@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -107,6 +108,63 @@ class AiderBackend(AgentBackend):
             return self._run_chain(task, cwd, timeout, files)
         return self._run_legacy(task, cwd, timeout, files)
 
+    @staticmethod
+    def _write_model_settings(tmp_dir: Path, model_id: str, context: int, is_local: bool) -> Path:
+        """Write explicit Aider model settings so local/custom models know edit format & token limits."""
+        edit_format = "whole" if (is_local or context < 65536) else "diff"
+        safe_id = model_id.replace('"', "")
+        settings_path = tmp_dir / "aider_model_settings.yml"
+        body = (
+            f'- name: "openai/{safe_id}"\n'
+            f'  edit_format: {edit_format}\n'
+            f'  weak_model_name: "openai/{safe_id}"\n'
+            f'  use_repo_map: false\n'
+            f'  send_undo_reply: false\n'
+            f'  lazy: false\n'
+        )
+        if not is_local:
+            body += "  extra_params:\n    max_tokens: 2048\n"
+        settings_path.write_text(body, encoding="utf-8")
+        return settings_path
+
+    @staticmethod
+    def _build_aider_command(
+        resolved: str,
+        task: str,
+        model_id: str,
+        settings_path: Path | None,
+        files: list[str],
+    ) -> list[str]:
+        """Construct non-interactive Aider CLI invocation flags."""
+        command = [
+            resolved,
+            "--model", f"openai/{model_id}",
+            "--message", task,
+            "--yes",
+            "--no-stream",
+            "--no-git",
+            "--no-auto-commits",
+            "--no-dirty-commits",
+            "--no-auto-lint",
+            "--no-detect-urls",
+            "--no-check-update",
+            "--no-show-model-warnings",
+            "--no-gitignore",
+            "--no-analytics",
+            "--no-cache-prompts",
+            "--input-history-file", "/dev/null",
+            "--chat-history-file", "/dev/null",
+            "--llm-history-file", "/dev/null",
+            "--map-tokens", "0",
+        ]
+        if settings_path is not None:
+            command.extend(["--model-settings-file", str(settings_path)])
+        extra = os.environ.get("BAXX_AIDER_ARGS", "").strip()
+        if extra:
+            command.extend(shlex.split(extra))
+        command.extend(files)
+        return command
+
     def _execute_aider(
         self,
         command: list[str],
@@ -116,16 +174,20 @@ class AiderBackend(AgentBackend):
         api_key: str,
         timeout: int,
         extra_data: dict | None = None,
+        extra_ro_dirs: list[Path] | None = None,
         timeout_msg: str | None = None,
         exit_msg_fmt: str = "aider exit {code}",
     ) -> AgentResult:
         """Spawn aider in a secret-stripped env and bwrap workspace sandbox."""
         try:
+            ro_dirs = list(extra_ro_dirs_for_binary(command[0]) if command else [])
+            if extra_ro_dirs:
+                ro_dirs.extend(extra_ro_dirs)
             launch_cmd, sandboxed = wrap_sandbox_command(
                 command,
                 env_var="BAXX_AGENT_SANDBOX",
                 allow_network=True,
-                extra_ro_dirs=extra_ro_dirs_for_binary(command[0]) if command else None,
+                extra_ro_dirs=ro_dirs,
                 extra_rw_dirs=[Path(cwd)],
                 cwd=cwd,
                 error_cls=PermissionError,
@@ -210,42 +272,24 @@ class AiderBackend(AgentBackend):
                 data={}, error=str(exc),
             )
 
-        command = [
-            resolved,
-            "--model", "openai/baxx-local-qwen2.5-7b",
-            "--message", task,
-            "--yes",
-            "--no-stream",
-            "--no-git",
-            "--no-check-update",
-            "--no-show-model-warnings",
-            "--no-gitignore",
-            "--no-analytics",
-            "--no-cache-prompts",
-            "--input-history-file", "/dev/null",
-            "--chat-history-file", "/dev/null",
-            "--llm-history-file", "/dev/null",
-            "--map-tokens", "0",
-        ]
-
-        extra = os.environ.get("BAXX_AIDER_ARGS", "").strip()
-        if extra:
-            command.extend(shlex.split(extra))
-
-        # Aider needs file paths as trailing args to have context
-        command.extend(files)
-
-        return self._execute_aider(
-            command,
-            task=task,
-            cwd=cwd,
-            api_base=os.environ.get("OPENAI_API_BASE", "http://127.0.0.1:8080/v1"),
-            api_key=os.environ.get("OPENAI_API_KEY", "sk-local-dummy"),
-            timeout=timeout,
-            extra_data={"provider": "local", "model": "baxx-local-qwen2.5-7b"},
-            timeout_msg=f"Aider timed out after {timeout} seconds.",
-            exit_msg_fmt="Aider exited with code {code}.",
-        )
+        with tempfile.TemporaryDirectory(prefix="baxx-aider-") as cfg_tmp:
+            cfg_dir = Path(cfg_tmp)
+            settings_path = self._write_model_settings(cfg_dir, "baxx-local-qwen2.5-7b", 6144, is_local=True)
+            command = self._build_aider_command(
+                resolved, task, "baxx-local-qwen2.5-7b", settings_path, files,
+            )
+            return self._execute_aider(
+                command,
+                task=task,
+                cwd=cwd,
+                api_base=os.environ.get("OPENAI_API_BASE", "http://127.0.0.1:8080/v1"),
+                api_key=os.environ.get("OPENAI_API_KEY", "sk-local-dummy"),
+                timeout=timeout,
+                extra_data={"provider": "local", "model": "baxx-local-qwen2.5-7b"},
+                extra_ro_dirs=[cfg_dir],
+                timeout_msg=f"Aider timed out after {timeout} seconds.",
+                exit_msg_fmt="Aider exited with code {code}.",
+            )
 
     # ----------------------------------------------------------------
     # Chain path
@@ -305,10 +349,18 @@ class AiderBackend(AgentBackend):
                 continue
 
             output = result.output or ""
+            token_limited = (
+                "hit a token limit" in output
+                or "ContextWindowExceededError" in output
+                or "exceeds the available context size" in output
+            )
             applied = (
-                "Applied edit" in output
-                or "Applied edits" in output
-                or (result.ok and not result.error)
+                not token_limited
+                and (
+                    "Applied edit" in output
+                    or "Applied edits" in output
+                    or (not files and result.ok and not result.error)
+                )
             )
             if result.ok and applied:
                 try:
@@ -373,37 +425,21 @@ class AiderBackend(AgentBackend):
         # - Avoids the fragile flag path where an empty flag value makes
         #   litellm fall back to looking for OPENAI_API_KEY and fail with
         #   a confusing "Missing credentials" error
-        command = [
-            resolved,
-            "--model", f"openai/{entry.model.id}",
-            "--message", task,
-            "--yes",
-            "--no-stream",
-            "--no-git",
-            "--no-check-update",
-            "--no-show-model-warnings",
-            "--no-gitignore",
-            "--no-analytics",
-            "--no-cache-prompts",
-            "--input-history-file", "/dev/null",
-            "--chat-history-file", "/dev/null",
-            "--llm-history-file", "/dev/null",
-            "--map-tokens", "0",
-        ]
-
-        extra = os.environ.get("BAXX_AIDER_ARGS", "").strip()
-        if extra:
-            command.extend(shlex.split(extra))
-
-        # Aider needs file paths as trailing args to have context
-        command.extend(files)
-
-        return self._execute_aider(
-            command,
-            task=task,
-            cwd=cwd,
-            api_base=entry.provider.base_url,
-            api_key=api_key,
-            timeout=timeout,
-            extra_data={"provider": entry.provider.name, "model": entry.model.id},
-        )
+        is_local = entry.provider.api_key_env is None
+        ctx = int(getattr(entry.model, "context", 0) or 0) or 6144
+        with tempfile.TemporaryDirectory(prefix="baxx-aider-") as cfg_tmp:
+            cfg_dir = Path(cfg_tmp)
+            settings_path = self._write_model_settings(cfg_dir, entry.model.id, ctx, is_local=is_local)
+            command = self._build_aider_command(
+                resolved, task, entry.model.id, settings_path, files,
+            )
+            return self._execute_aider(
+                command,
+                task=task,
+                cwd=cwd,
+                api_base=entry.provider.base_url,
+                api_key=api_key,
+                timeout=timeout,
+                extra_data={"provider": entry.provider.name, "model": entry.model.id},
+                extra_ro_dirs=[cfg_dir],
+            )

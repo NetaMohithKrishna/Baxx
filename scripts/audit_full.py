@@ -34,7 +34,7 @@ OUT = Path("/tmp/baxx_audit_full.md")
 BACKUP = Path("/tmp/baxx_audit_backup")
 findings = []
 SKIP_DIRS = {".git", ".venv", ".venv-trial", ".venv-popos", "__pycache__", "llama.cpp", "build", "data"}
-DORMANT = {"agent-sandbox", "mini-review-test", "intent-test"}
+DORMANT = {"agent-sandbox", "mini-review-test", "intent-test", "workspace"}
 BACKUP_FILES = [
     "memory.json",
     "permissions.json",
