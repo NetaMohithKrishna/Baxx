@@ -464,10 +464,10 @@
 
     <div class="chat-list-box" id="sidebar-chats-box">
       <div class="side-box-title" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:2px;">
-        <span>Recent Chats (Max 3)</span>
+        <span>Recent Chats (Max 5)</span>
         <span id="badge-chats" class="nav-count">1</span>
       </div>
-      <input id="chat-search-input" class="chat-search-input" type="search" placeholder="Search all chats…">
+      <input id="chat-search-input" class="chat-search-input" type="search" placeholder="Search recent &amp; compressed chats…">
       <div id="chat-search-results" class="chat-search-results" style="display:none;"></div>
       <div id="chat-recent-list"></div>
       <div id="chat-archived-row" class="chat-archive-info"></div>
@@ -1954,7 +1954,7 @@ function renderChatsView(view, opts = {}) {
   const listEl = document.getElementById("chat-recent-list");
   if (listEl) {
     listEl.innerHTML = "";
-    recent.slice(0, 3).forEach(c => {
+    recent.slice(0, 5).forEach(c => {
       const wrap = document.createElement("div");
       wrap.className = "chat-item-row";
 
@@ -2018,15 +2018,20 @@ function renderChatsView(view, opts = {}) {
     if (archived.length > 0) {
       const det = document.createElement("details");
       const sum = document.createElement("summary");
-      sum.textContent = archived.length + " compressed older chat(s) (.gz)";
+      sum.textContent = archived.length + " compressed older chat(s) (.gz) — click to uncompress & open";
       det.appendChild(sum);
       archived.forEach(c => {
         const ab = document.createElement("button");
         ab.type = "button"; ab.className = "chat-item-btn";
+        ab.title = "Uncompress & open: " + (c.title || "Chat") + " (" + (c.message_count || 0) + " msgs)";
         const sp = document.createElement("span");
         sp.className = "chat-item-title";
         sp.textContent = (c.title || "Chat") + (c.saved ? " ★" : "");
+        const tag = document.createElement("span");
+        tag.className = "chat-item-tag";
+        tag.textContent = "Uncompress";
         ab.appendChild(sp);
+        ab.appendChild(tag);
         ab.onclick = () => switchToChat(c.id);
         det.appendChild(ab);
       });
@@ -2052,6 +2057,9 @@ async function switchToChat(chatId) {
     document.getElementById("chat-approval").style.display = "none";
     hideChatSummaryPrompt();
     if (res.view) renderChatsView(res.view, { loadMessages: true });
+    if (res.was_compressed && res.chat) {
+      toast("Uncompressed & opened chat: " + (res.chat.title || res.chat.id));
+    }
     activateTab("chat");
   } catch (err) { toast(err.message, "err"); }
 }
@@ -2109,11 +2117,28 @@ if (chatSearchInput && chatSearchResults) {
           hits.forEach(c => {
             const btn = document.createElement("button");
             btn.type = "button"; btn.className = "chat-item-btn";
+            btn.style.flexDirection = "column"; btn.style.alignItems = "stretch"; btn.style.gap = "2px";
             btn.title = c.snippet || c.title || "";
+            const topRow = document.createElement("div");
+            topRow.style.display = "flex"; topRow.style.alignItems = "center"; topRow.style.justifyContent = "space-between"; topRow.style.gap = "6px";
             const sp = document.createElement("span");
             sp.className = "chat-item-title";
-            sp.textContent = (c.title || "Chat") + (c.compressed ? " (.gz)" : "");
-            btn.appendChild(sp);
+            sp.textContent = c.title || "Chat";
+            topRow.appendChild(sp);
+            if (c.compressed) {
+              const badge = document.createElement("span");
+              badge.className = "chat-item-tag";
+              badge.textContent = "Uncompress";
+              topRow.appendChild(badge);
+            }
+            btn.appendChild(topRow);
+            if (c.snippet) {
+              const sn = document.createElement("span");
+              sn.className = "muted"; sn.style.fontSize = "0.71rem";
+              sn.style.overflow = "hidden"; sn.style.textOverflow = "ellipsis"; sn.style.whiteSpace = "nowrap";
+              sn.textContent = c.snippet;
+              btn.appendChild(sn);
+            }
             btn.onclick = async () => {
               chatSearchInput.value = "";
               chatSearchResults.style.display = "none";

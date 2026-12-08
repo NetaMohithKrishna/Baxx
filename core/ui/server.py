@@ -1084,7 +1084,12 @@ def make_handler(app: BaxxUIApp):
                     if hasattr(app.baxx, "sync_conversation_from_chat"):
                         app.baxx.sync_conversation_from_chat(chat.get("messages") or [])
                     app.notify_change()
-                    self._send_json({"ok": True, "chat": chat, "view": cs.list_view()})
+                    self._send_json({
+                        "ok": True,
+                        "was_compressed": bool(chat.get("was_compressed")),
+                        "chat": chat,
+                        "view": cs.list_view(),
+                    })
                     return
 
                 if path == "/api/chats/finish":

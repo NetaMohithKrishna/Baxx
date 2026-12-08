@@ -32,21 +32,18 @@ class MultiChatTests(unittest.TestCase):
             "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
         }
 
-    def test_chat_store_preserves_history_compresses_over_3_and_summarizes(self):
+    def test_chat_store_preserves_history_compresses_over_5_and_summarizes(self):
         with tempfile.TemporaryDirectory() as tmp:
             cs = ChatStore(chats_dir=Path(tmp) / "chats")
             ids: list[str] = []
 
-            # Create 5 distinct chats cleanly via append_turn + start_new_chat
-            for i in range(1, 6):
+            # Create 7 distinct chats cleanly via append_turn + start_new_chat
+            for i in range(1, 8):
                 active = cs.get_active_chat()
-                if i == 1:
-                    cid = active["id"]
-                else:
-                    cid = active["id"]
+                cid = active["id"]
                 cs.append_turn(f"Question {i} about topic {i}", f"Detailed answer {i} for user.")
                 ids.append(cid)
-                if i < 5:
+                if i < 7:
                     new_chat, prev_summary = cs.start_new_chat()
                     self.assertIsNotNone(prev_summary)
                     self.assertEqual(prev_summary["id"], cid)
@@ -55,12 +52,12 @@ class MultiChatTests(unittest.TestCase):
                     self.assertNotEqual(new_chat["id"], cid)
 
             view = cs.list_view()
-            self.assertEqual(view["total_count"], 5)
+            self.assertEqual(view["total_count"], 7)
             self.assertEqual(len(view["recent"]), RECENT_VISIBLE_LIMIT)
-            self.assertEqual(len(view["recent"]), 3)
+            self.assertEqual(len(view["recent"]), 5)
             self.assertEqual(view["archived_count"], 2)
 
-            # Previous chats are never auto-deleted; newest 3 are raw .json, oldest 2 are .json.gz
+            # Previous chats are never auto-deleted; newest 5 are raw .json, oldest 2 are .json.gz
             for c in view["recent"]:
                 raw_p = cs.chats_dir / f"{c['id']}.json"
                 gz_p = cs.chats_dir / f"{c['id']}.json.gz"
@@ -89,6 +86,7 @@ class MultiChatTests(unittest.TestCase):
             self.assertIn("Algebra Homework Session", takeaway)
 
             reopened = cs.switch_chat(oldest_id)
+            self.assertTrue(reopened["was_compressed"])
             self.assertEqual(reopened["id"], oldest_id)
             self.assertEqual(len(reopened["messages"]), 2)
             self.assertIn("Question 1", reopened["messages"][0]["text"])
@@ -98,7 +96,7 @@ class MultiChatTests(unittest.TestCase):
             self.assertTrue(saved["saved"])
             target_del = view["recent"][1]["id"]
             self.assertTrue(cs.delete_chat(target_del))
-            self.assertEqual(cs.list_view()["total_count"], 4)
+            self.assertEqual(cs.list_view()["total_count"], 6)
 
     def test_security_audit_logger_rotation(self):
         from core.integration.security import SecurityAuditLogger
@@ -225,8 +223,24 @@ class MultiChatTests(unittest.TestCase):
                     res_del = _post("/api/chats/delete", {"id": c2})
                     self.assertTrue(res_del["deleted"])
 
+                    # Create 6 more chats via API so c1 gets gzip-compressed (>5 recent),
+                    # verify it is still searchable via /api/chats/search, and dynamically
+                    # uncompressed & opened via /api/chats/switch
+                    for k in range(3, 9):
+                        _post("/api/chats/new", {})
+                        _post("/api/chat", {"message": f"{k} * 10"})
+                    comp_hits = _get("/api/chats/search?q=Math%20Addition")
+                    c1_hit = next((h for h in comp_hits["results"] if h["id"] == c1), None)
+                    self.assertIsNotNone(c1_hit)
+                    self.assertTrue(c1_hit["compressed"])
+                    res_sw = _post("/api/chats/switch", {"id": c1})
+                    self.assertTrue(res_sw["ok"])
+                    self.assertTrue(res_sw["was_compressed"])
+                    self.assertEqual(len(res_sw["chat"]["messages"]), 2)
+                    self.assertEqual(len(res_sw["view"]["recent"]), 5)
+
                     html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
-                    self.assertIn("Recent Chats (Max 3)", html)
+                    self.assertIn("Recent Chats (Max 5)", html)
                     self.assertIn("End Chat &amp; Summarize", html)
                     self.assertIn("Save Takeaway to Memory", html)
                     self.assertIn("id=\"chat-search-input\"", html)

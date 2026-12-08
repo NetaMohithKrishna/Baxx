@@ -2,8 +2,8 @@
 
 Rules enforced:
   - Multiple chats are preserved across '+ New Chat' (previous chats are never auto-deleted).
-  - Only the 3 latest chats stay uncompressed for fast, direct access (`recent`).
-  - Older chats beyond the 3 latest are automatically gzip-compressed (`*.json.gz`, 0o600)
+  - Only the 5 latest chats stay uncompressed for fast, direct access (`recent`).
+  - Older chats beyond the 5 latest are automatically gzip-compressed (`*.json.gz`, 0o600)
     to save storage space (`archived`), and decompressed on demand if re-opened.
   - When a chat ends, a concise summary is generated so the user can choose to Save or Delete it.
 """
@@ -22,7 +22,7 @@ from core.config import BASE_DIR
 from core.integration.security import redact_secrets
 
 DEFAULT_CHATS_DIR = BASE_DIR / "data" / "chats"
-RECENT_VISIBLE_LIMIT = 3
+RECENT_VISIBLE_LIMIT = 5
 
 
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -256,13 +256,16 @@ class ChatStore:
         cid = (chat_id or "").strip()
         if cid not in self._meta:
             raise KeyError(f"Unknown chat: {chat_id!r}")
+        was_compressed = bool(self._meta[cid].get("compressed") or (self._gz_path(cid).exists() and not self._raw_path(cid).exists()))
         self._active_id = cid
         msgs = self._load_messages(cid)
         self._meta[cid]["updated_at"] = time.time()
         self._meta[cid]["bytes_on_disk"] = self._write_chat_payload(cid, msgs, compressed=False)
         self._meta[cid]["compressed"] = False
         self.enforce_compression()
-        return self.get_chat(cid)
+        out = self.get_chat(cid)
+        out["was_compressed"] = was_compressed
+        return out
 
     def summarize_chat(self, chat_id: str | None = None) -> dict[str, Any]:
         cid = chat_id or self.get_active_chat()["id"]

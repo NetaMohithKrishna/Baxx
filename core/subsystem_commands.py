@@ -993,7 +993,7 @@ def _cmd_chats(baxx, rest):
         active_id = view["active_id"]
         recent = view["recent"]
         archived = view["archived"]
-        print(f"  Recent Chats (showing up to {len(recent)} / 3 latest):")
+        print(f"  Recent Chats (showing up to {len(recent)} / 5 latest):")
         for c in recent:
             mark = "*" if c["id"] == active_id else " "
             saved = " [saved]" if c.get("saved") else ""
@@ -1020,7 +1020,8 @@ def _cmd_chats(baxx, rest):
                 chat = cs.switch_chat(arg)
                 if hasattr(baxx, "sync_conversation_from_chat"):
                     baxx.sync_conversation_from_chat(chat.get("messages") or [])
-                print(f"  Switched to chat {chat['id']}: {chat.get('title')} ({len(chat.get('messages') or [])} msgs)")
+                note = " [uncompressed from .json.gz]" if chat.get("was_compressed") else ""
+                print(f"  Switched to chat {chat['id']}: {chat.get('title')} ({len(chat.get('messages') or [])} msgs){note}")
             except KeyError as exc:
                 print(f"  {exc}")
     elif action in ("finish", "end", "summary", "summarize"):
