@@ -37,9 +37,86 @@ INTENT_CAPABILITY_MAP: dict[str, str] = {
 
 _STOPWORDS = {
     "what", "did", "you", "save", "saved", "about", "tell", "remember",
-    "memory", "have", "has", "from", "that", "this", "with", "your",
+    "memory", "memories", "have", "has", "from", "that", "this", "with", "your",
     "mine", "my", "the", "for", "does", "and", "are",
+    "information", "info", "all", "everything", "stored", "data",
+    "details", "currently", "present", "whats", "into",
 }
+
+
+def recall_memory_entries(baxx: Any, user_input: str) -> str:
+    """Shared memory recall helper supporting both topic search and full memory dump."""
+    data = baxx.memory.current()
+    entries = (
+        data.get("long")
+        or data.get("long_memory")
+        or data.get("long_term")
+        or []
+    )
+    query_words = {
+        word.lower()
+        for word in re.findall(r"[A-Za-z0-9]+", user_input)
+        if len(word) >= 3
+    }
+    query_words -= _STOPWORDS
+
+    if not query_words:
+        lines: list[str] = []
+        seen_all: set[str] = set()
+        for item in entries:
+            if isinstance(item, dict):
+                text = str(item.get("text") or item.get("content") or item.get("memory") or item.get("value") or "").strip()
+                category = item.get("category") or "general"
+            else:
+                text = str(item).strip()
+                category = "general"
+            if text and text.lower() not in seen_all:
+                seen_all.add(text.lower())
+                lines.append(f"Memory ({category}): {text}")
+        persona_mgr = getattr(baxx, "persona", None)
+        if persona_mgr is not None:
+            st = persona_mgr.state
+            if getattr(st, "user_name", ""):
+                lines.append(f"Profile (name): {st.user_name}")
+            if getattr(st, "location", ""):
+                lines.append(f"Profile (location): {st.location}")
+        if lines:
+            return "I remember:\n" + "\n".join(lines[:25])
+        return "My long-term memory is currently empty (nothing has been saved yet)."
+
+    required_matches = 2 if len(query_words) >= 2 else 1
+    matches: list[tuple[int, str, str]] = []
+    seen: set[str] = set()
+    for item in entries:
+        if isinstance(item, dict):
+            text = (
+                item.get("text")
+                or item.get("content")
+                or item.get("memory")
+                or item.get("value")
+                or ""
+            )
+            category = item.get("category") or "general"
+        else:
+            text = str(item)
+            category = "general"
+        text = str(text).strip()
+        if not text:
+            continue
+        key = text.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        text_words = {word.lower() for word in re.findall(r"[A-Za-z0-9]+", text)}
+        score = len(query_words & text_words)
+        if score >= required_matches:
+            matches.append((score, str(category), text))
+
+    matches.sort(key=lambda item: item[0], reverse=True)
+    if matches:
+        lines = [f"Memory ({cat}): {txt}" for _, cat, txt in matches[:5]]
+        return "I remember:\n" + "\n".join(lines)
+    return "I don't have any saved memory matching that."
 
 
 class CapabilityDispatcher:
@@ -442,59 +519,4 @@ class CapabilityDispatcher:
         return None
 
     def _execute_memory_recall(self, user_input: str) -> str:
-        data = self.baxx.memory.current()
-        entries = (
-            data.get("long")
-            or data.get("long_memory")
-            or data.get("long_term")
-            or []
-        )
-
-        query_words = {
-            word.lower()
-            for word in re.findall(r"[A-Za-z0-9]+", user_input)
-            if len(word) >= 3
-        }
-        query_words -= _STOPWORDS
-
-        required_matches = 2 if len(query_words) >= 2 else 1
-        matches = []
-        seen = set()
-
-        for item in entries:
-            if isinstance(item, dict):
-                text = (
-                    item.get("text")
-                    or item.get("content")
-                    or item.get("memory")
-                    or item.get("value")
-                    or ""
-                )
-                category = item.get("category") or "general"
-            else:
-                text = str(item)
-                category = "general"
-
-            text = str(text).strip()
-            if not text:
-                continue
-
-            key = text.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-
-            text_words = {
-                word.lower()
-                for word in re.findall(r"[A-Za-z0-9]+", text)
-            }
-            score = len(query_words & text_words)
-            if score >= required_matches:
-                matches.append((score, category, text))
-
-        matches.sort(key=lambda item: item[0], reverse=True)
-
-        if matches:
-            lines = [f"Memory ({cat}): {txt}" for _, cat, txt in matches[:5]]
-            return "I remember:\n" + "\n".join(lines)
-        return "I don't have any saved memory matching that."
+        return recall_memory_entries(self.baxx, user_input)

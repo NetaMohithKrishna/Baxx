@@ -763,6 +763,16 @@ def _hard_intent(
         or "what do you still remember" in s
         or "which controller did i" in s
         or "which hardware did i" in s
+        or re.match(
+            r"^(?:show|list|print|get|display)?\s*(?:all|everything|what\s+is|what's)\s+"
+            r"(?:the\s+)?(?:information|data|details|facts|memories|stored)?\s*(?:in|inside)?\s+"
+            r"(?:your|ur|my|the)?\s*memor(?:y|ies)\b",
+            s,
+        )
+        or re.match(
+            r"^(?:all\s+information\s+in\s+memor(?:y|ies)|what\s+(?:is|are)\s+(?:the\s+)?information\s+in\s+(?:your|ur)\s+memor(?:y|ies))\b",
+            s,
+        )
     ):
         return IntentResult("memory_recall", "hard", 0.99)
 

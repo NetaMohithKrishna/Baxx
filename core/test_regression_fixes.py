@@ -200,6 +200,41 @@ class RuntimeSafetyStopAndMcpRegressionTests(unittest.TestCase):
                     model_prompt = b._build_llm_prompt("what local ai models can u use?")
                     self.assertIn("Local AI models runtime info:", model_prompt)
                     self.assertIn("baxx-local-qwen2.5-7b", model_prompt)
+                    self.assertIn("NEVER guess or invent a biography", b.system_prompt)
+                finally:
+                    b.shutdown()
+
+    def test_full_memory_inspection_queries_do_not_hallucinate(self):
+        import contextlib
+        import io
+        import os
+        import tempfile
+        from baxx import Baxx
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+            }
+            with mock.patch.dict(os.environ, env):
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    out_empty = io.StringIO()
+                    with contextlib.redirect_stdout(out_empty):
+                        b.handle("what is the information in ur memory?")
+                        b.handle("all information in memory")
+                    txt_empty = out_empty.getvalue()
+                    self.assertIn("currently empty", txt_empty)
+                    self.assertNotIn("Recent Queries", txt_empty)
+
+                    b.memory.remember("my batch size is 96")
+                    out_full = io.StringIO()
+                    with contextlib.redirect_stdout(out_full):
+                        b.handle("all information in memory")
+                    self.assertIn("my batch size is 96", out_full.getvalue())
                 finally:
                     b.shutdown()
 
