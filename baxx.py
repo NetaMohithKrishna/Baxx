@@ -2201,6 +2201,8 @@ class Baxx:
                 max_aider_retries=2,
                 max_total_seconds=300,
                 runtime=self.runtime,
+                baxx=self,
+                report_manager=getattr(self, "report_manager", None),
             )
             result = ex.run(todo)
         except Exception as exc:
@@ -2213,6 +2215,8 @@ class Baxx:
                 except Exception:
                     pass
 
+        if getattr(result, "report_id", None):
+            print(f"[agent] failure report stashed: {result.report_id} (check `/report show {result.report_id}` or Debug Reports UI)")
         print()
         prefix = f"{mobile_notice}\n\n" if mobile_notice else ""
         print(f"Baxx:\n{prefix}{result.format_human()}")

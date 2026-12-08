@@ -223,6 +223,189 @@ class ParallelCodingWorkerTests(unittest.TestCase):
                 finally:
                     b.shutdown()
 
+    def test_instruct_failure_fetches_cloud_code_and_instruct_integrates_it(self):
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.aider_backend import AgentResult
+        from core.agents.test_runner import TestResult
+        from core.agents.todo import TodoItem, TodoKind, TodoList
+        from core.reports import ReportManager
+
+        class _DummyRuntime:
+            def __init__(self) -> None:
+                self.worker_active = False
+                self.events: list[str] = []
+
+            def is_using_worker_model(self) -> bool:
+                return self.worker_active
+
+            def switch_to_worker_instruct(self, slots: int = 3) -> bool:
+                self.worker_active = True
+                self.events.append(f"worker:{slots}")
+                return True
+
+            def restore_primary_model(self) -> bool:
+                self.worker_active = False
+                self.events.append("primary7b")
+                return True
+
+        class _InstructFirstFailThenIntegrateBackend:
+            def __init__(self, rt: _DummyRuntime) -> None:
+                self.rt = rt
+                self.calls: list[dict] = []
+
+            def run(self, task: str, cwd: str, timeout: int = 120, files=None, read_files=None) -> AgentResult:
+                self.calls.append({"task": task, "worker_active": self.rt.worker_active, "files": list(files or [])})
+                if "Cloud API Reference Code:" in task:
+                    assert self.rt.worker_active, "Instruct worker must integrate the cloud API code"
+                    Path(cwd, "calc.py").write_text("def add(a, b):\n    return a + b\n", encoding="utf-8")
+                    return AgentResult(ok=True, agent="mock-instruct", task=task, output="integrated cloud code")
+                return AgentResult(ok=False, agent="mock-instruct", task=task, output="", error="instruct parse failure")
+
+        class _PassingTester:
+            def run(self, command: str, cwd: str, timeout: int = 60) -> TestResult:
+                src = (Path(cwd) / "calc.py").read_text(encoding="utf-8") if (Path(cwd) / "calc.py").exists() else ""
+                if "return a + b" in src:
+                    return TestResult(passed=True, command=command, output="OK", returncode=0)
+                return TestResult(passed=False, command=command, output="AssertionError", returncode=1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            rm = ReportManager(path=ws / "reports.jsonl")
+            rt = _DummyRuntime()
+            cloud_requests: list[dict] = []
+
+            def _cloud_fetcher(item, files, failure, read_files):
+                cloud_requests.append({"id": item.id, "files": files, "failure": failure})
+                return ("### FILE: calc.py\n```python\ndef add(a, b):\n    return a + b\n```", "groq:gpt-oss")
+
+            ex = AgentExecutor(
+                workspace=ws,
+                interactive=False,
+                max_aider_retries=1,
+                runtime=rt,
+                aider=_InstructFirstFailThenIntegrateBackend(rt),
+                tester=_PassingTester(),
+                report_manager=rm,
+                cloud_code_fetcher=_cloud_fetcher,
+            )
+            todo = TodoList(
+                source_prompt="implement add in calc.py",
+                items=[TodoItem(id=1, description="Write add(a, b) in calc.py", kind=TodoKind.CODE, files=["calc.py"])],
+            )
+            res = ex.run(todo)
+            self.assertTrue(res.success, res.summary)
+            self.assertIsNone(res.report_id)
+            self.assertEqual(len(cloud_requests), 1)
+            self.assertEqual(rm.list_reports(), [])
+            stages = [a["stage"] for a in res.items[0].attempts]
+            self.assertIn("cloud_api_code", stages)
+            self.assertIn("instruct_integrate_cloud", stages)
+            self.assertIn("test_after_instruct_integrate", stages)
+            self.assertFalse(rt.worker_active)
+
+    def test_persistent_failure_after_cloud_and_debug_stashes_report(self):
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.aider_backend import AgentResult
+        from core.agents.test_runner import TestResult
+        from core.agents.todo import TodoItem, TodoKind, TodoList
+        from core.reports import ReportManager
+
+        class _DummyRuntime:
+            def __init__(self) -> None:
+                self.worker_active = False
+
+            def is_using_worker_model(self) -> bool:
+                return self.worker_active
+
+            def switch_to_worker_instruct(self, slots: int = 3) -> bool:
+                self.worker_active = True
+                return True
+
+            def restore_primary_model(self) -> bool:
+                self.worker_active = False
+                return True
+
+        class _AlwaysBrokenTester:
+            def run(self, command: str, cwd: str, timeout: int = 60) -> TestResult:
+                return TestResult(passed=False, command=command, output="FAILURES\nAssertionError: broken logic", returncode=1)
+
+        class _AlwaysWriteBackend:
+            def run(self, task: str, cwd: str, timeout: int = 120, files=None, read_files=None) -> AgentResult:
+                Path(cwd, "buggy.py").write_text("def broken():\n    return 0\n", encoding="utf-8")
+                return AgentResult(ok=True, agent="mock", task=task, output="wrote buggy.py")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            rm = ReportManager(path=ws / "reports.jsonl")
+            rt = _DummyRuntime()
+            ex = AgentExecutor(
+                workspace=ws,
+                interactive=False,
+                max_aider_retries=1,
+                runtime=rt,
+                aider=_AlwaysWriteBackend(),
+                tester=_AlwaysBrokenTester(),
+                report_manager=rm,
+                cloud_code_fetcher=lambda **kw: ("### FILE: buggy.py\n```python\ndef broken():\n    return 0\n```", "groq:test"),
+            )
+            todo = TodoList(
+                source_prompt="build buggy feature in buggy.py",
+                items=[TodoItem(id=1, description="Write broken() in buggy.py", kind=TodoKind.CODE, files=["buggy.py"])],
+            )
+            res = ex.run(todo)
+            self.assertFalse(res.success)
+            self.assertIsNotNone(res.report_id)
+            self.assertFalse(rt.worker_active)
+
+            reports = rm.list_reports()
+            self.assertEqual(len(reports), 1)
+            rep = rm.get_report(res.report_id)
+            self.assertIsNotNone(rep)
+            self.assertTrue(rep["auto_captured"])
+            self.assertEqual(rep["reason"], "error")
+            self.assertIn("coding_execution", rep)
+            failed = rep["coding_execution"]["failed_items"]
+            self.assertEqual(len(failed), 1)
+            stages = [a["stage"] for a in failed[0]["attempts"]]
+            self.assertIn("cloud_api_code", stages)
+            self.assertIn("instruct_integrate_cloud", stages)
+            self.assertIn("instruct_debug_cloud", stages)
+
+    def test_cloud_code_fetcher_uses_real_chain_resolver_and_chat_completion(self):
+        from types import SimpleNamespace
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.direct_backend import DirectCodeBackend
+        from core.agents.todo import TodoItem, TodoKind
+        from core.providers import HealthChecker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            (ws / "mod.py").write_text("def greet():\n    return ''\n", encoding="utf-8")
+            ex = AgentExecutor(workspace=ws, interactive=False)
+            item = TodoItem(id=1, description="Fix greet() in mod.py", kind=TodoKind.CODE, files=["mod.py"])
+            captured: list[dict] = []
+
+            def _fake_chat(*, base_url, api_key, model_id, messages, timeout, max_tokens=None, temperature=0.1):
+                captured.append({"base_url": base_url, "api_key": api_key, "model_id": model_id, "messages": messages})
+                return "### FILE: mod.py\n```python\ndef greet():\n    return 'hi'\n```"
+
+            with patch.dict(
+                os.environ,
+                {"GROQ_API_KEY": "test-groq-key", "BAXX_PRIVACY_LEVEL": "any_free"},
+                clear=False,
+            ), patch.object(
+                HealthChecker, "check", return_value=SimpleNamespace(ok=True, error=None)
+            ), patch.object(
+                DirectCodeBackend, "_chat_completion", side_effect=_fake_chat
+            ):
+                code = ex._fetch_cloud_code_for_item(item, ["mod.py"], "AssertionError in mod.py")
+
+            self.assertIsNotNone(code)
+            self.assertIn("return 'hi'", code)
+            self.assertGreaterEqual(len(captured), 1)
+            self.assertEqual(captured[0]["api_key"], "test-groq-key")
+            self.assertEqual(item.attempts[0]["stage"], "cloud_api_code")
+
 
 if __name__ == "__main__":
     unittest.main()
