@@ -238,6 +238,8 @@ class MultiChatTests(unittest.TestCase):
                     self.assertTrue(res_sw["was_compressed"])
                     self.assertEqual(len(res_sw["chat"]["messages"]), 2)
                     self.assertEqual(len(res_sw["view"]["recent"]), 5)
+                    baxx_msg = next(m for m in res_sw["chat"]["messages"] if m["who"] == "baxx")
+                    self.assertFalse(str(baxx_msg.get("metaText", "")).startswith("Baxx •"))
 
                     html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
                     self.assertIn("Recent Chats (Max 5)", html)
@@ -255,8 +257,13 @@ class MultiChatTests(unittest.TestCase):
             html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
             m_seg = re.search(r"function humanizeMathSegment\(s\) \{[\s\S]*?\n\}", html)
             m_md = re.search(r"function humanizeMathMarkdown\(rawText\) \{[\s\S]*?\n\}", html)
+            m_tbl = re.search(r"function buildHtmlTable\(headers, rows\) \{[\s\S]*?\n\}", html)
+            m_bytes = re.search(r"function formatBytes\(n\) \{[\s\S]*?\n\}", html)
+            m_hval = re.search(r"function formatHumanValue\(val\) \{[\s\S]*?\n\}", html)
+            m_mcp = re.search(r"function tryRenderStructuredMcp\(rawText\) \{[\s\S]*?\n\}", html)
             self.assertIsNotNone(m_seg)
             self.assertIsNotNone(m_md)
+            self.assertIsNotNone(m_mcp)
             sample = (
                 "1. Identify coefficients\n"
                 "2. Formula:\n\n"
@@ -267,16 +274,45 @@ class MultiChatTests(unittest.TestCase):
                 " x_1 = \\frac{5 + 1}{2} = 3\n"
                 "\\]\n"
             )
+            db_json = json.dumps({
+                "database_dir": "/tmp/dbs",
+                "databases": [{"name": "demo.db", "size_bytes": 8192, "tables": 1}, {"name": "workspace.db", "size_bytes": 0, "tables": 0}],
+                "db_name": "workspace.db",
+                "tables": [],
+            })
+            git_sym_json = json.dumps({
+                "is_git_repo": True,
+                "branch": "master",
+                "status_lines": [],
+                "recent_commits": ["5c80294 feat: raise recent chat limit to 5"],
+                "path": "core/accounts.py",
+                "total_lines": 495,
+                "symbols": [{"kind": "class", "name": "AccountManager", "line": 115, "end_line": 495, "doc": "Manages accounts", "methods": [{"name": "create_account", "line": 430, "args": ["self", "name"]}]}],
+            })
             script = (
                 m_seg.group(0) + "\n" + m_md.group(0) + "\n"
+                + m_tbl.group(0) + "\n" + m_bytes.group(0) + "\n" + m_hval.group(0) + "\n" + m_mcp.group(0) + "\n"
+                "const mkEl = (tag) => ({ tag, className: '', textContent: '', style: {}, children: [], appendChild(c){ this.children.push(c); } });\n"
+                "global.document = { createElement: mkEl };\n"
+                "const collectText = (n, skipPre=false) => (skipPre && n.tag === 'details') ? '' : ((n.textContent || '') + ' ' + (n.children || []).map(c => collectText(c, skipPre)).join(' '));\n"
                 f"const out = humanizeMathMarkdown({json.dumps(sample)});\n"
-                "process.stdout.write(out);\n"
+                f"const dbTxt = collectText(tryRenderStructuredMcp({json.dumps(db_json)}), true);\n"
+                f"const gitTxt = collectText(tryRenderStructuredMcp({json.dumps(git_sym_json)}), true);\n"
+                "process.stdout.write(JSON.stringify({ out, dbTxt, gitTxt }));\n"
             )
-            out = subprocess.check_output([node, "-e", script], text=True)
+            parsed = json.loads(subprocess.check_output([node, "-e", script], text=True))
+            out = parsed["out"]
             for stray in ("\\]", "\\[", "\\)", "\\("):
                 self.assertNotIn(stray, out)
             self.assertIn("(5 + 1) / 2", out)
             self.assertIn("x₁", out)
+            self.assertIn("Available SQLite Databases (2)", parsed["dbTxt"])
+            self.assertIn("8.0 KB", parsed["dbTxt"])
+            self.assertIn("No tables found in workspace.db", parsed["dbTxt"])
+            self.assertNotIn('"size_bytes"', parsed["dbTxt"])
+            self.assertIn("Git Summary • Branch: master", parsed["gitTxt"])
+            self.assertIn("Recent Commits (1)", parsed["gitTxt"])
+            self.assertIn("AccountManager.create_account(self, name)", parsed["gitTxt"])
 
 
 if __name__ == "__main__":

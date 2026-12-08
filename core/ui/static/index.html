@@ -1227,6 +1227,27 @@ function buildHtmlTable(headers, rows) {
   return wrap;
 }
 
+function formatBytes(n) {
+  const num = Number(n);
+  if (!Number.isFinite(num) || num < 0) return String(n || "");
+  if (num < 1024) return num + " B";
+  if (num < 1024 * 1024) return (num / 1024).toFixed(1) + " KB";
+  return (num / (1024 * 1024)).toFixed(2) + " MB";
+}
+
+function formatHumanValue(val) {
+  if (val === null || val === undefined) return "None";
+  if (typeof val === "object") {
+    if (val.text !== undefined) return String(val.text);
+    if (Array.isArray(val)) {
+      if (!val.length) return "None";
+      return val.map(x => formatHumanValue(x)).join(", ");
+    }
+    return Object.entries(val).map(([k, v]) => k + ": " + formatHumanValue(v)).join(" | ");
+  }
+  return String(val);
+}
+
 function tryRenderStructuredMcp(rawText) {
   const s = String(rawText || "").trim();
   if (!s.startsWith("{") && !s.startsWith("[")) return null;
@@ -1236,6 +1257,7 @@ function tryRenderStructuredMcp(rawText) {
 
   const box = document.createElement("div");
   box.className = "md-body";
+  let handled = false;
 
   if (Array.isArray(obj.columns) && Array.isArray(obj.rows)) {
     const info = document.createElement("p");
@@ -1243,7 +1265,10 @@ function tryRenderStructuredMcp(rawText) {
     info.textContent = (obj.db_name ? (obj.db_name + " • ") : "") + obj.rows.length + " row(s)" + (obj.truncated ? " (truncated)" : "");
     box.appendChild(info);
     box.appendChild(buildHtmlTable(obj.columns, obj.rows));
-  } else if (Array.isArray(obj.solutions)) {
+    handled = true;
+  }
+
+  if (Array.isArray(obj.solutions)) {
     const grid = document.createElement("div");
     grid.className = "mcp-kv-grid";
     obj.solutions.forEach((sol, idx) => {
@@ -1254,12 +1279,15 @@ function tryRenderStructuredMcp(rawText) {
       k.textContent = "Solution " + (idx + 1);
       const v = document.createElement("div");
       v.className = "mcp-kv-v";
-      v.textContent = Object.entries(sol).map(([vr, dt]) => vr + " = " + (dt && dt.value ? dt.value.text : JSON.stringify(dt))).join(", ");
+      v.textContent = Object.entries(sol).map(([vr, dt]) => vr + " = " + formatHumanValue(dt)).join(", ");
       item.appendChild(k); item.appendChild(v);
       grid.appendChild(item);
     });
     box.appendChild(grid);
-  } else if (obj.derivative || obj.result || obj.matrix) {
+    handled = true;
+  }
+
+  if (obj.derivative || obj.result || obj.matrix) {
     const grid = document.createElement("div");
     grid.className = "mcp-kv-grid";
     Object.entries(obj).forEach(([kName, val]) => {
@@ -1269,33 +1297,130 @@ function tryRenderStructuredMcp(rawText) {
       k.className = "mcp-kv-k"; k.textContent = kName;
       const v = document.createElement("div");
       v.className = "mcp-kv-v";
-      v.textContent = (val && typeof val === "object" && val.text) ? val.text : (typeof val === "object" ? JSON.stringify(val) : String(val));
+      v.textContent = formatHumanValue(val);
       item.appendChild(k); item.appendChild(v);
       grid.appendChild(item);
     });
     box.appendChild(grid);
-  } else if (Array.isArray(obj.symbols)) {
-    const hdr = document.createElement("p");
-    hdr.innerHTML = "";
-    hdr.textContent = (obj.path || "File") + " (" + obj.total_lines + " lines)";
-    box.appendChild(hdr);
-    const rows = obj.symbols.map(sym => [sym.kind, sym.name + "(" + (sym.args || []).join(", ") + ")", "L" + sym.line, sym.doc || ""]);
+    handled = true;
+  }
+
+  if (Array.isArray(obj.databases) || Array.isArray(obj.tables)) {
+    if (Array.isArray(obj.databases)) {
+      const h = document.createElement("h4");
+      h.textContent = "Available SQLite Databases (" + obj.databases.length + ")";
+      box.appendChild(h);
+      if (obj.database_dir) {
+        const sub = document.createElement("p");
+        sub.className = "muted";
+        sub.textContent = "Folder: " + obj.database_dir;
+        box.appendChild(sub);
+      }
+      if (obj.databases.length) {
+        const rows = obj.databases.map(db => [
+          db.name || "",
+          formatBytes(db.size_bytes),
+          String(db.tables !== undefined ? db.tables : 0),
+        ]);
+        box.appendChild(buildHtmlTable(["Database", "Size", "Tables"], rows));
+      } else {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "No SQLite databases found yet.";
+        box.appendChild(empty);
+      }
+    }
+    if (Array.isArray(obj.tables)) {
+      const targetDb = obj.db_name || "database";
+      const h2 = document.createElement("h4");
+      h2.textContent = "Tables in " + targetDb;
+      box.appendChild(h2);
+      if (!obj.tables.length) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "No tables found in " + targetDb + " (empty database).";
+        box.appendChild(p);
+      } else if (typeof obj.tables[0] === "string") {
+        const ul = document.createElement("ul");
+        obj.tables.forEach(tName => {
+          const li = document.createElement("li"); li.textContent = tName; ul.appendChild(li);
+        });
+        box.appendChild(ul);
+      } else {
+        const cols = Object.keys(obj.tables[0]);
+        box.appendChild(buildHtmlTable(cols, obj.tables.map(r => cols.map(c => formatHumanValue(r[c])))));
+      }
+    }
+    handled = true;
+  }
+
+  if (obj.is_git_repo !== undefined || Array.isArray(obj.recent_commits)) {
+    const gh = document.createElement("h4");
+    gh.textContent = "Git Summary" + (obj.branch ? (" • Branch: " + obj.branch) : "");
+    box.appendChild(gh);
+    const statusLines = Array.isArray(obj.status_lines) ? obj.status_lines : [];
+    const stP = document.createElement("p");
+    stP.textContent = statusLines.length
+      ? ("Modified / untracked files (" + statusLines.length + "): " + statusLines.join(", "))
+      : "Working tree status: clean (no modified files).";
+    box.appendChild(stP);
+    if (Array.isArray(obj.recent_commits) && obj.recent_commits.length) {
+      const ch = document.createElement("h4");
+      ch.textContent = "Recent Commits (" + obj.recent_commits.length + ")";
+      box.appendChild(ch);
+      const ul = document.createElement("ul");
+      obj.recent_commits.slice(0, 8).forEach(cmt => {
+        const li = document.createElement("li");
+        li.textContent = String(cmt);
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    }
+    handled = true;
+  }
+
+  if (Array.isArray(obj.symbols)) {
+    const sh = document.createElement("h4");
+    sh.textContent = (obj.path || "File") + " (" + obj.total_lines + " lines) — " + obj.symbols.length + " top-level symbols";
+    box.appendChild(sh);
+    const rows = [];
+    obj.symbols.forEach(sym => {
+      const lineSpan = sym.end_line ? ("L" + sym.line + "–L" + sym.end_line) : ("L" + sym.line);
+      rows.push([sym.kind, sym.name + "(" + (sym.args || []).join(", ") + ")", lineSpan, sym.doc || ""]);
+      if (Array.isArray(sym.methods)) {
+        sym.methods.forEach(m => {
+          const mLine = m.end_line ? ("L" + m.line + "–L" + m.end_line) : ("L" + m.line);
+          rows.push(["method", "↳ " + sym.name + "." + m.name + "(" + (m.args || []).join(", ") + ")", mLine, m.doc || ""]);
+        });
+      }
+    });
     box.appendChild(buildHtmlTable(["Kind", "Symbol", "Line", "Doc"], rows));
-  } else {
+    handled = true;
+  }
+
+  if (!handled) {
     const grid = document.createElement("div");
     grid.className = "mcp-kv-grid";
-    Object.entries(obj).slice(0, 12).forEach(([kName, val]) => {
+    Object.entries(obj).slice(0, 14).forEach(([kName, val]) => {
+      if (Array.isArray(val) && val.length && typeof val[0] === "object" && val[0] !== null) {
+        const hh = document.createElement("h4");
+        hh.textContent = kName;
+        box.appendChild(hh);
+        const cols = Object.keys(val[0]);
+        box.appendChild(buildHtmlTable(cols, val.map(r => cols.map(c => formatHumanValue(r[c])))));
+        return;
+      }
       const item = document.createElement("div");
       item.className = "mcp-kv";
       const k = document.createElement("div");
       k.className = "mcp-kv-k"; k.textContent = kName;
       const v = document.createElement("div");
       v.className = "mcp-kv-v";
-      v.textContent = Array.isArray(val) ? val.map(x => (typeof x === "object" ? JSON.stringify(x) : String(x))).join(", ") : String(val);
+      v.textContent = formatHumanValue(val);
       item.appendChild(k); item.appendChild(v);
       grid.appendChild(item);
     });
-    box.appendChild(grid);
+    if (grid.children.length) box.appendChild(grid);
   }
 
   const det = document.createElement("details");
@@ -1539,7 +1664,10 @@ function createBubbleElement(who, text, metaText = "", userPrompt = "") {
     const role = document.createElement("span");
     role.className = "msg-role";
     const pname = (document.getElementById("chat-account-name") || {}).textContent || "Baxx";
-    role.textContent = "Baxx • " + pname + (metaText ? (" • " + metaText) : "");
+    let cleanMeta = String(metaText || "").trim();
+    const dupPrefix = "Baxx • " + pname + " • ";
+    if (cleanMeta.startsWith(dupPrefix)) cleanMeta = cleanMeta.slice(dupPrefix.length).trim();
+    role.textContent = "Baxx • " + pname + (cleanMeta ? (" • " + cleanMeta) : "");
     head.appendChild(role);
 
     const actions = document.createElement("div");

@@ -537,7 +537,7 @@ def make_handler(app: BaxxUIApp):
             last_trace = getattr(app.baxx, "_last_turn_trace", None)
             tel_summary = last_trace.get("telemetry") if isinstance(last_trace, dict) else None
             duration_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-            meta_text = f"Baxx • {active.name} • {int(round(duration_ms))} ms"
+            meta_text = f"{int(round(duration_ms))} ms"
             saved_chat = None
             if pending_approval is None:
                 try:
