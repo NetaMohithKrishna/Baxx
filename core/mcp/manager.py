@@ -506,7 +506,11 @@ class MCPManager:
             hint_servers.update(("sqlite_db", "mcp_sqlite_npx"))
         if any(k in q_low for k in ("git", "repo", "symbol", "symbols", "ast", "commit", "branch", "function", "class", "code")):
             hint_servers.add("code_intel")
-        if _re.search(r"\b(?:ascii|figlet|banner|text\s+art|word\s+art|ascii\s+art)\b", q_low):
+        if _re.search(
+            r"\b(?:ascii|figlet|banner|text\s+art|word\s+art|ascii\s+art|"
+            r"feeling|feelings|mood|emotion|express\s+yourself|vibe|draw)\b",
+            q_low,
+        ):
             hint_servers.add("ascii_art")
 
         candidates: list[tuple[int, str]] = []
@@ -517,8 +521,6 @@ class MCPManager:
                 capability_registry=capability_registry,
                 permission_policy=permission_policy,
             ):
-                continue
-            if q_low and sname == "ascii_art" and "ascii_art" not in hint_servers:
                 continue
             if profile_manager is not None:
                 if not (

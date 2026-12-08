@@ -1301,7 +1301,8 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                 self.assertEqual(rt_db, "mcp:sqlite_db")
                 self.assertIn("database_dir", out_db)
 
-                # 3. Conversational prompts never shortlist ascii_art
+                # 3. Expressive tools (ascii_art) remain available anytime for personality/feelings,
+                #    while domain-specific queries prioritize their matching domain tools
                 shortlist = mcp.format_tools_for_llm(
                     integration_manager=im,
                     capability_registry=cr,
@@ -1309,15 +1310,23 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     profile_manager=b.profile_manager,
                     query="why do u want to be loyal?",
                 )
-                self.assertNotIn("ascii_art", shortlist)
-                art_list = mcp.format_tools_for_llm(
+                self.assertIn("ascii_art", shortlist)
+                sql_list_str = mcp.format_tools_for_llm(
                     integration_manager=im,
                     capability_registry=cr,
                     permission_policy=gate.policy,
                     profile_manager=b.profile_manager,
-                    query="draw ascii art banner hello",
+                    query="list all tables in sqlite database",
                 )
-                self.assertIn("ascii_art", art_list)
+                self.assertIn("sqlite_db", sql_list_str)
+                mood_list = mcp.format_tools_for_llm(
+                    integration_manager=im,
+                    capability_registry=cr,
+                    permission_policy=gate.policy,
+                    profile_manager=b.profile_manager,
+                    query="express your current mood and feeling",
+                )
+                self.assertIn("ascii_art", mood_list)
 
                 # 4. "what tools do u need?" must not dump raw Active MCP tools list
                 with patch.object(b.runtime, "start"), patch.object(b.llm, "generate", return_value="NONE"):
