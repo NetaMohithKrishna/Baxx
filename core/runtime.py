@@ -233,20 +233,44 @@ class LLMRuntime:
 
         env["LD_LIBRARY_PATH"] = ":".join(ld_dirs)
 
-        self.process = subprocess.Popen(
-            command,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.STDOUT,
-            env=env,
-        )
+        log_path = BASE_DIR / "logs" / "llama-server.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_fh = None
+        try:
+            log_fh = open(log_path, "w", encoding="utf-8", errors="replace")
+        except OSError:
+            log_fh = None
+
+        try:
+            self.process = subprocess.Popen(
+                command,
+                stdout=log_fh if log_fh is not None else subprocess.DEVNULL,
+                stderr=subprocess.STDOUT,
+                env=env,
+            )
+        finally:
+            if log_fh is not None:
+                try:
+                    log_fh.close()
+                except OSError:
+                    pass
+
+        def _log_tail() -> str:
+            try:
+                lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                tail = " | ".join(ln.strip() for ln in lines[-4:] if ln.strip())
+                return f" ({tail[:320]})" if tail else ""
+            except OSError:
+                return ""
 
         while time.perf_counter() - start_time < self.startup_timeout:
 
             if self.process.poll() is not None:
+                rc = self.process.returncode
                 self.process = None
 
                 raise RuntimeErrorBaxx(
-                    "llama-server exited before becoming ready."
+                    f"llama-server exited before becoming ready (rc={rc}){_log_tail()}"
                 )
 
             if self.is_healthy():
@@ -264,7 +288,7 @@ class LLMRuntime:
         self.stop()
 
         raise RuntimeErrorBaxx(
-            "Timed out waiting for llama-server."
+            f"Timed out waiting for llama-server.{_log_tail()}"
         )
 
     def stop(self):

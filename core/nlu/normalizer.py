@@ -130,6 +130,12 @@ def normalize_math(text: str) -> str:
         flags=re.IGNORECASE,
     )
     value = re.sub(
+        r"\b(?:the\s+)?square\s+root\s+of\s+(-?\d+(?:\.\d+)?)\b",
+        r"((\1)**0.5)",
+        value,
+        flags=re.IGNORECASE,
+    )
+    value = re.sub(
         r"\bsqrt\s*\(\s*([^()]+)\s*\)",
         r"((\1)**0.5)",
         value,

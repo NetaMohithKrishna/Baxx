@@ -338,11 +338,12 @@ class MCPStdioClient(_BaseMCPClient):
         super().close()
         if self._proc is None:
             return
-        try:
-            if self._proc.stdin:
-                self._proc.stdin.close()
-        except OSError:
-            pass
+        for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
         if self._proc.poll() is None:
             self._proc.terminate()
             try:

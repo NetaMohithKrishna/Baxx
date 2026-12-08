@@ -962,6 +962,46 @@ class ParallelCodingWorkerTests(unittest.TestCase):
             all_lessons = store.list_lessons(limit=10)
             self.assertTrue(any(l.get("error_type") == "NameError" and "score_val" in l.get("lesson", "") for l in all_lessons))
 
+    def test_audit_fixes_zero_llm_routes_null_strip_and_stdio_close(self):
+        import io
+        from types import SimpleNamespace
+        from core.intent_engine import IntentEngine
+        from core.mcp.client import MCPServerConfig, MCPStdioClient
+        from core.router import Router
+        from tools.calculator import calculate
+
+        router = Router()
+        route_empty, _ = router.route("\x00")
+        self.assertEqual(route_empty, "empty")
+
+        route_sqrt, data_sqrt = router.route("what is the square root of 81")
+        self.assertEqual(route_sqrt, "calculator")
+        self.assertEqual(calculate(data_sqrt["expression"]), 9.0)
+
+        route_day, _ = router.route("what is today's day and time")
+        self.assertEqual(route_day, "date")
+
+        ie = IntentEngine()
+        self.assertEqual(ie.classify("I'm bored").intent, "general_chat")
+        self.assertEqual(ie.classify("I'm just passing time").intent, "general_chat")
+
+        # Verify MCPStdioClient.close() closes stdin, stdout, and stderr without leaking FDs
+        in_s, out_s, err_s = io.StringIO(), io.StringIO(), io.StringIO()
+        client = MCPStdioClient(MCPServerConfig(name="dummy", command=["true"]))
+        client._proc = SimpleNamespace(
+            stdin=in_s,
+            stdout=out_s,
+            stderr=err_s,
+            poll=lambda: 0,
+            terminate=lambda: None,
+            wait=lambda timeout=None: 0,
+            kill=lambda: None,
+        )
+        client.close()
+        self.assertTrue(in_s.closed)
+        self.assertTrue(out_s.closed)
+        self.assertTrue(err_s.closed)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -111,10 +111,11 @@ def _load_model():
     from sentence_transformers import SentenceTransformer
 
     import os as _os
+    _want_cuda = _os.environ.get("BAXX_RERANKER_DEVICE", "").strip().lower() == "cuda"
     _force_cpu = _os.environ.get("BAXX_ACCELERATOR", "").strip().lower() == "cpu"
     device = (
         "cuda"
-        if (torch.cuda.is_available() and not _force_cpu)
+        if (_want_cuda and torch.cuda.is_available() and not _force_cpu)
         else "cpu"
     )
 
@@ -132,13 +133,16 @@ def _load_model():
 def _seed_data():
     intent_names = []
     seed_texts = []
+    all_intents = tuple(dict.fromkeys([*DEFAULT_CANDIDATES, *ROUTE_SEEDS.keys()]))
 
-    for intent in DEFAULT_CANDIDATES:
-
-        anchors = RERANK_ANCHORS.get(
-            intent,
-            ROUTE_SEEDS.get(intent, []),
-        )
+    for intent in all_intents:
+        anchors = []
+        seen_local = set()
+        for phrase in (*RERANK_ANCHORS.get(intent, []), *ROUTE_SEEDS.get(intent, [])):
+            low = phrase.strip().lower()
+            if low and low not in seen_local:
+                seen_local.add(low)
+                anchors.append(phrase)
 
         for seed in anchors:
             intent_names.append(intent)

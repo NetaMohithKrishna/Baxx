@@ -275,6 +275,9 @@ def _hard_intent(
             "explain that part further",
             "tell me more about that",
             "what about this part",
+            "expand on your last",
+            "go deeper into that",
+            "and what happens next",
         )
     ):
         return IntentResult("follow_up", "hard", 0.98)
@@ -295,6 +298,8 @@ def _hard_intent(
             "can you clarify",
             "i'm confused",
             "im confused",
+            "could you be more specific",
+            "which thing are you talking about",
         )
     ):
         return IntentResult("clarification", "hard", 0.99)
@@ -309,6 +314,14 @@ def _hard_intent(
             "tell me something fun",
             "say something interesting",
             "anything interesting",
+            "i am bored",
+            "i'm bored",
+            "i am just passing time",
+            "i'm just passing time",
+            "give me a random interesting fact",
+            "let us have a casual conversation",
+            "let's have a casual conversation",
+            "i feel like talking",
         )
     ):
         return IntentResult("general_chat", "hard", 0.98)
@@ -341,7 +354,7 @@ def _hard_intent(
             (r"\^", "**"),
         ):
             _norm_math = re.sub(_w, _sym, _norm_math)
-        if re.search(r"\bsqrt\s*\([^)]+\)", _norm_math):
+        if re.search(r"\bsqrt\s*\([^)]+\)|\b(?:the\s+)?square\s+root\s+of\s+-?\d+", _norm_math):
             return IntentResult("calculation", "hard", 0.99)
         if re.search(r"\b\d+(?:\.\d+)?\s*(?:%|percent)\s+of\s+\d+", _norm_math):
             return IntentResult("calculation", "hard", 0.99)
@@ -527,13 +540,19 @@ def _hard_intent(
     # Greeting / thanks
     # --------------------------------------------------------
 
-    if re.fullmatch(r"(hi|hello|hey)( baxx)?[!.?,]*", s):
+    if (
+        re.fullmatch(
+            r"(?:baxx[,\s]+)?(?:hi|hello|hey|yo)(?:\s+(?:baxx|assistant|there(?:\s+assistant)?))?(?:[,\s]+(?:are you (?:there|working)|i need some help))?[!.?,]*",
+            s,
+        )
+        or re.fullmatch(r"(?:baxx[,\s]+)?good\s+(?:morning|afternoon|evening)[!.?,]*", s)
+    ):
         return IntentResult("greeting", "hard", 0.99)
 
     if (
         re.search(r"\bthanks\b|\bthank you\b", s)
         or "much appreciated" in s
-        or "i appreciate" in s
+        or re.search(r"\bi\s+(?:really\s+)?appreciate\b|\bappreciate\s+(?:that|it|this)\b", s)
     ):
         return IntentResult("thanks", "hard", 0.99)
 
@@ -564,10 +583,11 @@ def _hard_intent(
         and (
             "difference between" in s
             or "difference among" in s
+            or re.search(r"\bdiffer(?:ent)?\s+from\b", s)
             or s.startswith("compare ")
             or _has_versus(s)
             or (
-                "which is better" in s
+                ("which is better" in s or re.search(r"\bwhich\b.+\bis\s+more\s+suitable\b", s))
                 and (
                     " or " in f" {s} "
                     or _has_versus(s)
@@ -641,7 +661,7 @@ def _hard_intent(
     if _looks_like_expression(s):
         return IntentResult("calculation", "hard", 0.99)
 
-    if re.search(r"\bsqrt\s*\([^)]+\)", s):
+    if re.search(r"\bsqrt\s*\([^)]+\)|\b(?:the\s+)?square\s+root\s+of\s+-?\d+", s):
         return IntentResult("calculation", "hard", 0.99)
 
     if re.search(r"\b\d+(?:\.\d+)?\s*(?:%|percent)\s+of\s+\d+", s):
@@ -676,6 +696,7 @@ def _hard_intent(
             "clock showing",
             "what date",
             "today's date",
+            "today's day",
             "what day is today",
             "current date",
             "day and date",
@@ -752,6 +773,10 @@ def _hard_intent(
             r"what did i keep|"
             r"what did i record|"
             r"what did i retain|"
+            r"what hardware\b|"
+            r"what components\b|"
+            r"what was the .+ i mentioned|"
+            r"(?:can you )?recall\s+the\b|"
             r"what information did you save|"
             r"what information did you store|"
             r"which information did you save|"
@@ -832,6 +857,10 @@ def _hard_intent(
     if (
         re.search(r"^\s*(?:please\s+)?remember\s+.+", s)
         or re.search(
+            r"^\s*(?:please\s+)?(?:keep\s+in\s+memory|store\s+the\s+fact|make\s+a\s+note)\s+that\b",
+            s,
+        )
+        or re.search(
             r"^\s*(?:please\s+)?(?:save|store|retain|keep|record|note|add)\s+"
             r"(?:this\b|that\b|it\b|the\s+following\b|"
             r"to\s+memory\b|my\s+\w+|our\s+\w+)",
@@ -843,6 +872,15 @@ def _hard_intent(
             s,
         ):
             return IntentResult("memory_write", "hard", 0.99)
+
+    if re.search(r"\btake\s+(?:that|this|the)\b.+\bout\s+of\s+memory\b", s):
+        return IntentResult("memory_delete", "hard", 0.99)
+
+    if (
+        re.fullmatch(r"(?:switch|turn)\s+(?:the\s+|my\s+)?.+\s+(?:on|off)[?.!]*", s)
+        or re.search(r"\b(?:attached|connected)\s+.+\s+sensor\s+(?:reporting|reading|value)\b", s)
+    ):
+        return IntentResult("device_action", "hard", 0.98)
 
     # --------------------------------------------------------
     # Search
@@ -1079,16 +1117,24 @@ def _hard_intent(
     # Explicit explanation
     # --------------------------------------------------------
 
-    if _contains_any(
-        s,
-        (
-            "break down",
-            "walk me through",
-            "teach me",
-            "help me understand",
-            "explain how",
-            "explain the basics",
-        ),
+    if (
+        _contains_any(
+            s,
+            (
+                "break down",
+                "walk me through",
+                "teach me",
+                "help me understand",
+                "explain how",
+                "explain the basics",
+                "show me how ",
+            ),
+        )
+        or (
+            s.startswith("explain ")
+            and not s.startswith(("explain more", "explain that part"))
+            and "what do you mean" not in s
+        )
     ):
         if previous_intent is not None and _contains_any(
             s,
@@ -1393,10 +1439,19 @@ class IntentEngine:
             try:
                 from core.nlu.reranker import rerank
 
-                candidates = self._reranker_candidates(
-                    user_input,
-                    previous_intent=previous_intent,
-                )
+                if router is None and semantic_intent == "unknown":
+                    # Only fuzzy-rerank semantic/conversational intents; keep exact
+                    # date_time/calculation/device_action deterministic so phrases
+                    # like "today is my birthday" never misfire into date/time tools.
+                    candidates = tuple(
+                        k for k in ROUTE_SEEDS.keys()
+                        if k not in ("date_time", "calculation", "device_action")
+                    )
+                else:
+                    candidates = self._reranker_candidates(
+                        user_input,
+                        previous_intent=previous_intent,
+                    )
 
                 ranked = rerank(
                     user_input,
@@ -1417,11 +1472,11 @@ class IntentEngine:
                         best_score - second_score
                     )
 
-                    # Only trust a strong and clearly
-                    # separated reranker result.
+                    min_score = 0.52 if router is None else 0.65
+                    min_margin = 0.04 if router is None else 0.08
                     if (
-                        best_score >= 0.65
-                        and margin >= 0.08
+                        best_score >= min_score
+                        and margin >= min_margin
                     ):
                         return IntentResult(
                             intent=best_intent,

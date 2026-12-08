@@ -15,7 +15,7 @@ class Router:
         previous_user: str = "",
         previous_intent: str | None = None,
     ):
-        text = text.strip()
+        text = text.replace("\x00", "").strip()
 
         if not text:
             return "empty", None
@@ -131,6 +131,9 @@ class Router:
             r"^what'?s today'?s date\??$",
             r"^what'?s today date\??$",
             r"^what is today'?s date\??$",
+            r"^what is today'?s day(?: and time)?\??$",
+            r"^what is today'?s date and time\??$",
+            r"^today'?s day\??$",
             r"^what is today date\??$",
             r"^what date is it\??$",
             r"^what day is today\??$",

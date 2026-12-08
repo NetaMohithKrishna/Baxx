@@ -99,7 +99,7 @@ else
 fi
 
 server_dir=""
-for d in build-popos-cuda build-popos build; do
+for d in build build-popos-cuda build-popos; do
     if [ -x "$LLAMA_BASE/$d/bin/llama-server" ]; then
         server_dir="$LLAMA_BASE/$d/bin"
         break
@@ -127,7 +127,7 @@ echo "  BAXX_AGENT_SANDBOX=auto    OS sandbox for agents/tests: auto (default), 
 echo "  BAXX_HOME=<path>           Override project directory"
 echo "  BAXX_LLAMA_BASE=<path>     Override llama.cpp build path"
 echo "  BAXX_AGENT_WORKSPACE       Override workspace directory for coding agent"
-echo "  BAXX_PRIVACY_LEVEL         Configure privacy level (strict/default)"
+echo "  BAXX_PRIVACY_LEVEL         Privacy level: local_only (default), no_training, any_free, any"
 echo "  BAXX_AIDER_ARGS            Additional arguments forwarded to aider backend"
 echo
 exec "$py" baxx.py "$@"
