@@ -688,11 +688,27 @@ def _cmd_mcp(baxx, rest: str):
     print()
 
 
+def _stop_ui_tunnel(baxx) -> None:
+    proc = getattr(baxx, "_ui_tunnel_proc", None)
+    if proc is not None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        baxx._ui_tunnel_proc = None
+        baxx._ui_remote_url = None
+
+
 def _cmd_ui(baxx, rest):
-    """Start or stop the local Baxx Web UI for installing/approving repo tools."""
+    """Start or stop the local Baxx Web UI (/ui [port|keep|remote|stop])."""
     tokens = rest.strip().lower().split()
     arg = tokens[0] if tokens else ""
     if arg == "stop":
+        _stop_ui_tunnel(baxx)
         srv = getattr(baxx, "_ui_server", None)
         if srv:
             ui_app = getattr(srv, "_baxx_ui_app", None)
@@ -720,9 +736,13 @@ def _cmd_ui(baxx, rest):
         return
 
     keep_open = False
+    remote_mode = False
     port = 8765
     for tok in tokens:
         if tok in ("keep", "daemon"):
+            keep_open = True
+        elif tok == "remote":
+            remote_mode = True
             keep_open = True
         elif tok == "start":
             continue
@@ -730,7 +750,7 @@ def _cmd_ui(baxx, rest):
             try:
                 port = int(tok)
             except ValueError:
-                print("\nUsage: /ui [port|keep|stop]\n")
+                print("\nUsage: /ui [port|keep|remote|stop]\n")
                 return
             if not (1024 <= port <= 65535):
                 print("\n  Port must be between 1024 and 65535 (or omit for 8765).\n")
@@ -738,23 +758,48 @@ def _cmd_ui(baxx, rest):
 
     existing = getattr(baxx, "_ui_server", None)
     if existing is not None:
-        if keep_open:
-            baxx._ui_keep = True
-        url = getattr(baxx, "_ui_url", f"http://127.0.0.1:{port}/")
-        print(f"\n  Baxx Web UI is already running at: {url}\n")
-        return
+        if remote_mode and not getattr(getattr(existing, "_baxx_ui_app", None), "remote_enabled", False):
+            # Upgrade running local UI cleanly into authenticated Remote Mode
+            _stop_ui_tunnel(baxx)
+            try:
+                existing.shutdown()
+                existing.server_close()
+            except Exception:
+                pass
+            baxx._ui_server = None
+            baxx._ui_url = None
+        else:
+            if keep_open:
+                baxx._ui_keep = True
+            url = getattr(baxx, "_ui_url", f"http://127.0.0.1:{port}/")
+            print(f"\n  Baxx Web UI is already running at: {url}")
+            if getattr(baxx, "_ui_remote_url", None):
+                ui_app = getattr(existing, "_baxx_ui_app", None)
+                tok = getattr(ui_app, "remote_token", "") if ui_app else ""
+                print(f"  Mobile Tunnel URL: {baxx._ui_remote_url}/?token={tok}")
+            print()
+            return
 
     import errno
-    from core.ui.server import start_ui_server
+    from core.ui.server import start_quick_tunnel, start_ui_server
 
-    explicit_port = any(t not in ("start", "keep", "daemon") for t in tokens)
+    explicit_port = any(t not in ("start", "keep", "daemon", "remote") for t in tokens)
     candidate_ports = [port] if explicit_port else [port] + list(range(8766, 8776))
     srv = None
     url = ""
     last_err: OSError | None = None
     for cand in candidate_ports:
         try:
-            srv, url = start_ui_server(baxx=baxx, port=cand, background=True)
+            if remote_mode:
+                srv, url = start_ui_server(
+                    baxx=baxx,
+                    port=cand,
+                    background=True,
+                    idle_timeout=3600.0,
+                    remote_mode=True,
+                )
+            else:
+                srv, url = start_ui_server(baxx=baxx, port=cand, background=True)
             break
         except OSError as exc:
             last_err = exc
@@ -775,8 +820,31 @@ def _cmd_ui(baxx, rest):
     if not explicit_port and last_err is not None:
         print(f"\n  Port {port} was already in use (another Web UI / Docker container may be at http://127.0.0.1:{port}).")
     print(f"\n  Baxx Web UI started at: {url}")
-    print("  Open this URL in your browser to upload a .zip/.tar.gz repo,")
-    print("  verify extracted details, install, and grant explicit permission.")
+    if remote_mode:
+        ui_app = getattr(srv, "_baxx_ui_app", None)
+        tok = getattr(ui_app, "remote_token", "") if ui_app else ""
+        actual_port = srv.server_address[1]
+        print(f"  Remote Mode : ON (outbound-tunnel ready, bound strictly to 127.0.0.1:{actual_port})")
+        print(f"  Passcode    : {tok}")
+        proc, tunnel_url, tunnel_err = start_quick_tunnel(actual_port)
+        if proc is not None:
+            baxx._ui_tunnel_proc = proc
+        if tunnel_url:
+            baxx._ui_remote_url = tunnel_url
+            print(f"  Mobile URL  : {tunnel_url}/?token={tok}")
+            print("  Open Mobile URL on your phone (uses outbound HTTPS, works behind college Wi-Fi NAT/firewalls).")
+        else:
+            print(f"  Tunnel auto-start skipped ({tunnel_err}).")
+            print("  To create an outbound HTTPS tunnel (no root/port-forwarding needed), install cloudflared once:")
+            print("    mkdir -p /home/mohith/Project/Baxx/models/bin")
+            print("    curl -L https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /home/mohith/Project/Baxx/models/bin/cloudflared")
+            print("    chmod +x /home/mohith/Project/Baxx/models/bin/cloudflared")
+            print(f"  Then run in another terminal (or rerun `/ui remote` after installing):")
+            print(f"    cloudflared tunnel --url http://127.0.0.1:{actual_port}")
+            print(f"  And open: https://<your-tunnel>.trycloudflare.com/?token={tok}")
+    else:
+        print("  Open this URL in your browser to upload a .zip/.tar.gz repo,")
+        print("  verify extracted details, install, and grant explicit permission.")
     if not keep_open:
         print("  (Closes automatically on your next prompt, /ui stop, /exit, or 'Close & Lock UI' in browser. Use '/ui keep' to keep it open.)\n")
     else:

@@ -409,6 +409,18 @@ class Baxx:
     # ==================================================
 
     def _close_ui_server(self, quiet: bool = False) -> None:
+        tproc = getattr(self, "_ui_tunnel_proc", None)
+        if tproc is not None:
+            try:
+                tproc.terminate()
+                tproc.wait(timeout=3)
+            except Exception:
+                try:
+                    tproc.kill()
+                except Exception:
+                    pass
+            self._ui_tunnel_proc = None
+            self._ui_remote_url = None
         srv = getattr(self, "_ui_server", None)
         if srv is not None:
             ui_app = getattr(srv, "_baxx_ui_app", None)
@@ -2677,7 +2689,7 @@ Knowledge & Notes:
 
 Integrations & Management:
   /mcp [list|add|add-http|import|connect|approve|deny|tools|call|remove]  External MCP tools
-  /ui [port|keep|stop]             Start/stop local Web UI (auto-closes on next prompt unless 'keep')
+  /ui [port|keep|remote|stop]      Start/stop local Web UI (or 'remote' for passcode-gated mobile tunnel)
   /integration discover <name> [desc]
   /integration propose <name>
   /integration approve <name> <cap...>

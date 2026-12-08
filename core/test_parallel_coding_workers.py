@@ -542,6 +542,173 @@ class ParallelCodingWorkerTests(unittest.TestCase):
                     httpd.server_close()
                     b.shutdown()
 
+    def test_remote_ui_mode_auth_same_origin_csrf_and_ui_remote_command(self):
+        import http.client
+        import io
+        import json
+        import re as _re
+        from contextlib import redirect_stdout
+        from baxx import Baxx
+        from core.subsystem_commands import handle_subsystem_command
+        from core.ui.server import start_ui_server
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+            }
+            with patch.dict(os.environ, env, clear=False):
+                b = Baxx()
+                b.quiet_telemetry = True
+
+                # 1. Default local mode MUST still reject tunnel Host headers
+                srv_local, url_local = start_ui_server(baxx=b, port=0, background=True)
+                app_local = srv_local._baxx_ui_app
+                try:
+                    p_loc = int(url_local.rsplit(":", 1)[1])
+                    conn = http.client.HTTPConnection("127.0.0.1", p_loc, timeout=5)
+                    conn.request("GET", "/", headers={"Host": "evil.trycloudflare.com"})
+                    resp = conn.getresponse()
+                    self.assertEqual(resp.status, 403)
+                    conn.close()
+                finally:
+                    app_local._closed.set()
+                    app_local.notify_change()
+                    srv_local.shutdown()
+                    srv_local.server_close()
+
+                # 2. Remote mode MUST gate access behind remote_token + session cookie + Same-Origin + CSRF
+                srv, url = start_ui_server(
+                    baxx=b,
+                    port=0,
+                    background=True,
+                    remote_mode=True,
+                    remote_token="secret-college-pass-99",
+                )
+                app = srv._baxx_ui_app
+                port = int(url.rsplit(":", 1)[1])
+                tunnel_host = "demo-baxx.trycloudflare.com"
+                tunnel_origin = f"https://{tunnel_host}"
+                try:
+                    # Unauthenticated GET / shows unlock page, NOT workbench HTML/CSRF
+                    c1 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c1.request("GET", "/", headers={"Host": tunnel_host, "X-Forwarded-Proto": "https"})
+                    r1 = c1.getresponse()
+                    body1 = r1.read().decode("utf-8")
+                    self.assertEqual(r1.status, 200)
+                    self.assertIn("Baxx Remote Access", body1)
+                    self.assertNotIn(app.csrf_token, body1)
+                    c1.close()
+
+                    # Unauthenticated GET /api/tools returns 401
+                    c2 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c2.request("GET", "/api/tools", headers={"Host": tunnel_host})
+                    r2 = c2.getresponse()
+                    r2.read()
+                    self.assertEqual(r2.status, 401)
+                    c2.close()
+
+                    # Cross-origin login attempt from attacker origin is blocked 403
+                    c3 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c3.request(
+                        "POST",
+                        "/api/remote/login",
+                        body=json.dumps({"token": "secret-college-pass-99"}),
+                        headers={"Host": tunnel_host, "Origin": "https://attacker.example", "Content-Type": "application/json"},
+                    )
+                    r3 = c3.getresponse()
+                    r3.read()
+                    self.assertEqual(r3.status, 403)
+                    c3.close()
+
+                    # Wrong token fails 403 with no cookie
+                    c4 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c4.request(
+                        "POST",
+                        "/api/remote/login",
+                        body=json.dumps({"token": "wrong-pass"}),
+                        headers={"Host": tunnel_host, "Origin": tunnel_origin, "Content-Type": "application/json"},
+                    )
+                    r4 = c4.getresponse()
+                    r4.read()
+                    self.assertEqual(r4.status, 403)
+                    self.assertIsNone(r4.getheader("Set-Cookie"))
+                    c4.close()
+
+                    # Magic query ?token=... mints HttpOnly Secure session cookie and redirects to /
+                    c5 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c5.request(
+                        "GET",
+                        "/?token=secret-college-pass-99",
+                        headers={"Host": tunnel_host, "X-Forwarded-Proto": "https"},
+                    )
+                    r5 = c5.getresponse()
+                    r5.read()
+                    self.assertEqual(r5.status, 302)
+                    set_cookie = r5.getheader("Set-Cookie") or ""
+                    self.assertIn("baxx_remote_session=", set_cookie)
+                    self.assertIn("HttpOnly", set_cookie)
+                    self.assertIn("Secure", set_cookie)
+                    cookie_pair = set_cookie.split(";", 1)[0]
+                    c5.close()
+
+                    # Authenticated GET / with session cookie serves workbench + CSRF token
+                    c6 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c6.request("GET", "/", headers={"Host": tunnel_host, "Cookie": cookie_pair})
+                    r6 = c6.getresponse()
+                    html = r6.read().decode("utf-8")
+                    self.assertEqual(r6.status, 200)
+                    csrf = _re.search(r'<meta name="baxx-csrf" content="([^"]+)">', html).group(1)
+                    c6.close()
+
+                    # Authenticated POST /api/setup/privacy succeeds ONLY with Cookie + Same-Origin + CSRF
+                    c7 = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                    c7.request(
+                        "POST",
+                        "/api/setup/privacy",
+                        body=json.dumps({"privacy_level": "any_free"}),
+                        headers={
+                            "Host": tunnel_host,
+                            "Origin": tunnel_origin,
+                            "Cookie": cookie_pair,
+                            "X-Baxx-CSRF": csrf,
+                            "Content-Type": "application/json",
+                        },
+                    )
+                    r7 = c7.getresponse()
+                    d7 = json.loads(r7.read().decode("utf-8"))
+                    self.assertEqual(r7.status, 200)
+                    self.assertEqual(d7["privacy_level"], "any_free")
+                    c7.close()
+                finally:
+                    app._closed.set()
+                    app.notify_change()
+                    srv.shutdown()
+                    srv.server_close()
+
+                # 3. `/ui remote` + `/ui stop` CLI integration with mocked tunnel process
+                class _DummyProc:
+                    def __init__(self):
+                        self.terminated = False
+
+                    def terminate(self):
+                        self.terminated = True
+
+                    def wait(self, timeout=None):
+                        return 0
+
+                dummy_proc = _DummyProc()
+                buf = io.StringIO()
+                with patch("core.ui.server.start_quick_tunnel", return_value=(dummy_proc, "https://xyz-demo.trycloudflare.com", None)), \
+                     redirect_stdout(buf):
+                    self.assertTrue(handle_subsystem_command(b, "/ui remote"))
+                    self.assertIn("https://xyz-demo.trycloudflare.com/?token=", buf.getvalue())
+                    self.assertTrue(handle_subsystem_command(b, "/ui stop"))
+                self.assertTrue(dummy_proc.terminated)
+                b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

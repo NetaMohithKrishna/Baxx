@@ -6,7 +6,10 @@ import contextlib
 import io
 import json
 import os
+import re
 import secrets
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -14,6 +17,7 @@ from dataclasses import asdict
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from http import HTTPStatus
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -30,6 +34,62 @@ from core.integration.security import redact_secrets
 
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB upload cap
+_REMOTE_COOKIE_NAME = "baxx_remote_session"
+_TRYCLOUDFLARE_RE = re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com\b")
+
+_REMOTE_LOGIN_HTML = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Baxx Remote Unlock</title>
+<style>
+  body { margin:0; font-family:Inter,system-ui,-apple-system,sans-serif; background:#131316; color:#ececf1; min-height:100dvh; display:grid; place-items:center; padding:16px; }
+  .card { width:100%; max-width:390px; background:#1e1e24; border:1px solid rgba(255,255,255,0.12); border-radius:14px; padding:22px; box-shadow:0 12px 36px rgba(0,0,0,0.45); }
+  h1 { margin:0 0 8px 0; font-size:1.25rem; }
+  p { margin:0 0 16px 0; color:#9a9aa6; font-size:0.9rem; line-height:1.45; }
+  input { width:100%; box-sizing:border-box; padding:12px 14px; border-radius:10px; border:1px solid rgba(255,255,255,0.16); background:#131316; color:#ececf1; font-size:1rem; margin-bottom:12px; }
+  button { width:100%; padding:12px 16px; border-radius:10px; border:0; background:#8ab4f8; color:#111; font-weight:600; font-size:0.98rem; cursor:pointer; }
+  button:disabled { opacity:0.65; cursor:wait; }
+  .err { color:#f87171; font-size:0.86rem; min-height:1.2em; margin-top:10px; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>Baxx Remote Access</h1>
+    <p>Enter the session passcode printed in your Baxx terminal to unlock your workbench on this device.</p>
+    <form id="login-form">
+      <input id="tok" type="password" autocomplete="current-password" placeholder="Session passcode" required autofocus>
+      <button id="btn" type="submit">Unlock Baxx UI</button>
+      <div id="err" class="err"></div>
+    </form>
+  </div>
+<script>
+document.getElementById("login-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById("btn");
+  const err = document.getElementById("err");
+  const tok = document.getElementById("tok").value.trim();
+  err.textContent = "";
+  btn.disabled = true;
+  try {
+    const r = await fetch("/api/remote/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: tok })
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || "Invalid passcode");
+    window.location.replace("/");
+  } catch (ex) {
+    err.textContent = ex.message || "Unlock failed";
+    btn.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
+"""
 
 
 def _extract_baxx_reply(raw_stdout: str) -> str:
@@ -94,6 +154,9 @@ class BaxxUIApp:
         self,
         baxx: Any = None,
         installer: RepoInstaller | None = None,
+        remote_enabled: bool = False,
+        remote_token: str | None = None,
+        allowed_remote_hosts: set[str] | None = None,
     ) -> None:
         if baxx is None:
             from baxx import Baxx
@@ -104,12 +167,29 @@ class BaxxUIApp:
         self._account_chats: dict[str, Any] = {}
         self._account_attachments: dict[str, Any] = {}
         self.csrf_token = secrets.token_urlsafe(24)
+        self.remote_enabled = bool(remote_enabled)
+        self.remote_token = (
+            remote_token
+            if remote_token
+            else (secrets.token_urlsafe(18) if self.remote_enabled else None)
+        )
+        self.allowed_remote_hosts = {
+            h.strip().lower() for h in (allowed_remote_hosts or set()) if h and h.strip()
+        }
+        self.remote_sessions: set[str] = set()
+        self.remote_fail_count = 0
         self.last_activity = time.monotonic()
         self.httpd: ThreadingHTTPServer | None = None
         self._closed = threading.Event()
         self._chat_lock = threading.Lock()
         self._event_cond = threading.Condition()
         self._event_seq = 0
+
+    def issue_remote_session(self) -> str:
+        sid = secrets.token_urlsafe(24)
+        self.remote_sessions.add(sid)
+        self.remote_fail_count = 0
+        return sid
 
     def touch(self) -> None:
         self.last_activity = time.monotonic()
@@ -351,26 +431,87 @@ def make_handler(app: BaxxUIApp):
         def log_message(self, format: str, *args: Any) -> None:
             return  # keep interactive Baxx CLI clean
 
-        def _check_local_host(self) -> bool:
-            host_hdr = (self.headers.get("Host") or "").split(":", 1)[0].lower()
+        def _req_host(self) -> str:
+            return (self.headers.get("Host") or "").split(":", 1)[0].strip("[]").lower()
+
+        def _is_remote_request(self) -> bool:
+            host_hdr = self._req_host()
             if host_hdr and host_hdr not in ("127.0.0.1", "localhost"):
-                self._send_json({"error": "Forbidden host header"}, HTTPStatus.FORBIDDEN)
+                return True
+            return any(
+                bool((self.headers.get(h) or "").strip())
+                for h in ("CF-Connecting-IP", "X-Forwarded-Host", "X-Forwarded-For")
+            )
+
+        def _is_remote_authenticated(self) -> bool:
+            if not app.remote_enabled or not app.remote_token:
                 return False
-            return True
+            auth = (self.headers.get("Authorization") or "").strip()
+            if auth.lower().startswith("bearer "):
+                if secrets.compare_digest(auth[7:].strip(), app.remote_token):
+                    return True
+            raw_cookie = self.headers.get("Cookie") or ""
+            if raw_cookie:
+                c = SimpleCookie()
+                try:
+                    c.load(raw_cookie)
+                    morsel = c.get(_REMOTE_COOKIE_NAME)
+                    sid = morsel.value if morsel else ""
+                    if sid and any(secrets.compare_digest(sid, s) for s in list(app.remote_sessions)):
+                        return True
+                except Exception:
+                    pass
+            return False
+
+        def _remote_cookie_header(self, sid: str) -> str:
+            proto = (self.headers.get("X-Forwarded-Proto") or "").split(",", 1)[0].strip().lower()
+            sec = "; Secure" if proto == "https" else ""
+            return f"{_REMOTE_COOKIE_NAME}={sid}; Path=/; HttpOnly; SameSite=Lax{sec}"
+
+        def _check_local_host(self) -> bool:
+            host_hdr = self._req_host()
+            if not host_hdr or host_hdr in ("127.0.0.1", "localhost"):
+                return True
+            if app.remote_enabled and (
+                not app.allowed_remote_hosts or host_hdr in app.allowed_remote_hosts
+            ):
+                return True
+            self._send_json({"error": "Forbidden host header"}, HTTPStatus.FORBIDDEN)
+            return False
+
+        def _check_origin_only(self) -> bool:
+            origin = (self.headers.get("Origin") or "").strip()
+            if not origin:
+                return True
+            op = urlparse(origin)
+            ohost = (op.hostname or "").lower()
+            req_host = self._req_host()
+            if ohost in ("127.0.0.1", "localhost"):
+                return True
+            if app.remote_enabled and req_host and ohost == req_host:
+                return True
+            self._send_json({"error": "Blocked cross-origin request"}, HTTPStatus.FORBIDDEN)
+            return False
 
         def _check_csrf_and_origin(self) -> bool:
-            origin = (self.headers.get("Origin") or "").strip()
-            if origin:
-                op = urlparse(origin)
-                ohost = (op.hostname or "").lower()
-                if ohost not in ("127.0.0.1", "localhost"):
-                    self._send_json({"error": "Blocked cross-origin request"}, HTTPStatus.FORBIDDEN)
-                    return False
+            if not self._check_origin_only():
+                return False
             tok = (self.headers.get("X-Baxx-CSRF") or "").strip()
             if not tok or not secrets.compare_digest(tok, app.csrf_token):
                 self._send_json({"error": "Missing or invalid CSRF token"}, HTTPStatus.FORBIDDEN)
                 return False
             return True
+
+        def _require_remote_auth_if_needed(self) -> bool:
+            if not self._is_remote_request():
+                return True
+            if not app.remote_enabled:
+                self._send_json({"error": "Remote access disabled"}, HTTPStatus.FORBIDDEN)
+                return False
+            if self._is_remote_authenticated():
+                return True
+            self._send_json({"error": "Remote authentication required"}, HTTPStatus.UNAUTHORIZED)
+            return False
 
         def _send_security_headers(self) -> None:
             self.send_header("Connection", "close")
@@ -613,7 +754,8 @@ def make_handler(app: BaxxUIApp):
             if not self._check_local_host():
                 return
             app.touch()
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
 
             try:
                 if path == "/favicon.ico":
@@ -623,6 +765,19 @@ def make_handler(app: BaxxUIApp):
                     return
 
                 if path in ("/", "/index.html"):
+                    if self._is_remote_request() and not self._is_remote_authenticated():
+                        qs = parse_qs(parsed.query)
+                        q_tok = (qs.get("token") or [""])[0].strip()
+                        if q_tok and app.remote_token and secrets.compare_digest(q_tok, app.remote_token):
+                            sid = app.issue_remote_session()
+                            self.send_response(HTTPStatus.FOUND)
+                            self.send_header("Set-Cookie", self._remote_cookie_header(sid))
+                            self.send_header("Location", "/")
+                            self._send_security_headers()
+                            self.end_headers()
+                            return
+                        self._send_html(_REMOTE_LOGIN_HTML.encode("utf-8"))
+                        return
                     if not STATIC_INDEX.is_file():
                         self._send_json({"error": "UI assets missing"}, HTTPStatus.NOT_FOUND)
                         return
@@ -632,13 +787,20 @@ def make_handler(app: BaxxUIApp):
                     return
 
                 if path == "/api/health":
+                    if self._is_remote_request() and not self._is_remote_authenticated():
+                        self._send_json({"ok": True, "remote_auth_required": True})
+                        return
                     from core.mcp.client import is_bwrap_available
                     self._send_json({
                         "ok": True,
                         "gate_mode": getattr(app.gate, "mode", "enforce"),
                         "sandbox_mode": os.environ.get("BAXX_MCP_SANDBOX", "auto"),
                         "bwrap_active": is_bwrap_available(),
+                        "remote_enabled": app.remote_enabled,
                     })
+                    return
+
+                if not self._require_remote_auth_if_needed():
                     return
 
                 if path == "/api/tools":
@@ -847,10 +1009,42 @@ def make_handler(app: BaxxUIApp):
                 self._send_json({"error": f"{type(exc).__name__}: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
 
         def do_POST(self) -> None:
-            if not self._check_local_host() or not self._check_csrf_and_origin():
+            if not self._check_local_host():
                 return
             app.touch()
             path = urlparse(self.path).path
+
+            if path == "/api/remote/login":
+                if not self._check_origin_only():
+                    return
+                if not app.remote_enabled or not app.remote_token:
+                    self._send_json({"error": "Remote access disabled"}, HTTPStatus.FORBIDDEN)
+                    return
+                try:
+                    data = self._read_json()
+                except Exception as exc:
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                    return
+                if app.remote_fail_count >= 10:
+                    time.sleep(0.5)
+                tok = str(data.get("token") or "").strip()
+                if not tok or not secrets.compare_digest(tok, app.remote_token):
+                    app.remote_fail_count += 1
+                    self._send_json({"error": "Invalid remote passcode"}, HTTPStatus.FORBIDDEN)
+                    return
+                sid = app.issue_remote_session()
+                body = json.dumps({"ok": True}).encode("utf-8")
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Set-Cookie", self._remote_cookie_header(sid))
+                self._send_security_headers()
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if not self._check_csrf_and_origin() or not self._require_remote_auth_if_needed():
+                return
 
             try:
                 if path == "/api/repo/inspect":
@@ -1493,18 +1687,93 @@ def make_handler(app: BaxxUIApp):
     return BaxxUIHandler
 
 
+def find_cloudflared_binary() -> str | None:
+    """Locate `cloudflared` in PATH or project `models/bin` for outbound HTTPS tunnels."""
+    found = shutil.which("cloudflared")
+    if found:
+        return found
+    base_dir = Path(__file__).resolve().parent.parent.parent
+    exe = "cloudflared.exe" if os.name == "nt" else "cloudflared"
+    for cand in (
+        base_dir / "models" / "bin" / exe,
+        Path.home() / ".local" / "bin" / exe,
+    ):
+        try:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return str(cand)
+        except OSError:
+            continue
+    return None
+
+
+def start_quick_tunnel(
+    port: int,
+    wait_seconds: float = 12.0,
+) -> tuple[subprocess.Popen | None, str | None, str | None]:
+    """Start an outbound-only Cloudflare Quick Tunnel forwarding HTTPS -> `127.0.0.1:<port>`."""
+    bin_path = find_cloudflared_binary()
+    if not bin_path:
+        return None, None, "cloudflared binary not found"
+
+    proc = subprocess.Popen(
+        [bin_path, "tunnel", "--url", f"http://127.0.0.1:{int(port)}", "--no-autoupdate"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+    )
+    found_url: list[str] = []
+    done_ev = threading.Event()
+
+    def _reader() -> None:
+        if proc.stdout is None:
+            return
+        try:
+            for line in proc.stdout:
+                m = _TRYCLOUDFLARE_RE.search(line)
+                if m and not found_url:
+                    found_url.append(m.group(0))
+                    done_ev.set()
+        except Exception:
+            pass
+
+    threading.Thread(target=_reader, daemon=True).start()
+    done_ev.wait(timeout=max(1.0, float(wait_seconds)))
+    if proc.poll() is not None and not found_url:
+        return None, None, f"cloudflared exited early (rc={proc.returncode})"
+    if not found_url:
+        return proc, None, "tunnel started; URL not emitted within wait window"
+    return proc, found_url[0], None
+
+
 def start_ui_server(
     baxx: Any = None,
     port: int = 8765,
     background: bool = True,
     host: str | None = None,
     idle_timeout: float = 600.0,
+    remote_mode: bool = False,
+    remote_token: str | None = None,
+    allowed_remote_hosts: set[str] | None = None,
 ) -> tuple[ThreadingHTTPServer, str]:
     """Start the Baxx Tool Installer & Permissions UI server (defaults to 127.0.0.1)."""
     bind_host = (host or os.environ.get("BAXX_UI_BIND", "127.0.0.1")).strip()
     if bind_host not in ("127.0.0.1", "0.0.0.0"):
         raise PermissionError(f"Blocked unsafe UI bind host: {bind_host!r}")
-    app = BaxxUIApp(baxx=baxx)
+    env_remote = os.environ.get("BAXX_UI_REMOTE", "").strip().lower() in ("1", "true", "yes")
+    env_token = os.environ.get("BAXX_UI_REMOTE_TOKEN", "").strip() or None
+    env_hosts = {
+        h.strip().lower()
+        for h in os.environ.get("BAXX_UI_REMOTE_HOSTS", "").split(",")
+        if h.strip()
+    }
+    use_remote = bool(remote_mode or env_remote or remote_token or env_token)
+    app = BaxxUIApp(
+        baxx=baxx,
+        remote_enabled=use_remote,
+        remote_token=remote_token or env_token,
+        allowed_remote_hosts=allowed_remote_hosts or env_hosts,
+    )
     httpd = _BaxxHTTPServer((bind_host, port), make_handler(app))
     httpd._baxx_ui_app = app  # type: ignore[attr-defined]
     app.httpd = httpd
@@ -1538,6 +1807,33 @@ def start_ui_server(
 
 
 if __name__ == "__main__":
+    import sys as _sys
     p = int(os.environ.get("BAXX_UI_PORT", "8765"))
-    print(f"Baxx Tool Installer & Security UI listening at http://127.0.0.1:{p}")
-    start_ui_server(port=p, background=False)
+    want_remote = "--remote" in _sys.argv[1:] or os.environ.get("BAXX_UI_REMOTE", "").strip().lower() in ("1", "true", "yes")
+    if want_remote:
+        srv, base_url = start_ui_server(port=p, background=True, idle_timeout=0.0, remote_mode=True)
+        tok = srv._baxx_ui_app.remote_token  # type: ignore[attr-defined]
+        actual_port = srv.server_address[1]
+        print(f"Baxx Remote UI listening at {base_url}")
+        print(f"Remote Passcode: {tok}")
+        tproc, turl, terr = start_quick_tunnel(actual_port)
+        if turl:
+            print(f"Mobile Tunnel URL: {turl}/?token={tok}")
+        else:
+            print(f"Tunnel not auto-started ({terr}); run: cloudflared tunnel --url http://127.0.0.1:{actual_port}")
+        try:
+            while not srv._baxx_ui_app._closed.is_set():  # type: ignore[attr-defined]
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if tproc is not None:
+                try:
+                    tproc.terminate()
+                except Exception:
+                    pass
+            srv.shutdown()
+            srv.server_close()
+    else:
+        print(f"Baxx Tool Installer & Security UI listening at http://127.0.0.1:{p}")
+        start_ui_server(port=p, background=False)
