@@ -38,6 +38,7 @@
     display: grid;
     grid-template-columns: 262px minmax(0, 1fr);
     min-height: 100dvh;
+    transition: grid-template-columns 0.18s ease;
   }
 
   /* SIDEBAR */
@@ -53,6 +54,15 @@
     height: 100dvh;
     overflow-y: auto;
     z-index: 40;
+    transition: opacity 0.15s ease, width 0.18s ease, padding 0.18s ease;
+  }
+  @media (min-width: 901px) {
+    body.sidebar-collapsed .app-shell {
+      grid-template-columns: 0 minmax(0, 1fr);
+    }
+    body.sidebar-collapsed aside.sidebar {
+      width: 0; padding: 0; border-right: 0; overflow: hidden; opacity: 0; pointer-events: none;
+    }
   }
   .brand-row {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -131,9 +141,12 @@
   }
   .topbar-left, .topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .drawer-btn {
-    display: none; background: var(--panel); border: 1px solid var(--border);
-    color: var(--text); border-radius: 8px; padding: 6px 10px; cursor: pointer; font-weight: 600;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--panel); border: 1px solid var(--border);
+    color: var(--text); border-radius: 8px; padding: 5px 10px; cursor: pointer; font-weight: 600;
+    transition: background 0.14s, border-color 0.14s;
   }
+  .drawer-btn:hover { background: var(--panel-2); border-color: var(--border-strong); }
   .sidebar-backdrop { display: none; }
 
   main.workspace {
@@ -398,7 +411,10 @@
         <span class="brand-logo">B</span>
         <span>Baxx</span>
       </div>
-      <span id="live-badge" class="live-badge warn"><span class="live-dot"></span><span id="live-text">Connecting</span></span>
+      <div class="row" style="gap:6px;">
+        <span id="live-badge" class="live-badge warn"><span class="live-dot"></span><span id="live-text">Connecting</span></span>
+        <button class="copy-btn" id="btn-sidebar-min" type="button" title="Minimize sidebar" aria-label="Minimize sidebar">&#171;</button>
+      </div>
     </div>
 
     <button class="new-chat-side-btn" id="btn-side-new-chat" type="button">+ New Chat</button>
@@ -746,6 +762,10 @@ function activateTab(tabName) {
   document.querySelectorAll("main > section.view").forEach(v => {
     v.classList.toggle("active", v.id === "tab-" + tabName);
   });
+  if (tabName === "chat") {
+    const log = document.getElementById("chat-log");
+    if (log) requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
+  }
   closeDrawer();
 }
 
@@ -770,11 +790,32 @@ document.getElementById("tab-bar").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-tab]");
   if (btn) activateTab(btn.dataset.tab);
 });
-document.getElementById("btn-drawer").addEventListener("click", () => {
-  document.getElementById("sidebar").classList.toggle("open");
-  document.getElementById("sidebar-backdrop").classList.toggle("open");
-});
+function toggleSidebar() {
+  if (window.innerWidth <= 900) {
+    document.getElementById("sidebar").classList.toggle("open");
+    document.getElementById("sidebar-backdrop").classList.toggle("open");
+  } else {
+    const collapsed = document.body.classList.toggle("sidebar-collapsed");
+    try { localStorage.setItem("baxx_sidebar_collapsed", collapsed ? "1" : "0"); } catch (e) {}
+  }
+}
+
+document.getElementById("btn-drawer").addEventListener("click", toggleSidebar);
+document.getElementById("btn-sidebar-min").addEventListener("click", toggleSidebar);
 document.getElementById("sidebar-backdrop").addEventListener("click", closeDrawer);
+
+try {
+  if (window.innerWidth > 900 && localStorage.getItem("baxx_sidebar_collapsed") === "1") {
+    document.body.classList.add("sidebar-collapsed");
+  }
+} catch (e) {}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    const log = document.getElementById("chat-log");
+    if (log) log.scrollTop = log.scrollHeight;
+  }
+});
 
 function formatAccountDesc(acct, persona) {
   if (!acct) return "";

@@ -107,7 +107,7 @@ class Baxx:
         self.quiet_telemetry = False
 
         import logging as _logging
-        for _noisy in ("primp", "ddgs", "rquest", "httpx", "httpcore"):
+        for _noisy in ("primp", "ddgs", "rquest", "httpx", "httpcore", "sentence_transformers"):
             _logging.getLogger(_noisy).setLevel(_logging.WARNING)
 
     def _bind_account(self, account_id: str):
@@ -1556,9 +1556,9 @@ class Baxx:
         # for headroom on full apps / explanations.
         _intent = (intent or "").lower()
         if _intent in ("coding", "explanation", "comparison"):
-            _mt = 1024
+            _mt = 2048
         else:
-            _mt = max(MAX_TOKENS, 512)
+            _mt = max(MAX_TOKENS, 1536)
 
         _is_creative = (
             _intent in ("general_chat", "unknown", "feedback", "greeting", "")

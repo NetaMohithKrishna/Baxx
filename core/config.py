@@ -42,7 +42,7 @@ TOP_P = 0.9
 TOP_K = 40
 
 # Request timeout in seconds.
-LLM_TIMEOUT = 120
+LLM_TIMEOUT = 240
 
 
 # --------------------------------------------------

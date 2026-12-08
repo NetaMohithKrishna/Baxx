@@ -292,11 +292,6 @@ class LLM:
                 "\nUser:",
                 "\nAssistant:",
                 "\nBaxx:",
-                "User:",
-                "user:",
-                "Assistant:",
-                "assistant:",
-                "Baxx:",
             ],
         }
 
@@ -580,6 +575,20 @@ class LLM:
                     piece = chunk_obj.get("content")
                     if piece:
                         yield str(piece)
+                    timings = chunk_obj.get("timings")
+                    if isinstance(timings, dict):
+                        telemetry_request.prompt_tokens += int(
+                            chunk_obj.get("tokens_evaluated")
+                            or timings.get("prompt_n", 0)
+                            or 0
+                        )
+                        telemetry_request.generated_tokens += int(
+                            chunk_obj.get("tokens_predicted")
+                            or timings.get("predicted_n", 0)
+                            or 0
+                        )
+                        telemetry_request.prompt_time_ms += float(timings.get("prompt_ms", 0.0) or 0.0)
+                        telemetry_request.generation_time_ms += float(timings.get("predicted_ms", 0.0) or 0.0)
                     if chunk_obj.get("stop"):
                         break
         except urllib.error.URLError as exc:
