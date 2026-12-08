@@ -103,5 +103,32 @@ class AgentToolResolutionTests(unittest.TestCase):
             self.assertIsNone(backend._resolve_command())
 
 
+class CliEntrypointValidationTests(unittest.TestCase):
+    def test_rejects_unrecognized_cli_words(self):
+        import subprocess
+        from baxx import main
+
+        with self.assertRaises(SystemExit) as ctx:
+            main(["fdsfas"])
+        self.assertEqual(ctx.exception.code, 2)
+
+        launcher = Path(__file__).resolve().parent.parent / "scripts" / "baxx-run"
+        res = subprocess.run(
+            ["bash", str(launcher), "fdsfas"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("unrecognized Baxx argument", res.stderr)
+
+        help_res = subprocess.run(
+            ["bash", str(launcher), "--help"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(help_res.returncode, 0)
+        self.assertIn("Usage: baxx", help_res.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2698,10 +2698,19 @@ def main(argv: list[str] | None = None) -> None:
     import time
 
     args = list(argv if argv is not None else sys.argv[1:])
+    usage = "Usage: baxx [status | --ui [port] | --quiet | --help]"
+    if any(a.lower() in ("-h", "--help", "help") for a in args):
+        print(usage)
+        return
+
     quiet = "--quiet" in args or "-q" in args
     clean_args = [a for a in args if a not in ("--quiet", "-q")]
 
-    if clean_args and clean_args[0].lower() == "status":
+    if clean_args and clean_args[0].lower() in ("status", "--status"):
+        if len(clean_args) > 1:
+            print(f"Error: unexpected argument {clean_args[1]!r} for status", file=sys.stderr)
+            print(usage, file=sys.stderr)
+            raise SystemExit(2)
         baxx = Baxx()
         baxx.quiet_telemetry = quiet
         baxx._status()
@@ -2711,15 +2720,19 @@ def main(argv: list[str] | None = None) -> None:
         from core.ui.server import start_ui_server
 
         explicit_port = None
-        if len(clean_args) > 1:
+        if len(clean_args) > 2:
+            print(f"Error: unexpected argument {clean_args[2]!r} for --ui", file=sys.stderr)
+            print(usage, file=sys.stderr)
+            raise SystemExit(2)
+        if len(clean_args) == 2:
             try:
                 explicit_port = int(clean_args[1])
             except ValueError:
-                print("Usage: python3 baxx.py --ui [port] [--quiet]")
-                return
+                print(f"Error: invalid port {clean_args[1]!r}. {usage}", file=sys.stderr)
+                raise SystemExit(2)
             if not (1024 <= explicit_port <= 65535):
-                print("Port must be between 1024 and 65535.")
-                return
+                print("Port must be between 1024 and 65535.", file=sys.stderr)
+                raise SystemExit(2)
 
         baxx = Baxx()
         baxx.quiet_telemetry = True
@@ -2755,6 +2768,11 @@ def main(argv: list[str] | None = None) -> None:
         finally:
             baxx.shutdown()
         return
+
+    if clean_args:
+        print(f"Error: unrecognized Baxx argument {clean_args[0]!r}", file=sys.stderr)
+        print(usage, file=sys.stderr)
+        raise SystemExit(2)
 
     baxx = Baxx()
     baxx.quiet_telemetry = quiet
