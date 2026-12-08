@@ -313,7 +313,6 @@ def make_handler(app: BaxxUIApp):
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
-            self.send_header("Connection", "close")
             self._send_security_headers()
             self.end_headers()
             self.close_connection = True
@@ -390,8 +389,15 @@ def make_handler(app: BaxxUIApp):
                     return out
 
                 def _llm_gen_hook(prompt: str, *a: Any, **kw: Any) -> str:
-                    if emit is not None and "Available MCP tools:\n" in prompt:
-                        _emit("status", {"phase": "mcp_select", "message": "Selecting matching MCP tool…"})
+                    internal_json_markers = (
+                        "Available MCP tools:\n",
+                        "Break the user's request into a small JSON todo list",
+                        "OUTPUT SCHEMA",
+                        "Return ONLY valid JSON",
+                    )
+                    if emit is not None and any(m in prompt for m in internal_json_markers):
+                        if "Available MCP tools:\n" in prompt:
+                            _emit("status", {"phase": "mcp_select", "message": "Selecting matching MCP tool…"})
                         assert prev_llm_gen is not None
                         return prev_llm_gen(prompt, *a, **kw)
                     gen_stream = getattr(llm_obj, "generate_stream", None)
@@ -1014,6 +1020,7 @@ def start_ui_server(
         raise PermissionError(f"Blocked unsafe UI bind host: {bind_host!r}")
     app = BaxxUIApp(baxx=baxx)
     httpd = _BaxxHTTPServer((bind_host, port), make_handler(app))
+    httpd._baxx_ui_app = app  # type: ignore[attr-defined]
     app.httpd = httpd
     actual_port = httpd.server_address[1]
     url = f"http://127.0.0.1:{actual_port}"

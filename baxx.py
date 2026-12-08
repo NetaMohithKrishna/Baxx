@@ -280,6 +280,13 @@ class Baxx:
     def _close_ui_server(self, quiet: bool = False) -> None:
         srv = getattr(self, "_ui_server", None)
         if srv is not None:
+            ui_app = getattr(srv, "_baxx_ui_app", None)
+            if ui_app is not None:
+                try:
+                    ui_app._closed.set()
+                    ui_app.notify_change()
+                except Exception:
+                    pass
             try:
                 srv.shutdown()
                 srv.server_close()
@@ -423,7 +430,8 @@ class Baxx:
         try:
 
             if (
-                getattr(self, "_ui_server", None) is not None
+                not getattr(self, "_in_web_ui", False)
+                and getattr(self, "_ui_server", None) is not None
                 and not getattr(self, "_ui_keep", False)
                 and not (user_input or "").strip().lower().startswith("/ui")
             ):

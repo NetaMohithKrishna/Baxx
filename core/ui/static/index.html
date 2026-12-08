@@ -1308,6 +1308,7 @@ async function sendChat(msg, approvedTools = []) {
       const { value, done } = await reader.read();
       if (value) buffer += decoder.decode(value, { stream: !done });
       else if (done) buffer += decoder.decode();
+      buffer = buffer.replace(/\r\n/g, "\n");
       const blocks = buffer.split("\n\n");
       buffer = done ? "" : (blocks.pop() || "");
       if (done && !buffer && blocks.length && !blocks[blocks.length - 1].trim()) blocks.pop();
@@ -1365,7 +1366,9 @@ async function sendChat(msg, approvedTools = []) {
     if (ap) showApprovalPrompt(ap);
   } catch (err) {
     if (err.name === "AbortError") toast("Request cancelled.", "err");
-    else throw err;
+    else if (err && err.message === "Failed to fetch") {
+      throw new Error("Failed to fetch (Baxx Web UI server stopped or unreachable).");
+    } else throw err;
   } finally {
     clearInterval(timerId);
     statusBar.classList.remove("show");
@@ -1448,7 +1451,7 @@ document.getElementById("profile-manual-form").addEventListener("submit", async 
 async function refreshRagDocs() {
   try {
     const data = await apiGet("/api/rag");
-    document.getElementById("rag-ns-label").textContent = data.namespace || "(all documents)";
+    document.getElementById("rag-ns-label").textContent = data.active_namespace || data.namespace || "(all documents)";
     const docs = data.documents || [];
     const box = document.getElementById("rag-docs-list");
     box.textContent = docs.length

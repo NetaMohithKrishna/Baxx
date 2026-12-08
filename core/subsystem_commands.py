@@ -688,6 +688,17 @@ def _cmd_ui(baxx, rest):
     if arg == "stop":
         srv = getattr(baxx, "_ui_server", None)
         if srv:
+            ui_app = getattr(srv, "_baxx_ui_app", None)
+            if getattr(baxx, "_in_web_ui", False) and ui_app is not None:
+                ui_app.request_shutdown()
+                print("\n  Baxx Web UI closing cleanly.\n")
+                return
+            if ui_app is not None:
+                try:
+                    ui_app._closed.set()
+                    ui_app.notify_change()
+                except Exception:
+                    pass
             try:
                 srv.shutdown()
                 srv.server_close()

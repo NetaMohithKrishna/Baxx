@@ -1201,6 +1201,52 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(db_path.stat().st_mode), 0o600)
             self.assertIn(str(db_path), cfg.command)
 
+    def test_ui_command_survives_multiple_web_chat_prompts_and_closes_on_cli_prompt(self):
+        from baxx import Baxx
+        from core.subsystem_commands import handle_subsystem_command
+
+        b = Baxx()
+        try:
+            import socket
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", 0))
+                free_port = s.getsockname()[1]
+
+            buf_start = io.StringIO()
+            with contextlib.redirect_stdout(buf_start):
+                self.assertTrue(handle_subsystem_command(b, f"/ui {free_port}"))
+            url = b._ui_url
+            self.assertIsNotNone(b._ui_server)
+            self.assertFalse(b._ui_keep)
+
+            html = urllib.request.urlopen(url, timeout=3).read().decode("utf-8")
+            m = re.search(r'<meta name="baxx-csrf" content="([^"]+)">', html)
+            self.assertIsNotNone(m)
+            csrf = m.group(1)
+
+            # Multiple consecutive Web UI chat prompts must succeed without auto-closing the server
+            for idx, msg in enumerate(("hi", "what is the date", "2 + 2"), start=1):
+                req = urllib.request.Request(
+                    f"{url}/api/chat/stream",
+                    data=json.dumps({"message": msg}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": csrf},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    body = resp.read().decode("utf-8")
+                self.assertEqual(resp.status, 200, f"request {idx} failed")
+                self.assertIn("event: done", body)
+                self.assertIsNotNone(b._ui_server)
+
+            # Subsequent direct CLI prompt MUST auto-close `/ui` cleanly
+            buf_cli = io.StringIO()
+            with contextlib.redirect_stdout(buf_cli):
+                b.handle("hi")
+            self.assertIsNone(b._ui_server)
+            self.assertIn("Closed local Web UI", buf_cli.getvalue())
+        finally:
+            b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()
