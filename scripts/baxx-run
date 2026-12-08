@@ -23,8 +23,6 @@ for d in "$BASE"/.venv "$BASE"/.venv-* "$BASE"/venv "$BASE"/venv-*; do
     else continue
     fi
     if ! "$py" -c "pass" >/dev/null 2>&1; then
-        labels+=("$(basename "$d")  [BROKEN]")
-        paths+=("BROKEN")
         continue
     fi
     ver=$("$py" --version 2>&1 | head -1)
@@ -33,36 +31,24 @@ for d in "$BASE"/.venv "$BASE"/.venv-* "$BASE"/venv "$BASE"/venv-*; do
 done
 shopt -u nullglob
 
-labels=("system python3" "${labels[@]}")
-paths=("python3" "${paths[@]}")
-
-echo "Available environments:"
-for i in "${!labels[@]}"; do
-    printf "  [%d] %s\n" "$((i+1))" "${labels[$i]}"
-done
-
-# Default to first non-system, non-broken venv; fall back to system
-default_choice="1"
-for i in "${!paths[@]}"; do
-    if [ "${paths[$i]}" != "python3" ] && [ "${paths[$i]}" != "BROKEN" ]; then
-        default_choice="$((i+1))"
-        break
+if [ "${#paths[@]}" -eq 0 ]; then
+    echo "WARNING: No working Baxx virtual environment found; falling back to system python3." >&2
+    py="python3"
+elif [ "${#paths[@]}" -eq 1 ]; then
+    py="${paths[0]}"
+else
+    echo "Available environments:"
+    for i in "${!labels[@]}"; do
+        printf "  [%d] %s\n" "$((i+1))" "${labels[$i]}"
+    done
+    printf "Choose [1-%d] (default 1): " "${#labels[@]}"
+    read -r choice
+    choice="${choice:-1}"
+    if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#labels[@]}" ]; then
+        echo "Invalid choice" >&2
+        exit 1
     fi
-done
-
-printf "Choose [1-%d] (default %s): " "${#labels[@]}" "$default_choice"
-read -r choice
-choice="${choice:-$default_choice}"
-
-if ! [[ "$choice" =~ ^[0-9]+$ ]] || [ "$choice" -lt 1 ] || [ "$choice" -gt "${#labels[@]}" ]; then
-    echo "Invalid choice" >&2
-    exit 1
-fi
-
-py="${paths[$((choice-1))]}"
-if [ "$py" = "BROKEN" ]; then
-    echo "That venv is broken — pick another." >&2
-    exit 1
+    py="${paths[$((choice-1))]}"
 fi
 
 server_dir=""
