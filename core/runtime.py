@@ -37,6 +37,8 @@ class LLMRuntime:
         startup_timeout=90,
         gpu_layers=None,
         flash_attention=True,
+        slots=1,
+        kv_cache_quant=True,
     ):
         if model_path is not None:
             self.model_path = Path(model_path)
@@ -48,6 +50,11 @@ class LLMRuntime:
                 models_dir = BASE_DIR / "models"
                 ggufs = sorted(models_dir.glob("*.gguf")) if models_dir.is_dir() else []
                 self.model_path = ggufs[0] if ggufs else root_gguf
+
+        self._primary_model_path = self.model_path
+        self._model_alias = "baxx-local-qwen2.5-7b"
+        self.slots = max(1, int(os.environ.get("BAXX_LLM_SLOTS", str(slots or 1))))
+        self.kv_cache_quant = bool(kv_cache_quant)
 
         if server_path is not None:
             self.server_path = str(server_path)
@@ -168,14 +175,14 @@ class LLMRuntime:
             "-m",
             str(self.model_path),
             "--alias",
-            "baxx-local-qwen2.5-7b",
+            self._model_alias,
             "--jinja",
             "-t",
             str(self.threads),
             "-c",
             str(self.context_size),
             "-np",
-            "1",
+            str(max(1, int(getattr(self, "slots", 1)))),
         ]
 
         command.extend(compute_args)
@@ -191,6 +198,13 @@ class LLMRuntime:
                 "--flash-attn",
                 "on",
             ])
+            if getattr(self, "kv_cache_quant", True):
+                command.extend([
+                    "--cache-type-k",
+                    "q8_0",
+                    "--cache-type-v",
+                    "q8_0",
+                ])
 
         command.extend([
             "--host",
@@ -275,6 +289,74 @@ class LLMRuntime:
     @property
     def is_running(self) -> bool:
         return self.process is not None and self.process.poll() is None
+
+    @staticmethod
+    def find_worker_instruct_model(models_dir: Path | None = None) -> Path | None:
+        """Locate the fast lightweight Qwen2.5-1.5B-Instruct GGUF for parallel coding workers."""
+        mdir = models_dir or (BASE_DIR / "models")
+        if not mdir.is_dir():
+            return None
+        preferred = mdir / "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf"
+        if preferred.is_file():
+            return preferred
+        for p in sorted(mdir.glob("*.gguf")):
+            low = p.name.lower()
+            if "1.5b" in low and "instruct" in low:
+                return p
+        return None
+
+    def is_using_worker_model(self) -> bool:
+        try:
+            return Path(self.model_path).resolve() != Path(self._primary_model_path).resolve()
+        except Exception:
+            return str(self.model_path) != str(self._primary_model_path)
+
+    def switch_model(
+        self,
+        model_path: str | Path,
+        *,
+        slots: int = 1,
+        alias: str | None = None,
+    ) -> bool:
+        """Swap the Baxx-managed llama-server to another local GGUF cleanly."""
+        target = Path(model_path)
+        if not target.is_file():
+            return False
+        want_slots = max(1, int(slots))
+        want_alias = alias or target.stem
+        try:
+            same_model = Path(self.model_path).resolve() == target.resolve()
+        except Exception:
+            same_model = str(self.model_path) == str(target)
+
+        if same_model and int(self.slots) == want_slots and self._model_alias == want_alias:
+            if self.is_running or self.is_healthy():
+                return True
+
+        # Do not disrupt an unrelated external server we didn't spawn.
+        if not self.is_running and self.is_healthy():
+            return False
+
+        if self.is_running:
+            self.stop()
+        self.model_path = target
+        self.slots = want_slots
+        self._model_alias = want_alias
+        self.start()
+        return True
+
+    def switch_to_worker_instruct(self, *, slots: int = 3) -> bool:
+        """Swap temporarily to Qwen2.5-1.5B-Instruct with multi-slot batching for parallel coding."""
+        if os.environ.get("BAXX_CODING_WORKER_1_5B", "1").strip().lower() in ("0", "false", "off", "no"):
+            return False
+        worker = self.find_worker_instruct_model()
+        if worker is None:
+            return False
+        return self.switch_model(worker, slots=slots, alias="baxx-local-qwen2.5-1.5b-worker")
+
+    def restore_primary_model(self, *, slots: int = 1) -> bool:
+        """Restore the default 7B model for general chat, intent capture, planning, and debugging."""
+        return self.switch_model(self._primary_model_path, slots=slots, alias="baxx-local-qwen2.5-7b")
 
     def __enter__(self):
         self.start()

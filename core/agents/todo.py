@@ -54,6 +54,9 @@ class TodoItem:
     kind: TodoKind
     status: TodoStatus = TodoStatus.PENDING
 
+    depends_on: list[int] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+    contract: str = ""
     attempts: list[dict[str, Any]] = field(default_factory=list)
     final_output: str | None = None
     error: str | None = None
@@ -100,6 +103,9 @@ class TodoItem:
             "description": self.description,
             "kind": self.kind.value,
             "status": self.status.value,
+            "depends_on": list(self.depends_on),
+            "files": list(self.files),
+            "contract": self.contract,
             "attempts": self.attempts,
             "final_output": self.final_output,
             "error": self.error,

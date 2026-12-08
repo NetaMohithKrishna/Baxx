@@ -20,7 +20,9 @@ import logging
 import os
 import shlex
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -99,6 +101,9 @@ class AgentExecutor:
         tester: TestRunner | None = None,
         chain_coding: str = "coding",
         chain_fix: str = "fix",
+        max_workers: int = 3,
+        runtime: Any = None,
+        use_worker_instruct: bool = True,
     ):
         self.workspace = Path(workspace).resolve()
         if not self.workspace.is_dir():
@@ -116,6 +121,12 @@ class AgentExecutor:
         self.max_total_seconds = max_total_seconds
         self.interactive = interactive
         self.dry_run = dry_run
+        self.max_workers = max(1, int(max_workers or 1))
+        self.runtime = runtime
+        self.use_worker_instruct = bool(use_worker_instruct)
+        self._file_locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+        self._rt_lock = threading.Lock()
 
     def _get_llm(self):
         if self._llm is None:
@@ -127,30 +138,166 @@ class AgentExecutor:
     # Public entry
     # ------------------------------------------------------------------
 
+    def _resolve_item_files(self, item: TodoItem) -> set[str]:
+        explicit = getattr(item, "files", None) or []
+        names = list(explicit) + self._extract_target_files(
+            item.description,
+            kind=item.kind,
+            explicit_files=explicit,
+        )
+        return {n for n in names if n}
+
+    def _build_dependency_map(self, items: list[TodoItem]) -> dict[int, set[int]]:
+        deps: dict[int, set[int]] = {}
+        item_files = {it.id: self._resolve_item_files(it) for it in items}
+        for idx, it in enumerate(items):
+            d = set(getattr(it, "depends_on", None) or ())
+            if not d:
+                if it.kind in (TodoKind.TEST, TodoKind.FIX):
+                    for prev in items[:idx]:
+                        if prev.kind in (TodoKind.CODE, TodoKind.COMPLEX, TodoKind.FIX):
+                            d.add(prev.id)
+                for prev in items[:idx]:
+                    if item_files[it.id] and (item_files[it.id] & item_files[prev.id]):
+                        d.add(prev.id)
+            d.discard(it.id)
+            deps[it.id] = d
+        return deps
+
+    def _select_parallel_wave(self, ready: list[TodoItem]) -> list[TodoItem]:
+        """Select a conflict-free wave of ready items that can safely run concurrently."""
+        if len(ready) <= 1 or self.max_workers <= 1:
+            return ready[:1]
+
+        first = ready[0]
+        if first.kind in (TodoKind.ASK_USER, TodoKind.COMPLEX, TodoKind.FIX):
+            return [first]
+        if first.kind == TodoKind.TEST and not self._needs_test_authoring(first.description):
+            return [first]
+
+        wave: list[TodoItem] = [first]
+        used_files = set(self._resolve_item_files(first))
+        for cand in ready[1:]:
+            if len(wave) >= self.max_workers:
+                break
+            if cand.kind in (TodoKind.ASK_USER, TodoKind.COMPLEX, TodoKind.FIX):
+                continue
+            if cand.kind == TodoKind.TEST and not self._needs_test_authoring(cand.description):
+                continue
+            cfiles = self._resolve_item_files(cand)
+            # Only parallelize coding/test-authoring items if both have explicit disjoint target files,
+            # or pure INFO items which do not mutate workspace files.
+            if cand.kind != TodoKind.INFO and (not cfiles or (cfiles & used_files)):
+                continue
+            if wave[0].kind != TodoKind.INFO and cand.kind != TodoKind.INFO and not used_files:
+                continue
+            wave.append(cand)
+            used_files |= cfiles
+        return wave
+
+    def _acquire_files_lock(self, files: list[str]):
+        """Return ordered per-file locks to avoid concurrent writes to the same file."""
+        locks: list[threading.Lock] = []
+        with self._locks_guard:
+            for rel in sorted(set(files)):
+                lk = self._file_locks.get(rel)
+                if lk is None:
+                    lk = threading.Lock()
+                    self._file_locks[rel] = lk
+                locks.append(lk)
+        return locks
+
+    def _maybe_enter_worker_instruct(self, todo_list: TodoList) -> bool:
+        if self.dry_run or self.runtime is None or not self.use_worker_instruct:
+            return False
+        has_worker_tasks = any(
+            it.kind in (TodoKind.CODE, TodoKind.TEST)
+            for it in todo_list.items
+        )
+        if not has_worker_tasks:
+            return False
+        switch_fn = getattr(self.runtime, "switch_to_worker_instruct", None)
+        if not callable(switch_fn):
+            return False
+        try:
+            with self._rt_lock:
+                return bool(switch_fn(slots=min(self.max_workers, 3)))
+        except Exception as exc:
+            logger.debug("Worker instruct swap skipped: %s", exc)
+            return False
+
+    def _maybe_restore_primary_7b(self) -> None:
+        if self.runtime is None:
+            return
+        restore_fn = getattr(self.runtime, "restore_primary_model", None)
+        if callable(restore_fn):
+            try:
+                with self._rt_lock:
+                    restore_fn()
+            except Exception as exc:
+                logger.debug("Primary 7B restore skipped: %s", exc)
+
     def run(self, todo_list: TodoList) -> ExecutionResult:
         if not todo_list.items:
             raise ValueError("TodoList has no items")
 
         start = time.time()
         aborted = False
+        switched_worker = self._maybe_enter_worker_instruct(todo_list)
+        deps_map = self._build_dependency_map(todo_list.items)
+        by_id = {it.id: it for it in todo_list.items}
 
-        for item in todo_list.items:
-            if time.time() - start > self.max_total_seconds:
-                logger.warning(
-                    "Executor exceeded max_total_seconds=%s; skipping remaining",
-                    self.max_total_seconds,
-                )
-                self._skip_remaining(todo_list)
-                aborted = True
-                break
-
-            self._execute_item(item)
-
-            if item.status == TodoStatus.NEEDS_USER and self.interactive:
-                if not self._confirm_continue(item):
+        try:
+            while True:
+                pending = [i for i in todo_list.items if i.status == TodoStatus.PENDING]
+                if not pending:
+                    break
+                if time.time() - start > self.max_total_seconds:
+                    logger.warning(
+                        "Executor exceeded max_total_seconds=%s; skipping remaining",
+                        self.max_total_seconds,
+                    )
                     self._skip_remaining(todo_list)
                     aborted = True
                     break
+
+                ready = []
+                for it in pending:
+                    dep_ids = deps_map.get(it.id, set())
+                    if all(
+                        by_id[d].status in (TodoStatus.DONE, TodoStatus.SKIPPED)
+                        for d in dep_ids if d in by_id
+                    ):
+                        ready.append(it)
+
+                if not ready:
+                    # Remaining items depend on failed/aborted predecessors -> skip cleanly
+                    self._skip_remaining(todo_list)
+                    break
+
+                wave = self._select_parallel_wave(ready)
+                if len(wave) == 1:
+                    self._execute_item(wave[0])
+                else:
+                    logger.info("Executing parallel coding wave (%d items)", len(wave))
+                    with ThreadPoolExecutor(max_workers=len(wave)) as pool:
+                        list(pool.map(self._execute_item, wave))
+
+                for it in wave:
+                    if it.status == TodoStatus.NEEDS_USER and self.interactive:
+                        if not self._confirm_continue(it):
+                            self._skip_remaining(todo_list)
+                            aborted = True
+                            break
+                if aborted:
+                    break
+        finally:
+            if switched_worker or (
+                self.runtime is not None
+                and callable(getattr(self.runtime, "is_using_worker_model", None))
+                and self.runtime.is_using_worker_model()
+            ):
+                self._maybe_restore_primary_7b()
 
         elapsed = time.time() - start
         success = all(
@@ -232,13 +379,13 @@ class AgentExecutor:
         self,
         description: str,
         kind: TodoKind | None = None,
+        explicit_files: list[str] | None = None,
     ) -> list[str]:
-        """Find source/test paths mentioned in the description (including new
-        files not yet created); include workspace context only when modifying
-        existing files or writing tests; fall back to all *.py files.
+        """Find source/test paths mentioned in the description or explicit_files;
+        include workspace context only when modifying existing files or writing tests.
         """
         import re as _re
-        names = _re.findall(
+        names = list(explicit_files or []) + _re.findall(
             r"[A-Za-z0-9_./-]+\.(?:py|js|ts|jsx|tsx|html|css|sh|c|cpp|h|rs|go)\b",
             description or "",
         )
@@ -477,16 +624,23 @@ class AgentExecutor:
             item.done("[dry-run] skipped")
             return
 
-        # Chain-aware aider: fix tasks use cloud-first, others local-first
+        # Chain-aware aider: fix tasks use cloud-first (and 7B over 1.5B locally), others local-first
+        if item.kind == TodoKind.FIX:
+            self._maybe_restore_primary_7b()
         aider = self._aider_for_kind(item.kind)
 
         # FIX items get test failure context: run the test, capture
         # the failure, and pass it as part of the aider task. Without
         # this, aider receives only "Fix bug in X" which is too vague.
-        target_files = self._extract_target_files(item.description, kind=item.kind)
+        target_files = self._extract_target_files(
+            item.description,
+            kind=item.kind,
+            explicit_files=getattr(item, "files", None),
+        )
         logger.info("aider target files: %s", target_files)
 
-        aider_task = item.description
+        contract_note = f"\n\nShared Interface Contract:\n{item.contract}" if getattr(item, "contract", "") else ""
+        aider_task = f"{item.description}{contract_note}"
         aider_files = target_files
         read_files: list[str] = []
         sig_summary = ""
@@ -531,32 +685,39 @@ class AgentExecutor:
                     f"{pre_output[-1500:]}"
                 )
 
-        # Initial attempt
+        # Initial attempt (serialize writes per file so parallel workers never touch same file)
         run_kwargs = {"read_files": read_files} if isinstance(aider, DirectCodeBackend) and read_files else {}
-        result = aider.run(
-            task=aider_task,
-            cwd=str(self.workspace),
-            timeout=120,
-            files=aider_files,
-            **run_kwargs,
-        )
-        self._record_aider_telemetry(result)
-        item.record_attempt(
-            "aider_initial", result.output, "ok" if result.ok else "fail",
-        )
+        locks = self._acquire_files_lock(aider_files or target_files)
+        for lk in locks:
+            lk.acquire()
+        try:
+            result = aider.run(
+                task=aider_task,
+                cwd=str(self.workspace),
+                timeout=120,
+                files=aider_files,
+                **run_kwargs,
+            )
+            self._record_aider_telemetry(result)
+            item.record_attempt(
+                "aider_initial", result.output, "ok" if result.ok else "fail",
+            )
 
-        if not result.ok:
-            item.fail(result.error or "aider failed")
-            self._escalate(item, user_retries)
-            return
+            if not result.ok:
+                item.fail(result.error or "aider failed")
+                self._escalate(item, user_retries)
+                return
 
-        test = self._run_tests_for_targets(target_files, item.kind)
-        if self._is_pass(test, item.kind):
-            item.done(test.output)
-            return
+            test = self._run_tests_for_targets(target_files, item.kind)
+            if self._is_pass(test, item.kind):
+                item.done(test.output)
+                return
+        finally:
+            for lk in reversed(locks):
+                lk.release()
 
-        # Test failure — switch to FIX chain (cloud-first).
-        # Retry with skip_local_on_retry when cloud candidates exist.
+        # Test failure — escalate back to 7B primary (and FIX cloud-first chain) for debugging/repair!
+        self._maybe_restore_primary_7b()
         aider = self._aider_for_kind(TodoKind.FIX, skip_local_on_retry=True)
 
         # Retry loop (with failure context)

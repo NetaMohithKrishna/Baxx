@@ -34,12 +34,15 @@ USER REQUEST:
 {task}
 
 OUTPUT SCHEMA — return ONLY valid JSON, nothing else:
-{{"items": [{{"description": "...", "kind": "code|test|fix|info|ask_user"}}, ...]}}
+{{"items": [{{"description": "...", "kind": "code|test|fix|info|ask_user", "files": ["file.py"], "depends_on": [1], "contract": "optional short signature/API contract"}}]}}
 
 RULES:
 - Max {max_items} items. Typical is 2-4.
 - "description" is one short imperative sentence, max {max_desc} chars.
 - "kind" must be exactly one of: code, complex, test, fix, info, ask_user.
+- Optional "files" lists target filenames for that step; keep disjoint modules in separate items so independent steps can run concurrently!
+- Optional "depends_on" lists 1-based item numbers that MUST finish before this item (omit or [] if independent).
+- Optional "contract" gives concise shared signatures/interfaces when multiple files collaborate.
 - Use "code" for simple single-file additions (one function, one small change).
 - Use "complex" for tasks needing multiple files, substantial logic,
   or a full feature implementation. The executor handles complex items
@@ -261,10 +264,26 @@ class TaskDecomposer:
                 kind = TodoKind(kind_str)
             except ValueError:
                 kind = TodoKind.CODE
+            cur_id = len(items) + 1
+            raw_deps = entry.get("depends_on") if isinstance(entry.get("depends_on"), list) else []
+            deps = []
+            for d in raw_deps:
+                try:
+                    di = int(d)
+                except (TypeError, ValueError):
+                    continue
+                if 1 <= di < cur_id and di not in deps:
+                    deps.append(di)
+            raw_files = entry.get("files") if isinstance(entry.get("files"), list) else []
+            files = [str(f).strip() for f in raw_files if str(f).strip()][:8]
+            contract = str(entry.get("contract") or "").strip()[:300]
             items.append(TodoItem(
-                id=len(items) + 1,
+                id=cur_id,
                 description=desc[:MAX_DESCRIPTION_CHARS],
                 kind=kind,
+                depends_on=deps,
+                files=files,
+                contract=contract,
             ))
             if len(items) >= MAX_ITEMS:
                 break
