@@ -112,8 +112,17 @@ class Baxx:
         self.quiet_telemetry = False
 
         import logging as _logging
-        for _noisy in ("primp", "ddgs", "rquest", "httpx", "httpcore", "sentence_transformers"):
-            _logging.getLogger(_noisy).setLevel(_logging.WARNING)
+        for _noisy in (
+            "primp",
+            "ddgs",
+            "ddgs.ddgs",
+            "rquest",
+            "httpx",
+            "httpcore",
+            "curl_cffi",
+            "sentence_transformers",
+        ):
+            _logging.getLogger(_noisy).setLevel(_logging.ERROR)
 
     def _bind_account(self, account_id: str):
         """Bind all tool, permission, memory, persona, and MCP subsystems to one isolated account."""
@@ -324,14 +333,8 @@ class Baxx:
     @staticmethod
     def _normalize_self_research_query(text):
         patterns = (
-            r"\bsearch\s+about\s+yourself\b",
-            r"\bresearch\s+about\s+yourself\b",
-            r"\bsearch\s+yourself\b",
-            r"\bresearch\s+yourself\b",
-            r"\blook\s+up\s+yourself\b",
-            r"\blookup\s+yourself\b",
-            r"\bfind\s+information\s+about\s+yourself\b",
-            r"\binvestigate\s+yourself\b",
+            r"\b(?:search|research|look\s*up|lookup|google|find(?:\s+(?:information|info))?|investigate)\s+(?:(?:the\s+(?:web|internet)|online)\s+)?(?:(?:about|on|for)\s+)?(?:yourself|urself|ur\s+self)\b",
+            r"\b(?:search|research|look\s*up|lookup|google|find(?:\s+(?:information|info))?)\s+(?:(?:the\s+(?:web|internet)|online)\s+)?(?:about|on|for)\s+(?:you|u)\b",
         )
 
         lower = str(text).lower().strip()

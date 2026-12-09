@@ -172,38 +172,42 @@ class HybridResearchClient:
         fetcher = self._get_fetcher()
         candidates: list[RetrievedEvidence] = []
 
-        for idx, source in enumerate(sources):
+        valid_sources = [
+            (idx, source)
+            for idx, source in enumerate(sources)
+            if source.get("url")
+        ]
+
+        def _fetch_one(pair: tuple[int, dict]):
+            idx, source = pair
             url = source.get("url", "")
-            if not url:
-                continue
-
             try:
-                page = fetcher.fetch(url)
+                return idx, source, fetcher.fetch(url)
             except Exception as exc:
-                logger.debug(
-                    "fetch failed for %s: %s", url, exc,
-                )
-                continue
+                logger.debug("fetch failed for %s: %s", url, exc)
+                return idx, source, None
 
-            text = page.text or ""
-            if not text:
-                continue
+        fetched_rows: list[tuple[int, dict, object | None]] = []
+        if len(valid_sources) > 1:
+            from concurrent.futures import ThreadPoolExecutor
 
-            passages = _split_passages(text)
-            if not passages:
-                continue
+            with ThreadPoolExecutor(max_workers=min(4, len(valid_sources))) as pool:
+                fetched_rows = list(pool.map(_fetch_one, valid_sources))
+        elif valid_sources:
+            fetched_rows = [_fetch_one(valid_sources[0])]
 
+        for idx, source, page in fetched_rows:
+            url = source.get("url", "")
             source_rank = source.get("source_rank", idx + 1)
-            title = page.title or source.get("title", "")
-            domain = (
-                source.get("domain", "")
-                or urlparse(url).netloc.lower()
-            )
-            evidence_level = source.get(
-                "evidence_level", "secondary"
-            )
+            domain = source.get("domain", "") or urlparse(url).netloc.lower()
+            evidence_level = source.get("evidence_level", "secondary")
             authority_score = source.get("relevance_score")
 
+            text = (page.text or "") if page is not None else ""
+            title = (page.title if page is not None else "") or source.get("title", "")
+            passages = _split_passages(text) if text else []
+
+            matched_for_source = 0
             for passage in passages:
                 passage_terms = _terms(passage)
                 if not passage_terms:
@@ -213,6 +217,7 @@ class HybridResearchClient:
                     continue
 
                 score = overlap / max(len(query_terms), 1)
+                matched_for_source += 1
 
                 candidates.append(RetrievedEvidence(
                     rank=0,  # assigned after global ranking
@@ -238,6 +243,38 @@ class HybridResearchClient:
                     parent_headers=[],
                     content=passage,
                 ))
+
+            # Fallback to search snippet if page couldn't be fetched (e.g. 403/JS)
+            if matched_for_source == 0:
+                snippet = str(source.get("snippet") or "").strip()
+                if len(snippet) >= 25:
+                    s_terms = _terms(f"{title} {snippet}")
+                    overlap = len(query_terms & s_terms)
+                    score = (overlap / max(len(query_terms), 1)) * 0.65 if overlap else 0.1
+                    candidates.append(RetrievedEvidence(
+                        rank=0,
+                        score=float(score),
+                        final_score=float(score),
+                        retrieval_score=float(score),
+                        authority_score=(
+                            float(authority_score)
+                            if authority_score is not None
+                            else None
+                        ),
+                        source_index=idx,
+                        source_rank=(
+                            int(source_rank)
+                            if source_rank
+                            else idx + 1
+                        ),
+                        title=title,
+                        url=url,
+                        domain=domain,
+                        evidence_level=evidence_level,
+                        header=None,
+                        parent_headers=[],
+                        content=snippet,
+                    ))
 
         if not candidates:
             raise RuntimeError(

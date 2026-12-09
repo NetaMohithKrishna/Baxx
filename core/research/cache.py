@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .types import SearchResult
@@ -85,6 +86,7 @@ class ResearchCache:
         self,
         query: str,
         limit: int = 5,
+        max_age_seconds: float | None = 86400.0,
     ) -> list[SearchResult]:
 
         with self._connect() as conn:
@@ -104,13 +106,26 @@ class ResearchCache:
                 (query, limit),
             ).fetchall()
 
-        return [
-            SearchResult(
-                title=row[0],
-                url=row[1],
-                snippet=row[2],
-                source=row[3],
-                fetched_at=row[4],
+        now = datetime.now(timezone.utc)
+        fresh: list[SearchResult] = []
+        for row in rows:
+            fetched_raw = str(row[4] or "").strip()
+            if max_age_seconds is not None and max_age_seconds >= 0 and fetched_raw:
+                try:
+                    dt = datetime.fromisoformat(fetched_raw.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    if (now - dt).total_seconds() > max_age_seconds:
+                        continue
+                except ValueError:
+                    pass
+            fresh.append(
+                SearchResult(
+                    title=row[0],
+                    url=row[1],
+                    snippet=row[2],
+                    source=row[3],
+                    fetched_at=row[4],
+                )
             )
-            for row in rows
-        ]
+        return fresh

@@ -1,10 +1,11 @@
-"""Web search with DDGS primary + Wikipedia fallback.
+"""Web search with multi-backend DDGS primary + API/Wikipedia fallbacks.
 
-Provides WebSearchProvider.search(query, max_results) which returns
-SearchResult objects. Primary path is DDGS with a 7-backend fallback.
-If DDGS fails (all backends exhausted) or returns zero results, falls
-back to the Wikipedia search API with progressive query simplification
-and a relevance filter to avoid garbage results.
+Provides WebSearchProvider.search(query, max_results) returning SearchResult
+objects. Primary path queries valid DDGS text (or news) engines in parallel,
+filtering invalid/low-signal backends (e.g., removed 'bing' text engine and
+synthetic wiki mirrors) and merging deduplicated results. When DDGS fails or is
+rate-limited, falls back cleanly across DuckDuckGo Instant Answer API, GitHub
+repo search (for software/project queries), and Wikipedia search API.
 """
 
 from __future__ import annotations
@@ -18,6 +19,8 @@ from urllib.request import Request, urlopen
 
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException, TimeoutException
+
+from core.integration.security import validate_public_url
 
 from .types import SearchResult
 
@@ -46,33 +49,60 @@ _STOPWORDS = frozenset({
 })
 
 
+def _installed_text_engines() -> set[str] | None:
+    try:
+        from ddgs.engines import ENGINES
+        txt = ENGINES.get("text")
+        if isinstance(txt, dict):
+            return {str(k).lower() for k in txt.keys()}
+    except Exception:
+        pass
+    return None
+
+
 class WebSearchProvider:
     """
-    Thin abstraction around DDGS with Wikipedia fallback.
+    Thin abstraction around DDGS with Wikipedia / Instant / GitHub fallbacks.
 
     Baxx does not depend on DDGS directly anywhere else.
-    This lets us replace it later with SearXNG or another provider.
     """
 
+    # Valid general text engines supported by ddgs (excludes 'grokipedia' spam mirror)
     BACKENDS = (
-        "bing",
-        "brave",
         "duckduckgo",
-        "mojeek",
+        "brave",
+        "google",
         "startpage",
         "yahoo",
-        "google",
+        "mojeek",
+        "wikipedia",
+    )
+
+    _USER_AGENT = (
+        "Baxx/4.0 (local research assistant; "
+        "https://github.com/NetaMohithKrishna/Baxx)"
     )
 
     def __init__(self) -> None:
         self.timeout = 6
 
+    def _active_text_backends(self) -> tuple[str, ...]:
+        installed = _installed_text_engines()
+        if not installed:
+            return self.BACKENDS
+        filtered = tuple(b for b in self.BACKENDS if b in installed)
+        return filtered if filtered else self.BACKENDS
+
     # ------------------------------------------------------------------
-    # DDGS layer (unchanged behavior)
+    # DDGS layer
     # ------------------------------------------------------------------
 
     _NEWS_QUERY_RE = re.compile(
         r"\b(?:news|newest|latest|breaking|recent|today|headline|headlines|updates?)\b",
+        re.IGNORECASE,
+    )
+    _CODE_PROJECT_RE = re.compile(
+        r"\b(?:github|repo|repository|library|framework|package|sdk|tool|cli|assistant|project|baxx|llama\.cpp|python|rust)\b",
         re.IGNORECASE,
     )
 
@@ -83,29 +113,23 @@ class WebSearchProvider:
         max_results: int,
     ) -> list[dict]:
         client = DDGS(timeout=self.timeout)
-        if backend == self.BACKENDS[0] and self._NEWS_QUERY_RE.search(query) and hasattr(client, "news"):
-            try:
-                news_res = client.news(query, max_results=max_results)
-                if news_res:
-                    return news_res
-            except Exception:
-                pass
-        return client.text(query, max_results=max_results, backend=backend)
+        if backend == "__news__" and hasattr(client, "news"):
+            return list(client.news(query, max_results=max_results) or [])
+        return list(client.text(query, max_results=max_results, backend=backend) or [])
 
     def _search_with_fallback(
         self,
         query: str,
         max_results: int,
     ) -> list[dict]:
-        """Try DDGS backends in parallel; return first successful result.
-
-        Uses daemon threads so slow/unresponsive sockets never block Python
-        exit. Latency is capped at the fastest successful backend rather
-        than the sum of sequential failures.
-        """
+        """Try DDGS backends in parallel; merge top results across fast siblings."""
         import queue
         import threading
         import time as _time
+
+        backends: list[str] = list(self._active_text_backends())
+        if self._NEWS_QUERY_RE.search(query):
+            backends.insert(0, "__news__")
 
         results_queue: queue.Queue[tuple[str, list[dict] | Exception]] = queue.Queue()
 
@@ -116,20 +140,23 @@ class WebSearchProvider:
             except (TimeoutException, DDGSException, Exception) as exc:
                 results_queue.put((backend, exc))
 
-        for b in self.BACKENDS:
+        for b in backends:
             threading.Thread(target=_worker, args=(b,), daemon=True).start()
 
         deadline = _time.monotonic() + self.timeout + 0.5
+        merge_deadline: float | None = None
         last_error: Exception | None = None
         collected = 0
+        merged: list[dict] = []
+        seen_urls: set[str] = set()
+        succeeded_backends: list[str] = []
 
-        while collected < len(self.BACKENDS):
-            remaining = max(0.0, deadline - _time.monotonic())
+        while collected < len(backends):
+            cap = deadline
+            if merge_deadline is not None:
+                cap = min(cap, merge_deadline)
+            remaining = max(0.0, cap - _time.monotonic())
             if remaining <= 0:
-                logger.warning(
-                    "DDGS parallel search timed out after %.1fs",
-                    self.timeout + 0.5,
-                )
                 break
             try:
                 backend, outcome = results_queue.get(timeout=remaining)
@@ -139,19 +166,140 @@ class WebSearchProvider:
 
             if isinstance(outcome, Exception):
                 last_error = outcome
-                logger.warning("DDGS backend failed: %s: %s", backend, outcome)
+                logger.debug("DDGS backend %s missed: %s", backend, outcome)
             elif outcome:
-                logger.info(
-                    "DDGS search succeeded: backend=%s results=%d",
-                    backend, len(outcome),
-                )
-                return outcome
+                added = 0
+                for item in outcome:
+                    if not isinstance(item, dict):
+                        continue
+                    url = str(item.get("href") or item.get("url") or "").strip()
+                    key = url.lower().rstrip("/")
+                    if not key or key in seen_urls or "grokipedia.com" in key:
+                        continue
+                    seen_urls.add(key)
+                    merged.append(item)
+                    added += 1
+                if added > 0:
+                    succeeded_backends.append(backend)
+                    if merge_deadline is None:
+                        merge_deadline = _time.monotonic() + 0.55
+                if len(merged) >= max_results and len(succeeded_backends) >= 2:
+                    break
             else:
-                logger.warning("DDGS backend returned no results: %s", backend)
+                logger.debug("DDGS backend returned no results: %s", backend)
+
+        if merged:
+            logger.info(
+                "DDGS search succeeded: backends=%s results=%d",
+                ",".join(succeeded_backends),
+                len(merged),
+            )
+            return merged[:max_results]
 
         if last_error is not None:
             raise last_error
         return []
+
+    # ------------------------------------------------------------------
+    # Direct API fallbacks (DuckDuckGo Instant / GitHub / Wikipedia)
+    # ------------------------------------------------------------------
+
+    def _duckduckgo_instant_search(
+        self,
+        query: str,
+        max_results: int,
+    ) -> list[dict]:
+        """Fast HTTPS JSON fallback via DuckDuckGo Instant Answer API."""
+        q = query.strip()
+        if not q or "site:" in q.lower():
+            return []
+        url = (
+            "https://api.duckduckgo.com/?q="
+            + quote(q)
+            + "&format=json&no_html=1&skip_disambig=1"
+        )
+        try:
+            req = Request(url, headers={"User-Agent": self._USER_AGENT})
+            with urlopen(req, timeout=6) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except Exception as exc:
+            logger.debug("DuckDuckGo Instant API failed for %r: %s", q, exc)
+            return []
+
+        out: list[dict] = []
+        abs_url = str(data.get("AbstractURL") or "").strip()
+        abs_txt = str(data.get("AbstractText") or "").strip()
+        heading = str(data.get("Heading") or "").strip()
+        if abs_url and abs_txt:
+            out.append({
+                "title": heading or q,
+                "href": abs_url,
+                "body": abs_txt[:500],
+                "source": "duckduckgo_instant",
+            })
+
+        for topic in (data.get("RelatedTopics") or []):
+            if len(out) >= max_results:
+                break
+            if isinstance(topic, dict) and topic.get("FirstURL") and topic.get("Text"):
+                out.append({
+                    "title": str(topic.get("Text") or "")[:90],
+                    "href": str(topic["FirstURL"]).strip(),
+                    "body": str(topic.get("Text") or "")[:400],
+                    "source": "duckduckgo_instant",
+                })
+        return [
+            r for r in out
+            if self._wikipedia_results_are_relevant(query, [r])
+        ][:max_results]
+
+    def _github_repo_search(
+        self,
+        query: str,
+        max_results: int,
+    ) -> list[dict]:
+        """Public GitHub repository search fallback for code/project queries."""
+        q = re.sub(r"site:\S+", "", query, flags=re.IGNORECASE).strip()
+        if not q or not self._CODE_PROJECT_RE.search(query):
+            return []
+        limit = max(1, min(max_results, 5))
+        url = (
+            "https://api.github.com/search/repositories?q="
+            + quote(q)
+            + f"&sort=stars&order=desc&per_page={limit}"
+        )
+        try:
+            req = Request(
+                url,
+                headers={
+                    "User-Agent": self._USER_AGENT,
+                    "Accept": "application/vnd.github+json",
+                },
+            )
+            with urlopen(req, timeout=6) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except Exception as exc:
+            logger.debug("GitHub repo search failed for %r: %s", q, exc)
+            return []
+
+        out: list[dict] = []
+        for repo in (data.get("items") or [])[:limit]:
+            if not isinstance(repo, dict):
+                continue
+            html_url = str(repo.get("html_url") or "").strip()
+            full_name = str(repo.get("full_name") or "").strip()
+            desc = str(repo.get("description") or "").strip()
+            stars = repo.get("stargazers_count", 0)
+            lang = repo.get("language") or "mixed"
+            if not html_url or not full_name:
+                continue
+            out.append({
+                "title": f"{full_name} (GitHub)",
+                "href": html_url,
+                "body": f"{desc} | Language: {lang} | Stars: {stars}".strip(" |"),
+                "source": "github",
+            })
+        return out
 
     # ------------------------------------------------------------------
     # Wikipedia fallback helpers
@@ -181,7 +329,7 @@ class WebSearchProvider:
             haystack = (
                 str(r.get("title") or "")
                 + " "
-                + str(r.get("body") or "")
+                + str(r.get("body") or r.get("snippet") or "")
             ).lower()
             matched = sum(1 for term in terms if term in haystack)
             if matched >= needed:
@@ -238,16 +386,8 @@ class WebSearchProvider:
                 + "&prop=extracts|info"
                 + "&exintro=1&explaintext=1&inprop=url"
             )
-            req = Request(
-                url,
-                headers={
-                    "User-Agent": (
-                        "Baxx/3.0 (local research assistant; "
-                        "https://github.com/NetaMohithKrishna/Baxx)"
-                    ),
-                },
-            )
-            with urlopen(req, timeout=10) as resp:
+            req = Request(url, headers={"User-Agent": self._USER_AGENT})
+            with urlopen(req, timeout=8) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except Exception as exc:
             logger.debug("Wikipedia search failed for %r: %s", query, exc)
@@ -281,7 +421,7 @@ class WebSearchProvider:
     ) -> list[dict]:
         candidates = self._wikipedia_query_candidates(query)
         if not candidates:
-            logger.info(
+            logger.debug(
                 "Wikipedia fallback: skipping %r (no viable candidates)",
                 query,
             )
@@ -292,7 +432,7 @@ class WebSearchProvider:
             if not results:
                 continue
             if not self._wikipedia_results_are_relevant(query, results):
-                logger.info(
+                logger.debug(
                     "Wikipedia fallback: %r -> %r returned %d results "
                     "but not relevant; trying next candidate",
                     query, candidate, len(results),
@@ -304,7 +444,7 @@ class WebSearchProvider:
             )
             return results
 
-        logger.warning(
+        logger.debug(
             "Wikipedia fallback: no relevant results for %r "
             "(tried %d candidates)", query, len(candidates),
         )
@@ -346,7 +486,6 @@ class WebSearchProvider:
                     _ddgs_failure_count = 0
                     _ddgs_open_until = 0.0
                 else:
-                    # empty = failure (all backends returned 0 results)
                     _ddgs_failure_count += 1
                     if _ddgs_failure_count >= _DDGS_FAILURE_THRESHOLD:
                         _ddgs_open_until = time.monotonic() + _DDGS_COOLDOWN_SECONDS
@@ -358,30 +497,41 @@ class WebSearchProvider:
                 _ddgs_failure_count += 1
                 if _ddgs_failure_count >= _DDGS_FAILURE_THRESHOLD:
                     _ddgs_open_until = time.monotonic() + _DDGS_COOLDOWN_SECONDS
-                logger.warning(
-                    "All DDGS backends failed (%s); trying Wikipedia "
-                    "fallback (consecutive failures=%d)",
+                logger.debug(
+                    "DDGS search backends unavailable (%s); trying direct fallbacks (failures=%d)",
                     exc, _ddgs_failure_count,
                 )
 
         if not raw_results:
-            logger.info(
-                "DDGS returned 0 results for %r; trying Wikipedia fallback",
-                query,
-            )
+            raw_results = self._duckduckgo_instant_search(query, max_results)
+        if not raw_results:
+            raw_results = self._github_repo_search(query, max_results)
+        if not raw_results:
             raw_results = self._wikipedia_fallback(query, max_results)
 
+        if not raw_results:
+            logger.warning("Web search returned no results across all providers for %r", query)
+
         results: list[SearchResult] = []
+        seen: set[str] = set()
         for item in raw_results:
             title = str(item.get("title") or "").strip()
             url = str(item.get("href") or item.get("url") or "").strip()
             snippet = str(item.get("body") or item.get("snippet") or "").strip()
             if not title or not url:
                 continue
-            source = "wikipedia" if "wikipedia.org" in url else "ddgs"
+            try:
+                safe_url = validate_public_url(url)
+            except PermissionError:
+                continue
+            key = safe_url.lower().rstrip("/")
+            if key in seen:
+                continue
+            seen.add(key)
+            source = str(item.get("source") or ("wikipedia" if "wikipedia.org" in safe_url else "ddgs"))
             results.append(SearchResult(
                 title=title,
-                url=url,
+                url=safe_url,
                 snippet=snippet,
                 source=source,
             ))

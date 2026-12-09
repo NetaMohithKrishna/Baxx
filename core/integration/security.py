@@ -73,9 +73,20 @@ _DANGEROUS_CMD_PATTERNS = (
 
 
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_NAT64_WELL_KNOWN = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.ip_network("64:ff9b:1::/48")
 
 
 def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip_obj, ipaddress.IPv6Address):
+        if ip_obj.ipv4_mapped is not None:
+            return _is_forbidden_ip(ip_obj.ipv4_mapped)
+        if ip_obj in _NAT64_WELL_KNOWN or ip_obj in _NAT64_LOCAL:
+            return True
+        if ip_obj.sixtofour is not None and _is_forbidden_ip(ip_obj.sixtofour):
+            return True
+        if ip_obj.teredo is not None:
+            return True
     if isinstance(ip_obj, ipaddress.IPv4Address) and ip_obj in _CGNAT_NET:
         return True
     return bool(

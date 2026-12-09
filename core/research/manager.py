@@ -89,9 +89,15 @@ class ResearchManager:
         cached = []
 
         if use_cache:
+            low_q = query.lower()
+            is_realtime = any(
+                k in low_q for k in ("news", "latest", "today", "weather", "current", "price", "score")
+            )
+            ttl = 900.0 if is_realtime else 86400.0
             cached = self.cache.get(
                 query,
                 limit=max_results * 3,
+                max_age_seconds=ttl,
             )
 
         if cached:
@@ -111,10 +117,11 @@ class ResearchManager:
             max_results=max_results * 3,
         )
 
-        self.cache.save(
-            query,
-            raw_results,
-        )
+        if raw_results:
+            self.cache.save(
+                query,
+                raw_results,
+            )
 
         ranked = self.ranker.rank(
             query,

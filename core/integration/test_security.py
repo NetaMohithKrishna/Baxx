@@ -48,6 +48,9 @@ class SecurityGuardTests(unittest.TestCase):
             "http://10.0.0.5/admin",
             "http://192.168.1.1/",
             "http://[::1]:8080/",
+            "http://[::ffff:127.0.0.1]/admin",
+            "http://[64:ff9b::127.0.0.1]/",
+            "http://[2001::1]/",
             "http://user:pass@example.com/",
             "http://2130706433/",
         ):

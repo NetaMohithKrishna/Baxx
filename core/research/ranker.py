@@ -20,9 +20,11 @@ TIER_1 = {
     "developer.mozilla.org",
     "docs.github.com",
     "github.com",
+    "wikipedia.org",
+    "en.wikipedia.org",
 }
 
-# Academic/research sources.
+# Academic/research & package-registry sources.
 TIER_2 = {
     "ieee.org",
     "acm.org",
@@ -33,6 +35,10 @@ TIER_2 = {
     "sciencedirect.com",
     "springer.com",
     "researchgate.net",
+    "pypi.org",
+    "readthedocs.io",
+    "docs.rs",
+    "pkg.go.dev",
 }
 
 # Official vendor/manufacturer sources.
@@ -53,6 +59,11 @@ TIER_3 = {
     "python.org",
     "rust-lang.org",
     "nodejs.org",
+    "huggingface.co",
+    "pytorch.org",
+    "kubernetes.io",
+    "git-scm.com",
+    "cmake.org",
 }
 
 # Useful community/secondary sources.
@@ -70,6 +81,7 @@ LOW_TRUST = {
     "facebook.com",
     "instagram.com",
     "tiktok.com",
+    "grokipedia.com",
 }
 
 
@@ -80,6 +92,7 @@ LOW_TRUST = {
 # mirrors, personal repositories and unrelated projects also live there.
 GITHUB_OFFICIAL_REPOS = {
     "ggml-org/llama.cpp",
+    "netamohithkrishna/baxx",
 }
 
 

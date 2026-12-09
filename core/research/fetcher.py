@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import gzip
+import json
 import re
+import zlib
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -127,11 +130,11 @@ class PageFetcher:
             headers={
                 "User-Agent": self.USER_AGENT,
                 "Accept": (
-                    "text/html,"
-                    "application/xhtml+xml,"
-                    "application/pdf;"
-                    "q=0.8,*/*;q=0.5"
+                    "text/html,application/xhtml+xml,"
+                    "text/plain,text/markdown,application/json;q=0.9,*/*;q=0.5"
                 ),
+                "Accept-Encoding": "gzip, deflate",
+                "Accept-Language": "en-US,en;q=0.9",
             },
         )
 
@@ -141,11 +144,17 @@ class PageFetcher:
                 request,
                 timeout=self.timeout,
             ) as response:
-
+                final_url = validate_public_url(response.geturl() or url)
                 status = response.status
                 content_type = (
                     response.headers.get(
                         "Content-Type",
+                        "",
+                    ).lower()
+                )
+                content_encoding = (
+                    response.headers.get(
+                        "Content-Encoding",
                         "",
                     ).lower()
                 )
@@ -184,12 +193,16 @@ class PageFetcher:
                 f"Page exceeds {self.max_bytes} byte limit: {url}"
             )
 
-        if "text/html" not in content_type and (
-            "application/xhtml+xml"
-            not in content_type
-        ):
+        data = self._decompress(data, content_encoding, max_bytes=self.max_bytes)
+
+        is_html = "text/html" in content_type or "application/xhtml+xml" in content_type
+        is_text = any(
+            ct in content_type
+            for ct in ("text/plain", "text/markdown", "text/x-markdown", "application/json")
+        )
+        if not is_html and not is_text:
             raise RuntimeError(
-                f"Unsupported content type for HTML extractor: "
+                f"Unsupported content type for text/HTML extractor: "
                 f"{content_type}"
             )
 
@@ -197,11 +210,27 @@ class PageFetcher:
             content_type
         )
 
-        html = data.decode(
+        raw_body = data.decode(
             charset,
             errors="replace",
         )
 
+        if is_text:
+            if "application/json" in content_type:
+                try:
+                    raw_body = json.dumps(json.loads(raw_body), indent=2, ensure_ascii=False)
+                except ValueError:
+                    pass
+            return FetchedPage(
+                url=final_url,
+                title="",
+                text=self._clean_text(raw_body),
+                status_code=status,
+                content_type=content_type,
+                raw_html="",
+            )
+
+        html = raw_body
         parser = _HTMLTextExtractor()
         parser.feed(html)
         parser.close()
@@ -215,13 +244,30 @@ class PageFetcher:
         )
 
         return FetchedPage(
-            url=url,
+            url=final_url,
             title=title,
             text=text,
             status_code=status,
             content_type=content_type,
             raw_html=html,
         )
+
+    @staticmethod
+    def _decompress(data: bytes, content_encoding: str, max_bytes: int) -> bytes:
+        enc = (content_encoding or "").strip().lower()
+        if not enc or enc == "identity":
+            return data
+        out = data
+        if "gzip" in enc:
+            out = gzip.decompress(data)
+        elif "deflate" in enc:
+            try:
+                out = zlib.decompress(data)
+            except zlib.error:
+                out = zlib.decompress(data, -zlib.MAX_WBITS)
+        if len(out) > max_bytes * 2:
+            out = out[: max_bytes * 2]
+        return out
 
     @staticmethod
     def _charset(content_type: str) -> str:

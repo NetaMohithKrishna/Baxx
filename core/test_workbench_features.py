@@ -632,6 +632,86 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
             web_mod._ddgs_failure_count = prev_cnt
             web_mod._ddgs_open_until = prev_until
 
+        # Self-contained web/research refinements:
+        # 1. 'bing' is NOT in text BACKENDS, and grokipedia.com is filtered/low-trust
+        self.assertNotIn("bing", wp.BACKENDS)
+        grok_client = SimpleNamespace(
+            text=lambda q, max_results=5, backend="duckduckgo": (
+                [{"title": "Free Urself", "href": "https://grokipedia.com/page/free_urself", "body": "Prince song"}]
+                if backend == "yahoo"
+                else [{"title": "Baxx Repo", "href": "https://github.com/NetaMohithKrishna/Baxx", "body": "Local AI assistant"}]
+            ),
+            news=lambda q, max_results=5: [],
+        )
+        with patch("core.research.web.DDGS", return_value=grok_client):
+            filtered = wp.search("baxx local assistant", max_results=3)
+        self.assertTrue(any("github.com/NetaMohithKrishna/Baxx" in r.url for r in filtered))
+        self.assertFalse(any("grokipedia.com" in r.url for r in filtered))
+
+        # 2. Direct Instant/GitHub fallbacks work when all DDGS backends yield nothing
+        with (
+            patch.object(wp, "_search_with_fallback", return_value=[]),
+            patch.object(wp, "_duckduckgo_instant_search", return_value=[]),
+            patch.object(
+                wp,
+                "_github_repo_search",
+                return_value=[{"title": "NetaMohithKrishna/Baxx (GitHub)", "href": "https://github.com/NetaMohithKrishna/Baxx", "body": "Baxx AI assistant", "source": "github"}],
+            ),
+        ):
+            gh_res = wp.search("NetaMohithKrishna Baxx GitHub project", max_results=2)
+        self.assertEqual(len(gh_res), 1)
+        self.assertEqual(gh_res[0].source, "github")
+
+        # 3. PageFetcher handles gzip encoding & text/markdown cleanly, plus HybridResearchClient snippet fallback
+        import gzip as _gzip
+        from core.research.fetcher import PageFetcher
+        from core.research.cache import ResearchCache
+        from core.research.hybrid_client import HybridResearchClient
+        from core.research.types import SearchResult
+        from core.research.ranker import SourceRanker
+
+        class _FakeResp:
+            status = 200
+            headers = {"Content-Type": "text/markdown; charset=utf-8", "Content-Encoding": "gzip"}
+            def geturl(self):
+                return "https://example.com/README.md"
+            def read(self, _n=-1):
+                return _gzip.compress(b"# Baxx\nLocal modular AI assistant with OS sandboxing.")
+            def __enter__(self):
+                return self
+            def __exit__(self, *_a):
+                return False
+
+        with patch("core.research.fetcher.build_opener", return_value=SimpleNamespace(open=lambda *_a, **_kw: _FakeResp())):
+            page = PageFetcher().fetch("https://example.com/README.md")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Local modular AI assistant", page.text)
+
+        hc = HybridResearchClient()
+        with patch.object(hc, "_get_fetcher", return_value=SimpleNamespace(fetch=lambda _u: (_ for _ in ()).throw(RuntimeError("HTTP 403")))):
+            ev = hc.retrieve_evidence(
+                "Baxx AI assistant",
+                [{"url": "https://github.com/NetaMohithKrishna/Baxx", "title": "Baxx", "snippet": "Local private modular AI assistant on GitHub."}],
+                top_k=2,
+            )
+        self.assertEqual(len(ev), 1)
+        self.assertIn("modular AI assistant", ev[0].content)
+
+        ranked = SourceRanker().rank(
+            "Baxx AI assistant",
+            [
+                SearchResult(title="Mirror", url="https://grokipedia.com/page/baxx", snippet="Baxx"),
+                SearchResult(title="Official Repo", url="https://github.com/NetaMohithKrishna/Baxx", snippet="Baxx AI assistant"),
+            ],
+        )
+        self.assertEqual(ranked[0].url, "https://github.com/NetaMohithKrishna/Baxx")
+        self.assertEqual(ranked[0].evidence_level, "primary_or_official")
+
+        with tempfile.TemporaryDirectory() as ctmp:
+            rc = ResearchCache(Path(ctmp) / "rc.db")
+            rc.save("old query", [SearchResult(title="Old", url="https://example.com/old", snippet="stale", fetched_at="2020-01-01T00:00:00+00:00")])
+            self.assertEqual(rc.get("old query", max_age_seconds=3600.0), [])
+
 
 class TestBuiltinMCPServerPacks(unittest.TestCase):
     def test_math_sqlite_code_mcp_servers_and_security(self):

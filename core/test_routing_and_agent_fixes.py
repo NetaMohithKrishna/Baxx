@@ -539,6 +539,18 @@ class CanonicalNLUAllScenariosTests(unittest.TestCase):
         bir_weather = c.parse("tell me the weather in kurnool,andhra pradesh,india")
         self.assertEqual(bir_weather.intent, "search_request")
 
+        for self_q in (
+            "search about urself",
+            "look up ur self",
+            "find info about u",
+            "search about yourself",
+        ):
+            self.assertEqual(
+                Baxx._normalize_self_research_query(self_q),
+                "Baxx local AI assistant NetaMohithKrishna Baxx GitHub project",
+                self_q,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
