@@ -425,7 +425,7 @@ class BaxxUIApp:
             "available_ram_mb": self.available_ram_mb(),
             "active_account": self._serialize_account(active_acct),
             "accounts_count": len(self.accounts.list_accounts()),
-            "reports_count": len(self.reports.list_reports(limit=100)),
+            "reports_count": self.reports.count_reports(),
             "active_chat_id": self.chats.get_active_chat()["id"],
             "chats_count": self.chats.list_view().get("total_count", 1),
             "persona": persona_mgr.state.to_dict() if persona_mgr is not None else None,
@@ -612,6 +612,7 @@ class BaxxUIApp:
 class _BaxxHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 64
 
 
 def make_handler(app: BaxxUIApp):
@@ -714,9 +715,10 @@ def make_handler(app: BaxxUIApp):
             self._send_json({"error": "Remote authentication required"}, HTTPStatus.UNAUTHORIZED)
             return False
 
-        def _send_security_headers(self) -> None:
+        def _send_security_headers(self, cache_control: str = "no-store") -> None:
+            self.close_connection = True
             self.send_header("Connection", "close")
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
@@ -744,8 +746,8 @@ def make_handler(app: BaxxUIApp):
         def _start_sse(self) -> None:
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache")
-            self._send_security_headers()
+            self.send_header("X-Accel-Buffering", "no")
+            self._send_security_headers(cache_control="no-cache, no-store")
             self.end_headers()
             self.close_connection = True
 
@@ -1159,6 +1161,15 @@ def make_handler(app: BaxxUIApp):
                 if path == "/api/chats":
                     qs = parse_qs(urlparse(self.path).query)
                     cid = (qs.get("id") or [""])[0].strip()
+                    raw_limit = (qs.get("msg_limit") or [""])[0].strip()
+                    msg_limit: int | None = None
+                    if raw_limit:
+                        try:
+                            parsed_lim = int(raw_limit)
+                            if parsed_lim > 0:
+                                msg_limit = parsed_lim
+                        except ValueError:
+                            pass
                     cs = app.chats
                     if cid:
                         try:
@@ -1166,9 +1177,23 @@ def make_handler(app: BaxxUIApp):
                         except KeyError as exc:
                             self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
                             return
+                        if msg_limit is not None:
+                            all_msgs = chat.get("messages") or []
+                            if len(all_msgs) > msg_limit:
+                                chat["total_messages"] = len(all_msgs)
+                                chat["truncated_messages"] = len(all_msgs) - msg_limit
+                                chat["messages"] = all_msgs[-msg_limit:]
                         self._send_json({"ok": True, "chat": chat})
                         return
-                    self._send_json({"ok": True, **cs.list_view()})
+                    view = cs.list_view()
+                    if msg_limit is not None and isinstance(view.get("active_chat"), dict):
+                        ac = view["active_chat"]
+                        all_msgs = ac.get("messages") or []
+                        if len(all_msgs) > msg_limit:
+                            ac["total_messages"] = len(all_msgs)
+                            ac["truncated_messages"] = len(all_msgs) - msg_limit
+                            ac["messages"] = all_msgs[-msg_limit:]
+                    self._send_json({"ok": True, **view})
                     return
 
                 if path == "/api/attachments":
@@ -1203,6 +1228,7 @@ def make_handler(app: BaxxUIApp):
                 if path == "/api/reports":
                     qs = parse_qs(urlparse(self.path).query)
                     rid = (qs.get("id") or [""])[0].strip()
+                    summary_only = (qs.get("summary") or [""])[0].strip() in ("1", "true", "yes")
                     rm = app.reports
                     if rid:
                         item = rm.get_report(rid)
@@ -1214,7 +1240,7 @@ def make_handler(app: BaxxUIApp):
                     self._send_json({
                         "ok": True,
                         "path": str(rm.path),
-                        "reports": rm.list_reports(limit=50),
+                        "reports": rm.list_summaries(limit=50) if summary_only else rm.list_reports(limit=50),
                     })
                     return
 

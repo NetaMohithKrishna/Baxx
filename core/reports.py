@@ -206,6 +206,78 @@ class ReportManager:
     def __init__(self, path: str | Path | None = None) -> None:
         env_path = os.environ.get("BAXX_REPORTS_FILE")
         self.path = Path(path) if path else (Path(env_path) if env_path else DEFAULT_REPORTS_PATH)
+        self._count_cache: tuple[int, int, int] | None = None
+
+    def count_reports(self) -> int:
+        """Fast cached line count for SSE snapshots without parsing the full JSONL."""
+        if not self.path.exists():
+            return 0
+        try:
+            st = self.path.stat()
+        except OSError:
+            return 0
+        sig = (int(st.st_mtime_ns), int(st.st_size))
+        if self._count_cache is not None and self._count_cache[:2] == sig:
+            return self._count_cache[2]
+        cnt = 0
+        try:
+            with self.path.open("r", encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    if ln.strip():
+                        cnt += 1
+        except OSError:
+            return 0
+        self._count_cache = (sig[0], sig[1], cnt)
+        return cnt
+
+    @staticmethod
+    def summarize_report(item: dict[str, Any]) -> dict[str, Any]:
+        """Return a compact report summary suitable for fast Web UI list rendering."""
+        tel = item.get("telemetry") if isinstance(item.get("telemetry"), dict) else {}
+        tools = item.get("tools") if isinstance(item.get("tools"), list) else []
+        active_tools_count = sum(1 for t in tools if isinstance(t, dict) and t.get("active"))
+        out: dict[str, Any] = {
+            "report_id": item.get("report_id"),
+            "timestamp_utc": item.get("timestamp_utc"),
+            "timestamp_local": item.get("timestamp_local"),
+            "auto_captured": bool(item.get("auto_captured")),
+            "reason": item.get("reason"),
+            "note": str(item.get("note") or "")[:200],
+            "prompt": str(item.get("prompt") or "")[:240],
+            "route": item.get("route"),
+            "telemetry": {
+                "total_tokens": tel.get("total_tokens", 0),
+                "total_time_ms": tel.get("total_time_ms", 0),
+            },
+            "active_tools_count": active_tools_count,
+            "summary_only": True,
+        }
+        ce = item.get("coding_execution")
+        if isinstance(ce, dict):
+            out["coding_execution"] = {
+                "summary": ce.get("summary"),
+                "failed_items": [
+                    {
+                        "id": fi.get("id"),
+                        "kind": fi.get("kind"),
+                        "status": fi.get("status"),
+                        "files": list(fi.get("files") or [])[:6],
+                        "description": str(fi.get("description") or "")[:140],
+                        "error": str(fi.get("error") or "")[:200],
+                        "attempts": [
+                            {"stage": a.get("stage")}
+                            for a in (fi.get("attempts") or [])
+                            if isinstance(a, dict) and a.get("stage")
+                        ],
+                    }
+                    for fi in (ce.get("failed_items") or [])[:12]
+                    if isinstance(fi, dict)
+                ],
+            }
+        return out
+
+    def list_summaries(self, limit: int = 50) -> list[dict[str, Any]]:
+        return [self.summarize_report(r) for r in self.list_reports(limit=limit)]
 
     def save_report(self, entry: dict[str, Any]) -> dict[str, Any]:
         clean = _redact_obj(dict(entry))

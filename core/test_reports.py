@@ -166,11 +166,27 @@ class DebugReportTests(unittest.TestCase):
 
                     listed = get("/api/reports")
                     self.assertEqual(len(listed["reports"]), 1)
+                    listed_sum = get("/api/reports?summary=1")
+                    self.assertEqual(len(listed_sum["reports"]), 1)
+                    self.assertTrue(listed_sum["reports"][0]["summary_only"])
+                    self.assertNotIn("llm_prompt_preview", listed_sum["reports"][0])
+                    self.assertEqual(app.reports.count_reports(), 1)
                     single = get(f"/api/reports?id={rid}")
                     self.assertEqual(single["report"]["note"], "Test Web UI report button")
 
+                    # Verify HTTP/1.1 Connection: close & SSE headers cleanly prevent socket stalls
+                    req_health = urllib.request.urlopen(f"{base}/api/health")
+                    self.assertEqual(req_health.headers.get("Connection"), "close")
+                    req_sse = urllib.request.urlopen(f"{base}/api/events", timeout=3)
+                    try:
+                        self.assertEqual(req_sse.headers.get("X-Accel-Buffering"), "no")
+                        self.assertEqual(req_sse.headers.get("Cache-Control"), "no-cache, no-store")
+                    finally:
+                        req_sse.close()
+
                     cleared = post("/api/reports/clear", {})
                     self.assertTrue(cleared["cleared"])
+                    self.assertEqual(app.reports.count_reports(), 0)
                     self.assertEqual(get("/api/reports")["reports"], [])
                 finally:
                     app._closed.set()

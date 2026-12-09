@@ -251,6 +251,7 @@
   .btn {
     background: var(--panel-2); color: var(--text); border: 1px solid var(--border-strong);
     padding: 8px 14px; border-radius: 9px; cursor: pointer; font-weight: 500; font-size: 0.84rem;
+    touch-action: manipulation;
     transition: border-color 0.15s, background 0.15s, transform 0.06s;
   }
   .btn:hover:not(:disabled) { border-color: var(--accent); background: #2c2c36; }
@@ -782,7 +783,9 @@ const CHAT_STORAGE_KEY = "baxx_chat_history_v1";
 let currentProposal = null;
 let lastPromptMessage = "";
 let activeChatAbort = null;
+const INITIAL_CHAT_MSG_LIMIT = 80;
 let lastEventSeq = -1;
+let lastReportsCount = -1;
 let lastToolsFilter = "";
 let cachedTools = [];
 let chatHistory = [];
@@ -949,15 +952,21 @@ function applyLiveSnapshot(snap) {
     renderAuditTail(snap.audit_tail);
   }
 
+  const nextReportsCount = typeof snap.reports_count === "number" ? snap.reports_count : lastReportsCount;
   if (typeof snap.seq === "number" && snap.seq !== lastEventSeq) {
     const hadPrev = lastEventSeq !== -1;
     lastEventSeq = snap.seq;
     if (hadPrev) {
       refreshTools().catch(() => {});
       refreshAccounts().catch(() => {});
-      refreshReports().catch(() => {});
+      if (nextReportsCount !== lastReportsCount) {
+        refreshReports().catch(() => {});
+      }
       refreshChats({ loadMessages: false }).catch(() => {});
     }
+  }
+  if (typeof snap.reports_count === "number") {
+    lastReportsCount = snap.reports_count;
   }
 }
 
@@ -986,9 +995,17 @@ function renderAuditTail(events) {
 }
 
 let eventSource = null;
+function closeEventStream() {
+  if (eventSource) {
+    try { eventSource.close(); } catch (e) {}
+    eventSource = null;
+  }
+}
+window.addEventListener("pagehide", closeEventStream);
+window.addEventListener("beforeunload", closeEventStream);
 function connectEventStream() {
   if (typeof EventSource === "undefined") return;
-  if (eventSource) eventSource.close();
+  closeEventStream();
   const badge = document.getElementById("live-badge");
   const txt = document.getElementById("live-text");
   eventSource = new EventSource("/api/events");
@@ -1170,6 +1187,7 @@ async function refreshAccounts() {
 }
 
 document.getElementById("chat-account-select").addEventListener("change", async (e) => {
+  closeDrawer();
   try {
     const res = await apiPost("/api/accounts/activate", { id: e.target.value });
     toast("Switched account to " + res.account.name);
@@ -1776,8 +1794,9 @@ function renderAttachmentsBlock(attachments) {
   return bar.children.length ? bar : null;
 }
 
-function createBubbleElement(who, text, metaText = "", userPrompt = "", attachments = []) {
+function createBubbleElement(who, text, metaText = "", userPrompt = "", attachments = [], opts = {}) {
   const log = document.getElementById("chat-log");
+  const targetParent = opts.parent || log;
   const div = document.createElement("div");
   div.className = "msg " + (who === "user" ? "user" : "baxx");
   if (who === "user") {
@@ -1812,73 +1831,77 @@ function createBubbleElement(who, text, metaText = "", userPrompt = "", attachme
     const attBlock = renderAttachmentsBlock(attachments);
     if (attBlock) bodyWrap.appendChild(attBlock);
 
-    const repForm = document.createElement("div");
-    repForm.style.display = "none";
-    repForm.style.marginTop = "8px";
-    repForm.style.padding = "8px";
-    repForm.style.border = "1px solid var(--border)";
-    repForm.style.borderRadius = "8px";
-    repForm.style.background = "var(--panel-2, rgba(0,0,0,0.2))";
-    const repRow = document.createElement("div");
-    repRow.className = "row";
-    repRow.style.gap = "6px";
-    const sel = document.createElement("select");
-    sel.style.width = "auto";
-    [
-      ["incorrect_output", "Incorrect Output"],
-      ["error", "Error"],
-      ["unwanted_behavior", "Unwanted Manner"],
-      ["formatting", "Hard to Read"],
-      ["other", "Other"],
-    ].forEach(([val, lbl]) => {
-      const o = document.createElement("option");
-      o.value = val; o.textContent = lbl;
-      sel.appendChild(o);
-    });
-    const noteIn = document.createElement("input");
-    noteIn.type = "text";
-    noteIn.placeholder = "What went wrong? (optional)";
-    noteIn.style.flex = "1";
-    noteIn.style.minWidth = "140px";
-    const saveRep = document.createElement("button");
-    saveRep.type = "button"; saveRep.className = "btn danger"; saveRep.textContent = "Save Report";
-    const cancelRep = document.createElement("button");
-    cancelRep.type = "button"; cancelRep.className = "btn"; cancelRep.textContent = "Cancel";
-    repRow.appendChild(sel); repRow.appendChild(noteIn); repRow.appendChild(saveRep); repRow.appendChild(cancelRep);
-    repForm.appendChild(repRow);
-
+    let repForm = null;
     repBtn.onclick = () => {
-      repForm.style.display = repForm.style.display === "none" ? "block" : "none";
-    };
-    cancelRep.onclick = () => { repForm.style.display = "none"; };
-    saveRep.onclick = async () => {
-      saveRep.disabled = true;
-      try {
-        const res = await apiPost("/api/reports", {
-          reason: sel.value,
-          note: noteIn.value.trim(),
-          prompt: div.dataset.userPrompt || userPrompt || lastPromptMessage || "",
-          output: div.dataset.rawText || text,
-        });
+      if (!repForm) {
+        repForm = document.createElement("div");
         repForm.style.display = "none";
-        repBtn.textContent = "Reported ✓";
-        repBtn.disabled = true;
-        toast("Saved debug report " + (res.report && res.report.report_id ? res.report.report_id : "") + " (with telemetry & system state)");
-        await refreshReports();
-      } catch (err) {
-        toast(err.message, "err");
-        saveRep.disabled = false;
+        repForm.style.marginTop = "8px";
+        repForm.style.padding = "8px";
+        repForm.style.border = "1px solid var(--border)";
+        repForm.style.borderRadius = "8px";
+        repForm.style.background = "var(--panel-2, rgba(0,0,0,0.2))";
+        const repRow = document.createElement("div");
+        repRow.className = "row";
+        repRow.style.gap = "6px";
+        const sel = document.createElement("select");
+        sel.style.width = "auto";
+        [
+          ["incorrect_output", "Incorrect Output"],
+          ["error", "Error"],
+          ["unwanted_behavior", "Unwanted Manner"],
+          ["formatting", "Hard to Read"],
+          ["other", "Other"],
+        ].forEach(([val, lbl]) => {
+          const o = document.createElement("option");
+          o.value = val; o.textContent = lbl;
+          sel.appendChild(o);
+        });
+        const noteIn = document.createElement("input");
+        noteIn.type = "text";
+        noteIn.placeholder = "What went wrong? (optional)";
+        noteIn.style.flex = "1";
+        noteIn.style.minWidth = "140px";
+        const saveRep = document.createElement("button");
+        saveRep.type = "button"; saveRep.className = "btn danger"; saveRep.textContent = "Save Report";
+        const cancelRep = document.createElement("button");
+        cancelRep.type = "button"; cancelRep.className = "btn"; cancelRep.textContent = "Cancel";
+        repRow.appendChild(sel); repRow.appendChild(noteIn); repRow.appendChild(saveRep); repRow.appendChild(cancelRep);
+        repForm.appendChild(repRow);
+        cancelRep.onclick = () => { repForm.style.display = "none"; };
+        saveRep.onclick = async () => {
+          saveRep.disabled = true;
+          try {
+            const res = await apiPost("/api/reports", {
+              reason: sel.value,
+              note: noteIn.value.trim(),
+              prompt: div.dataset.userPrompt || userPrompt || lastPromptMessage || "",
+              output: div.dataset.rawText || text,
+            });
+            repForm.style.display = "none";
+            repBtn.textContent = "Reported ✓";
+            repBtn.disabled = true;
+            toast("Saved debug report " + (res.report && res.report.report_id ? res.report.report_id : "") + " (with telemetry & system state)");
+            await refreshReports();
+          } catch (err) {
+            toast(err.message, "err");
+            saveRep.disabled = false;
+          }
+        };
+        div.appendChild(repForm);
       }
+      repForm.style.display = repForm.style.display === "none" ? "block" : "none";
     };
 
     div.dataset.rawText = text;
     div.dataset.userPrompt = userPrompt || lastPromptMessage || "";
     div.appendChild(head);
     div.appendChild(bodyWrap);
-    div.appendChild(repForm);
   }
-  log.appendChild(div);
-  log.scrollTop = log.scrollHeight;
+  targetParent.appendChild(div);
+  if (!opts.skipScroll && !opts.parent) {
+    log.scrollTop = log.scrollHeight;
+  }
   return div;
 }
 
@@ -2110,7 +2133,7 @@ document.getElementById("chat-form").addEventListener("submit", async (e) => {
   }
 });
 
-function renderChatMessages(msgs) {
+function renderChatMessages(msgs, opts = {}) {
   chatHistory = [];
   const log = document.getElementById("chat-log");
   log.innerHTML = "";
@@ -2118,7 +2141,42 @@ function renderChatMessages(msgs) {
   if (!list.length) {
     renderChatWelcome();
   } else {
-    list.forEach(item => {
+    const showAll = Boolean(opts.showAll);
+    const serverTrunc = Number(opts.truncatedCount || 0);
+    const sliceStart = (!showAll && list.length > INITIAL_CHAT_MSG_LIMIT) ? (list.length - INITIAL_CHAT_MSG_LIMIT) : 0;
+    const shown = sliceStart > 0 ? list.slice(sliceStart) : list;
+    const hiddenTotal = serverTrunc + sliceStart;
+    const frag = document.createDocumentFragment();
+    if (hiddenTotal > 0 && activeChatId) {
+      const olderBar = document.createElement("div");
+      olderBar.className = "row";
+      olderBar.style.justifyContent = "center";
+      olderBar.style.marginBottom = "6px";
+      const loadBtn = document.createElement("button");
+      loadBtn.type = "button";
+      loadBtn.className = "btn";
+      const stepNext = shown.length + 120;
+      loadBtn.textContent = "Showing latest " + shown.length + " messages (" + hiddenTotal + " earlier) — Load more";
+      loadBtn.onclick = async () => {
+        loadBtn.disabled = true;
+        loadBtn.textContent = "Loading earlier messages…";
+        try {
+          const res = await apiGet("/api/chats?id=" + encodeURIComponent(activeChatId) + "&msg_limit=" + stepNext);
+          const ch = res.chat || {};
+          renderChatMessages(ch.messages || [], {
+            showAll: true,
+            truncatedCount: ch.truncated_messages || 0,
+          });
+          log.scrollTop = 0;
+        } catch (err) {
+          toast(err.message || "Failed to load earlier messages", "err");
+          loadBtn.disabled = false;
+        }
+      };
+      olderBar.appendChild(loadBtn);
+      frag.appendChild(olderBar);
+    }
+    shown.forEach(item => {
       chatHistory.push({
         who: item.who || "user",
         text: item.text || "",
@@ -2126,8 +2184,17 @@ function renderChatMessages(msgs) {
         userPrompt: item.userPrompt || "",
         attachments: item.attachments || [],
       });
-      createBubbleElement(item.who || "user", item.text || "", item.metaText || "", item.userPrompt || "", item.attachments || []);
+      createBubbleElement(
+        item.who || "user",
+        item.text || "",
+        item.metaText || "",
+        item.userPrompt || "",
+        item.attachments || [],
+        { parent: frag, skipScroll: true }
+      );
     });
+    log.appendChild(frag);
+    log.scrollTop = log.scrollHeight;
   }
   saveChatSession();
 }
@@ -2348,13 +2415,16 @@ function renderChatsView(view, opts = {}) {
   }
 
   if (opts.loadMessages && active) {
-    renderChatMessages(active.messages || []);
+    renderChatMessages(active.messages || [], {
+      truncatedCount: active.truncated_messages || 0,
+    });
   }
 }
 
 async function refreshChats(opts = {}) {
   try {
-    const view = await apiGet("/api/chats");
+    const limitParam = opts.loadMessages ? INITIAL_CHAT_MSG_LIMIT : 1;
+    const view = await apiGet("/api/chats?msg_limit=" + limitParam);
     renderChatsView(view, opts);
     if (opts.askSessionChoice && view && view.non_empty_count > 0) {
       if (view.pending_feedback_chat) {
@@ -2975,7 +3045,7 @@ document.getElementById("btn-shutdown").addEventListener("click", async () => {
 
 async function refreshReports() {
   try {
-    const data = await apiGet("/api/reports");
+    const data = await apiGet("/api/reports?summary=1");
     const items = data.reports || [];
     const cntEl = document.getElementById("reports-count");
     if (cntEl) cntEl.textContent = String(items.length);
@@ -2991,6 +3061,7 @@ async function refreshReports() {
       box.appendChild(em);
       return;
     }
+    const frag = document.createDocumentFragment();
     items.forEach(item => {
       const card = document.createElement("div");
       card.className = "cap-item";
@@ -2999,10 +3070,13 @@ async function refreshReports() {
       const meta = document.createElement("p");
       meta.className = "muted";
       const tel = item.telemetry || {};
+      const activeCnt = typeof item.active_tools_count === "number"
+        ? item.active_tools_count
+        : (item.tools || []).filter(t => t.active).length;
       meta.textContent = "Route: " + (item.route || "unknown")
         + " • Tokens: " + (tel.total_tokens || 0)
         + " • Time: " + (tel.total_time_ms || 0) + " ms"
-        + " • Tools: " + (item.tools || []).filter(t => t.active).length + " active";
+        + " • Tools: " + activeCnt + " active";
       const pr = document.createElement("p");
       pr.textContent = "Prompt: " + String(item.prompt || "").slice(0, 140) + (item.note ? (" | Note: " + item.note) : "");
       card.appendChild(h); card.appendChild(meta); card.appendChild(pr);
@@ -3038,11 +3112,28 @@ async function refreshReports() {
       sum.className = "muted"; sum.style.cursor = "pointer"; sum.textContent = "Inspect Full Debug JSON";
       const pre = document.createElement("pre");
       pre.className = "out";
-      pre.textContent = JSON.stringify(item, null, 2);
+      let jsonLoaded = false;
+      det.addEventListener("toggle", async () => {
+        if (!det.open || jsonLoaded) return;
+        jsonLoaded = true;
+        if (!item.summary_only) {
+          pre.textContent = JSON.stringify(item, null, 2);
+          return;
+        }
+        pre.textContent = "Loading full report…";
+        try {
+          const full = await apiGet("/api/reports?id=" + encodeURIComponent(item.report_id || ""));
+          pre.textContent = JSON.stringify(full.report || item, null, 2);
+        } catch (err) {
+          jsonLoaded = false;
+          pre.textContent = "Error loading report: " + (err.message || err);
+        }
+      });
       det.appendChild(sum); det.appendChild(pre);
       card.appendChild(det);
-      box.appendChild(card);
+      frag.appendChild(card);
     });
+    box.appendChild(frag);
   } catch (e) {}
 }
 
@@ -3058,7 +3149,7 @@ document.getElementById("btn-clear-reports").addEventListener("click", async () 
 });
 
 (async () => {
-  await Promise.all([
+  await Promise.allSettled([
     refreshHealthAndSetup(),
     refreshAccounts(),
     refreshChats({ loadMessages: true, askSessionChoice: true }),

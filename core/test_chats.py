@@ -273,6 +273,14 @@ class MultiChatTests(unittest.TestCase):
                     c1_hit = next((h for h in comp_hits["results"] if h["id"] == c1), None)
                     self.assertIsNotNone(c1_hit)
                     self.assertTrue(c1_hit["compressed"])
+                    # Verify ?msg_limit slices active_chat.messages while returning truncation counts
+                    for extra in range(4):
+                        _post("/api/chat", {"message": f"{extra + 1} + 1"})
+                    lim_view = _get("/api/chats?msg_limit=3")
+                    ac_lim = lim_view["active_chat"]
+                    self.assertEqual(len(ac_lim["messages"]), 3)
+                    self.assertEqual(ac_lim["total_messages"], 10)
+                    self.assertEqual(ac_lim["truncated_messages"], 7)
                     res_sw = _post("/api/chats/switch", {"id": c1})
                     self.assertTrue(res_sw["ok"])
                     self.assertTrue(res_sw["was_compressed"])
@@ -287,6 +295,10 @@ class MultiChatTests(unittest.TestCase):
                     self.assertIn("Save Takeaway to Memory", html)
                     self.assertIn("id=\"chat-search-input\"", html)
                     self.assertIn("id=\"chat-summary-prompt\"", html)
+                    self.assertIn("INITIAL_CHAT_MSG_LIMIT", html)
+                    self.assertIn("/api/reports?summary=1", html)
+                    self.assertIn("createDocumentFragment", html)
+                    self.assertIn("closeEventStream", html)
                 finally:
                     srv.shutdown()
                     srv.server_close()
