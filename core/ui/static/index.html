@@ -761,44 +761,73 @@
           </div>
         </div>
         <div class="card">
-          <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-            <h2 style="margin:0;">Authenticated Vault, Web APIs &amp; Browser Profile</h2>
-            <span id="vault-state-badge" class="pill warn">Locked</span>
-          </div>
-          <p class="muted">Secrets stay AES-256-GCM encrypted in <code>secrets.vault.enc</code> (never written raw to Obsidian). Obsidian receives only redacted handles in <code>Credentials/Index.md</code>.</p>
-          <div class="row" style="margin-bottom:10px; gap:8px; flex-wrap:wrap;">
-            <input id="vault-pass-input" type="password" placeholder="Master vault passphrase (>=6 chars)" style="max-width:260px;">
-            <button class="btn primary" id="btn-vault-auth" type="button">Unlock / Init Vault</button>
-            <button class="btn" id="btn-vault-lock" type="button">Lock Vault</button>
-            <button class="btn" id="btn-vault-sync-obs" type="button">Sync Obsidian Index</button>
-          </div>
-          <form id="vault-entry-form" class="row" style="margin-bottom:12px; gap:8px; flex-wrap:wrap; display:none;">
-            <input id="ve-name" type="text" placeholder="Handle (e.g. brave_search or github_login)" style="max-width:190px;" required>
-            <select id="ve-kind" style="width:auto;">
-              <option value="api_key">api_key</option>
-              <option value="login">login</option>
-              <option value="secret">secret</option>
-            </select>
-            <input id="ve-url" type="text" placeholder="Pinned URL or host" style="max-width:200px;">
-            <input id="ve-user" type="text" placeholder="Username (for login)" style="max-width:150px;">
-            <input id="ve-secret" type="password" placeholder="API key / password / secret" style="max-width:210px;" required>
-            <button class="btn good" type="submit">Save Encrypted Entry</button>
-          </form>
-          <div id="vault-entries-list" style="display:grid; gap:6px; margin-bottom:12px;"></div>
-          <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:6px;">
-            <div class="row" style="justify-content:space-between; margin-bottom:6px; gap:8px; flex-wrap:wrap;">
-              <strong>Baxx AI Browser Profile &amp; Managed Web APIs</strong>
+          <div class="row" style="justify-content:space-between; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+            <div>
+              <h2 style="margin:0;">Authenticated Vault, Web APIs &amp; Passwords</h2>
+              <div class="muted" style="font-size:0.82rem; margin-top:2px;">Saved passwords, API keys, and browser cookies stay encrypted until you unlock. Built-in free Web APIs stay available.</div>
+            </div>
+            <div class="row" style="gap:6px; flex-wrap:wrap;">
+              <span id="vault-state-badge" class="pill warn">Locked</span>
               <span id="browser-profile-badge" class="pill">Browser: Checking…</span>
             </div>
-            <p class="muted" style="margin-top:0;">Logins &amp; cookies created in this green-badged <code>BAXX AI PROFILE</code> browser window automatically sync to <code>SecretVault</code> while unlocked. Passwords saved as <code>api_key</code> entries auto-link to matching Web APIs.</p>
-            <div class="row" style="margin-bottom:10px; gap:8px; flex-wrap:wrap;">
-              <input id="browser-open-url" type="url" placeholder="https://github.com (open inside Baxx AI Profile)" style="max-width:300px;">
+          </div>
+
+          <div id="vault-locked-box" class="cap-item" style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+            <div style="min-width:220px; flex:1;">
+              <strong id="vault-lock-title">Vault is Locked</strong>
+              <div id="vault-lock-hint" class="muted" style="font-size:0.82rem;">Enter your master passphrase to unlock saved passwords, API keys, and browser cookies.</div>
+            </div>
+            <div class="row" style="gap:8px; flex-wrap:wrap;">
+              <input id="vault-pass-input" type="password" placeholder="Master passphrase (>=6 chars)" style="width:230px;">
+              <button class="btn primary" id="btn-vault-auth" type="button">Unlock</button>
+            </div>
+          </div>
+
+          <div id="vault-unlocked-bar" class="row" style="display:none; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+            <div class="row" style="gap:8px; flex-wrap:wrap;">
+              <button class="btn primary" id="btn-vault-toggle-add" type="button">+ Add Password / API Key</button>
+              <button class="btn" id="btn-vault-sync-obs" type="button" title="Update redacted Obsidian index">Sync Obsidian</button>
+            </div>
+            <button class="btn" id="btn-vault-lock" type="button">Lock Vault</button>
+          </div>
+
+          <form id="vault-entry-form" class="cap-item" style="display:none; margin-bottom:12px; gap:8px; flex-wrap:wrap; align-items:center;">
+            <select id="ve-kind" style="width:auto;">
+              <option value="login">Password / Login</option>
+              <option value="api_key">API Key</option>
+              <option value="secret">Secret / Note</option>
+            </select>
+            <input id="ve-name" type="text" placeholder="Name (e.g. github, tavily)" style="max-width:170px;" required>
+            <input id="ve-url" type="text" placeholder="Website or API URL (e.g. https://github.com)" style="max-width:230px;">
+            <input id="ve-user" type="text" placeholder="Username / Email" style="max-width:170px;">
+            <input id="ve-secret" type="password" placeholder="Password / API key / Secret" style="max-width:220px;" required>
+            <button class="btn good" type="submit">Save</button>
+            <button class="btn" id="btn-vault-cancel-add" type="button">Cancel</button>
+          </form>
+
+          <div class="row" style="justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px; align-items:center;">
+            <div class="subtab-bar" id="vault-cat-tabs" style="margin:0;">
+              <button type="button" class="subtab-btn active" data-vcat="all">All (<span id="vcat-count-all">0</span>)</button>
+              <button type="button" class="subtab-btn" data-vcat="login">Passwords (<span id="vcat-count-login">0</span>)</button>
+              <button type="button" class="subtab-btn" data-vcat="apis">APIs (<span id="vcat-count-apis">0</span>)</button>
+              <button type="button" class="subtab-btn" data-vcat="cookies">Cookies (<span id="vcat-count-cookies">0</span>)</button>
+              <button type="button" class="subtab-btn" data-vcat="secret">Other (<span id="vcat-count-secret">0</span>)</button>
+            </div>
+            <input id="vault-search-input" type="search" placeholder="Search passwords, APIs, sites…" style="max-width:260px;">
+          </div>
+
+          <div id="vault-cookies-bar" class="cap-item" style="display:none; margin-bottom:10px; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
+            <span class="muted" style="font-size:0.82rem;">Baxx AI Browser Profile isolates cookies &amp; sessions from your regular browser.</span>
+            <div class="row" style="gap:6px; flex-wrap:wrap;">
+              <input id="browser-open-url" type="url" placeholder="https://github.com" style="width:200px;">
               <button class="btn" id="btn-browser-open" type="button">Open in Baxx Profile</button>
-              <button class="btn good" id="btn-browser-sync" type="button">Sync Cookies &#8596; Vault</button>
+              <button class="btn good" id="btn-browser-sync" type="button">Sync Cookies</button>
               <button class="btn danger" id="btn-browser-clear" type="button">Clear Cookies</button>
             </div>
-            <div id="web-apis-list" style="display:grid; gap:6px;"></div>
           </div>
+
+          <div id="vault-entries-list" style="display:grid; gap:8px; margin-bottom:10px;"></div>
+          <div id="web-apis-list" style="display:grid; gap:8px;"></div>
         </div>
         <div class="card">
           <div class="row" style="justify-content:space-between; margin-bottom:8px;">
@@ -3190,81 +3219,364 @@ document.getElementById("btn-clear-reports").addEventListener("click", async () 
   } catch (err) { toast(err.message, "err"); }
 });
 
-async function refreshVaultAndApis() {
-  try {
-    const [vRes, aRes, bRes] = await Promise.all([
-      apiGet("/api/vault"),
-      apiGet("/api/web-apis"),
-      apiGet("/api/browser/status"),
-    ]);
-    const st = vRes.status || {};
-    const badge = document.getElementById("vault-state-badge");
-    const authBtn = document.getElementById("btn-vault-auth");
-    const entryForm = document.getElementById("vault-entry-form");
-    if (badge) {
-      badge.textContent = !st.initialized ? "Not Initialized" : (st.unlocked ? ("Unlocked (" + (st.entries_count || 0) + ")") : ("Locked (" + (st.entries_count || 0) + ")"));
-      badge.className = st.unlocked ? "pill ok" : "pill warn";
-    }
-    if (authBtn) authBtn.textContent = st.initialized ? "Unlock Vault" : "Initialize Vault";
-    if (entryForm) entryForm.style.display = st.unlocked ? "flex" : "none";
+let _vaultState = {
+  vaultStatus: { initialized: false, unlocked: false, entries_count: 0 },
+  entries: [],
+  apis: [],
+  browserStatus: {},
+  category: "all",
+  query: "",
+  revealed: {},
+};
 
-    const vBox = document.getElementById("vault-entries-list");
-    if (vBox) {
-      vBox.innerHTML = "";
-      (vRes.entries || []).forEach(item => {
-        const row = document.createElement("div");
-        row.className = "cap-item";
-        row.style.display = "flex"; row.style.justifyContent = "space-between"; row.style.alignItems = "center";
-        const info = document.createElement("span");
-        info.textContent = item.handle + " [" + item.kind + "]" + (item.username ? (" • user: " + item.username) : "") + ((item.pinned_hosts && item.pinned_hosts.length) ? (" • hosts: " + item.pinned_hosts.join(", ")) : "");
-        const del = document.createElement("button");
-        del.type = "button"; del.className = "btn danger"; del.textContent = "Delete";
-        del.onclick = async () => {
-          try { await apiPost("/api/vault/delete", { name: item.name }); await refreshVaultAndApis(); }
-          catch (err) { toast(err.message, "err"); }
+function _copyTextSafe(text, label) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(
+      () => toast((label || "Copied") + " to clipboard."),
+      () => toast("Clipboard copy blocked by browser.", "err")
+    );
+    return;
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  document.body.appendChild(ta);
+  ta.select();
+  try { document.execCommand("copy"); toast((label || "Copied") + " to clipboard."); }
+  catch (e) { toast("Copy failed.", "err"); }
+  finally { ta.remove(); }
+}
+
+function _updateAddFormFields() {
+  const kindEl = document.getElementById("ve-kind");
+  const userEl = document.getElementById("ve-user");
+  const urlEl = document.getElementById("ve-url");
+  const secEl = document.getElementById("ve-secret");
+  if (!kindEl) return;
+  const k = kindEl.value;
+  if (userEl) userEl.style.display = (k === "login") ? "" : "none";
+  if (urlEl) urlEl.placeholder = (k === "api_key") ? "API Base URL (e.g. https://api.example.com)" : "Website URL (e.g. https://github.com)";
+  if (secEl) secEl.placeholder = (k === "login") ? "Password" : ((k === "api_key") ? "API Key / Token" : "Secret value");
+}
+
+function renderVaultWorkspace() {
+  const st = _vaultState.vaultStatus || {};
+  const entries = _vaultState.entries || [];
+  const apis = _vaultState.apis || [];
+  const bSt = _vaultState.browserStatus || {};
+  const cat = _vaultState.category || "all";
+  const q = (_vaultState.query || "").trim().toLowerCase();
+  const unlocked = Boolean(st.unlocked);
+
+  const badge = document.getElementById("vault-state-badge");
+  if (badge) {
+    badge.textContent = !st.initialized
+      ? "Not Initialized"
+      : (unlocked ? ("Unlocked (" + entries.length + ")") : ("Locked (" + (st.entries_count || 0) + ")"));
+    badge.className = unlocked ? "pill ok" : "pill warn";
+  }
+
+  const lockedBox = document.getElementById("vault-locked-box");
+  const unlockedBar = document.getElementById("vault-unlocked-bar");
+  const lockTitle = document.getElementById("vault-lock-title");
+  const lockHint = document.getElementById("vault-lock-hint");
+  const authBtn = document.getElementById("btn-vault-auth");
+  if (lockedBox) lockedBox.style.display = unlocked ? "none" : "flex";
+  if (unlockedBar) unlockedBar.style.display = unlocked ? "flex" : "none";
+  if (!unlocked) {
+    const formEl = document.getElementById("vault-entry-form");
+    if (formEl) formEl.style.display = "none";
+  }
+  if (lockTitle) lockTitle.textContent = st.initialized ? "Vault is Locked" : "Create Your Encrypted Vault";
+  if (lockHint) {
+    lockHint.textContent = st.initialized
+      ? "Enter your master passphrase to unlock saved passwords, API keys, and cookies. Public Web APIs stay active below."
+      : "Choose a master passphrase (>=6 chars) to encrypt passwords, API keys, and browser cookies.";
+  }
+  if (authBtn) authBtn.textContent = st.initialized ? "Unlock" : "Create Vault";
+
+  const bBadge = document.getElementById("browser-profile-badge");
+  if (bBadge) {
+    const engineLabel = bSt.ready
+      ? ("Chromium + " + (bSt.ui_engine === "firefox" ? "Firefox" : "UI") + " Ready")
+      : (bSt.ui_ready ? ((bSt.ui_engine === "firefox" ? "Firefox" : "Browser") + " Profile Ready") : "Unavailable");
+    const vCookies = bSt.cookie_count || 0;
+    const fCookies = bSt.firefox_cookie_count || 0;
+    const cookiePart = (vCookies || fCookies) ? (" • " + (vCookies || fCookies) + " cookies") : "";
+    bBadge.textContent = "AI Profile: " + engineLabel + cookiePart;
+    bBadge.className = (bSt.ready || bSt.ui_ready) ? "pill ok" : "pill warn";
+  }
+
+  const loginItems = entries.filter(e => e.kind === "login");
+  const apiKeyItems = entries.filter(e => e.kind === "api_key");
+  const cookieItems = entries.filter(e => e.kind === "browser_state");
+  const secretItems = entries.filter(e => e.kind === "secret");
+  const counts = {
+    all: entries.length + apis.length,
+    login: loginItems.length,
+    apis: apiKeyItems.length + apis.length,
+    cookies: cookieItems.length || ((bSt.cookie_count || bSt.firefox_cookie_count) ? 1 : 0),
+    secret: secretItems.length,
+  };
+  Object.keys(counts).forEach(k => {
+    const el = document.getElementById("vcat-count-" + k);
+    if (el) el.textContent = String(counts[k]);
+  });
+
+  const cookiesBar = document.getElementById("vault-cookies-bar");
+  if (cookiesBar) cookiesBar.style.display = (cat === "cookies" || (unlocked && cat === "all" && cookieItems.length > 0)) ? "flex" : "none";
+
+  const matchesQuery = (parts) => !q || parts.some(p => String(p || "").toLowerCase().includes(q));
+
+  const vBox = document.getElementById("vault-entries-list");
+  if (vBox) {
+    vBox.innerHTML = "";
+    const shownEntries = entries.filter(item => {
+      if (cat === "login" && item.kind !== "login") return false;
+      if (cat === "apis" && item.kind !== "api_key") return false;
+      if (cat === "cookies" && item.kind !== "browser_state") return false;
+      if (cat === "secret" && item.kind !== "secret") return false;
+      return matchesQuery([item.name, item.kind, item.username, item.url, (item.pinned_hosts || []).join(" "), item.notes]);
+    });
+
+    if (unlocked && shownEntries.length === 0 && (cat === "login" || cat === "secret" || (cat === "cookies" && cookieItems.length === 0))) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.style.fontSize = "0.84rem";
+      empty.textContent = q
+        ? "No saved items match your search."
+        : (cat === "cookies"
+          ? "No external site cookies synced yet. Open a site in your BAXX AI PROFILE window and sign in to sync cookies automatically."
+          : "No saved items in this category yet. Click '+ Add Password / API Key' above to save one.");
+      vBox.appendChild(empty);
+    }
+
+    const kindMeta = {
+      login: { label: "Password", cls: "pill ok" },
+      api_key: { label: "API Key", cls: "pill" },
+      browser_state: { label: "Browser Cookies", cls: "pill ok" },
+      secret: { label: "Secret", cls: "pill warn" },
+    };
+
+    shownEntries.forEach(item => {
+      const row = document.createElement("div");
+      row.className = "cap-item";
+      row.style.display = "grid";
+      row.style.gap = "6px";
+
+      const top = document.createElement("div");
+      top.style.display = "flex";
+      top.style.justifyContent = "space-between";
+      top.style.alignItems = "center";
+      top.style.gap = "8px";
+      top.style.flexWrap = "wrap";
+
+      const left = document.createElement("div");
+      left.style.display = "flex";
+      left.style.alignItems = "center";
+      left.style.gap = "8px";
+      left.style.flexWrap = "wrap";
+
+      const km = kindMeta[item.kind] || { label: item.kind, cls: "pill" };
+      const kPill = document.createElement("span");
+      kPill.className = km.cls;
+      kPill.textContent = km.label;
+      left.appendChild(kPill);
+
+      const title = document.createElement("strong");
+      title.textContent = item.name;
+      left.appendChild(title);
+
+      if (item.username) {
+        const uSpan = document.createElement("span");
+        uSpan.className = "muted";
+        uSpan.textContent = "• " + item.username;
+        left.appendChild(uSpan);
+      }
+      if (item.url || (item.pinned_hosts && item.pinned_hosts.length)) {
+        const hSpan = document.createElement("span");
+        hSpan.className = "muted";
+        hSpan.style.fontSize = "0.82rem";
+        hSpan.textContent = "• " + (item.url || item.pinned_hosts.join(", "));
+        left.appendChild(hSpan);
+      }
+      if (item.notes && item.kind === "browser_state") {
+        const nSpan = document.createElement("span");
+        nSpan.className = "muted";
+        nSpan.style.fontSize = "0.82rem";
+        nSpan.textContent = "• " + item.notes;
+        left.appendChild(nSpan);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "row";
+      actions.style.gap = "6px";
+      actions.style.flexWrap = "wrap";
+
+      const revData = _vaultState.revealed[item.name];
+      const showBtn = document.createElement("button");
+      showBtn.type = "button";
+      showBtn.className = "btn";
+      showBtn.textContent = revData ? "Hide" : (item.kind === "browser_state" ? "Domains" : "Show");
+      showBtn.onclick = async () => {
+        if (_vaultState.revealed[item.name]) {
+          delete _vaultState.revealed[item.name];
+          renderVaultWorkspace();
+          return;
+        }
+        try {
+          const r = await apiPost("/api/vault/reveal", { name: item.name });
+          _vaultState.revealed[item.name] = r;
+          renderVaultWorkspace();
+        } catch (err) { toast(err.message, "err"); }
+      };
+      actions.appendChild(showBtn);
+
+      if (item.kind !== "browser_state") {
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn";
+        copyBtn.textContent = "Copy";
+        copyBtn.onclick = async () => {
+          try {
+            const r = _vaultState.revealed[item.name] || await apiPost("/api/vault/reveal", { name: item.name });
+            _copyTextSafe(r.secret || "", item.kind === "login" ? "Password" : "Secret");
+          } catch (err) { toast(err.message, "err"); }
         };
-        row.appendChild(info); row.appendChild(del);
-        vBox.appendChild(row);
-      });
-    }
+        actions.appendChild(copyBtn);
+      }
 
-    const bSt = bRes.status || {};
-    const bBadge = document.getElementById("browser-profile-badge");
-    if (bBadge) {
-      const engineLabel = bSt.ready
-        ? ("Chromium + " + (bSt.ui_engine === "firefox" ? "Firefox" : "UI") + " Ready")
-        : (bSt.ui_ready ? ((bSt.ui_engine === "firefox" ? "Firefox" : "Browser") + " AI Profile Ready") : "Not Installed");
-      const vCookies = bSt.cookie_count || 0;
-      const fCookies = bSt.firefox_cookie_count || 0;
-      const cookiePart = (vCookies || fCookies)
-        ? (" • " + vCookies + " vault / " + fCookies + " profile cookies")
-        : "";
-      bBadge.textContent = "AI Profile: " + engineLabel + cookiePart;
-      bBadge.className = (bSt.ready || bSt.ui_ready) ? "pill ok" : "pill warn";
-    }
+      if (item.username) {
+        const copyUserBtn = document.createElement("button");
+        copyUserBtn.type = "button";
+        copyUserBtn.className = "btn";
+        copyUserBtn.textContent = "Copy User";
+        copyUserBtn.onclick = () => _copyTextSafe(item.username, "Username");
+        actions.appendChild(copyUserBtn);
+      }
 
-    const aBox = document.getElementById("web-apis-list");
-    if (aBox) {
-      aBox.innerHTML = "";
-      (aRes.apis || []).forEach(api => {
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "btn danger";
+      del.textContent = "Delete";
+      del.onclick = async () => {
+        try {
+          delete _vaultState.revealed[item.name];
+          await apiPost("/api/vault/delete", { name: item.name });
+          await refreshVaultAndApis();
+        } catch (err) { toast(err.message, "err"); }
+      };
+      actions.appendChild(del);
+
+      top.appendChild(left);
+      top.appendChild(actions);
+      row.appendChild(top);
+
+      if (revData) {
+        const revBox = document.createElement("div");
+        revBox.style.padding = "6px 10px";
+        revBox.style.borderRadius = "8px";
+        revBox.style.background = "var(--panel)";
+        revBox.style.border = "1px solid var(--border)";
+        revBox.style.fontFamily = "ui-monospace, monospace";
+        revBox.style.fontSize = "0.84rem";
+        revBox.style.wordBreak = "break-all";
+        if (item.kind === "browser_state") {
+          const domEntries = Object.entries(revData.domains || {});
+          revBox.textContent = domEntries.length
+            ? domEntries.map(([d, cnt]) => d + " (" + cnt + ")").join("  |  ")
+            : "No external site cookies stored.";
+        } else {
+          revBox.textContent = revData.secret || "(empty)";
+        }
+        row.appendChild(revBox);
+      }
+
+      vBox.appendChild(row);
+    });
+  }
+
+  const aBox = document.getElementById("web-apis-list");
+  if (aBox) {
+    aBox.innerHTML = "";
+    const showApis = (cat === "all" || cat === "apis");
+    if (showApis) {
+      const filteredApis = apis.filter(api =>
+        matchesQuery([api.name, api.display_name, api.kind, api.description, api.base_url, api.credential_source])
+      );
+      if (filteredApis.length > 0) {
+        const hdr = document.createElement("div");
+        hdr.className = "muted";
+        hdr.style.fontSize = "0.8rem";
+        hdr.style.fontWeight = "600";
+        hdr.style.marginTop = "4px";
+        hdr.textContent = "MANAGED WEB APIs (" + filteredApis.length + ")";
+        aBox.appendChild(hdr);
+      } else if (q && cat === "apis") {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.style.fontSize = "0.84rem";
+        empty.textContent = "No APIs match your search.";
+        aBox.appendChild(empty);
+      }
+
+      filteredApis.forEach(api => {
         const card = document.createElement("div");
         card.className = "cap-item";
-        card.style.display = "flex"; card.style.justifyContent = "space-between"; card.style.alignItems = "center"; card.style.gap = "8px"; card.style.flexWrap = "wrap";
+        card.style.display = "flex";
+        card.style.justifyContent = "space-between";
+        card.style.alignItems = "center";
+        card.style.gap = "8px";
+        card.style.flexWrap = "wrap";
+
         const left = document.createElement("div");
-        const nm = document.createElement("strong"); nm.textContent = api.name + " ";
-        const meta = document.createElement("span"); meta.className = "muted";
-        meta.textContent = "(" + api.auth_type + " • " + api.credential_source + " • " + api.rpd_used + "/" + api.rpd_limit + " rpd)";
-        left.appendChild(nm); left.appendChild(meta);
-        const btns = document.createElement("div"); btns.className = "row";
+        left.style.display = "flex";
+        left.style.flexDirection = "column";
+        left.style.gap = "2px";
+
+        const topLine = document.createElement("div");
+        topLine.style.display = "flex";
+        topLine.style.alignItems = "center";
+        topLine.style.gap = "8px";
+        topLine.style.flexWrap = "wrap";
+
+        const nm = document.createElement("strong");
+        nm.textContent = api.display_name || api.name;
+        topLine.appendChild(nm);
+
+        const stPill = document.createElement("span");
+        if (api.credential_ready && api.enabled) {
+          stPill.className = "pill ok";
+          stPill.textContent = api.free_builtin ? "Free • Ready" : "Unlocked • Ready";
+        } else if (!api.credential_ready) {
+          stPill.className = "pill warn";
+          stPill.textContent = "Locked • Needs Key";
+        } else {
+          stPill.className = "pill";
+          stPill.textContent = "Disabled";
+        }
+        topLine.appendChild(stPill);
+
+        const meta = document.createElement("span");
+        meta.className = "muted";
+        meta.style.fontSize = "0.8rem";
+        meta.textContent = api.name + " • " + api.credential_source + " • " + api.rpd_used + "/" + api.rpd_limit + " rpd";
+        left.appendChild(topLine);
+        left.appendChild(meta);
+
+        const btns = document.createElement("div");
+        btns.className = "row";
         const tog = document.createElement("button");
-        tog.type = "button"; tog.className = api.enabled ? "btn good" : "btn";
+        tog.type = "button";
+        tog.className = api.enabled ? "btn good" : "btn";
         tog.textContent = api.enabled ? "Enabled" : "Disabled";
         tog.onclick = async () => {
           try { await apiPost("/api/web-apis/toggle", { name: api.name, enabled: !api.enabled }); await refreshVaultAndApis(); }
           catch (err) { toast(err.message, "err"); }
         };
         const tst = document.createElement("button");
-        tst.type = "button"; tst.className = "btn"; tst.textContent = "Test";
+        tst.type = "button";
+        tst.className = "btn";
+        tst.textContent = "Test";
         tst.onclick = async () => {
           tst.disabled = true;
           try {
@@ -3273,28 +3585,85 @@ async function refreshVaultAndApis() {
           } catch (err) { toast(err.message, "err"); }
           finally { tst.disabled = false; }
         };
-        btns.appendChild(tog); btns.appendChild(tst);
-        card.appendChild(left); card.appendChild(btns);
+        btns.appendChild(tog);
+        btns.appendChild(tst);
+        card.appendChild(left);
+        card.appendChild(btns);
         aBox.appendChild(card);
       });
     }
-  } catch (e) {}
+  }
 }
 
-document.getElementById("btn-vault-auth").addEventListener("click", async () => {
-  const pw = document.getElementById("vault-pass-input").value;
+async function refreshVaultAndApis() {
+  const [vRes, aRes, bRes] = await Promise.allSettled([
+    apiGet("/api/vault"),
+    apiGet("/api/web-apis"),
+    apiGet("/api/browser/status"),
+  ]);
+  if (vRes.status === "fulfilled") {
+    _vaultState.vaultStatus = vRes.value.status || {};
+    _vaultState.entries = vRes.value.entries || [];
+    if (!_vaultState.vaultStatus.unlocked) _vaultState.revealed = {};
+  }
+  if (aRes.status === "fulfilled") {
+    _vaultState.apis = aRes.value.apis || [];
+  }
+  if (bRes.status === "fulfilled") {
+    _vaultState.browserStatus = bRes.value.status || {};
+  } else {
+    _vaultState.browserStatus = { ui_ready: false, ready: false };
+  }
+  renderVaultWorkspace();
+}
+
+document.getElementById("vault-cat-tabs").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-vcat]");
+  if (!btn) return;
+  _vaultState.category = btn.dataset.vcat || "all";
+  document.querySelectorAll("#vault-cat-tabs [data-vcat]").forEach(b => b.classList.toggle("active", b === btn));
+  renderVaultWorkspace();
+});
+document.getElementById("vault-search-input").addEventListener("input", (e) => {
+  _vaultState.query = e.target.value || "";
+  renderVaultWorkspace();
+});
+document.getElementById("ve-kind").addEventListener("change", _updateAddFormFields);
+document.getElementById("btn-vault-toggle-add").addEventListener("click", () => {
+  const formEl = document.getElementById("vault-entry-form");
+  if (!formEl) return;
+  const open = formEl.style.display === "none" || !formEl.style.display;
+  formEl.style.display = open ? "flex" : "none";
+  if (open) _updateAddFormFields();
+});
+document.getElementById("btn-vault-cancel-add").addEventListener("click", () => {
+  const formEl = document.getElementById("vault-entry-form");
+  if (formEl) formEl.style.display = "none";
+});
+
+async function _submitVaultUnlock() {
+  const pwEl = document.getElementById("vault-pass-input");
+  const pw = pwEl ? pwEl.value : "";
   try {
     const cur = await apiGet("/api/vault");
     const ep = (cur.status && cur.status.initialized) ? "/api/vault/unlock" : "/api/vault/init";
     await apiPost(ep, { passphrase: pw });
-    document.getElementById("vault-pass-input").value = "";
-    toast("SecretVault unlocked.");
+    if (pwEl) pwEl.value = "";
+    toast("Vault unlocked.");
     await refreshVaultAndApis();
   } catch (err) { toast(err.message, "err"); }
+}
+document.getElementById("btn-vault-auth").addEventListener("click", _submitVaultUnlock);
+document.getElementById("vault-pass-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); _submitVaultUnlock(); }
 });
 document.getElementById("btn-vault-lock").addEventListener("click", async () => {
-  try { await apiPost("/api/vault/lock", {}); toast("SecretVault locked."); await refreshVaultAndApis(); }
-  catch (err) { toast(err.message, "err"); }
+  try {
+    _vaultState.revealed = {};
+    await apiPost("/api/vault/lock", {});
+    toast("Vault locked.");
+    await refreshVaultAndApis();
+  } catch (err) { toast(err.message, "err"); }
 });
 document.getElementById("btn-vault-sync-obs").addEventListener("click", async () => {
   try { const res = await apiPost("/api/vault/sync-obsidian", {}); toast(res.message || "Synced Obsidian index."); refreshNotes().catch(() => {}); }
@@ -3310,9 +3679,13 @@ document.getElementById("vault-entry-form").addEventListener("submit", async (e)
       username: document.getElementById("ve-user").value.trim(),
       value: document.getElementById("ve-secret").value,
     });
+    document.getElementById("ve-name").value = "";
+    document.getElementById("ve-url").value = "";
+    document.getElementById("ve-user").value = "";
     document.getElementById("ve-secret").value = "";
+    document.getElementById("vault-entry-form").style.display = "none";
     const extra = res.linked_api ? (" Auto-enabled Web API `" + res.linked_api.name + "`.") : "";
-    toast("Saved encrypted vault entry & updated Obsidian index." + extra);
+    toast("Saved to encrypted Vault." + extra);
     await refreshVaultAndApis();
   } catch (err) { toast(err.message, "err"); }
 });

@@ -2185,6 +2185,42 @@ def make_handler(app: BaxxUIApp):
                     self._send_json({"ok": True, "deleted": deleted, "entries": app.secret_vault.list_entries()})
                     return
 
+                if path == "/api/vault/reveal":
+                    sec = app.secret_vault.get_secret_internal(str(data.get("name") or ""))
+                    kind = sec.get("kind") or "secret"
+                    fields = sec.get("secret_fields") or {}
+                    if kind == "browser_state":
+                        cookies = ((fields.get("storage_state") or {}).get("cookies") or [])
+                        domains: dict[str, int] = {}
+                        for c in cookies:
+                            if isinstance(c, dict):
+                                d = str(c.get("domain") or "").lstrip(".").lower() or "(unknown)"
+                                domains[d] = domains.get(d, 0) + 1
+                        self._send_json({
+                            "ok": True,
+                            "name": sec["name"],
+                            "kind": kind,
+                            "cookie_count": len(cookies),
+                            "domains": dict(sorted(domains.items())),
+                        })
+                        return
+                    secret_val = str(
+                        fields.get("password")
+                        or fields.get("api_key")
+                        or fields.get("token")
+                        or fields.get("value")
+                        or ""
+                    )
+                    self._send_json({
+                        "ok": True,
+                        "name": sec["name"],
+                        "kind": kind,
+                        "username": sec.get("username", ""),
+                        "url": sec.get("url", ""),
+                        "secret": secret_val,
+                    })
+                    return
+
                 if path == "/api/vault/sync-obsidian":
                     msg = app.secret_vault.sync_obsidian_index()
                     self._send_json({"ok": True, "message": msg})

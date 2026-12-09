@@ -248,9 +248,13 @@ class VaultApisBrowserTests(unittest.TestCase):
 
                         un = _post("/api/vault/unlock", {"passphrase": "Pass!2026"})
                         self.assertTrue(un["status"]["unlocked"])
-                        # Raw secret never returned in HTTP response
+                        # Raw secret never returned in HTTP unlock/list response
                         self.assertNotIn("tvly_secret_999", json.dumps(un))
                         self.assertTrue(any(e["name"] == "tavily" for e in un["entries"]))
+
+                        # Explicit on-demand human reveal works while unlocked and fails 403 when locked
+                        rev = _post("/api/vault/reveal", {"name": "tavily"})
+                        self.assertEqual(rev["secret"], "tvly_secret_999")
 
                         apis_res = _get("/api/web-apis")
                         tav = next(a for a in apis_res["apis"] if a["name"] == "tavily")
@@ -268,6 +272,9 @@ class VaultApisBrowserTests(unittest.TestCase):
 
                         lk = _post("/api/vault/lock", {})
                         self.assertFalse(lk["status"]["unlocked"])
+                        with self.assertRaises(urllib.error.HTTPError) as rev_locked:
+                            _post("/api/vault/reveal", {"name": "tavily"})
+                        self.assertEqual(rev_locked.exception.code, 403)
                     finally:
                         app._closed.set()
                         app.notify_change()
