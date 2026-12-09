@@ -33,6 +33,7 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/activate":   _cmd_activate,
         "/deactivate": _cmd_deactivate,
         "/plan":       _cmd_plan,
+        "/pack":       _cmd_pack,
         "/agents":     _cmd_agents,
         "/research":   _cmd_research,
         "/nlu":        _cmd_nlu,
@@ -1211,5 +1212,82 @@ def _cmd_chats(baxx, rest):
             print(f"  Chat {target!r} not found.")
     else:
         print("  Usage: /chats [list | new | use <id> | finish [id] | save [id] | rename <id> <title> | search <q> | remember [id] | delete [id]]")
+    print()
+
+
+def _cmd_pack(baxx, rest: str):
+    """Pack workspace repository context into compact Markdown (/pack [subdir] [--full] [--max-chars N] [--out file.md])."""
+    import shlex
+    from core.config import BASE_DIR
+    from tools.mcp_servers.code_intel_mcp import get_code_root, tool_pack_repo
+
+    try:
+        tokens = shlex.split(rest or "")
+    except ValueError as exc:
+        print(f"  Invalid /pack arguments: {exc}")
+        return
+
+    subdir = "."
+    mode = "compressed"
+    max_chars: int | None = None
+    out_rel: str | None = None
+
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--full":
+            mode = "full"
+        elif tok == "--compressed":
+            mode = "compressed"
+        elif tok == "--max-chars" and i + 1 < len(tokens):
+            i += 1
+            max_chars = int(tokens[i])
+        elif tok.startswith("--max-chars="):
+            max_chars = int(tok.split("=", 1)[1])
+        elif tok == "--out" and i + 1 < len(tokens):
+            i += 1
+            out_rel = tokens[i]
+        elif tok.startswith("--out="):
+            out_rel = tok.split("=", 1)[1]
+        elif tok in ("-h", "--help"):
+            print("Usage: /pack [subdir] [--compressed|--full] [--max-chars N] [--out path.md]")
+            return
+        elif not tok.startswith("-"):
+            subdir = tok
+        else:
+            print(f"  Unknown option {tok!r}. Usage: /pack [subdir] [--compressed|--full] [--max-chars N] [--out path.md]")
+            return
+        i += 1
+
+    args: dict[str, object] = {"subdir": subdir, "mode": mode}
+    if max_chars is not None:
+        args["max_chars"] = max_chars
+
+    res = tool_pack_repo(args)
+    print()
+    print(
+        f"  Packed {res['included_count']}/{res['file_count']} file(s) "
+        f"[{res['mode']}] — {res['chars']} chars (~{res['est_tokens']} tokens)"
+        + (" [truncated]" if res.get("truncated") else "")
+    )
+    if out_rel:
+        from tools.mcp_servers.code_intel_mcp import _is_secret_file
+        root = get_code_root()
+        ws = Path(os.environ.get("BAXX_AGENT_WORKSPACE") or BASE_DIR).resolve()
+        cand = (ws / out_rel).resolve() if not Path(out_rel).is_absolute() else Path(out_rel).resolve()
+        if not cand.is_relative_to(root) and not cand.is_relative_to(ws):
+            raise PermissionError(f"Output path escapes workspace: {out_rel!r}")
+        if _is_secret_file(cand):
+            raise PermissionError(f"Blocked overwriting sensitive file: {cand.name!r}")
+        cand.parent.mkdir(parents=True, exist_ok=True)
+        cand.write_text(res["packed"] + "\n", encoding="utf-8")
+        try:
+            cand.chmod(0o600)
+        except OSError:
+            pass
+        print(f"  Saved repo pack to: {cand}")
+    else:
+        print()
+        print(res["packed"])
     print()
 

@@ -503,7 +503,7 @@ class MCPManager:
             hint_servers.add("math_solver")
         if any(k in q_low for k in ("sql", "sqlite", "database", "databases", "table", "tables", "insert", "query", "row", "rows", "db")):
             hint_servers.update(("sqlite_db", "mcp_sqlite_npx"))
-        if any(k in q_low for k in ("git", "repo", "symbol", "symbols", "ast", "commit", "branch", "function", "class", "code")):
+        if any(k in q_low for k in ("git", "repo", "symbol", "symbols", "ast", "commit", "branch", "function", "class", "code", "pack", "codebase", "architecture")):
             hint_servers.add("code_intel")
         if _re.search(
             r"\b(?:ascii|figlet|banner|text\s+art|word\s+art|ascii\s+art|"

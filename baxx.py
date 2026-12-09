@@ -622,7 +622,7 @@ class Baxx:
                 "/help", "/status", "/ui", "/remote", "/models", "/agents",
                 "/tools", "/mcp", "/chats", "/conversations", "/account",
                 "/report", "/usage", "/privacy", "/persona", "/obsidian",
-                "/rag", "/research", "/plan", "/memory", "/remember",
+                "/rag", "/research", "/plan", "/pack", "/memory", "/remember",
                 "/forget", "/clear", "/clear-short", "/clear-memory",
                 "/providers", "/chains", "/subsystems", "/resources",
                 "/exit", "/quit",
@@ -2742,6 +2742,7 @@ System & Subsystems:
 
 Execution & Planning:
   /plan [-x] <task>                 Decompose request into executable plan (-x to execute)
+  /pack [dir] [--full] [--out f.md] Pack .gitignore-filtered repo AST context or source bundle
   /agents <task> | <test_cmd>       Run autonomous coding feedback loop
   /research <query>                 Run iterative local deep research
   /nlu <text>                       Inspect NLU parsing & canonicalization

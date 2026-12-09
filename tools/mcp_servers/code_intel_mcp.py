@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import os
 import re
 import subprocess
@@ -27,6 +28,11 @@ _SKIP_DIRS = {
 _SECRET_NAME_PREFIXES = (".env",)
 _SECRET_EXACT_NAMES = {"permissions.json", "id_rsa", "id_ed25519"}
 _SECRET_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".db", ".sqlite", ".sqlite3")
+_BINARY_SUFFIXES = (
+    ".gguf", ".bin", ".pt", ".pth", ".safetensors", ".onnx", ".png", ".jpg", ".jpeg",
+    ".gif", ".webp", ".ico", ".pdf", ".zip", ".tar", ".gz", ".tgz", ".xz", ".bz2",
+    ".woff", ".woff2", ".ttf", ".so", ".dll", ".dylib", ".exe", ".pyc", ".o", ".a",
+)
 _MAX_FILE_BYTES = 512 * 1024
 _JS_FUNC_RE = re.compile(r"^\s*(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)")
 
@@ -72,8 +78,45 @@ def _resolve_rel(rel: str = "", *, must_exist: bool = True) -> Path:
     return candidate
 
 
-def _iter_source_files(base: Path, *, max_depth: int = 5) -> list[Path]:
+def _load_gitignore_rules(root: Path) -> list[str]:
+    gi = root / ".gitignore"
+    if not gi.is_file():
+        return []
+    try:
+        raw = gi.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    rules: list[str] = []
+    for ln in raw:
+        pat = ln.strip()
+        if not pat or pat.startswith("#") or pat.startswith("!"):
+            continue
+        rules.append(pat.lstrip("/"))
+    return rules
+
+
+def _matches_gitignore(rel_posix: str, is_dir: bool, rules: list[str]) -> bool:
+    name = rel_posix.rsplit("/", 1)[-1]
+    for pat in rules:
+        if pat.endswith("/"):
+            dir_pat = pat.rstrip("/")
+            parts = rel_posix.split("/")
+            if is_dir and (fnmatch.fnmatch(name, dir_pat) or fnmatch.fnmatch(rel_posix, dir_pat)):
+                return True
+            if any(fnmatch.fnmatch(p, dir_pat) for p in parts[:-1]):
+                return True
+            continue
+        if "/" in pat:
+            if fnmatch.fnmatch(rel_posix, pat):
+                return True
+        elif fnmatch.fnmatch(name, pat):
+            return True
+    return False
+
+
+def _iter_source_files(base: Path, *, max_depth: int = 5, use_gitignore: bool = False) -> list[Path]:
     root = get_code_root()
+    rules = _load_gitignore_rules(root) if use_gitignore else []
     out: list[Path] = []
     for cur_dir, dirs, files in os.walk(base):
         cur = Path(cur_dir)
@@ -81,10 +124,21 @@ def _iter_source_files(base: Path, *, max_depth: int = 5) -> list[Path]:
         if len(rel_parts) >= max_depth:
             dirs[:] = []
         else:
-            dirs[:] = sorted(d for d in dirs if not _is_skipped_dir(d))
+            kept_dirs = []
+            for d in sorted(dirs):
+                if _is_skipped_dir(d):
+                    continue
+                if rules:
+                    rel_d = (cur / d).relative_to(root).as_posix()
+                    if _matches_gitignore(rel_d, True, rules):
+                        continue
+                kept_dirs.append(d)
+            dirs[:] = kept_dirs
         for fname in sorted(files):
             fp = cur / fname
             if fp.is_symlink() or _is_secret_file(fp):
+                continue
+            if rules and _matches_gitignore(fp.relative_to(root).as_posix(), False, rules):
                 continue
             out.append(fp)
     return out
@@ -231,6 +285,147 @@ def _run_git(root: Path, git_args: list[str]) -> str:
     return (proc.stdout or "").strip()
 
 
+def _format_compressed_summary(rel_path: str, fp: Path, source: str) -> str:
+    lines = source.splitlines()
+    header = f"### {rel_path} ({len(lines)} lines)"
+    if fp.suffix == ".py":
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            syms = []
+            mod_doc = ""
+        else:
+            mod_doc = (ast.get_docstring(tree) or "").splitlines()[0][:140] if ast.get_docstring(tree) else ""
+            syms = _extract_python_symbols(source)
+        body: list[str] = [header]
+        if mod_doc:
+            body.append(f"  doc: {mod_doc}")
+        for sym in syms[:40]:
+            span = f"L{sym['line']}-L{sym.get('end_line', sym['line'])}"
+            if sym["kind"] == "class":
+                doc = f" # {sym['doc']}" if sym.get("doc") else ""
+                body.append(f"  class {sym['name']} ({span}){doc}")
+                for m in sym.get("methods", [])[:15]:
+                    body.append(f"    def {m['name']}({', '.join(m['args'])}) (L{m['line']})")
+            else:
+                doc = f" # {sym['doc']}" if sym.get("doc") else ""
+                prefix = "async def" if sym["kind"] == "async_function" else "def"
+                body.append(f"  {prefix} {sym['name']}({', '.join(sym['args'])}) ({span}){doc}")
+        if not syms and not mod_doc:
+            preview = " | ".join(ln.strip() for ln in lines[:4] if ln.strip())[:180]
+            if preview:
+                body.append(f"  {preview}")
+        return "\n".join(body)
+
+    js_syms = [
+        f"  function {m.group(1)}({m.group(2).strip()}) (L{idx})"
+        for idx, ln in enumerate(lines, 1)
+        if (m := _JS_FUNC_RE.match(ln))
+    ]
+    if js_syms:
+        return "\n".join([header, *js_syms[:30]])
+    head_lines = [ln.strip() for ln in lines[:5] if ln.strip()]
+    return header + ("\n  " + " | ".join(head_lines)[:200] if head_lines else "")
+
+
+def tool_pack_repo(args: dict[str, Any]) -> dict[str, Any]:
+    """Pack repository context into a .gitignore-aware, budget-capped Markdown bundle."""
+    root = get_code_root()
+    subdir = str(args.get("subdir") or ".")
+    base = _resolve_rel(subdir)
+    mode = str(args.get("mode") or "compressed").strip().lower()
+    if mode not in ("compressed", "full"):
+        raise ValueError(f"Unsupported pack mode {mode!r}; expected 'compressed' or 'full'.")
+
+    default_chars = 14000 if mode == "compressed" else 48000
+    max_chars = min(max(int(args.get("max_chars", default_chars)), 1000), 200000)
+    max_files = min(max(int(args.get("max_files", 80)), 1), 300)
+    max_depth = min(max(int(args.get("max_depth", 5)), 1), 8)
+
+    raw_includes = args.get("include_files") or []
+    include_set: set[str] = set()
+    for p_item in raw_includes:
+        rp = _resolve_rel(str(p_item))
+        if rp.is_file():
+            include_set.add(rp.relative_to(root).as_posix())
+
+    if base.is_file():
+        candidates = [base]
+    else:
+        candidates = _iter_source_files(base, max_depth=max_depth, use_gitignore=True)
+
+    text_files: list[tuple[str, Path, str]] = []
+    for fp in candidates:
+        if len(text_files) >= max_files:
+            break
+        if fp.suffix.lower() in _BINARY_SUFFIXES:
+            continue
+        try:
+            if fp.stat().st_size > _MAX_FILE_BYTES:
+                continue
+            raw_bytes = fp.read_bytes()
+            if b"\x00" in raw_bytes:
+                continue
+            text = raw_bytes.decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        text_files.append((fp.relative_to(root).as_posix(), fp, text))
+
+    # Ensure explicitly requested include_files come first so they fit budget
+    if include_set:
+        text_files.sort(key=lambda item: (0 if item[0] in include_set else 1, item[0]))
+
+    sections: list[str] = [
+        f"# Repo Pack: {root.name} ({mode} mode)",
+        f"Subdir: `{subdir}` | Candidate files: {len(text_files)}",
+        "",
+        "## Directory Map",
+        *[f"- {rel}" for rel, _, _ in text_files],
+        "",
+        "## Context",
+    ]
+    used_chars = sum(len(s) + 1 for s in sections)
+    included: list[str] = []
+    truncated = False
+
+    for rel, fp, source in text_files:
+        want_full = (mode == "full") or (rel in include_set)
+        if want_full:
+            lang = fp.suffix.lstrip(".") or "text"
+            block = f"### {rel}\n```{lang}\n{source.rstrip()}\n```"
+        else:
+            block = _format_compressed_summary(rel, fp, source)
+
+        needed = len(block) + 2
+        if used_chars + needed > max_chars:
+            if want_full and max_chars - used_chars >= 400:
+                avail = max_chars - used_chars - 80
+                lang = fp.suffix.lstrip(".") or "text"
+                block = f"### {rel} (truncated)\n```{lang}\n{source[:avail].rstrip()}\n```"
+                sections.append(block)
+                included.append(rel)
+                used_chars += len(block) + 2
+            truncated = True
+            break
+        sections.append(block)
+        included.append(rel)
+        used_chars += needed
+
+    packed = "\n".join(sections).strip()
+    return {
+        "root": root.name,
+        "subdir": subdir,
+        "mode": mode,
+        "file_count": len(text_files),
+        "files_included": included,
+        "included_count": len(included),
+        "truncated": truncated,
+        "chars": len(packed),
+        "est_tokens": max(1, len(packed) // 4),
+        "packed": packed,
+    }
+
+
 def tool_git_summary(args: dict[str, Any]) -> dict[str, Any]:
     root = get_code_root()
     if not (root / ".git").exists():
@@ -301,6 +496,24 @@ def build_server() -> StdioMCPServer:
             },
         },
         handler=tool_git_summary,
+    )
+    server.register(
+        name="pack_repo",
+        description=(
+            "Pack .gitignore-filtered repository context into compact AST signatures/docstrings "
+            "('compressed') or raw source ('full') within a character budget."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "subdir": {"type": "string", "default": "."},
+                "mode": {"type": "string", "enum": ["compressed", "full"], "default": "compressed"},
+                "max_chars": {"type": "integer", "default": 14000, "maximum": 200000},
+                "max_files": {"type": "integer", "default": 80, "maximum": 300},
+                "include_files": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        handler=tool_pack_repo,
     )
     return server
 

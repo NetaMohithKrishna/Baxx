@@ -835,6 +835,53 @@ class TestBuiltinMCPServerPacks(unittest.TestCase):
                 })["result"]
                 self.assertTrue(env_res["isError"])
 
+                (ws / ".gitignore").write_text("ignored_dir/\n*.log\n", encoding="utf-8")
+                (ws / "ignored_dir").mkdir()
+                (ws / "ignored_dir" / "skip.py").write_text("SECRET_IGNORED = 1\n", encoding="utf-8")
+                (ws / "app.log").write_text("noisy log\n", encoding="utf-8")
+                (ws / "bin.dat").write_bytes(b"\x00\x01\x02")
+                (ws / "worker.py").write_text(
+                    '"""Worker module."""\n\nclass Runner:\n    """Runs jobs."""\n    def run(self, job_id: int) -> str:\n        body = "secret_impl_marker"\n        return str(job_id)\n',
+                    encoding="utf-8",
+                )
+
+                pack_comp = code_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 23,
+                    "method": "tools/call",
+                    "params": {"name": "pack_repo", "arguments": {"mode": "compressed"}},
+                })["result"]
+                pack_payload = json.loads(pack_comp["content"][0]["text"])
+                packed_txt = pack_payload["packed"]
+                self.assertIn("class Runner", packed_txt)
+                self.assertIn("def run(self, job_id)", packed_txt)
+                self.assertNotIn("secret_impl_marker", packed_txt)
+                self.assertNotIn("skip.py", packed_txt)
+                self.assertNotIn("app.log", packed_txt)
+                self.assertNotIn("bin.dat", packed_txt)
+                self.assertNotIn("SECRET_KEY", packed_txt)
+
+                pack_full = code_srv.handle_message({
+                    "jsonrpc": "2.0",
+                    "id": 24,
+                    "method": "tools/call",
+                    "params": {"name": "pack_repo", "arguments": {"mode": "full", "max_chars": 8000}},
+                })["result"]
+                full_payload = json.loads(pack_full["content"][0]["text"])
+                self.assertIn("secret_impl_marker", full_payload["packed"])
+
+                from core.subsystem_commands import handle_subsystem_command
+                with patch.dict(os.environ, {"BAXX_AGENT_WORKSPACE": str(ws)}):
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        self.assertTrue(handle_subsystem_command(SimpleNamespace(), "/pack --out bundle.md"))
+                    self.assertTrue((ws / "bundle.md").is_file())
+                    self.assertIn("class Runner", (ws / "bundle.md").read_text(encoding="utf-8"))
+                    err_buf = io.StringIO()
+                    with contextlib.redirect_stdout(err_buf):
+                        handle_subsystem_command(SimpleNamespace(), "/pack --out .env")
+                    self.assertIn("Blocked overwriting sensitive file", err_buf.getvalue())
+
     def test_mcp_packs_install_lock_approve_and_http_api(self):
         from core.installer import install_mcp_pack, search_mcp_packs
 
