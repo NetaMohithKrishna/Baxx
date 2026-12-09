@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -259,6 +260,12 @@ class VaultApisBrowserTests(unittest.TestCase):
                         br_res = _get("/api/browser/status")
                         self.assertTrue(br_res["ok"])
 
+                        sync_res = _post("/api/browser/sync", {})
+                        self.assertTrue(sync_res["ok"])
+                        with self.assertRaises(urllib.error.HTTPError) as open_ctx:
+                            _post("/api/browser/open", {"url": "http://127.0.0.1:8765/"})
+                        self.assertEqual(open_ctx.exception.code, 403)
+
                         lk = _post("/api/vault/lock", {})
                         self.assertFalse(lk["status"]["unlocked"])
                     finally:
@@ -334,6 +341,77 @@ class VaultApisBrowserTests(unittest.TestCase):
                         srv2.server_close()
                 finally:
                     b.shutdown()
+
+    def test_firefox_ai_profile_branding_cookie_sync_and_api_autolink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            sv = SecretVault(path=ws / "secrets.vault.enc", obsidian_dir=ws / "vault")
+            sv.init_vault("SyncVault!2026")
+            bm = BrowserProfileManager(profile_dir=ws / "browser_profile", secret_vault=sv)
+            wm = WebAPIManager(path=ws / "web_apis.json", secret_vault=sv)
+
+            # 1. Firefox AI profile visual branding + disable cleartext password popup
+            ff_dir = bm._firefox_profile_dir()
+            bm._ensure_firefox_ai_profile(ff_dir)
+            ujs = (ff_dir / "user.js").read_text(encoding="utf-8")
+            uchrome = (ff_dir / "chrome" / "userChrome.css").read_text(encoding="utf-8")
+            self.assertIn('signon.rememberSignons", false', ujs)
+            self.assertIn("BAXX AI PROFILE", uchrome)
+
+            # 2. Seed ui_firefox cookies.sqlite with both local UI session + external cookie
+            db_path = ff_dir / "cookies.sqlite"
+            from core.browser import _MOZ_COOKIES_DDL
+            conn = sqlite3.connect(str(db_path))
+            try:
+                conn.execute(_MOZ_COOKIES_DDL)
+                conn.execute(
+                    "INSERT INTO moz_cookies (originAttributes, name, value, host, path, expiry, lastAccessed, creationTime, isSecure, isHttpOnly, sameSite, schemeMap, updateTime) "
+                    "VALUES ('', 'baxx_ai_profile_session', 'local_tok', '127.0.0.1', '/', 1999999999, 1, 1, 0, 1, 2, 1, 1)"
+                )
+                conn.execute(
+                    "INSERT INTO moz_cookies (originAttributes, name, value, host, path, expiry, lastAccessed, creationTime, isSecure, isHttpOnly, sameSite, schemeMap, updateTime) "
+                    "VALUES ('', 'gh_sess', 'secret_gh_cookie', '.github.com', '/', 1999999999, 1, 1, 1, 1, 1, 2, 1)"
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            sync_up = bm.sync_ui_cookies_to_vault()
+            self.assertTrue(sync_up["ok"])
+            self.assertEqual(sync_up["firefox_cookies"], 1)
+            self.assertEqual(sync_up["total_vault_cookies"], 1)
+            st = bm.status()
+            self.assertTrue(st["has_encrypted_session"])
+            self.assertEqual(st["cookie_count"], 1)
+
+            # Remove cookies.sqlite, then verify restore brings back ONLY external cookie from encrypted vault
+            db_path.unlink()
+            rest = bm.restore_vault_cookies_to_ui()
+            self.assertTrue(rest["ok"])
+            self.assertEqual(rest["restored"], 1)
+            self.assertEqual(len(bm._read_firefox_cookies()), 1)
+            self.assertEqual(bm._read_firefox_cookies()[0]["name"], "gh_sess")
+
+            # clear_session wipes vault + external Firefox cookies cleanly
+            self.assertTrue(bm.clear_session())
+            self.assertEqual(len(bm._read_firefox_cookies()), 0)
+            self.assertFalse(bm.status()["has_encrypted_session"])
+
+            # 3. API auto-linking links existing presets (github) and registers new keyed APIs
+            sv.set_entry("github", "api_key", {"api_key": "ghp_demo_123"}, url="https://api.github.com")
+            linked_gh = wm.link_vault_api("github", url="https://api.github.com")
+            self.assertIsNotNone(linked_gh)
+            self.assertTrue(linked_gh["enabled"])
+            self.assertTrue(linked_gh["credential_ready"])
+
+            sv.set_entry("custom_ai", "api_key", {"api_key": "sk_custom_999"}, url="https://api.example.com/v1")
+            linked_custom = wm.link_vault_api("custom_ai", url="https://api.example.com/v1")
+            self.assertIsNotNone(linked_custom)
+            self.assertEqual(linked_custom["credential_source"], "vault://custom_ai")
+
+            # 4. SSRF guard blocks internal IP in open_url_in_ai_profile
+            with self.assertRaises(PermissionError):
+                bm.open_url_in_ai_profile("http://127.0.0.1:8765/")
 
 
 if __name__ == "__main__":

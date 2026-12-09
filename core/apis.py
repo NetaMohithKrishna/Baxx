@@ -78,6 +78,7 @@ def _default_builtin_apis() -> dict[str, WebAPISpec]:
             allowed_hosts=["api.github.com"],
             auth_type="none",
             api_key_env="GITHUB_TOKEN",
+            vault_entry="github",
             rpm=30,
             rpd=500,
             enabled=True,
@@ -369,6 +370,33 @@ class WebAPIManager:
             self._save()
             return next(a for a in self.list_apis() if a["name"] == key)
 
+    def link_vault_api(self, name: str, *, url: str = "") -> dict[str, Any] | None:
+        """Auto-link and enable a Web API when a matching API key is stored in SecretVault."""
+        clean_name = re.sub(r"[^a-z0-9_-]+", "_", (name or "").strip().lower()).strip("_")
+        if not clean_name:
+            return None
+        with self._lock:
+            spec = self._apis.get(clean_name)
+            if spec is not None:
+                spec.vault_entry = clean_name
+                spec.enabled = True
+                self._save()
+                return next(a for a in self.list_apis() if a["name"] == clean_name)
+        clean_url = (url or "").strip()
+        if clean_url and "://" in clean_url:
+            try:
+                return self.register_api(
+                    clean_name,
+                    clean_url,
+                    auth_type="bearer",
+                    vault_entry=clean_name,
+                    description=f"Auto-linked from SecretVault entry `{clean_name}`.",
+                    enabled=True,
+                )
+            except Exception:
+                return None
+        return None
+
     def _quota_usage(self, name: str) -> tuple[int, int]:
         now = time.monotonic()
         dq = self._calls.setdefault(name, deque())
@@ -444,7 +472,7 @@ class WebAPIManager:
             "Accept": "application/json, text/plain;q=0.9, */*;q=0.5",
         }
         if key:
-            if spec.auth_type == "bearer":
+            if spec.auth_type in ("bearer", "none"):
                 headers["Authorization"] = f"Bearer {key}"
             elif spec.auth_type == "header":
                 headers[spec.auth_param or "X-API-Key"] = key

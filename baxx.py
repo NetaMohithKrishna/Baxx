@@ -2827,6 +2827,12 @@ Lifecycle:
 
     def shutdown(self):
 
+        if getattr(self, "secret_vault", None) is not None and self.secret_vault.is_unlocked():
+            if getattr(self, "browser_manager", None) is not None:
+                try:
+                    self.browser_manager.sync_ui_cookies_to_vault()
+                except Exception:
+                    pass
         if getattr(self, "secret_vault", None) is not None:
             try:
                 self.secret_vault.lock()

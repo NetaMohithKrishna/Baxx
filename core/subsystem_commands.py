@@ -1404,17 +1404,25 @@ def _cmd_vault(baxx, rest: str):
                 print()
                 return
         st = sv.init_vault(p1)
+        bm = getattr(baxx, "browser_manager", None)
+        if bm is not None:
+            bm.sync_ui_cookies_to_vault()
         print(f"  Encrypted vault initialized and unlocked ({st['path']}, 0600).")
     elif action == "unlock":
         pw = args[0] if args else _prompt_secret("Vault master passphrase: ")
         st = sv.unlock(pw)
-        print(f"  Vault unlocked ({st['entries_count']} entries, auto-locks in {st['ttl_remaining_s']}s).")
-    elif action == "lock":
-        sv.lock()
         bm = getattr(baxx, "browser_manager", None)
         if bm is not None:
+            bm.sync_ui_cookies_to_vault()
+            bm.restore_vault_cookies_to_ui()
+        print(f"  Vault unlocked ({st['entries_count']} entries, auto-locks in {st['ttl_remaining_s']}s).")
+    elif action == "lock":
+        bm = getattr(baxx, "browser_manager", None)
+        if bm is not None:
+            bm.sync_ui_cookies_to_vault()
             bm._wipe_transient_state()
-        print("  SecretVault locked and decrypted keys cleared from memory.")
+        sv.lock()
+        print("  SecretVault locked, AI browser cookies synced, and decrypted keys cleared from memory.")
     elif action == "list":
         items = sv.list_entries()
         if not items:
@@ -1433,7 +1441,10 @@ def _cmd_vault(baxx, rest: str):
             pinned = [target] if "://" not in target else None
             url = target if "://" in target else ""
             meta = sv.set_entry(name, "api_key", {"api_key": key}, url=url, pinned_hosts=pinned)
-            print(f"  Saved encrypted API key {meta['handle']} (hosts: {meta['pinned_hosts']}). Obsidian index synced.")
+            mgr = getattr(baxx, "web_api_manager", None)
+            linked = mgr.link_vault_api(name, url=url) if mgr is not None else None
+            extra = f" Auto-enabled Web API `{linked['name']}`." if linked else ""
+            print(f"  Saved encrypted API key {meta['handle']} (hosts: {meta['pinned_hosts']}). Obsidian index synced.{extra}")
     elif action == "add-login":
         if len(args) < 3:
             print("Usage: /vault add-login <name> <login_url> <username> [password]")
@@ -1540,12 +1551,23 @@ def _cmd_browser(baxx, rest: str):
 
     print()
     if action == "status":
+        if bm.secret_vault is not None and bm.secret_vault.is_unlocked():
+            bm.sync_ui_cookies_to_vault()
         st = bm.status()
         for k, v in st.items():
             print(f"  {k:<22}: {v}")
+    elif action == "open":
+        url = args[0] if args else "https://github.com"
+        res = bm.open_url_in_ai_profile(url)
+        print(" ", res)
+    elif action == "sync":
+        up = bm.sync_ui_cookies_to_vault()
+        dn = bm.restore_vault_cookies_to_ui()
+        print("  Sync Firefox -> Vault:", up)
+        print("  Restore Vault -> Firefox:", dn)
     elif action == "login":
         url = args[0] if args else "https://github.com"
-        print("  Opening isolated Baxx browser profile for manual sign-in (close tab/window when done)...")
+        print("  Opening isolated Baxx AI browser profile for sign-in (cookies auto-store when Vault is unlocked)...")
         res = bm.open_login_session(url)
         print(" ", res)
     elif action == "fetch":
@@ -1564,8 +1586,8 @@ def _cmd_browser(baxx, rest: str):
             print(" ", res)
     elif action == "clear":
         ok = bm.clear_session()
-        print(f"  Cleared encrypted browser cookies/session: {ok}")
+        print(f"  Cleared encrypted & local AI profile cookies/session: {ok}")
     else:
-        print("Usage: /browser [status|login|fetch|vault-login|clear]")
+        print("Usage: /browser [status|open|login|sync|fetch|vault-login|clear]")
     print()
 

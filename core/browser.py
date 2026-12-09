@@ -18,9 +18,12 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -30,6 +33,19 @@ from core.integration.security import validate_public_url
 
 DEFAULT_BROWSER_PROFILE_DIR = BASE_DIR / "data" / "browser_profile"
 BROWSER_STATE_VAULT_KEY = "browser_profile_state"
+
+_LOCAL_COOKIE_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_MOZ_COOKIES_DDL = (
+    "CREATE TABLE IF NOT EXISTS moz_cookies ("
+    "id INTEGER PRIMARY KEY, "
+    "originAttributes TEXT NOT NULL DEFAULT '', "
+    "name TEXT, value TEXT, host TEXT, path TEXT, "
+    "expiry INTEGER, lastAccessed INTEGER, creationTime INTEGER, "
+    "isSecure INTEGER, isHttpOnly INTEGER, inBrowserElement INTEGER DEFAULT 0, "
+    "sameSite INTEGER DEFAULT 0, schemeMap INTEGER DEFAULT 0, "
+    "isPartitionedAttributeSet INTEGER DEFAULT 0, updateTime INTEGER, "
+    "CONSTRAINT moz_uniqueid UNIQUE (name, host, path, originAttributes))"
+)
 
 _CAPTCHA_MARKERS = (
     "verify you are human",
@@ -99,14 +115,234 @@ class BrowserProfileManager:
         self._lock = threading.RLock()
         self._runtime_state_file = self.profile_dir / ".active_storage_state.json"
 
+    def _firefox_profile_dir(self) -> Path:
+        return (self.profile_dir / "ui_firefox").resolve()
+
+    def _chromium_profile_dir(self) -> Path:
+        return (self.profile_dir / "ui_chromium").resolve()
+
     def _is_profile_locked(self) -> bool:
         for lock_name in ("SingletonLock", "SingletonCookie", "SingletonSocket", ".parentlock", "lock"):
             if (self.profile_dir / lock_name).exists():
                 return True
         return False
 
+    def _is_firefox_profile_active(self) -> bool:
+        ff_dir = self._firefox_profile_dir()
+        return any((ff_dir / lk).exists() for lk in ("lock", ".parentlock"))
+
+    @staticmethod
+    def _ensure_firefox_ai_profile(prof: Path) -> None:
+        """Configure unmistakable Baxx AI branding and disable unencrypted Firefox password popups."""
+        prof.mkdir(parents=True, exist_ok=True)
+        with suppress(OSError):
+            prof.chmod(0o700)
+
+        user_js = (
+            "// Managed by Baxx BrowserProfileManager — Dedicated AI Profile\n"
+            'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);\n'
+            'user_pref("browser.startup.homepage", "about:blank");\n'
+            'user_pref("browser.shell.checkDefaultBrowser", false);\n'
+            'user_pref("signon.rememberSignons", false);\n'
+            'user_pref("signon.autofillForms", false);\n'
+            'user_pref("extensions.formautofill.creditCards.enabled", false);\n'
+            'user_pref("extensions.formautofill.addresses.enabled", false);\n'
+            'user_pref("privacy.sanitize.sanitizeOnShutdown", false);\n'
+            'user_pref("datareporting.policy.dataSubmissionEnabled", false);\n'
+            'user_pref("app.shield.optoutstudies.enabled", false);\n'
+        )
+        (prof / "user.js").write_text(user_js, encoding="utf-8")
+
+        chrome_dir = prof / "chrome"
+        chrome_dir.mkdir(parents=True, exist_ok=True)
+        user_chrome = (
+            "/* Managed by Baxx — unmistakable visual badge for the isolated Baxx AI Profile */\n"
+            "#navigator-toolbox {\n"
+            "  border-top: 3px solid #10b981 !important;\n"
+            "}\n"
+            "#nav-bar::before {\n"
+            '  content: "BAXX AI PROFILE";\n'
+            "  display: inline-flex;\n"
+            "  align-items: center;\n"
+            "  background: #065f46;\n"
+            "  color: #ecfdf5;\n"
+            "  font-weight: 700;\n"
+            "  font-size: 11px;\n"
+            "  letter-spacing: 0.04em;\n"
+            "  padding: 2px 8px;\n"
+            "  margin: 4px 6px;\n"
+            "  border-radius: 6px;\n"
+            "  border: 1px solid #10b981;\n"
+            "}\n"
+        )
+        (chrome_dir / "userChrome.css").write_text(user_chrome, encoding="utf-8")
+
+    @staticmethod
+    def _normalize_cookie_key(cookie: dict[str, Any]) -> tuple[str, str, str]:
+        dom = str(cookie.get("domain") or "").lstrip(".").lower()
+        path = str(cookie.get("path") or "/") or "/"
+        name = str(cookie.get("name") or "")
+        return (dom, path, name)
+
+    @staticmethod
+    def _is_external_cookie_host(host: str, name: str = "") -> bool:
+        clean = (host or "").strip().lstrip(".").lower()
+        if not clean or clean in _LOCAL_COOKIE_HOSTS:
+            return False
+        if name == "baxx_ai_profile_session":
+            return False
+        return True
+
+    def _read_firefox_cookies(self) -> list[dict[str, Any]]:
+        db_path = self._firefox_profile_dir() / "cookies.sqlite"
+        if not db_path.is_file():
+            return []
+        same_site_map = {0: "None", 1: "Lax", 2: "Strict"}
+        out: list[dict[str, Any]] = []
+        mem_conn = sqlite3.connect(":memory:")
+        try:
+            src_conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
+            try:
+                src_conn.backup(mem_conn)
+            finally:
+                src_conn.close()
+            rows = mem_conn.execute(
+                "SELECT name, value, host, path, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies"
+            ).fetchall()
+            for name, value, host, path, expiry, is_sec, is_http, same_site in rows:
+                name_s = str(name or "")
+                host_s = str(host or "")
+                if not name_s or not self._is_external_cookie_host(host_s, name_s):
+                    continue
+                out.append({
+                    "name": name_s,
+                    "value": str(value or ""),
+                    "domain": host_s,
+                    "path": str(path or "/") or "/",
+                    "expires": float(expiry) if expiry else -1,
+                    "httpOnly": bool(is_http),
+                    "secure": bool(is_sec),
+                    "sameSite": same_site_map.get(int(same_site or 0), "Lax"),
+                })
+        except sqlite3.Error:
+            return []
+        finally:
+            mem_conn.close()
+        return out
+
+    def sync_ui_cookies_to_vault(self, *, replace: bool = False) -> dict[str, Any]:
+        """Snapshot external cookies from Baxx's isolated Firefox UI profile into encrypted SecretVault."""
+        with self._lock:
+            ff_cookies = self._read_firefox_cookies()
+            if self.secret_vault is None or not self.secret_vault.is_unlocked():
+                return {
+                    "ok": False,
+                    "vault_unlocked": False,
+                    "firefox_cookies": len(ff_cookies),
+                }
+
+            existing = self._load_storage_state_from_vault() or {"cookies": [], "origins": []}
+            merged_map: dict[tuple[str, str, str], dict[str, Any]] = {}
+            if not replace:
+                for c in (existing.get("cookies") or []):
+                    if isinstance(c, dict) and self._is_external_cookie_host(str(c.get("domain") or ""), str(c.get("name") or "")):
+                        merged_map[self._normalize_cookie_key(c)] = dict(c)
+            for c in ff_cookies:
+                merged_map[self._normalize_cookie_key(c)] = c
+
+            merged_list = sorted(merged_map.values(), key=self._normalize_cookie_key)
+            prev_list = sorted(
+                [c for c in (existing.get("cookies") or []) if isinstance(c, dict)],
+                key=self._normalize_cookie_key,
+            )
+            changed = merged_list != prev_list
+            if changed and (merged_list or existing.get("origins")):
+                new_state = {
+                    "cookies": merged_list,
+                    "origins": list(existing.get("origins") or []),
+                }
+                self._save_storage_state_to_vault(new_state)
+            return {
+                "ok": True,
+                "vault_unlocked": True,
+                "firefox_cookies": len(ff_cookies),
+                "total_vault_cookies": len(merged_list),
+                "changed": changed,
+            }
+
+    def restore_vault_cookies_to_ui(self) -> dict[str, Any]:
+        """Restore encrypted SecretVault browser cookies into Baxx's isolated Firefox profile when safe."""
+        with self._lock:
+            if self.secret_vault is None or not self.secret_vault.is_unlocked():
+                return {"ok": False, "vault_unlocked": False, "restored": 0}
+            state = self._load_storage_state_from_vault() or {}
+            cookies = [
+                c for c in (state.get("cookies") or [])
+                if isinstance(c, dict) and self._is_external_cookie_host(str(c.get("domain") or ""), str(c.get("name") or ""))
+            ]
+            if not cookies:
+                return {"ok": True, "vault_unlocked": True, "restored": 0}
+            if self._is_firefox_profile_active():
+                return {
+                    "ok": False,
+                    "vault_unlocked": True,
+                    "skipped_active_firefox": True,
+                    "reason": "Baxx AI Firefox window is currently open; cookies will restore cleanly on next fresh launch.",
+                    "restored": 0,
+                }
+
+            ff_dir = self._firefox_profile_dir()
+            self._ensure_firefox_ai_profile(ff_dir)
+            db_path = ff_dir / "cookies.sqlite"
+            same_site_rev = {"none": 0, "lax": 1, "strict": 2}
+            now_us = int(time.time() * 1_000_000)
+            default_exp = int(time.time()) + 30 * 86400
+            conn = sqlite3.connect(str(db_path), timeout=2.0)
+            restored = 0
+            try:
+                conn.execute(_MOZ_COOKIES_DDL)
+                for c in cookies:
+                    name = str(c.get("name") or "")
+                    host = str(c.get("domain") or "")
+                    path = str(c.get("path") or "/") or "/"
+                    if not name or not host:
+                        continue
+                    exp_raw = c.get("expires")
+                    expiry = int(exp_raw) if isinstance(exp_raw, (int, float)) and exp_raw > 0 else default_exp
+                    is_sec = 1 if c.get("secure") else 0
+                    is_http = 1 if c.get("httpOnly") else 0
+                    ss_val = same_site_rev.get(str(c.get("sameSite") or "lax").lower(), 1)
+                    conn.execute(
+                        "INSERT OR REPLACE INTO moz_cookies "
+                        "(originAttributes, name, value, host, path, expiry, lastAccessed, creationTime, "
+                        "isSecure, isHttpOnly, inBrowserElement, sameSite, schemeMap, isPartitionedAttributeSet, updateTime) "
+                        "VALUES ('', ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 0, ?)",
+                        (
+                            name,
+                            str(c.get("value") or ""),
+                            host,
+                            path,
+                            expiry,
+                            now_us,
+                            now_us,
+                            is_sec,
+                            is_http,
+                            ss_val,
+                            2 if is_sec else 1,
+                            now_us,
+                        ),
+                    )
+                    restored += 1
+                conn.commit()
+            finally:
+                conn.close()
+            with suppress(OSError):
+                db_path.chmod(0o600)
+            return {"ok": True, "vault_unlocked": True, "restored": restored}
+
     def status(self) -> dict[str, Any]:
         bw = detect_playwright_browser()
+        ff_cookies = self._read_firefox_cookies()
         has_saved_cookies = False
         cookie_count = 0
         origin_count = 0
@@ -122,8 +358,14 @@ class BrowserProfileManager:
                 origin_count = len(origins)
             except KeyError:
                 pass
+        ui_bin = str(bw.get("ui_browser") or "")
+        ui_engine = ("firefox" if "firefox" in Path(ui_bin).name.lower() else ("chromium" if ui_bin else "none"))
         return {
             "profile_dir": str(self.profile_dir),
+            "firefox_profile_dir": str(self._firefox_profile_dir()),
+            "firefox_active": self._is_firefox_profile_active(),
+            "firefox_cookie_count": len(ff_cookies),
+            "ui_engine": ui_engine,
             "profile_in_use": self._is_profile_locked(),
             "vault_unlocked": vault_unlocked,
             "has_encrypted_session": has_saved_cookies,
@@ -165,6 +407,23 @@ class BrowserProfileManager:
             removed = False
             if self.secret_vault is not None and self.secret_vault.is_unlocked():
                 removed = self.secret_vault.delete_entry(BROWSER_STATE_VAULT_KEY)
+            db_path = self._firefox_profile_dir() / "cookies.sqlite"
+            if db_path.is_file() and not self._is_firefox_profile_active():
+                try:
+                    conn = sqlite3.connect(str(db_path), timeout=2.0)
+                    try:
+                        cur = conn.execute(
+                            "DELETE FROM moz_cookies "
+                            "WHERE LOWER(LTRIM(host, '.')) NOT IN ('127.0.0.1', 'localhost', '::1') "
+                            "AND name != 'baxx_ai_profile_session'"
+                        )
+                        conn.commit()
+                        if cur.rowcount:
+                            removed = True
+                    finally:
+                        conn.close()
+                except sqlite3.Error:
+                    pass
             return removed
 
     def _wipe_transient_state(self) -> None:
@@ -225,17 +484,12 @@ class BrowserProfileManager:
                 "No Chromium browser binary found for Playwright. Run `.venv-trial/bin/playwright install chromium` first."
             )
 
-    def open_web_ui(
+    def _launch_ai_browser_process(
         self,
-        url: str,
+        target_url: str,
         *,
-        launch_token: str | None = None,
+        app_mode: bool = False,
     ) -> tuple[subprocess.Popen | None, str | None, str | None]:
-        """Launch the Baxx Web UI exclusively inside the isolated per-account AI browser profile."""
-        parsed = urlparse(url)
-        host = (parsed.hostname or "").lower()
-        if host not in ("127.0.0.1", "localhost"):
-            raise PermissionError(f"Blocked non-local UI target in AI browser launcher: {host!r}")
         if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
             return None, None, "no graphical display (DISPLAY/WAYLAND_DISPLAY unset)"
 
@@ -244,34 +498,28 @@ class BrowserProfileManager:
         if not exe:
             return None, None, "no Chromium or Firefox binary found for AI profile launch"
 
-        target_url = url.rstrip("/") + "/"
-        if launch_token:
-            target_url = f"{target_url}?ui_token={launch_token}"
-
         low_exe = Path(exe).name.lower()
         if "firefox" in low_exe:
-            prof = (self.profile_dir / "ui_firefox").resolve()
-            prof.mkdir(parents=True, exist_ok=True)
-            try:
-                prof.chmod(0o700)
-            except OSError:
-                pass
+            prof = self._firefox_profile_dir()
+            self._ensure_firefox_ai_profile(prof)
+            with suppress(Exception):
+                if self.secret_vault is not None and self.secret_vault.is_unlocked() and not self._is_firefox_profile_active():
+                    self.restore_vault_cookies_to_ui()
             cmd = [exe, "--no-remote", "-profile", str(prof), "--new-window", target_url]
             engine = "firefox"
         else:
-            prof = (self.profile_dir / "ui_chromium").resolve()
+            prof = self._chromium_profile_dir()
             prof.mkdir(parents=True, exist_ok=True)
-            try:
+            with suppress(OSError):
                 prof.chmod(0o700)
-            except OSError:
-                pass
+            url_arg = f"--app={target_url}" if app_mode else target_url
             cmd = [
                 exe,
                 f"--user-data-dir={prof}",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-gpu",
-                f"--app={target_url}",
+                url_arg,
             ]
             engine = "chromium"
 
@@ -283,10 +531,81 @@ class BrowserProfileManager:
         )
         return proc, f"{engine}:{prof}", None
 
+    def open_web_ui(
+        self,
+        url: str,
+        *,
+        launch_token: str | None = None,
+    ) -> tuple[subprocess.Popen | None, str | None, str | None]:
+        """Launch the Baxx Web UI exclusively inside the isolated per-account AI browser profile."""
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if host not in ("127.0.0.1", "localhost"):
+            raise PermissionError(f"Blocked non-local UI target in AI browser launcher: {host!r}")
+
+        target_url = url.rstrip("/") + "/"
+        if launch_token:
+            target_url = f"{target_url}?ui_token={launch_token}"
+        return self._launch_ai_browser_process(target_url, app_mode=True)
+
+    def open_url_in_ai_profile(self, url: str) -> dict[str, Any]:
+        """Launch a public URL inside Baxx's isolated AI browser profile."""
+        target = validate_public_url(url)
+        bw = detect_playwright_browser()
+        exe = bw.get("ui_browser")
+        if exe and "firefox" in Path(exe).name.lower() and self._is_firefox_profile_active():
+            return {
+                "ok": True,
+                "already_open": True,
+                "url": target,
+                "profile": str(self._firefox_profile_dir()),
+                "note": (
+                    f"Baxx AI Firefox window is already open — open {target} in a new tab of that "
+                    "BAXX AI PROFILE window; cookies auto-sync into SecretVault when unlocked."
+                ),
+            }
+        proc, desc, err = self._launch_ai_browser_process(target, app_mode=False)
+        if proc is None:
+            return {"ok": False, "url": target, "error": err or "failed to launch AI browser profile"}
+        return {"ok": True, "url": target, "profile": desc, "pid": getattr(proc, "pid", None)}
+
     def open_login_session(self, url: str = "https://github.com", *, wait_seconds: float = 180.0) -> dict[str, Any]:
         """Launch visible dedicated Baxx browser window so user can log in manually, then encrypt cookies into SecretVault."""
         target = validate_public_url(url)
         with self._lock:
+            bw = detect_playwright_browser()
+            if not bw["ready"] and bw.get("ui_browser") and "firefox" in Path(str(bw["ui_browser"])).name.lower():
+                if self._is_firefox_profile_active():
+                    sync_res = self.sync_ui_cookies_to_vault()
+                    return {
+                        "ok": True,
+                        "engine": "firefox",
+                        "already_open": True,
+                        "url": target,
+                        "saved_to_vault": bool(sync_res.get("ok")),
+                        "cookies": sync_res.get("total_vault_cookies", sync_res.get("firefox_cookies", 0)),
+                        "note": (
+                            f"Baxx AI Firefox profile is already open — sign in at {target} in a new tab of that window, "
+                            "then run `/browser sync` (or click Sync Cookies in UI)."
+                        ),
+                    }
+                proc, desc, err = self._launch_ai_browser_process(target, app_mode=False)
+                if proc is None:
+                    raise RuntimeError(err or "Failed to launch Baxx AI Firefox profile.")
+                deadline = time.monotonic() + max(5.0, float(wait_seconds))
+                while time.monotonic() < deadline and proc.poll() is None:
+                    if self.secret_vault is not None and self.secret_vault.is_unlocked():
+                        self.sync_ui_cookies_to_vault()
+                    time.sleep(1.0)
+                sync_res = self.sync_ui_cookies_to_vault()
+                return {
+                    "ok": True,
+                    "engine": "firefox",
+                    "profile": desc,
+                    "saved_to_vault": bool(sync_res.get("ok")),
+                    "cookies": sync_res.get("total_vault_cookies", sync_res.get("firefox_cookies", 0)),
+                }
+
             self._require_ready_browser()
             if self._is_profile_locked():
                 raise RuntimeError("Baxx browser profile is already open; close it before launching a new session.")

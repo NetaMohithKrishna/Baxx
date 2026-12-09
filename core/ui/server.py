@@ -1393,6 +1393,8 @@ def make_handler(app: BaxxUIApp):
                     return
 
                 if path == "/api/browser/status":
+                    if app.secret_vault.is_unlocked():
+                        app.browser_manager.sync_ui_cookies_to_vault()
                     self._send_json({"ok": True, "status": app.browser_manager.status()})
                     return
 
@@ -2107,15 +2109,31 @@ def make_handler(app: BaxxUIApp):
 
                 if path == "/api/vault/init":
                     st = app.secret_vault.init_vault(str(data.get("passphrase") or ""))
-                    self._send_json({"ok": True, "status": st, "entries": app.secret_vault.list_entries()})
+                    sync_res = app.browser_manager.sync_ui_cookies_to_vault()
+                    self._send_json({
+                        "ok": True,
+                        "status": st,
+                        "entries": app.secret_vault.list_entries(),
+                        "browser_sync": sync_res,
+                    })
                     return
 
                 if path == "/api/vault/unlock":
                     st = app.secret_vault.unlock(str(data.get("passphrase") or ""))
-                    self._send_json({"ok": True, "status": st, "entries": app.secret_vault.list_entries()})
+                    sync_res = app.browser_manager.sync_ui_cookies_to_vault()
+                    restore_res = app.browser_manager.restore_vault_cookies_to_ui()
+                    self._send_json({
+                        "ok": True,
+                        "status": st,
+                        "entries": app.secret_vault.list_entries(),
+                        "browser_sync": sync_res,
+                        "browser_restore": restore_res,
+                    })
                     return
 
                 if path == "/api/vault/lock":
+                    if app.secret_vault.is_unlocked():
+                        app.browser_manager.sync_ui_cookies_to_vault()
                     app.secret_vault.lock()
                     app.browser_manager._wipe_transient_state()
                     self._send_json({"ok": True, "status": app.secret_vault.status(), "entries": []})
@@ -2153,7 +2171,13 @@ def make_handler(app: BaxxUIApp):
                         username=username,
                         notes=notes,
                     )
-                    self._send_json({"ok": True, "entry": meta, "entries": app.secret_vault.list_entries()})
+                    linked_api = app.web_api_manager.link_vault_api(name, url=url) if kind == "api_key" else None
+                    self._send_json({
+                        "ok": True,
+                        "entry": meta,
+                        "entries": app.secret_vault.list_entries(),
+                        "linked_api": linked_api,
+                    })
                     return
 
                 if path == "/api/vault/delete":
@@ -2187,6 +2211,22 @@ def make_handler(app: BaxxUIApp):
                         description=str(data.get("description") or ""),
                     )
                     self._send_json({"ok": True, "api": res})
+                    return
+
+                if path == "/api/browser/sync":
+                    up = app.browser_manager.sync_ui_cookies_to_vault()
+                    dn = app.browser_manager.restore_vault_cookies_to_ui()
+                    self._send_json({
+                        "ok": True,
+                        "sync": up,
+                        "restore": dn,
+                        "status": app.browser_manager.status(),
+                    })
+                    return
+
+                if path == "/api/browser/open":
+                    res = app.browser_manager.open_url_in_ai_profile(str(data.get("url") or ""))
+                    self._send_json(res)
                     return
 
                 if path == "/api/browser/clear":
