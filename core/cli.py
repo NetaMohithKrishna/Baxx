@@ -455,6 +455,11 @@ def _run_ui_foreground(baxx: Any, port: int | None, remote_mode: bool) -> None:
     baxx._ui_url = url
     baxx._ui_keep = True
     print(f"Baxx Workbench running at: {url}")
+    if not remote_mode:
+        from core.subsystem_commands import launch_ai_profile_ui
+        opened, detail = launch_ai_profile_ui(baxx, srv, url)
+        if opened:
+            print(f"Opened exclusively in AI Browser Profile ({detail}). Personal browsers blocked.")
     if remote_mode:
         ui_app = getattr(srv, "_baxx_ui_app", None)
         tok = getattr(ui_app, "remote_token", "") if ui_app else ""

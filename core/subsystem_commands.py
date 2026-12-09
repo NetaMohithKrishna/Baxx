@@ -696,6 +696,51 @@ def _cmd_mcp(baxx, rest: str):
     print()
 
 
+def _stop_ui_browser(baxx) -> None:
+    proc = getattr(baxx, "_ui_browser_proc", None)
+    if proc is not None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=3)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        baxx._ui_browser_proc = None
+
+
+def launch_ai_profile_ui(baxx, srv, url: str) -> tuple[bool, str]:
+    """Enable AI-profile-only lock on `srv` and open `url` exclusively inside Baxx's AI browser profile."""
+    if os.environ.get("BAXX_UI_NO_BROWSER", "").strip().lower() in ("1", "true", "yes"):
+        return False, "disabled via BAXX_UI_NO_BROWSER"
+    if os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get("BAXX_TEST_ALLOW_GUI_LAUNCH") != "1":
+        return False, "skipped during pytest"
+    ui_app = getattr(srv, "_baxx_ui_app", None)
+    bm = getattr(baxx, "browser_manager", None)
+    if bm is None:
+        from core.browser import BrowserProfileManager
+        bm = BrowserProfileManager(secret_vault=getattr(baxx, "secret_vault", None))
+        try:
+            baxx.browser_manager = bm
+        except Exception:
+            pass
+    tok = ui_app.enable_ai_profile_lock() if ui_app is not None else None
+    proc, target_desc, err = bm.open_web_ui(url, launch_token=tok)
+    if proc is None:
+        if ui_app is not None:
+            # Revert localhost lock cleanly in headless/CI environments where GUI browser cannot launch
+            ui_app.ai_profile_only = False
+            ui_app.ai_profile_token = None
+        return False, err or "could not open AI browser profile"
+    _stop_ui_browser(baxx)
+    try:
+        baxx._ui_browser_proc = proc
+    except Exception:
+        pass
+    return True, target_desc or "ai-profile"
+
+
 def _stop_ui_tunnel(baxx) -> None:
     proc = getattr(baxx, "_ui_tunnel_proc", None)
     if proc is not None:
@@ -726,10 +771,11 @@ def _cmd_models(baxx, rest):
 
 
 def _cmd_ui(baxx, rest):
-    """Start or stop the local Baxx Web UI (/ui [port|keep|remote|stop])."""
+    """Start or stop the local Baxx Web UI (/ui [port|keep|remote|no-browser|stop])."""
     tokens = rest.strip().lower().split()
     arg = tokens[0] if tokens else ""
     if arg == "stop":
+        _stop_ui_browser(baxx)
         _stop_ui_tunnel(baxx)
         srv = getattr(baxx, "_ui_server", None)
         if srv:
@@ -759,6 +805,7 @@ def _cmd_ui(baxx, rest):
 
     keep_open = False
     remote_mode = False
+    no_browser = False
     port = 8765
     for tok in tokens:
         if tok in ("keep", "daemon"):
@@ -766,13 +813,15 @@ def _cmd_ui(baxx, rest):
         elif tok == "remote":
             remote_mode = True
             keep_open = True
+        elif tok in ("no-browser", "headless"):
+            no_browser = True
         elif tok == "start":
             continue
         else:
             try:
                 port = int(tok)
             except ValueError:
-                print("\nUsage: /ui [port|keep|remote|stop]\n")
+                print("\nUsage: /ui [port|keep|remote|no-browser|stop]\n")
                 return
             if not (1024 <= port <= 65535):
                 print("\n  Port must be between 1024 and 65535 (or omit for 8765).\n")
@@ -782,6 +831,7 @@ def _cmd_ui(baxx, rest):
     if existing is not None:
         if remote_mode and not getattr(getattr(existing, "_baxx_ui_app", None), "remote_enabled", False):
             # Upgrade running local UI cleanly into authenticated Remote Mode
+            _stop_ui_browser(baxx)
             _stop_ui_tunnel(baxx)
             try:
                 existing.shutdown()
@@ -794,7 +844,15 @@ def _cmd_ui(baxx, rest):
             if keep_open:
                 baxx._ui_keep = True
             url = getattr(baxx, "_ui_url", f"http://127.0.0.1:{port}/")
-            print(f"\n  Baxx Web UI is already running at: {url}")
+            if not remote_mode and not no_browser:
+                opened, detail = launch_ai_profile_ui(baxx, existing, url)
+                if opened:
+                    print(f"\n  Baxx Web UI opened exclusively in AI Browser Profile ({detail}).")
+                    print("  Direct local access from personal browsers is blocked.")
+                else:
+                    print(f"\n  Baxx Web UI is already running at: {url} (AI profile launch skipped: {detail})")
+            else:
+                print(f"\n  Baxx Web UI is already running at: {url}")
             if getattr(baxx, "_ui_remote_url", None):
                 ui_app = getattr(existing, "_baxx_ui_app", None)
                 tok = getattr(ui_app, "remote_token", "") if ui_app else ""
@@ -805,7 +863,7 @@ def _cmd_ui(baxx, rest):
     import errno
     from core.ui.server import start_quick_tunnel, start_ui_server
 
-    explicit_port = any(t not in ("start", "keep", "daemon", "remote") for t in tokens)
+    explicit_port = any(t not in ("start", "keep", "daemon", "remote", "no-browser", "headless") for t in tokens)
     candidate_ports = [port] if explicit_port else [port] + list(range(8766, 8776))
     srv = None
     url = ""
@@ -865,8 +923,15 @@ def _cmd_ui(baxx, rest):
             print(f"    cloudflared tunnel --url http://127.0.0.1:{actual_port}")
             print(f"  And open: https://<your-tunnel>.trycloudflare.com/?token={tok}")
     else:
-        print("  Open this URL in your browser to upload a .zip/.tar.gz repo,")
-        print("  verify extracted details, install, and grant explicit permission.")
+        opened = False
+        detail = "headless"
+        if not no_browser:
+            opened, detail = launch_ai_profile_ui(baxx, srv, url)
+        if opened:
+            print(f"  Opened exclusively in AI Browser Profile ({detail}).")
+            print("  Personal browsers are blocked from accessing this local Web UI.")
+        else:
+            print(f"  Local browser auto-launch skipped ({detail}). Open this URL locally.")
     if not keep_open:
         print("  (Closes automatically on your next prompt, /ui stop, /exit, or 'Close & Lock UI' in browser. Use '/ui keep' to keep it open.)\n")
     else:

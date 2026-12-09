@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -63,11 +64,18 @@ def detect_playwright_browser() -> dict[str, Any]:
         )
         if p
     ]
+    ui_browser = None
+    for cand in cached_bins + sys_bins:
+        if cand and Path(cand).is_file():
+            ui_browser = cand
+            break
     return {
         "playwright_installed": pkg_ok,
         "playwright_browsers": cached_bins,
         "system_browsers": sys_bins,
+        "ui_browser": ui_browser,
         "ready": bool(pkg_ok and (cached_bins or any("chrom" in b.lower() for b in sys_bins))),
+        "ui_ready": bool(ui_browser),
     }
 
 
@@ -216,6 +224,64 @@ class BrowserProfileManager:
             raise RuntimeError(
                 "No Chromium browser binary found for Playwright. Run `.venv-trial/bin/playwright install chromium` first."
             )
+
+    def open_web_ui(
+        self,
+        url: str,
+        *,
+        launch_token: str | None = None,
+    ) -> tuple[subprocess.Popen | None, str | None, str | None]:
+        """Launch the Baxx Web UI exclusively inside the isolated per-account AI browser profile."""
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if host not in ("127.0.0.1", "localhost"):
+            raise PermissionError(f"Blocked non-local UI target in AI browser launcher: {host!r}")
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return None, None, "no graphical display (DISPLAY/WAYLAND_DISPLAY unset)"
+
+        bw = detect_playwright_browser()
+        exe = bw.get("ui_browser")
+        if not exe:
+            return None, None, "no Chromium or Firefox binary found for AI profile launch"
+
+        target_url = url.rstrip("/") + "/"
+        if launch_token:
+            target_url = f"{target_url}?ui_token={launch_token}"
+
+        low_exe = Path(exe).name.lower()
+        if "firefox" in low_exe:
+            prof = (self.profile_dir / "ui_firefox").resolve()
+            prof.mkdir(parents=True, exist_ok=True)
+            try:
+                prof.chmod(0o700)
+            except OSError:
+                pass
+            cmd = [exe, "--no-remote", "-profile", str(prof), "--new-window", target_url]
+            engine = "firefox"
+        else:
+            prof = (self.profile_dir / "ui_chromium").resolve()
+            prof.mkdir(parents=True, exist_ok=True)
+            try:
+                prof.chmod(0o700)
+            except OSError:
+                pass
+            cmd = [
+                exe,
+                f"--user-data-dir={prof}",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--disable-gpu",
+                f"--app={target_url}",
+            ]
+            engine = "chromium"
+
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        return proc, f"{engine}:{prof}", None
 
     def open_login_session(self, url: str = "https://github.com", *, wait_seconds: float = 180.0) -> dict[str, Any]:
         """Launch visible dedicated Baxx browser window so user can log in manually, then encrypt cookies into SecretVault."""

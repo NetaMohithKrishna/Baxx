@@ -444,6 +444,17 @@ class Baxx:
     # ==================================================
 
     def _close_ui_server(self, quiet: bool = False) -> None:
+        bproc = getattr(self, "_ui_browser_proc", None)
+        if bproc is not None:
+            try:
+                bproc.terminate()
+                bproc.wait(timeout=3)
+            except Exception:
+                try:
+                    bproc.kill()
+                except Exception:
+                    pass
+            self._ui_browser_proc = None
         tproc = getattr(self, "_ui_tunnel_proc", None)
         if tproc is not None:
             try:

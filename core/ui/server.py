@@ -35,6 +35,7 @@ from core.integration.security import redact_secrets
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB upload cap
 _REMOTE_COOKIE_NAME = "baxx_remote_session"
+_AI_PROFILE_COOKIE_NAME = "baxx_ai_profile_session"
 _TRYCLOUDFLARE_RE = re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com\b")
 
 _REMOTE_LOGIN_HTML = """<!doctype html>
@@ -157,6 +158,8 @@ class BaxxUIApp:
         remote_enabled: bool = False,
         remote_token: str | None = None,
         allowed_remote_hosts: set[str] | None = None,
+        ai_profile_only: bool = False,
+        ai_profile_token: str | None = None,
         ram_probe: Any = None,
     ) -> None:
         if baxx is None:
@@ -182,6 +185,13 @@ class BaxxUIApp:
         }
         self.remote_sessions: dict[str, dict[str, Any]] = {}
         self.remote_fail_count = 0
+        self.ai_profile_only = bool(ai_profile_only)
+        self.ai_profile_token = (
+            ai_profile_token
+            if ai_profile_token
+            else (secrets.token_urlsafe(24) if self.ai_profile_only else None)
+        )
+        self.ai_profile_sessions: set[str] = set()
         self._ram_probe = ram_probe
         self.last_activity = time.monotonic()
         self.httpd: ThreadingHTTPServer | None = None
@@ -220,6 +230,26 @@ class BaxxUIApp:
         with self._sessions_lock:
             self.remote_sessions.clear()
         self.notify_change()
+
+    def enable_ai_profile_lock(self, token: str | None = None) -> str:
+        """Restrict local Web UI HTTP access strictly to sessions launched in the Baxx AI browser profile."""
+        with self._sessions_lock:
+            self.ai_profile_only = True
+            self.ai_profile_token = token or self.ai_profile_token or secrets.token_urlsafe(24)
+            tok = self.ai_profile_token
+        self.notify_change()
+        return tok
+
+    def issue_ai_profile_session(self) -> str:
+        sid = secrets.token_urlsafe(24)
+        with self._sessions_lock:
+            self.ai_profile_sessions.add(sid)
+        return sid
+
+    def revoke_all_ai_profile_sessions(self) -> None:
+        with self._sessions_lock:
+            self.ai_profile_sessions.clear()
+            self.ai_profile_token = None
 
     def available_ram_mb(self) -> int:
         if callable(self._ram_probe):
@@ -425,6 +455,7 @@ class BaxxUIApp:
             "remote_enabled": self.remote_enabled,
             "remote_sessions_count": len(self.remote_sessions),
             "remote_standby": bool(self.remote_enabled and len(self.remote_sessions) == 0),
+            "ai_profile_only": self.ai_profile_only,
             "available_ram_mb": self.available_ram_mb(),
             "active_account": self._serialize_account(active_acct),
             "accounts_count": len(self.accounts.list_accounts()),
@@ -452,6 +483,7 @@ class BaxxUIApp:
             except Exception:
                 pass
         self.revoke_all_remote_sessions()
+        self.revoke_all_ai_profile_sessions()
         srv = self.httpd
         b = self.baxx
 
@@ -688,17 +720,48 @@ def make_handler(app: BaxxUIApp):
                 for h in ("CF-Connecting-IP", "X-Forwarded-Host", "X-Forwarded-For")
             )
 
-        def _extract_remote_cookie_sid(self) -> str:
+        def _extract_cookie_value(self, cookie_name: str) -> str:
             raw_cookie = self.headers.get("Cookie") or ""
             if not raw_cookie:
                 return ""
             c = SimpleCookie()
             try:
                 c.load(raw_cookie)
-                morsel = c.get(_REMOTE_COOKIE_NAME)
+                morsel = c.get(cookie_name)
                 return morsel.value if morsel else ""
             except Exception:
                 return ""
+
+        def _extract_remote_cookie_sid(self) -> str:
+            return self._extract_cookie_value(_REMOTE_COOKIE_NAME)
+
+        def _is_ai_profile_authenticated(self) -> bool:
+            if not app.ai_profile_only:
+                return True
+            sid = self._extract_cookie_value(_AI_PROFILE_COOKIE_NAME)
+            if not sid:
+                return False
+            with app._sessions_lock:
+                for k in list(app.ai_profile_sessions):
+                    if secrets.compare_digest(sid, k):
+                        return True
+            return False
+
+        def _require_ai_profile_if_needed(self) -> bool:
+            if self._is_remote_request() or not app.ai_profile_only:
+                return True
+            if self._is_ai_profile_authenticated():
+                return True
+            self._send_json(
+                {
+                    "error": (
+                        "Baxx Web UI is restricted to the dedicated Baxx AI Browser Profile. "
+                        "Launch via `/ui` or `baxx ui`."
+                    )
+                },
+                HTTPStatus.FORBIDDEN,
+            )
+            return False
 
         def _is_remote_authenticated(self) -> bool:
             if not app.remote_enabled or not app.remote_token:
@@ -758,7 +821,7 @@ def make_handler(app: BaxxUIApp):
 
         def _require_remote_auth_if_needed(self) -> bool:
             if not self._is_remote_request():
-                return True
+                return self._require_ai_profile_if_needed()
             if not app.remote_enabled:
                 self._send_json({"error": "Remote access disabled"}, HTTPStatus.FORBIDDEN)
                 return False
@@ -1037,6 +1100,28 @@ def make_handler(app: BaxxUIApp):
                             self.end_headers()
                             return
                         self._send_html(_REMOTE_LOGIN_HTML.encode("utf-8"))
+                        return
+                    if not self._is_remote_request() and app.ai_profile_only and not self._is_ai_profile_authenticated():
+                        qs = parse_qs(parsed.query)
+                        ui_tok = (qs.get("ui_token") or [""])[0].strip()
+                        if ui_tok and app.ai_profile_token and secrets.compare_digest(ui_tok, app.ai_profile_token):
+                            ai_sid = app.issue_ai_profile_session()
+                            self.send_response(HTTPStatus.FOUND)
+                            self.send_header(
+                                "Set-Cookie",
+                                f"{_AI_PROFILE_COOKIE_NAME}={ai_sid}; Path=/; HttpOnly; SameSite=Strict",
+                            )
+                            self.send_header("Location", "/")
+                            self._send_security_headers()
+                            self.end_headers()
+                            return
+                        blocked_html = (
+                            "<!doctype html><html><body style='background:#131316;color:#ececf1;font-family:sans-serif;padding:40px;'>"
+                            "<h2>Baxx Web UI Locked to AI Browser Profile</h2>"
+                            "<p>Direct access from regular browsers is disabled. Launch Baxx Web UI via <code>/ui</code> or <code>baxx ui</code>.</p>"
+                            "</body></html>"
+                        ).encode("utf-8")
+                        self._send_html(blocked_html, status=HTTPStatus.FORBIDDEN)
                         return
                     if not STATIC_INDEX.is_file():
                         self._send_json({"error": "UI assets missing"}, HTTPStatus.NOT_FOUND)
@@ -2197,6 +2282,8 @@ def start_ui_server(
     remote_mode: bool = False,
     remote_token: str | None = None,
     allowed_remote_hosts: set[str] | None = None,
+    ai_profile_only: bool = False,
+    ai_profile_token: str | None = None,
     ram_probe: Any = None,
 ) -> tuple[ThreadingHTTPServer, str]:
     """Start the Baxx Tool Installer & Permissions UI server (defaults to 127.0.0.1)."""
@@ -2210,6 +2297,7 @@ def start_ui_server(
         for h in os.environ.get("BAXX_UI_REMOTE_HOSTS", "").split(",")
         if h.strip()
     }
+    env_ai_profile = os.environ.get("BAXX_UI_AI_PROFILE_ONLY", "").strip().lower() in ("1", "true", "yes")
     use_remote = bool(remote_mode or env_remote or remote_token or env_token)
     effective_idle = (0.0 if use_remote else 600.0) if idle_timeout is None else float(idle_timeout)
     app = BaxxUIApp(
@@ -2217,6 +2305,8 @@ def start_ui_server(
         remote_enabled=use_remote,
         remote_token=remote_token or env_token,
         allowed_remote_hosts=allowed_remote_hosts or env_hosts,
+        ai_profile_only=bool(ai_profile_only or env_ai_profile),
+        ai_profile_token=ai_profile_token,
         ram_probe=ram_probe,
     )
     httpd = _BaxxHTTPServer((bind_host, port), make_handler(app))

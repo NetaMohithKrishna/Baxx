@@ -266,6 +266,72 @@ class VaultApisBrowserTests(unittest.TestCase):
                         app.notify_change()
                         httpd.shutdown()
                         httpd.server_close()
+
+                    # AI-profile-only UI mode blocks non-profile browsers & launches strictly via isolated profile
+                    from core.subsystem_commands import launch_ai_profile_ui
+                    from core.ui.server import start_ui_server
+
+                    srv2, url2 = start_ui_server(baxx=b, port=0, background=True, remote_mode=True, idle_timeout=0.0)
+                    app2 = srv2._baxx_ui_app
+                    try:
+                        fake_proc = SimpleNamespace(terminate=lambda: None, wait=lambda timeout=3: 0, kill=lambda: None)
+                        with (
+                            patch.dict(os.environ, {"DISPLAY": ":0", "BAXX_TEST_ALLOW_GUI_LAUNCH": "1"}),
+                            patch("core.browser.detect_playwright_browser", return_value={
+                                "playwright_installed": True,
+                                "playwright_browsers": [],
+                                "system_browsers": ["/usr/bin/firefox"],
+                                "ui_browser": "/usr/bin/firefox",
+                                "ready": False,
+                                "ui_ready": True,
+                            }),
+                            patch("core.browser.Path.is_file", return_value=True),
+                            patch("core.browser.subprocess.Popen", return_value=fake_proc) as popen_mock,
+                        ):
+                            opened, desc = launch_ai_profile_ui(b, srv2, url2)
+                        self.assertTrue(opened)
+                        self.assertIn("firefox:", desc)
+                        self.assertTrue(app2.ai_profile_only)
+                        launched_cmd = popen_mock.call_args[0][0]
+                        self.assertIn("--no-remote", launched_cmd)
+                        self.assertIn("-profile", launched_cmd)
+                        self.assertTrue(any(f"ui_token={app2.ai_profile_token}" in a for a in launched_cmd))
+
+                        # Direct request without AI profile cookie gets 403
+                        with self.assertRaises(urllib.error.HTTPError) as err_root:
+                            urllib.request.urlopen(url2 + "/")
+                        self.assertEqual(err_root.exception.code, 403)
+                        with self.assertRaises(urllib.error.HTTPError) as err_api:
+                            urllib.request.urlopen(url2 + "/api/chats")
+                        self.assertEqual(err_api.exception.code, 403)
+
+                        # Opening with ?ui_token=... sets HttpOnly Strict cookie and unlocks local UI
+                        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+                            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                                return None
+
+                        opener = urllib.request.build_opener(_NoRedirect)
+                        try:
+                            opener.open(f"{url2}/?ui_token={app2.ai_profile_token}")
+                        except urllib.error.HTTPError as redir:
+                            self.assertEqual(redir.code, 302)
+                            cookie_hdr = redir.headers.get("Set-Cookie") or ""
+                            self.assertIn("baxx_ai_profile_session=", cookie_hdr)
+                            self.assertIn("HttpOnly", cookie_hdr)
+                            self.assertIn("SameSite=Strict", cookie_hdr)
+                            cookie_pair = cookie_hdr.split(";", 1)[0]
+
+                        authed_req = urllib.request.Request(url2 + "/", headers={"Cookie": cookie_pair})
+                        with urllib.request.urlopen(authed_req) as ok_r:
+                            self.assertEqual(ok_r.status, 200)
+                            self.assertIn("Baxx AI Workbench", ok_r.read().decode("utf-8"))
+
+                        # Non-local target blocked cleanly
+                        with self.assertRaises(PermissionError):
+                            b.browser_manager.open_web_ui("https://evil.example.com")
+                    finally:
+                        srv2.shutdown()
+                        srv2.server_close()
                 finally:
                     b.shutdown()
 
