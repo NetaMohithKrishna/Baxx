@@ -829,6 +829,27 @@ def make_handler(app: BaxxUIApp):
             )
             return False
 
+        def _check_ui_gate(self, tool: str, capability: str, detail: str = "") -> tuple[bool, str]:
+            """Gate check for explicit user-triggered Web UI endpoints (never prompts CLI stdin)."""
+            if app.gate is None or getattr(app.gate, "mode", "enforce") != "enforce":
+                return True, "no-gate"
+            a_ok, a_reason = app.gate.check_activation(tool)
+            if not a_ok:
+                app.gate.audit.log("tool_check", tool, "deny", a_reason, detail)
+                return False, a_reason
+            p_ok, p_reason = app.gate.check_permission(tool)
+            if not p_ok:
+                app.gate.audit.log("tool_check", tool, "deny", p_reason, detail)
+                return False, p_reason
+            pol = app.pol.resolve(tool, capability=capability) if app.pol is not None else "allow"
+            if pol == "deny":
+                app.gate.audit.log("tool_check", tool, "deny", "policy:deny", detail)
+                return False, "policy:deny"
+            if pol == "ask":
+                app.gate.audit.log("tool_check", tool, "allow", "ui:direct_action", detail)
+                return True, "ui:direct_action"
+            return True, "policy:allow"
+
         def _is_remote_authenticated(self) -> bool:
             if not app.remote_enabled or not app.remote_token:
                 return False
@@ -1289,12 +1310,9 @@ def make_handler(app: BaxxUIApp):
                     name = (qs.get("name") or [""])[0].strip()
                     q = (qs.get("q") or [""])[0].strip()
                     folder = (qs.get("folder") or [""])[0].strip()
-                    allowed, reason = (
-                        app.gate.check("obsidian", capability="obsidian_list", detail="ui")
-                        if app.gate else (True, "no-gate")
-                    )
+                    allowed, reason = self._check_ui_gate("obsidian", "obsidian_list", "ui")
                     vault = ObsidianVault(vault_path=app.account_paths.vault_dir)
-                    if not allowed and app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                    if not allowed:
                         self._send_json({
                             "enabled": False,
                             "reason": reason,
@@ -1321,13 +1339,10 @@ def make_handler(app: BaxxUIApp):
 
                 if path == "/api/rag":
                     from tools.rag import LocalRAG
-                    allowed, reason = (
-                        app.gate.check("rag", capability="rag_query", detail="ui")
-                        if app.gate else (True, "no-gate")
-                    )
+                    allowed, reason = self._check_ui_gate("rag", "rag_query", "ui")
                     rag = LocalRAG(db_path=app.account_paths.rag_db)
                     active = app.accounts.get_active()
-                    if not allowed and app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                    if not allowed:
                         self._send_json({
                             "enabled": False,
                             "reason": reason,
@@ -2001,11 +2016,10 @@ def make_handler(app: BaxxUIApp):
                     if name.replace("\\", "/").lstrip("/").lower().startswith("credentials/"):
                         self._send_json({"error": "Use the Vault panel to manage credential entries."}, HTTPStatus.FORBIDDEN)
                         return
-                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
-                        allowed, reason = app.gate.check("obsidian", capability="obsidian_write", detail=name)
-                        if not allowed:
-                            self._send_json({"error": f"Obsidian tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
-                            return
+                    allowed, reason = self._check_ui_gate("obsidian", "obsidian_write", name)
+                    if not allowed:
+                        self._send_json({"error": f"Obsidian tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                        return
                     vault = ObsidianVault(vault_path=app.account_paths.vault_dir)
                     msg = vault.write_note(
                         name, content, append=bool(data.get("append", False))
@@ -2019,11 +2033,10 @@ def make_handler(app: BaxxUIApp):
                     if not name:
                         self._send_json({"error": "Note name is required."}, HTTPStatus.BAD_REQUEST)
                         return
-                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
-                        allowed, reason = app.gate.check("obsidian", capability="obsidian_write", detail=name)
-                        if not allowed:
-                            self._send_json({"error": f"Obsidian tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
-                            return
+                    allowed, reason = self._check_ui_gate("obsidian", "obsidian_write", name)
+                    if not allowed:
+                        self._send_json({"error": f"Obsidian tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                        return
                     vault = ObsidianVault(vault_path=app.account_paths.vault_dir)
                     res = vault.delete_note(name)
                     if not res.get("deleted"):
@@ -2034,11 +2047,10 @@ def make_handler(app: BaxxUIApp):
 
                 if path == "/api/rag/index":
                     from tools.rag import LocalRAG
-                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
-                        allowed, reason = app.gate.check("rag", capability="rag_index", detail="ui")
-                        if not allowed:
-                            self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
-                            return
+                    allowed, reason = self._check_ui_gate("rag", "rag_index", "ui")
+                    if not allowed:
+                        self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                        return
                     rag = LocalRAG(db_path=app.account_paths.rag_db)
                     directory = str(data.get("directory") or "").strip()
                     if directory:
@@ -2063,11 +2075,10 @@ def make_handler(app: BaxxUIApp):
 
                 if path == "/api/rag/delete":
                     from tools.rag import LocalRAG
-                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
-                        allowed, reason = app.gate.check("rag", capability="rag_index", detail="ui-delete")
-                        if not allowed:
-                            self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
-                            return
+                    allowed, reason = self._check_ui_gate("rag", "rag_index", "ui-delete")
+                    if not allowed:
+                        self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                        return
                     source = str(data.get("source") or "").strip()
                     if not source:
                         self._send_json({"error": "Document source/title is required."}, HTTPStatus.BAD_REQUEST)
@@ -2079,11 +2090,10 @@ def make_handler(app: BaxxUIApp):
 
                 if path == "/api/rag/query":
                     from tools.rag import LocalRAG
-                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
-                        allowed, reason = app.gate.check("rag", capability="rag_query", detail="ui")
-                        if not allowed:
-                            self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
-                            return
+                    allowed, reason = self._check_ui_gate("rag", "rag_query", "ui")
+                    if not allowed:
+                        self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                        return
                     rag = LocalRAG(db_path=app.account_paths.rag_db)
                     query = str(data.get("query") or "").strip()
                     if not query:

@@ -293,8 +293,8 @@ class VaultApisBrowserTests(unittest.TestCase):
                         self.assertNotIn("user_note.md", del_note["notes"])
                         self.assertEqual(app.build_live_snapshot()["notes_sig"], sig_before_note)
 
-                        # RAG indexing succeeds cleanly without meta-tensor error and updates live signatures
-                        _post("/api/tools/approve", {"tool": "rag", "policy": "allow"})
+                        # RAG indexing & delete work from explicit UI clicks even while rag_index defaults to 'ask' (no CLI stdin hang),
+                        # while explicit 'deny' still blocks with 403
                         sig_before_rag = app.build_live_snapshot()["rag_sig"]
                         rag_idx = _post("/api/rag/index", {"title": "ui_doc.txt", "text": "Baxx CPU RAG test content."})
                         self.assertEqual(rag_idx["chunks"], 1)
@@ -304,6 +304,12 @@ class VaultApisBrowserTests(unittest.TestCase):
                         self.assertTrue(rag_del["deleted"])
                         self.assertEqual(rag_del["status"]["documents"], 0)
                         self.assertEqual(app.build_live_snapshot()["rag_sig"], sig_before_rag)
+
+                        _post("/api/tools/deny", {"tool": "rag"})
+                        with self.assertRaises(urllib.error.HTTPError) as rag_deny_ctx:
+                            _post("/api/rag/index", {"title": "blocked.txt", "text": "Blocked."})
+                        self.assertEqual(rag_deny_ctx.exception.code, 403)
+                        _post("/api/tools/approve", {"tool": "rag", "policy": "allow"})
                     finally:
                         app._closed.set()
                         app.notify_change()
