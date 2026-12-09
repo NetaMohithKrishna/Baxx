@@ -79,6 +79,13 @@ class VaultApisBrowserTests(unittest.TestCase):
             sec = sv.get_secret_internal("github_login")
             self.assertEqual(sec["secret_fields"]["password"], "SuperSecretPassword_12345")
 
+            rst = sv.reset_vault()
+            self.assertFalse(rst["initialized"])
+            self.assertFalse(rst["unlocked"])
+            self.assertFalse(vfile.exists())
+            idx_after_reset = (obs_dir / "Credentials" / "Index.md").read_text(encoding="utf-8")
+            self.assertNotIn("vault://github_login", idx_after_reset)
+
     def test_web_api_manager_vault_pinning_ssrf_and_quota(self):
         with tempfile.TemporaryDirectory() as tmp:
             ws = Path(tmp)
@@ -277,6 +284,14 @@ class VaultApisBrowserTests(unittest.TestCase):
                         with self.assertRaises(urllib.error.HTTPError) as rev_locked:
                             _post("/api/vault/reveal", {"name": "tavily"})
                         self.assertEqual(rev_locked.exception.code, 403)
+                        with self.assertRaises(urllib.error.HTTPError) as bad_rst:
+                            _post("/api/vault/reset", {"confirm": "wrong"})
+                        self.assertEqual(bad_rst.exception.code, 400)
+                        rst_res = _post("/api/vault/reset", {"confirm": "RESET_VAULT"})
+                        self.assertFalse(rst_res["status"]["initialized"])
+                        reinit = _post("/api/vault/init", {"passphrase": "NewPass!2026"})
+                        self.assertTrue(reinit["status"]["unlocked"])
+                        _post("/api/vault/lock", {})
 
                         # Notes Vault hides Credentials/Index.md and supports instant dynamic add + delete
                         notes_list = _get("/api/notes")

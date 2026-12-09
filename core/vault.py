@@ -246,6 +246,23 @@ class SecretVault:
             self._salt = None
             self._expires_at = 0.0
 
+    def reset_vault(self) -> dict[str, Any]:
+        """Permanently delete the encrypted vault file and reset Credentials/Index.md."""
+        with self._lock:
+            self.lock()
+            self._failed_attempts = 0
+            self._locked_until = 0.0
+            try:
+                self.path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if self.obsidian_dir is not None:
+                try:
+                    self._write_obsidian_index([])
+                except Exception:
+                    pass
+            return self.status()
+
     def change_passphrase(self, old_passphrase: str, new_passphrase: str) -> dict[str, Any]:
         if len(str(new_passphrase or "")) < 6:
             raise ValueError("New master passphrase must be at least 6 characters long.")
@@ -382,16 +399,13 @@ class SecretVault:
             except Exception:
                 pass
 
-    def sync_obsidian_index(self, vault_dir: str | Path | None = None) -> str:
-        """Write a redacted credential handle index into Obsidian (`Credentials/Index.md`)."""
+    def _write_obsidian_index(self, entries: list[dict[str, Any]], vault_dir: str | Path | None = None) -> str:
+        """Write redacted entry metadata into Obsidian (`Credentials/Index.md`)."""
         from tools.obsidian import ObsidianVault
 
         target_dir = Path(vault_dir) if vault_dir else self.obsidian_dir
         if target_dir is None:
             raise ValueError("Obsidian vault directory is not configured.")
-
-        with self._lock:
-            entries = self.list_entries()
 
         lines = [
             "# Encrypted Credentials Index (Redacted Metadata Only)",
@@ -420,3 +434,9 @@ class SecretVault:
 
         ov = ObsidianVault(vault_path=target_dir)
         return ov.write_note("Credentials/Index.md", "\n".join(lines) + "\n", append=False)
+
+    def sync_obsidian_index(self, vault_dir: str | Path | None = None) -> str:
+        """Write a redacted credential handle index into Obsidian (`Credentials/Index.md`)."""
+        with self._lock:
+            entries = self.list_entries()
+        return self._write_obsidian_index(entries, vault_dir=vault_dir)

@@ -2274,6 +2274,14 @@ def make_handler(app: BaxxUIApp):
                     self._send_json({"ok": True, "status": app.secret_vault.status(), "entries": []})
                     return
 
+                if path == "/api/vault/reset":
+                    if str(data.get("confirm") or "").strip() != "RESET_VAULT":
+                        raise ValueError("Reset requires explicit confirmation ('RESET_VAULT').")
+                    st = app.secret_vault.reset_vault()
+                    app.browser_manager._wipe_transient_state()
+                    self._send_json({"ok": True, "status": st, "entries": []})
+                    return
+
                 if path == "/api/vault/entry":
                     name = str(data.get("name") or "").strip()
                     kind = str(data.get("kind") or "secret").strip().lower()

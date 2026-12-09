@@ -241,7 +241,7 @@
   .split-2 { display: grid; gap: 16px; grid-template-columns: minmax(250px, 320px) minmax(0, 1fr); align-items: start; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
-  input[type="text"], input[type="url"], select, textarea {
+  input[type="text"], input[type="url"], input[type="password"], input[type="search"], select, textarea {
     width: 100%; background: var(--bg); color: var(--text);
     border: 1px solid var(--border-strong); border-radius: 10px; padding: 9px 12px;
     font: inherit; font-size: 0.9rem; transition: border-color 0.15s;
@@ -769,10 +769,12 @@
             <div style="min-width:220px; flex:1;">
               <strong id="vault-lock-title">Vault is Locked</strong>
               <div id="vault-lock-hint" class="muted" style="font-size:0.82rem;">Enter your master passphrase to unlock saved passwords, API keys, and browser cookies.</div>
+              <div id="vault-auth-error" style="display:none; color:var(--red); font-size:0.82rem; margin-top:4px;"></div>
             </div>
             <div class="row" style="gap:8px; flex-wrap:wrap;">
               <input id="vault-pass-input" type="password" placeholder="Master passphrase (>=6 chars)" style="width:230px;">
               <button class="btn primary" id="btn-vault-auth" type="button">Unlock</button>
+              <button class="btn danger" id="btn-vault-reset" type="button" style="display:none;" title="Forgot passphrase? Reset secrets.vault.enc and choose a new passphrase">Reset Vault</button>
             </div>
           </div>
 
@@ -3424,6 +3426,10 @@ function renderVaultWorkspace() {
       : "Choose a master passphrase (>=6 chars) to encrypt passwords, API keys, and browser cookies.";
   }
   if (authBtn) authBtn.textContent = st.initialized ? "Unlock" : "Create Vault";
+  const resetBtn = document.getElementById("btn-vault-reset");
+  if (resetBtn) resetBtn.style.display = (st.initialized && !unlocked) ? "" : "none";
+  const errEl = document.getElementById("vault-auth-error");
+  if (errEl && unlocked) { errEl.style.display = "none"; errEl.textContent = ""; }
 
   const bBadge = document.getElementById("browser-profile-badge");
   if (bBadge) {
@@ -3774,7 +3780,15 @@ document.getElementById("btn-vault-cancel-add").addEventListener("click", () => 
 
 async function _submitVaultUnlock() {
   const pwEl = document.getElementById("vault-pass-input");
+  const errEl = document.getElementById("vault-auth-error");
   const pw = pwEl ? pwEl.value : "";
+  if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
+  if (!pw || pw.length < 6) {
+    const msg = "Enter your master passphrase (at least 6 characters).";
+    if (errEl) { errEl.textContent = msg; errEl.style.display = "block"; }
+    toast(msg, "err");
+    return;
+  }
   try {
     const cur = await apiGet("/api/vault");
     const ep = (cur.status && cur.status.initialized) ? "/api/vault/unlock" : "/api/vault/init";
@@ -3782,9 +3796,28 @@ async function _submitVaultUnlock() {
     if (pwEl) pwEl.value = "";
     toast("Vault unlocked.");
     await refreshVaultAndApis();
-  } catch (err) { toast(err.message, "err"); }
+  } catch (err) {
+    const msg = err.message || "Unlock failed.";
+    if (errEl) {
+      errEl.textContent = msg + " (Passphrases are never stored — if forgotten, click Reset Vault to create a new one.)";
+      errEl.style.display = "block";
+    }
+    toast(msg, "err");
+  }
 }
 document.getElementById("btn-vault-auth").addEventListener("click", _submitVaultUnlock);
+document.getElementById("btn-vault-reset").addEventListener("click", async () => {
+  if (!window.confirm("Reset Vault permanently deletes secrets.vault.enc and clears saved vault entries so you can set a new master passphrase. Continue?")) {
+    return;
+  }
+  try {
+    await apiPost("/api/vault/reset", { confirm: "RESET_VAULT" });
+    const errEl = document.getElementById("vault-auth-error");
+    if (errEl) { errEl.style.display = "none"; errEl.textContent = ""; }
+    toast("Vault reset. Enter a new master passphrase (>=6 chars) and click Create Vault.");
+    await refreshVaultAndApis();
+  } catch (err) { toast(err.message, "err"); }
+});
 document.getElementById("vault-pass-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); _submitVaultUnlock(); }
 });
@@ -3852,6 +3885,11 @@ document.getElementById("btn-browser-open").addEventListener("click", async () =
 });
 
 (async () => {
+  connectEventStream();
+  refreshVaultAndApis().catch(() => {});
+  refreshNotes().catch(() => {});
+  refreshReports().catch(() => {});
+  refreshRagDocs().catch(() => {});
   await Promise.allSettled([
     refreshHealthAndSetup(),
     refreshAccounts(),
@@ -3859,11 +3897,6 @@ document.getElementById("btn-browser-open").addEventListener("click", async () =
     refreshCatalog(),
     refreshTools(),
   ]);
-  connectEventStream();
-  refreshNotes().catch(() => {});
-  refreshReports().catch(() => {});
-  refreshVaultAndApis().catch(() => {});
-  setTimeout(() => { refreshRagDocs().catch(() => {}); }, 150);
 })();
 </script>
 </body>

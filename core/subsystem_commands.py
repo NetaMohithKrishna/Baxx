@@ -1469,8 +1469,15 @@ def _cmd_vault(baxx, rest: str):
     elif action == "sync-obsidian":
         res = sv.sync_obsidian_index()
         print(f"  {res} (redacted handles only — zero raw secrets written).")
+    elif action == "reset":
+        confirm = args[0] if args else _prompt_secret("Type RESET_VAULT to permanently delete secrets.vault.enc: ")
+        if confirm != "RESET_VAULT":
+            print("  Cancelled (passphrase vault not deleted).")
+        else:
+            st = sv.reset_vault()
+            print(f"  Vault reset cleanly (initialized={st['initialized']}). Run `/vault init` to set a new passphrase.")
     else:
-        print("Usage: /vault [status|init|unlock|lock|list|add-api|add-login|add-secret|delete|sync-obsidian]")
+        print("Usage: /vault [status|init|unlock|lock|list|add-api|add-login|add-secret|delete|sync-obsidian|reset]")
     print()
 
 
