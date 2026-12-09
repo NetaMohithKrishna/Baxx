@@ -1237,6 +1237,11 @@ def make_handler(app: BaxxUIApp):
                         })
                         return
                     if name:
+                        norm_req = name.replace("\\", "/").lstrip("/").lower()
+                        if norm_req.startswith("credentials/") or norm_req in ("credentials", "index.md"):
+                            if norm_req != "index.md":
+                                self._send_json({"error": "Credential index is protected; manage secrets in the Vault tab."}, HTTPStatus.FORBIDDEN)
+                                return
                         self._send_json({"enabled": True, "name": name, "content": vault.read_note(name)})
                     elif q:
                         self._send_json({"enabled": True, "query": q, "matches": vault.search_notes(q)})
@@ -1557,6 +1562,10 @@ def make_handler(app: BaxxUIApp):
                         mcp_manager=app.mcp,
                         permission_policy=app.pol,
                     )
+                    if tool in optional_caps and app.pol is not None:
+                        for cap in optional_caps[tool]:
+                            app.pol.capabilities[cap] = policy
+                        app.pol.save()
                     app.notify_change()
                     self._send_json(res)
                     return
@@ -1569,6 +1578,11 @@ def make_handler(app: BaxxUIApp):
                         mcp_manager=app.mcp,
                         permission_policy=app.pol,
                     )
+                    if app.pol is not None:
+                        for cap in ("rag_query", "rag_index", "obsidian_read", "obsidian_write", "obsidian_list", "coding_agent"):
+                            if cap.startswith(tool + "_") or (tool == "coding_agent" and cap == "coding_agent"):
+                                app.pol.capabilities[cap] = "deny"
+                        app.pol.save()
                     self._send_json(res)
                     return
 
@@ -1918,6 +1932,9 @@ def make_handler(app: BaxxUIApp):
                     if not name:
                         self._send_json({"error": "Note name is required."}, HTTPStatus.BAD_REQUEST)
                         return
+                    if name.replace("\\", "/").lstrip("/").lower().startswith("credentials/"):
+                        self._send_json({"error": "Use the Vault panel to manage credential entries."}, HTTPStatus.FORBIDDEN)
+                        return
                     if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
                         allowed, reason = app.gate.check("obsidian", capability="obsidian_write", detail=name)
                         if not allowed:
@@ -1927,6 +1944,25 @@ def make_handler(app: BaxxUIApp):
                         name, content, append=bool(data.get("append", False))
                     )
                     self._send_json({"ok": True, "message": msg, "name": name})
+                    return
+
+                if path == "/api/notes/delete":
+                    from tools.obsidian import ObsidianVault
+                    name = str(data.get("name") or "").strip()
+                    if not name:
+                        self._send_json({"error": "Note name is required."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                        allowed, reason = app.gate.check("obsidian", capability="obsidian_write", detail=name)
+                        if not allowed:
+                            self._send_json({"error": f"Obsidian tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                            return
+                    vault = ObsidianVault(vault_path=app.account_paths.vault_dir)
+                    res = vault.delete_note(name)
+                    if not res.get("deleted"):
+                        self._send_json({"error": res.get("error") or "Note not found."}, HTTPStatus.NOT_FOUND)
+                        return
+                    self._send_json({"ok": True, **res, "notes": vault.list_notes()})
                     return
 
                 if path == "/api/rag/index":
@@ -1950,6 +1986,22 @@ def make_handler(app: BaxxUIApp):
                     safe_name = Path(title.replace("\\", "/")).name
                     chunks = rag.index_text(text=text, source=safe_name, title=title)
                     self._send_json({"ok": True, "source": safe_name, "chunks": chunks})
+                    return
+
+                if path == "/api/rag/delete":
+                    from tools.rag import LocalRAG
+                    if app.gate and getattr(app.gate, "mode", "enforce") == "enforce":
+                        allowed, reason = app.gate.check("rag", capability="rag_index", detail="ui-delete")
+                        if not allowed:
+                            self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                            return
+                    source = str(data.get("source") or "").strip()
+                    if not source:
+                        self._send_json({"error": "Document source/title is required."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    rag = LocalRAG(db_path=app.account_paths.rag_db)
+                    deleted = rag.delete_document(source)
+                    self._send_json({"ok": True, "deleted": deleted, "status": rag.status(), "documents": rag.list_documents()})
                     return
 
                 if path == "/api/rag/query":

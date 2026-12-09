@@ -73,7 +73,7 @@ class ObsidianVault:
             safe.append(p)
         return safe
 
-    def list_notes(self, folder: str = "") -> list[str]:
+    def list_notes(self, folder: str = "", *, include_credentials: bool = False) -> list[str]:
         """List markdown notes relative to the vault root."""
         clean = folder.strip()
         if ".." in clean or clean.startswith("~") or "\x00" in clean:
@@ -85,7 +85,13 @@ class ObsidianVault:
             return []
         if not target_dir.exists() or not target_dir.is_dir():
             return []
-        return [str(p.relative_to(self.root)) for p in self._safe_markdown_files(target_dir)]
+        out = []
+        for p in self._safe_markdown_files(target_dir):
+            rel = p.relative_to(self.root)
+            if not include_credentials and rel.parts and rel.parts[0] == "Credentials":
+                continue
+            out.append(str(rel))
+        return out
 
     def read_note(self, name: str) -> str:
         """Read note contents."""
@@ -143,13 +149,16 @@ class ObsidianVault:
         entry = f"\n### {now_time}\n{content.strip()}\n"
         return self.write_note(daily_rel, entry, append=True)
 
-    def search_notes(self, keyword: str) -> list[dict[str, str]]:
+    def search_notes(self, keyword: str, *, include_credentials: bool = False) -> list[dict[str, str]]:
         """Search all notes for a substring or keyword."""
         kw = keyword.lower().strip()
         if not kw:
             return []
         matches = []
         for path in self._safe_markdown_files(self.root):
+            rel = path.relative_to(self.root)
+            if not include_credentials and rel.parts and rel.parts[0] == "Credentials":
+                continue
             try:
                 text = path.read_text(encoding="utf-8")
                 if kw in text.lower():
@@ -159,9 +168,36 @@ class ObsidianVault:
                     end = min(len(text), idx + 80)
                     snippet = text[start:end].replace("\n", " ").strip()
                     matches.append({
-                        "note": str(path.relative_to(self.root)),
+                        "note": str(rel),
                         "snippet": f"...{snippet}...",
                     })
             except OSError:
                 continue
         return matches
+
+    def delete_note(self, name: str) -> dict[str, object]:
+        """Delete a Markdown note safely inside the vault root."""
+        path = self._resolve_note(name)
+        rel = str(path.relative_to(self.root))
+        if rel.startswith("Credentials/"):
+            raise PermissionError("Cannot delete managed encrypted vault metadata via Notes API.")
+        if not path.exists():
+            candidates = [
+                p for p in self._safe_markdown_files(self.root)
+                if p.relative_to(self.root).parts[0] != "Credentials"
+                and (str(p.relative_to(self.root)).lower() == rel.lower() or p.stem.lower() == name.strip().lower())
+            ]
+            if candidates:
+                path = candidates[0]
+                rel = str(path.relative_to(self.root))
+            else:
+                return {"deleted": False, "note": rel, "error": f"Note {name!r} not found in vault."}
+        path.unlink()
+        parent = path.parent
+        while parent != self.root:
+            try:
+                parent.rmdir()
+                parent = parent.parent
+            except OSError:
+                break
+        return {"deleted": True, "note": rel}

@@ -154,10 +154,11 @@ class VaultApisBrowserTests(unittest.TestCase):
             self.assertTrue(st["has_encrypted_session"])
             self.assertEqual(st["cookie_count"], 1)
 
-            # Raw cookie must never leak into Obsidian Index
+            # Raw cookie AND browsing domain must never leak into Obsidian Index
             idx_md = (ws / "vault" / "Credentials" / "Index.md").read_text(encoding="utf-8")
             self.assertIn(BROWSER_STATE_VAULT_KEY, idx_md)
             self.assertNotIn("cookie_secret_xyz", idx_md)
+            self.assertNotIn("github.com", idx_md)
 
             # Captcha detector flags anti-bot gates
             self.assertTrue(bm._has_captcha_gate("Just a moment...", "Verify you are human cf-turnstile"))
@@ -184,6 +185,7 @@ class VaultApisBrowserTests(unittest.TestCase):
                 "BAXX_SECRET_VAULT_FILE": str(ws / "secrets.vault.enc"),
                 "BAXX_WEB_APIS_FILE": str(ws / "web_apis.json"),
                 "BAXX_BROWSER_PROFILE_DIR": str(ws / "browser_profile"),
+                "BAXX_RAG_DB": str(ws / "rag" / "baxx_rag.db"),
                 "BAXX_OBSIDIAN_VAULT": str(ws / "vault"),
                 "BAXX_INTEGRATION_REGISTRY": str(ws / "integrations" / "registry.json"),
                 "BAXX_INTEGRATION_CAPABILITIES": str(ws / "integrations" / "capabilities.json"),
@@ -275,6 +277,26 @@ class VaultApisBrowserTests(unittest.TestCase):
                         with self.assertRaises(urllib.error.HTTPError) as rev_locked:
                             _post("/api/vault/reveal", {"name": "tavily"})
                         self.assertEqual(rev_locked.exception.code, 403)
+
+                        # Notes Vault hides Credentials/Index.md and supports add + delete
+                        notes_list = _get("/api/notes")
+                        self.assertFalse(any("Credentials/" in n for n in notes_list["notes"]))
+                        with self.assertRaises(urllib.error.HTTPError) as cred_ctx:
+                            _get("/api/notes?name=Credentials/Index.md")
+                        self.assertEqual(cred_ctx.exception.code, 403)
+                        _post("/api/notes", {"name": "user_note.md", "content": "Note body", "append": False})
+                        self.assertIn("user_note.md", _get("/api/notes")["notes"])
+                        del_note = _post("/api/notes/delete", {"name": "user_note.md"})
+                        self.assertTrue(del_note["deleted"])
+                        self.assertNotIn("user_note.md", del_note["notes"])
+
+                        # RAG indexing succeeds cleanly without meta-tensor error and supports delete
+                        _post("/api/tools/approve", {"tool": "rag", "policy": "allow"})
+                        rag_idx = _post("/api/rag/index", {"title": "ui_doc.txt", "text": "Baxx CPU RAG test content."})
+                        self.assertEqual(rag_idx["chunks"], 1)
+                        rag_del = _post("/api/rag/delete", {"source": "ui_doc.txt"})
+                        self.assertTrue(rag_del["deleted"])
+                        self.assertEqual(rag_del["status"]["documents"], 0)
                     finally:
                         app._closed.set()
                         app.notify_change()

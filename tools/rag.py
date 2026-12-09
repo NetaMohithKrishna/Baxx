@@ -11,6 +11,7 @@ import array
 import math
 import os
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
@@ -18,6 +19,8 @@ from pathlib import Path
 from core.config import BASE_DIR
 
 DEFAULT_DB_PATH = str(BASE_DIR / "data" / "rag" / "baxx_rag.db")
+_RAG_MODEL_LOCK = threading.Lock()
+_SHARED_RAG_MODEL = None
 
 
 def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
@@ -41,16 +44,25 @@ class LocalRAG:
         self._init_db()
 
     def _get_model(self):
-        if self._model is None:
-            os.environ.setdefault("HF_HUB_OFFLINE", "1")
-            from sentence_transformers import SentenceTransformer
-            try:
-                self._model = SentenceTransformer("all-MiniLM-L6-v2")
-            except RuntimeError as exc:
-                if "out of memory" in str(exc).lower() or "cuda" in str(exc).lower():
-                    self._model = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
-                else:
-                    raise
+        global _SHARED_RAG_MODEL
+        if self._model is not None:
+            return self._model
+        with _RAG_MODEL_LOCK:
+            if _SHARED_RAG_MODEL is None:
+                os.environ.setdefault("HF_HUB_OFFLINE", "1")
+                from sentence_transformers import SentenceTransformer
+
+                want_cuda = os.environ.get("BAXX_RAG_DEVICE", "").strip().lower() == "cuda"
+                device = "cuda" if want_cuda else "cpu"
+                try:
+                    _SHARED_RAG_MODEL = SentenceTransformer(
+                        "all-MiniLM-L6-v2",
+                        device=device,
+                        model_kwargs={"low_cpu_mem_usage": False},
+                    )
+                except (RuntimeError, NotImplementedError, TypeError):
+                    _SHARED_RAG_MODEL = SentenceTransformer("all-MiniLM-L6-v2", device="cpu")
+            self._model = _SHARED_RAG_MODEL
         return self._model
 
     def _init_db(self) -> None:
@@ -246,6 +258,25 @@ class LocalRAG:
             {"source": s, "title": t, "char_count": c, "created_at": ts, "chunks": cnt}
             for s, t, c, ts, cnt in rows
         ]
+
+    def delete_document(self, source: str) -> bool:
+        """Delete an indexed document and its chunks by source identifier."""
+        clean = str(source or "").strip()
+        if not clean:
+            return False
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            rows = conn.execute(
+                "SELECT id FROM documents WHERE source = ? OR title = ?",
+                (clean, clean),
+            ).fetchall()
+            if not rows:
+                return False
+            for (doc_id,) in rows:
+                conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+                conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+            conn.commit()
+        return True
 
     def status(self) -> dict[str, int]:
         """Return counts of indexed documents and chunks."""

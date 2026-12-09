@@ -407,7 +407,11 @@ class SecretVault:
             lines.append("| _(empty)_ | - | - | - | - |")
         else:
             for item in entries:
-                hosts = ", ".join(item["pinned_hosts"]) if item["pinned_hosts"] else "-"
+                if item.get("kind") == "browser_state":
+                    n_hosts = len(item["pinned_hosts"] or [])
+                    hosts = f"({n_hosts} encrypted site(s) in vault)" if n_hosts else "-"
+                else:
+                    hosts = ", ".join(item["pinned_hosts"]) if item["pinned_hosts"] else "-"
                 user = item["username"] or "-"
                 url = item["url"] or "-"
                 lines.append(

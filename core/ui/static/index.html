@@ -596,7 +596,7 @@
         <div id="sub-knowledge-rag" class="subview active">
           <div class="card">
             <h2>Search Indexed Documents</h2>
-            <p class="muted" id="rag-docs-list">Checking indexed documents…</p>
+            <div id="rag-docs-list" class="row" style="gap:6px; margin-bottom:6px; flex-wrap:wrap;">Checking indexed documents…</div>
             <form id="rag-query-form" class="row" style="margin-top:10px;">
               <input id="rag-q" type="text" placeholder="Ask or search across this account's indexed documents…" style="flex:1; min-width:200px;">
               <button class="btn primary" type="submit">Search</button>
@@ -622,7 +622,14 @@
                 <button class="btn" id="btn-note-search" type="button">Find</button>
               </div>
               <div id="notes-list" class="row" style="gap:6px; max-height:240px; overflow-y:auto; align-content:flex-start;"></div>
-              <pre id="note-viewer" class="out" style="display:none; margin-top:10px;"></pre>
+              <div id="note-viewer-bar" class="row" style="display:none; justify-content:space-between; margin-top:10px; gap:8px;">
+                <strong id="note-viewer-title" style="font-size:0.86rem;"></strong>
+                <div class="row" style="gap:6px;">
+                  <button class="btn" id="btn-note-load-editor" type="button">Edit</button>
+                  <button class="btn danger" id="btn-note-delete-active" type="button">Delete Note</button>
+                </div>
+              </div>
+              <pre id="note-viewer" class="out" style="display:none; margin-top:6px;"></pre>
             </div>
             <div class="card">
               <h2>Write or Append Note</h2>
@@ -2632,13 +2639,43 @@ async function refreshRagDocs() {
     document.getElementById("rag-ns-label").textContent = data.active_account_id || "account_1";
     const docs = data.documents || [];
     const box = document.getElementById("rag-docs-list");
+    box.innerHTML = "";
     if (data.enabled === false) {
-      box.textContent = "RAG tool is disabled in this account (" + (data.reason || "general tools only") + "). Enable it in Tools & Store for this account.";
+      const m = document.createElement("span");
+      m.className = "muted";
+      m.textContent = "RAG tool is disabled in this account (" + (data.reason || "general tools only") + "). Enable it in Tools & Store for this account.";
+      box.appendChild(m);
       return;
     }
-    box.textContent = docs.length
-      ? ("Indexed in active account (" + docs.length + "): " + docs.map(d => d.title + " (" + d.chunks + " chunks)").join(", "))
-      : "No documents indexed in this account yet.";
+    if (!docs.length) {
+      const m = document.createElement("span");
+      m.className = "muted";
+      m.textContent = "No documents indexed in this account yet.";
+      box.appendChild(m);
+      return;
+    }
+    docs.forEach(d => {
+      const chip = document.createElement("span");
+      chip.className = "pill";
+      chip.style.gap = "6px";
+      const lbl = document.createElement("span");
+      lbl.textContent = d.title + " (" + d.chunks + " chunks)";
+      const del = document.createElement("button");
+      del.type = "button";
+      del.title = "Delete indexed document";
+      del.textContent = "×";
+      del.style.cssText = "background:transparent; border:0; color:var(--muted); cursor:pointer; font-weight:700; padding:0 2px; line-height:1;";
+      del.onclick = async () => {
+        try {
+          await apiPost("/api/rag/delete", { source: d.source });
+          toast("Deleted indexed document: " + d.title);
+          await refreshRagDocs();
+        } catch (err) { toast(err.message, "err"); }
+      };
+      chip.appendChild(lbl);
+      chip.appendChild(del);
+      box.appendChild(chip);
+    });
   } catch (e) {}
 }
 
@@ -2675,6 +2712,33 @@ document.getElementById("rag-query-form").addEventListener("submit", async (e) =
   } catch (err) { toast(err.message, "err"); }
 });
 
+let _activeNoteName = "";
+let _activeNoteContent = "";
+
+function _setActiveNoteViewer(name, content) {
+  _activeNoteName = name || "";
+  _activeNoteContent = content || "";
+  const bar = document.getElementById("note-viewer-bar");
+  const titleEl = document.getElementById("note-viewer-title");
+  const v = document.getElementById("note-viewer");
+  if (bar) bar.style.display = name ? "flex" : "none";
+  if (titleEl) titleEl.textContent = name || "";
+  if (v) {
+    v.style.display = name ? "block" : "none";
+    v.textContent = content || "";
+  }
+}
+
+async function _deleteNoteByName(name) {
+  if (!name) return;
+  try {
+    await apiPost("/api/notes/delete", { name });
+    toast("Deleted note: " + name);
+    if (_activeNoteName === name) _setActiveNoteViewer("", "");
+    await refreshNotes();
+  } catch (err) { toast(err.message, "err"); }
+}
+
 async function refreshNotes() {
   try {
     const data = await apiGet("/api/notes");
@@ -2695,29 +2759,59 @@ async function refreshNotes() {
       return;
     }
     (data.notes || []).forEach(n => {
+      const wrap = document.createElement("div");
+      wrap.className = "row";
+      wrap.style.gap = "4px";
+      wrap.style.margin = "0 6px 6px 0";
+
       const b = document.createElement("button");
-      b.type = "button"; b.className = "btn"; b.style.margin = "0 6px 6px 0"; b.textContent = n;
+      b.type = "button"; b.className = "btn"; b.textContent = n;
       b.onclick = async () => {
         try {
           const nd = await apiGet("/api/notes?name=" + encodeURIComponent(n));
-          const v = document.getElementById("note-viewer");
-          v.style.display = "block"; v.textContent = nd.content || "";
+          _setActiveNoteViewer(n, nd.content || "");
         } catch (err) { toast(err.message, "err"); }
       };
-      box.appendChild(b);
+
+      const del = document.createElement("button");
+      del.type = "button"; del.className = "btn danger";
+      del.title = "Delete " + n;
+      del.textContent = "×";
+      del.style.padding = "6px 9px";
+      del.onclick = () => _deleteNoteByName(n);
+
+      wrap.appendChild(b);
+      wrap.appendChild(del);
+      box.appendChild(wrap);
     });
   } catch (e) {}
 }
 
+document.getElementById("btn-note-load-editor").addEventListener("click", () => {
+  if (!_activeNoteName) return;
+  document.getElementById("note-name").value = _activeNoteName;
+  document.getElementById("note-content").value = _activeNoteContent;
+  document.getElementById("note-append").checked = false;
+  toast("Loaded " + _activeNoteName + " into editor.");
+});
+document.getElementById("btn-note-delete-active").addEventListener("click", () => {
+  if (_activeNoteName) _deleteNoteByName(_activeNoteName);
+});
+
 document.getElementById("note-save-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
+    const nm = document.getElementById("note-name").value.trim();
     const res = await apiPost("/api/notes", {
-      name: document.getElementById("note-name").value.trim(),
+      name: nm,
       content: document.getElementById("note-content").value,
       append: document.getElementById("note-append").checked,
     });
     toast(res.message || "Note saved.");
+    if (nm) {
+      const nd = await apiGet("/api/notes?name=" + encodeURIComponent(nm));
+      _setActiveNoteViewer(nm, nd.content || "");
+    }
     await refreshNotes();
   } catch (err) { toast(err.message, "err"); }
 });
@@ -2726,6 +2820,10 @@ document.getElementById("btn-note-search").addEventListener("click", async () =>
   try {
     const q = document.getElementById("note-search-q").value.trim();
     const res = await apiGet("/api/notes?q=" + encodeURIComponent(q));
+    _activeNoteName = "";
+    _activeNoteContent = "";
+    const bar = document.getElementById("note-viewer-bar");
+    if (bar) bar.style.display = "none";
     const v = document.getElementById("note-viewer");
     v.style.display = "block";
     v.textContent = (res.matches || []).length
