@@ -167,6 +167,9 @@ class BaxxUIApp:
         self._account_installers: dict[str, RepoInstaller] = {}
         self._account_chats: dict[str, Any] = {}
         self._account_attachments: dict[str, Any] = {}
+        self._account_vaults: dict[str, Any] = {}
+        self._account_web_apis: dict[str, Any] = {}
+        self._account_browsers: dict[str, Any] = {}
         self.csrf_token = secrets.token_urlsafe(24)
         self.remote_enabled = bool(remote_enabled)
         self.remote_token = (
@@ -438,6 +441,16 @@ class BaxxUIApp:
         if self._closed.is_set():
             return
         self._closed.set()
+        if getattr(self.baxx, "secret_vault", None) is not None:
+            try:
+                self.baxx.secret_vault.lock()
+            except Exception:
+                pass
+        for v in self._account_vaults.values():
+            try:
+                v.lock()
+            except Exception:
+                pass
         self.revoke_all_remote_sessions()
         srv = self.httpd
         b = self.baxx
@@ -582,6 +595,45 @@ class BaxxUIApp:
             am = AttachmentManager(attachments_dir=paths.attachments_dir)
             self._account_attachments[paths.account_id] = am
         return am
+
+    @property
+    def secret_vault(self):
+        if getattr(self.baxx, "secret_vault", None) is not None and not self._account_vaults:
+            if getattr(self.baxx, "account_paths", None) == self.account_paths:
+                return self.baxx.secret_vault
+        paths = self.account_paths
+        sv = self._account_vaults.get(paths.account_id)
+        if sv is None:
+            from core.vault import SecretVault
+            sv = SecretVault(path=paths.vault_secrets_file, obsidian_dir=paths.vault_dir)
+            self._account_vaults[paths.account_id] = sv
+        return sv
+
+    @property
+    def web_api_manager(self):
+        if getattr(self.baxx, "web_api_manager", None) is not None and not self._account_web_apis:
+            if getattr(self.baxx, "account_paths", None) == self.account_paths:
+                return self.baxx.web_api_manager
+        paths = self.account_paths
+        wm = self._account_web_apis.get(paths.account_id)
+        if wm is None:
+            from core.apis import WebAPIManager
+            wm = WebAPIManager(path=paths.web_apis_file, secret_vault=self.secret_vault)
+            self._account_web_apis[paths.account_id] = wm
+        return wm
+
+    @property
+    def browser_manager(self):
+        if getattr(self.baxx, "browser_manager", None) is not None and not self._account_browsers:
+            if getattr(self.baxx, "account_paths", None) == self.account_paths:
+                return self.baxx.browser_manager
+        paths = self.account_paths
+        bm = self._account_browsers.get(paths.account_id)
+        if bm is None:
+            from core.browser import BrowserProfileManager
+            bm = BrowserProfileManager(profile_dir=paths.browser_profile_dir, secret_vault=self.secret_vault)
+            self._account_browsers[paths.account_id] = bm
+        return bm
 
     def _serialize_account(self, acct) -> dict[str, Any]:
         d = dict(acct) if isinstance(acct, dict) else asdict(acct)
@@ -1242,6 +1294,21 @@ def make_handler(app: BaxxUIApp):
                         "path": str(rm.path),
                         "reports": rm.list_summaries(limit=50) if summary_only else rm.list_reports(limit=50),
                     })
+                    return
+
+                if path == "/api/vault":
+                    sv = app.secret_vault
+                    st = sv.status()
+                    entries = sv.list_entries() if st["unlocked"] else []
+                    self._send_json({"ok": True, "status": st, "entries": entries})
+                    return
+
+                if path == "/api/web-apis":
+                    self._send_json({"ok": True, "apis": app.web_api_manager.list_apis()})
+                    return
+
+                if path == "/api/browser/status":
+                    self._send_json({"ok": True, "status": app.browser_manager.status()})
                     return
 
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
@@ -1953,6 +2020,95 @@ def make_handler(app: BaxxUIApp):
                     app.request_shutdown()
                     return
 
+                if path == "/api/vault/init":
+                    st = app.secret_vault.init_vault(str(data.get("passphrase") or ""))
+                    self._send_json({"ok": True, "status": st, "entries": app.secret_vault.list_entries()})
+                    return
+
+                if path == "/api/vault/unlock":
+                    st = app.secret_vault.unlock(str(data.get("passphrase") or ""))
+                    self._send_json({"ok": True, "status": st, "entries": app.secret_vault.list_entries()})
+                    return
+
+                if path == "/api/vault/lock":
+                    app.secret_vault.lock()
+                    app.browser_manager._wipe_transient_state()
+                    self._send_json({"ok": True, "status": app.secret_vault.status(), "entries": []})
+                    return
+
+                if path == "/api/vault/entry":
+                    name = str(data.get("name") or "").strip()
+                    kind = str(data.get("kind") or "secret").strip().lower()
+                    url = str(data.get("url") or "").strip()
+                    username = str(data.get("username") or "").strip()
+                    notes = str(data.get("notes") or "").strip()
+                    pinned = data.get("pinned_hosts") if isinstance(data.get("pinned_hosts"), list) else None
+                    secret_fields: dict[str, Any] = {}
+                    if kind == "api_key":
+                        key_val = str(data.get("api_key") or data.get("value") or "").strip()
+                        if not key_val:
+                            raise ValueError("API key value cannot be empty.")
+                        secret_fields = {"api_key": key_val}
+                    elif kind == "login":
+                        pwd = str(data.get("password") or data.get("value") or "")
+                        if not pwd:
+                            raise ValueError("Password cannot be empty.")
+                        secret_fields = {"password": pwd}
+                    else:
+                        val = str(data.get("value") or "")
+                        if not val:
+                            raise ValueError("Secret value cannot be empty.")
+                        secret_fields = {"value": val}
+                    meta = app.secret_vault.set_entry(
+                        name,
+                        kind,
+                        secret_fields,
+                        url=url,
+                        pinned_hosts=pinned,
+                        username=username,
+                        notes=notes,
+                    )
+                    self._send_json({"ok": True, "entry": meta, "entries": app.secret_vault.list_entries()})
+                    return
+
+                if path == "/api/vault/delete":
+                    deleted = app.secret_vault.delete_entry(str(data.get("name") or ""))
+                    self._send_json({"ok": True, "deleted": deleted, "entries": app.secret_vault.list_entries()})
+                    return
+
+                if path == "/api/vault/sync-obsidian":
+                    msg = app.secret_vault.sync_obsidian_index()
+                    self._send_json({"ok": True, "message": msg})
+                    return
+
+                if path == "/api/web-apis/toggle":
+                    res = app.web_api_manager.set_enabled(str(data.get("name") or ""), bool(data.get("enabled", True)))
+                    self._send_json({"ok": True, "api": res})
+                    return
+
+                if path == "/api/web-apis/test":
+                    res = app.web_api_manager.test_api(str(data.get("name") or ""))
+                    self._send_json(res)
+                    return
+
+                if path == "/api/web-apis/register":
+                    res = app.web_api_manager.register_api(
+                        str(data.get("name") or ""),
+                        str(data.get("base_url") or ""),
+                        auth_type=str(data.get("auth_type") or "none"),
+                        auth_param=str(data.get("auth_param") or ""),
+                        vault_entry=str(data.get("vault_entry") or ""),
+                        api_key_env=str(data.get("api_key_env") or ""),
+                        description=str(data.get("description") or ""),
+                    )
+                    self._send_json({"ok": True, "api": res})
+                    return
+
+                if path == "/api/browser/clear":
+                    cleared = app.browser_manager.clear_session()
+                    self._send_json({"ok": True, "cleared": cleared, "status": app.browser_manager.status()})
+                    return
+
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
 
             except PermissionError as exc:
@@ -1961,6 +2117,10 @@ def make_handler(app: BaxxUIApp):
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             except Exception as exc:
                 from core.mcp.client import MCPError
+                from core.vault import VaultAuthError, VaultLockedError
+                if isinstance(exc, (VaultAuthError, VaultLockedError)):
+                    self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+                    return
                 if isinstance(exc, MCPError):
                     self._send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)
                     return

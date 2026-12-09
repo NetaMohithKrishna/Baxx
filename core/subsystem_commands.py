@@ -40,6 +40,9 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/tools":      _cmd_tools,
         "/obsidian":   _cmd_obsidian,
         "/rag":        _cmd_rag,
+        "/vault":      _cmd_vault,
+        "/api":        _cmd_api,
+        "/browser":    _cmd_browser,
         "/mcp":        _cmd_mcp,
         "/ui":            _cmd_ui,
         "/remote":        _cmd_remote,
@@ -1289,5 +1292,215 @@ def _cmd_pack(baxx, rest: str):
     else:
         print()
         print(res["packed"])
+    print()
+
+
+def _prompt_secret(label: str) -> str:
+    import getpass
+    import sys as _sys
+    if _sys.stdin.isatty():
+        return getpass.getpass(label)
+    return input(label)
+
+
+def _get_vault_stack(baxx):
+    sv = getattr(baxx, "secret_vault", None)
+    if sv is None:
+        from core.vault import SecretVault
+        sv = SecretVault()
+        baxx.secret_vault = sv
+    return sv
+
+
+def _cmd_vault(baxx, rest: str):
+    """Manage AES-256-GCM SecretVault & safe Obsidian index (/vault [status|init|unlock|lock|list|add-api|add-login|add-secret|delete|sync-obsidian])."""
+    import shlex
+
+    sv = _get_vault_stack(baxx)
+    tokens = shlex.split(rest or "")
+    action = tokens[0].lower() if tokens else "status"
+    args = tokens[1:]
+
+    print()
+    if action == "status":
+        st = sv.status()
+        print(f"  Vault File   : {st['path']}")
+        print(f"  Initialized  : {st['initialized']}")
+        print(f"  State        : {'UNLOCKED' if st['unlocked'] else 'LOCKED'}")
+        if st["unlocked"]:
+            print(f"  Auto-lock in : {st['ttl_remaining_s']}s")
+        print(f"  Entries      : {st['entries_count']}")
+    elif action == "init":
+        p1 = args[0] if args else _prompt_secret("Create vault master passphrase (>=6 chars): ")
+        if not args:
+            p2 = _prompt_secret("Confirm passphrase: ")
+            if p1 != p2:
+                print("  Passphrases did not match.")
+                print()
+                return
+        st = sv.init_vault(p1)
+        print(f"  Encrypted vault initialized and unlocked ({st['path']}, 0600).")
+    elif action == "unlock":
+        pw = args[0] if args else _prompt_secret("Vault master passphrase: ")
+        st = sv.unlock(pw)
+        print(f"  Vault unlocked ({st['entries_count']} entries, auto-locks in {st['ttl_remaining_s']}s).")
+    elif action == "lock":
+        sv.lock()
+        bm = getattr(baxx, "browser_manager", None)
+        if bm is not None:
+            bm._wipe_transient_state()
+        print("  SecretVault locked and decrypted keys cleared from memory.")
+    elif action == "list":
+        items = sv.list_entries()
+        if not items:
+            print("  No credentials stored in vault yet.")
+        else:
+            print(f"  Vault Entries ({len(items)}, redacted):")
+            for item in items:
+                hosts = ", ".join(item["pinned_hosts"]) if item["pinned_hosts"] else "-"
+                print(f"  • {item['handle']} [{item['kind']}] user={item['username'] or '-'} hosts={hosts}")
+    elif action == "add-api":
+        if len(args) < 2:
+            print("Usage: /vault add-api <name> <url_or_host> [api_key]")
+        else:
+            name, target = args[0], args[1]
+            key = args[2] if len(args) >= 3 else _prompt_secret(f"API key for {name}: ")
+            pinned = [target] if "://" not in target else None
+            url = target if "://" in target else ""
+            meta = sv.set_entry(name, "api_key", {"api_key": key}, url=url, pinned_hosts=pinned)
+            print(f"  Saved encrypted API key {meta['handle']} (hosts: {meta['pinned_hosts']}). Obsidian index synced.")
+    elif action == "add-login":
+        if len(args) < 3:
+            print("Usage: /vault add-login <name> <login_url> <username> [password]")
+        else:
+            name, url, user = args[0], args[1], args[2]
+            pwd = args[3] if len(args) >= 4 else _prompt_secret(f"Password for {user}@{url}: ")
+            meta = sv.set_entry(name, "login", {"password": pwd}, url=url, username=user)
+            print(f"  Saved encrypted login {meta['handle']} for {user}. Obsidian index synced.")
+    elif action == "add-secret":
+        if not args:
+            print("Usage: /vault add-secret <name> [value]")
+        else:
+            val = args[1] if len(args) >= 2 else _prompt_secret(f"Secret value for {args[0]}: ")
+            meta = sv.set_entry(args[0], "secret", {"value": val})
+            print(f"  Saved encrypted secret {meta['handle']}.")
+    elif action == "delete":
+        if not args:
+            print("Usage: /vault delete <name>")
+        else:
+            ok = sv.delete_entry(args[0])
+            print(f"  Deleted {args[0]!r}: {ok}")
+    elif action == "sync-obsidian":
+        res = sv.sync_obsidian_index()
+        print(f"  {res} (redacted handles only — zero raw secrets written).")
+    else:
+        print("Usage: /vault [status|init|unlock|lock|list|add-api|add-login|add-secret|delete|sync-obsidian]")
+    print()
+
+
+def _cmd_api(baxx, rest: str):
+    """Manage brokered Web/Data APIs (/api [list|add|enable|disable|test|call])."""
+    import shlex
+
+    mgr = getattr(baxx, "web_api_manager", None)
+    if mgr is None:
+        from core.apis import WebAPIManager
+        mgr = WebAPIManager(secret_vault=_get_vault_stack(baxx))
+        baxx.web_api_manager = mgr
+
+    tokens = shlex.split(rest or "")
+    action = tokens[0].lower() if tokens else "list"
+    args = tokens[1:]
+
+    print()
+    if action == "list":
+        for a in mgr.list_apis():
+            st = "ON " if a["enabled"] else "OFF"
+            print(f"  [{st}] {a['name']:<14} auth={a['auth_type']:<6} cred={a['credential_source']} quota={a['rpd_used']}/{a['rpd_limit']}")
+    elif action == "enable":
+        if not args:
+            print("Usage: /api enable <name>")
+        else:
+            out = mgr.set_enabled(args[0], True)
+            print(f"  Enabled Web API {out['name']!r} (credential: {out['credential_source']}).")
+    elif action == "disable":
+        if not args:
+            print("Usage: /api disable <name>")
+        else:
+            out = mgr.set_enabled(args[0], False)
+            print(f"  Disabled Web API {out['name']!r}.")
+    elif action == "add":
+        if len(args) < 2:
+            print("Usage: /api add <name> <base_url> [none|bearer|header|query] [vault:<handle>|env:<VAR>] [header_param]")
+        else:
+            name, base_url = args[0], args[1]
+            auth_type = args[2].lower() if len(args) >= 3 else "none"
+            cred_ref = args[3] if len(args) >= 4 else ""
+            param = args[4] if len(args) >= 5 else ""
+            vault_entry = cred_ref.split(":", 1)[1] if cred_ref.startswith("vault:") else ""
+            env_var = cred_ref.split(":", 1)[1] if cred_ref.startswith("env:") else ""
+            out = mgr.register_api(name, base_url, auth_type=auth_type, auth_param=param, vault_entry=vault_entry, api_key_env=env_var)
+            print(f"  Registered Web API {out['name']!r} -> {out['base_url']} (hosts: {out['allowed_hosts']}).")
+    elif action == "test":
+        if not args:
+            print("Usage: /api test <name>")
+        else:
+            res = mgr.test_api(args[0])
+            print(" ", json.dumps(res, indent=2))
+    elif action == "call":
+        if not args:
+            print("Usage: /api call <name> [endpoint_or_query]")
+        else:
+            ep = args[1] if len(args) >= 2 else ""
+            res = mgr.call(args[0], ep)
+            print(" ", json.dumps(res["data"], indent=2, ensure_ascii=False)[:2500])
+    else:
+        print("Usage: /api [list|add|enable|disable|test|call]")
+    print()
+
+
+def _cmd_browser(baxx, rest: str):
+    """Manage dedicated per-account Baxx Browser Profile (/browser [status|login|fetch|vault-login|clear])."""
+    import shlex
+
+    bm = getattr(baxx, "browser_manager", None)
+    if bm is None:
+        from core.browser import BrowserProfileManager
+        bm = BrowserProfileManager(secret_vault=_get_vault_stack(baxx))
+        baxx.browser_manager = bm
+
+    tokens = shlex.split(rest or "")
+    action = tokens[0].lower() if tokens else "status"
+    args = tokens[1:]
+
+    print()
+    if action == "status":
+        st = bm.status()
+        for k, v in st.items():
+            print(f"  {k:<22}: {v}")
+    elif action == "login":
+        url = args[0] if args else "https://github.com"
+        print("  Opening isolated Baxx browser profile for manual sign-in (close tab/window when done)...")
+        res = bm.open_login_session(url)
+        print(" ", res)
+    elif action == "fetch":
+        if not args:
+            print("Usage: /browser fetch <url>")
+        else:
+            res = bm.fetch_rendered(args[0])
+            print(f"  Title: {res.get('title')} | URL: {res.get('url')} | Refs: {len(res.get('refs') or [])}")
+            print()
+            print((res.get("text") or "")[:2000])
+    elif action == "vault-login":
+        if not args:
+            print("Usage: /browser vault-login <vault_entry_name> [url]")
+        else:
+            res = bm.login_with_vault(args[0], args[1] if len(args) >= 2 else None)
+            print(" ", res)
+    elif action == "clear":
+        ok = bm.clear_session()
+        print(f"  Cleared encrypted browser cookies/session: {ok}")
+    else:
+        print("Usage: /browser [status|login|fetch|vault-login|clear]")
     print()
 

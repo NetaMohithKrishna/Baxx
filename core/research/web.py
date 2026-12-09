@@ -83,8 +83,9 @@ class WebSearchProvider:
         "https://github.com/NetaMohithKrishna/Baxx)"
     )
 
-    def __init__(self) -> None:
+    def __init__(self, web_api_manager: Any = None) -> None:
         self.timeout = 6
+        self.web_api_manager = web_api_manager
 
     def _active_text_backends(self) -> tuple[str, ...]:
         installed = _installed_text_engines()
@@ -470,13 +471,21 @@ class WebSearchProvider:
 
         raw_results: list[dict] = []
 
+        if self.web_api_manager is not None and callable(getattr(self.web_api_manager, "search_via_keyed_apis", None)):
+            try:
+                raw_results = list(self.web_api_manager.search_via_keyed_apis(query, max_results=max_results) or [])
+            except Exception as exc:
+                logger.debug("Keyed WebAPIManager search skipped: %s", exc)
+
         now = time.monotonic()
         if _ddgs_failure_count >= _DDGS_FAILURE_THRESHOLD and now >= _ddgs_open_until:
             _ddgs_failure_count = 0
             _ddgs_open_until = 0.0
 
         # Circuit breaker: skip DDGS only during temporary cooldown window
-        if _ddgs_failure_count >= _DDGS_FAILURE_THRESHOLD:
+        if raw_results:
+            pass
+        elif _ddgs_failure_count >= _DDGS_FAILURE_THRESHOLD:
             logger.debug(
                 "DDGS circuit breaker open (%d failures, %.1fs left); "
                 "skipping DDGS for %r",

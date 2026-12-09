@@ -39,9 +39,10 @@ _SENSITIVE_FILENAMES = {
     "registry.json", "capabilities.json", "records.json", "installed_manifest.json",
     ".netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".my.cnf",
     ".bash_history", ".zsh_history", ".bashrc", ".zshrc", ".profile",
+    "secrets.vault.enc", "web_apis.json", "browser_state.json", "cookies",
 }
 
-_SENSITIVE_EXTS = (".pem", ".key", ".p12", ".pfx", ".kdbx", ".jks", ".keystore")
+_SENSITIVE_EXTS = (".pem", ".key", ".p12", ".pfx", ".kdbx", ".jks", ".keystore", ".vault.enc")
 
 _SECRET_PATTERNS = (
     (re.compile(r"\x00"), "null byte detected"),

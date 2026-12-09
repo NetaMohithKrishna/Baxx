@@ -66,9 +66,12 @@ class AccountPaths:
     reports_file: Path
     chats_dir: Path
     attachments_dir: Path
+    vault_secrets_file: Path | None = None
+    web_apis_file: Path | None = None
+    browser_profile_dir: Path | None = None
 
     def to_dict(self) -> dict[str, str]:
-        return {
+        out = {
             "account_id": self.account_id,
             "root": str(self.root),
             "memory_file": str(self.memory_file),
@@ -88,6 +91,13 @@ class AccountPaths:
             "chats_dir": str(self.chats_dir),
             "attachments_dir": str(self.attachments_dir),
         }
+        if self.vault_secrets_file is not None:
+            out["vault_secrets_file"] = str(self.vault_secrets_file)
+        if self.web_apis_file is not None:
+            out["web_apis_file"] = str(self.web_apis_file)
+        if self.browser_profile_dir is not None:
+            out["browser_profile_dir"] = str(self.browser_profile_dir)
+        return out
 
 
 @dataclass
@@ -230,6 +240,9 @@ class AccountManager:
                 reports_file=BASE_DIR / "data" / "reports.jsonl",
                 chats_dir=BASE_DIR / "data" / "chats",
                 attachments_dir=BASE_DIR / "data" / "attachments",
+                vault_secrets_file=BASE_DIR / "data" / "secrets.vault.enc",
+                web_apis_file=BASE_DIR / "data" / "web_apis.json",
+                browser_profile_dir=BASE_DIR / "data" / "browser_profile",
             )
 
         root = self.accounts_root / aid
@@ -252,6 +265,9 @@ class AccountManager:
             reports_file=root / "reports.jsonl",
             chats_dir=root / "chats",
             attachments_dir=root / "attachments",
+            vault_secrets_file=root / "secrets.vault.enc",
+            web_apis_file=root / "web_apis.json",
+            browser_profile_dir=root / "browser_profile",
         )
 
     def _ensure_all_storages(self) -> None:
@@ -272,6 +288,11 @@ class AccountManager:
             paths.registry_file.parent,
             paths.activation_records_file.parent,
             paths.mcp_servers_file.parent,
+            *(
+                (paths.browser_profile_dir,)
+                if paths.browser_profile_dir is not None
+                else ()
+            ),
         ):
             d.mkdir(parents=True, exist_ok=True)
             try:

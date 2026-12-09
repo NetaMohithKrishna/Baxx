@@ -138,6 +138,11 @@ class Baxx:
         from core.resources.manager import ResourceManager
         from core.resources.registry import ResourceRegistry
 
+        if getattr(self, "secret_vault", None) is not None:
+            try:
+                self.secret_vault.lock()
+            except Exception:
+                pass
         if getattr(self, "mcp_manager", None) is not None:
             try:
                 self.mcp_manager.close_all()
@@ -222,6 +227,29 @@ class Baxx:
         )
         self.chat_store = ChatStore(chats_dir=chats_path)
         self.chat_store.get_active_chat()
+
+        from core.vault import SecretVault
+        from core.apis import WebAPIManager
+        from core.browser import BrowserProfileManager
+
+        vault_path = (
+            Path(os.environ["BAXX_SECRET_VAULT_FILE"])
+            if (acct.id == "account_1" and os.environ.get("BAXX_SECRET_VAULT_FILE"))
+            else paths.vault_secrets_file
+        )
+        web_apis_path = (
+            Path(os.environ["BAXX_WEB_APIS_FILE"])
+            if (acct.id == "account_1" and os.environ.get("BAXX_WEB_APIS_FILE"))
+            else paths.web_apis_file
+        )
+        browser_dir = (
+            Path(os.environ["BAXX_BROWSER_PROFILE_DIR"])
+            if (acct.id == "account_1" and os.environ.get("BAXX_BROWSER_PROFILE_DIR"))
+            else paths.browser_profile_dir
+        )
+        self.secret_vault = SecretVault(path=vault_path, obsidian_dir=paths.vault_dir)
+        self.web_api_manager = WebAPIManager(path=web_apis_path, secret_vault=self.secret_vault)
+        self.browser_manager = BrowserProfileManager(profile_dir=browser_dir, secret_vault=self.secret_vault)
         return acct
 
     def sync_conversation_from_chat(self, messages: list[dict] | None = None) -> None:
@@ -398,7 +426,11 @@ class Baxx:
     def _get_research_manager(self):
         if self._research_manager is None:
             from core.research.manager import ResearchManager
-            self._research_manager = ResearchManager()
+            rm = ResearchManager()
+            rm.web.web_api_manager = getattr(self, "web_api_manager", None)
+            if hasattr(rm, "hybrid") and hasattr(rm.hybrid, "search"):
+                rm.hybrid.search.web_api_manager = getattr(self, "web_api_manager", None)
+            self._research_manager = rm
         return self._research_manager
 
     def _get_deep_research_manager(self):
@@ -622,7 +654,7 @@ class Baxx:
                 "/help", "/status", "/ui", "/remote", "/models", "/agents",
                 "/tools", "/mcp", "/chats", "/conversations", "/account",
                 "/report", "/usage", "/privacy", "/persona", "/obsidian",
-                "/rag", "/research", "/plan", "/pack", "/memory", "/remember",
+                "/rag", "/vault", "/api", "/browser", "/research", "/plan", "/pack", "/memory", "/remember",
                 "/forget", "/clear", "/clear-short", "/clear-memory",
                 "/providers", "/chains", "/subsystems", "/resources",
                 "/exit", "/quit",
@@ -2750,6 +2782,9 @@ Execution & Planning:
 Knowledge & Notes:
   /obsidian [list|read|write|daily|search]  Obsidian markdown vault manager
   /rag [status|index|query]                 Local vector RAG & document database
+  /vault [status|init|unlock|lock|list|add-api|add-login|delete|sync-obsidian]  AES-GCM credential vault
+  /api [list|add|enable|disable|test|call]  Managed external Web APIs (free + vault-backed keys)
+  /browser [status|login|fetch|clear]       Isolated Baxx browser profile (vault-encrypted cookies)
 
 Integrations & Management:
   /mcp [list|add|add-http|import|connect|approve|deny|tools|call|remove]  External MCP tools
@@ -2781,6 +2816,11 @@ Lifecycle:
 
     def shutdown(self):
 
+        if getattr(self, "secret_vault", None) is not None:
+            try:
+                self.secret_vault.lock()
+            except Exception:
+                pass
         self._close_ui_server(quiet=True)
 
         try:

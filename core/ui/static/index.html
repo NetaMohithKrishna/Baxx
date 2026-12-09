@@ -761,6 +761,39 @@
         </div>
         <div class="card">
           <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+            <h2 style="margin:0;">Authenticated Vault, Web APIs &amp; Browser Profile</h2>
+            <span id="vault-state-badge" class="pill warn">Locked</span>
+          </div>
+          <p class="muted">Secrets stay AES-256-GCM encrypted in <code>secrets.vault.enc</code> (never written raw to Obsidian). Obsidian receives only redacted handles in <code>Credentials/Index.md</code>.</p>
+          <div class="row" style="margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+            <input id="vault-pass-input" type="password" placeholder="Master vault passphrase (>=6 chars)" style="max-width:260px;">
+            <button class="btn primary" id="btn-vault-auth" type="button">Unlock / Init Vault</button>
+            <button class="btn" id="btn-vault-lock" type="button">Lock Vault</button>
+            <button class="btn" id="btn-vault-sync-obs" type="button">Sync Obsidian Index</button>
+          </div>
+          <form id="vault-entry-form" class="row" style="margin-bottom:12px; gap:8px; flex-wrap:wrap; display:none;">
+            <input id="ve-name" type="text" placeholder="Handle (e.g. brave_search or github_login)" style="max-width:190px;" required>
+            <select id="ve-kind" style="width:auto;">
+              <option value="api_key">api_key</option>
+              <option value="login">login</option>
+              <option value="secret">secret</option>
+            </select>
+            <input id="ve-url" type="text" placeholder="Pinned URL or host" style="max-width:200px;">
+            <input id="ve-user" type="text" placeholder="Username (for login)" style="max-width:150px;">
+            <input id="ve-secret" type="password" placeholder="API key / password / secret" style="max-width:210px;" required>
+            <button class="btn good" type="submit">Save Encrypted Entry</button>
+          </form>
+          <div id="vault-entries-list" style="display:grid; gap:6px; margin-bottom:12px;"></div>
+          <div style="border-top:1px solid var(--border); padding-top:10px; margin-top:6px;">
+            <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+              <strong>Managed Web APIs</strong>
+              <span id="browser-profile-badge" class="pill">Browser: Checking…</span>
+            </div>
+            <div id="web-apis-list" style="display:grid; gap:6px;"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:8px;">
             <h2 style="margin:0;">Debug Reports (<span id="reports-count">0</span>)</h2>
             <div class="row">
               <button class="btn" id="btn-refresh-reports" type="button">Refresh</button>
@@ -1107,6 +1140,7 @@ async function onAccountSwitched() {
     refreshNotes(),
     refreshRagDocs(),
     refreshReports(),
+    refreshVaultAndApis(),
     refreshChats({ loadMessages: true, askSessionChoice: true }),
   ]);
 }
@@ -3148,6 +3182,124 @@ document.getElementById("btn-clear-reports").addEventListener("click", async () 
   } catch (err) { toast(err.message, "err"); }
 });
 
+async function refreshVaultAndApis() {
+  try {
+    const [vRes, aRes, bRes] = await Promise.all([
+      apiGet("/api/vault"),
+      apiGet("/api/web-apis"),
+      apiGet("/api/browser/status"),
+    ]);
+    const st = vRes.status || {};
+    const badge = document.getElementById("vault-state-badge");
+    const authBtn = document.getElementById("btn-vault-auth");
+    const entryForm = document.getElementById("vault-entry-form");
+    if (badge) {
+      badge.textContent = !st.initialized ? "Not Initialized" : (st.unlocked ? ("Unlocked (" + (st.entries_count || 0) + ")") : ("Locked (" + (st.entries_count || 0) + ")"));
+      badge.className = st.unlocked ? "pill ok" : "pill warn";
+    }
+    if (authBtn) authBtn.textContent = st.initialized ? "Unlock Vault" : "Initialize Vault";
+    if (entryForm) entryForm.style.display = st.unlocked ? "flex" : "none";
+
+    const vBox = document.getElementById("vault-entries-list");
+    if (vBox) {
+      vBox.innerHTML = "";
+      (vRes.entries || []).forEach(item => {
+        const row = document.createElement("div");
+        row.className = "cap-item";
+        row.style.display = "flex"; row.style.justifyContent = "space-between"; row.style.alignItems = "center";
+        const info = document.createElement("span");
+        info.textContent = item.handle + " [" + item.kind + "]" + (item.username ? (" • user: " + item.username) : "") + ((item.pinned_hosts && item.pinned_hosts.length) ? (" • hosts: " + item.pinned_hosts.join(", ")) : "");
+        const del = document.createElement("button");
+        del.type = "button"; del.className = "btn danger"; del.textContent = "Delete";
+        del.onclick = async () => {
+          try { await apiPost("/api/vault/delete", { name: item.name }); await refreshVaultAndApis(); }
+          catch (err) { toast(err.message, "err"); }
+        };
+        row.appendChild(info); row.appendChild(del);
+        vBox.appendChild(row);
+      });
+    }
+
+    const bSt = bRes.status || {};
+    const bBadge = document.getElementById("browser-profile-badge");
+    if (bBadge) {
+      bBadge.textContent = "Browser: " + (bSt.ready ? "Chromium Ready" : "Not Installed") + (bSt.has_encrypted_session ? (" • " + (bSt.cookie_count || 0) + " cookies (vault)") : "");
+      bBadge.className = bSt.ready ? "pill ok" : "pill warn";
+    }
+
+    const aBox = document.getElementById("web-apis-list");
+    if (aBox) {
+      aBox.innerHTML = "";
+      (aRes.apis || []).forEach(api => {
+        const card = document.createElement("div");
+        card.className = "cap-item";
+        card.style.display = "flex"; card.style.justifyContent = "space-between"; card.style.alignItems = "center"; card.style.gap = "8px"; card.style.flexWrap = "wrap";
+        const left = document.createElement("div");
+        const nm = document.createElement("strong"); nm.textContent = api.name + " ";
+        const meta = document.createElement("span"); meta.className = "muted";
+        meta.textContent = "(" + api.auth_type + " • " + api.credential_source + " • " + api.rpd_used + "/" + api.rpd_limit + " rpd)";
+        left.appendChild(nm); left.appendChild(meta);
+        const btns = document.createElement("div"); btns.className = "row";
+        const tog = document.createElement("button");
+        tog.type = "button"; tog.className = api.enabled ? "btn good" : "btn";
+        tog.textContent = api.enabled ? "Enabled" : "Disabled";
+        tog.onclick = async () => {
+          try { await apiPost("/api/web-apis/toggle", { name: api.name, enabled: !api.enabled }); await refreshVaultAndApis(); }
+          catch (err) { toast(err.message, "err"); }
+        };
+        const tst = document.createElement("button");
+        tst.type = "button"; tst.className = "btn"; tst.textContent = "Test";
+        tst.onclick = async () => {
+          tst.disabled = true;
+          try {
+            const tr = await apiPost("/api/web-apis/test", { name: api.name });
+            toast(tr.ok ? (api.name + " reachable (HTTP " + tr.status + ")") : (api.name + ": " + (tr.error || "failed")), tr.ok ? "ok" : "err");
+          } catch (err) { toast(err.message, "err"); }
+          finally { tst.disabled = false; }
+        };
+        btns.appendChild(tog); btns.appendChild(tst);
+        card.appendChild(left); card.appendChild(btns);
+        aBox.appendChild(card);
+      });
+    }
+  } catch (e) {}
+}
+
+document.getElementById("btn-vault-auth").addEventListener("click", async () => {
+  const pw = document.getElementById("vault-pass-input").value;
+  try {
+    const cur = await apiGet("/api/vault");
+    const ep = (cur.status && cur.status.initialized) ? "/api/vault/unlock" : "/api/vault/init";
+    await apiPost(ep, { passphrase: pw });
+    document.getElementById("vault-pass-input").value = "";
+    toast("SecretVault unlocked.");
+    await refreshVaultAndApis();
+  } catch (err) { toast(err.message, "err"); }
+});
+document.getElementById("btn-vault-lock").addEventListener("click", async () => {
+  try { await apiPost("/api/vault/lock", {}); toast("SecretVault locked."); await refreshVaultAndApis(); }
+  catch (err) { toast(err.message, "err"); }
+});
+document.getElementById("btn-vault-sync-obs").addEventListener("click", async () => {
+  try { const res = await apiPost("/api/vault/sync-obsidian", {}); toast(res.message || "Synced Obsidian index."); refreshNotes().catch(() => {}); }
+  catch (err) { toast(err.message, "err"); }
+});
+document.getElementById("vault-entry-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    await apiPost("/api/vault/entry", {
+      name: document.getElementById("ve-name").value.trim(),
+      kind: document.getElementById("ve-kind").value,
+      url: document.getElementById("ve-url").value.trim(),
+      username: document.getElementById("ve-user").value.trim(),
+      value: document.getElementById("ve-secret").value,
+    });
+    document.getElementById("ve-secret").value = "";
+    toast("Saved encrypted vault entry & updated Obsidian index.");
+    await refreshVaultAndApis();
+  } catch (err) { toast(err.message, "err"); }
+});
+
 (async () => {
   await Promise.allSettled([
     refreshHealthAndSetup(),
@@ -3159,6 +3311,7 @@ document.getElementById("btn-clear-reports").addEventListener("click", async () 
   connectEventStream();
   refreshNotes().catch(() => {});
   refreshReports().catch(() => {});
+  refreshVaultAndApis().catch(() => {});
   setTimeout(() => { refreshRagDocs().catch(() => {}); }, 150);
 })();
 </script>
