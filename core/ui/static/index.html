@@ -591,7 +591,6 @@
         <div class="subtabs" data-subtabs="knowledge">
           <button type="button" class="subtab-btn active" data-subtab="rag">Documents (RAG)</button>
           <button type="button" class="subtab-btn" data-subtab="notes">Notes Vault</button>
-          <button type="button" class="subtab-btn" data-subtab="research">Web Research</button>
         </div>
 
         <div id="sub-knowledge-rag" class="subview active">
@@ -622,7 +621,7 @@
                 <input id="note-search-q" type="text" placeholder="Search notes…" style="flex:1;">
                 <button class="btn" id="btn-note-search" type="button">Find</button>
               </div>
-              <div id="notes-list" class="row" style="gap:6px;"></div>
+              <div id="notes-list" class="row" style="gap:6px; max-height:240px; overflow-y:auto; align-content:flex-start;"></div>
               <pre id="note-viewer" class="out" style="display:none; margin-top:10px;"></pre>
             </div>
             <div class="card">
@@ -636,19 +635,6 @@
                 </div>
               </form>
             </div>
-          </div>
-        </div>
-
-        <div id="sub-knowledge-research" class="subview">
-          <div class="card">
-            <h2>Web Research</h2>
-            <p class="muted">Gather and summarize live web sources with citations when enabled for this account.</p>
-            <form id="research-form" class="row" style="margin-top:10px;">
-              <input id="research-q" type="text" placeholder="What would you like Baxx to research online?" style="flex:1; min-width:200px;">
-              <label class="muted"><input id="research-deep" type="checkbox"> Deep research</label>
-              <button class="btn primary" type="submit">Run Research</button>
-            </form>
-            <div id="research-out" style="margin-top:14px;"></div>
           </div>
         </div>
       </section>
@@ -858,6 +844,7 @@ let lastEventSeq = -1;
 let lastReportsCount = -1;
 let lastToolsFilter = "";
 let cachedTools = [];
+let cachedCatalogData = null;
 let chatHistory = [];
 let activeChatId = "";
 let cachedChatsView = null;
@@ -2747,55 +2734,6 @@ document.getElementById("btn-note-search").addEventListener("click", async () =>
   } catch (err) { toast(err.message, "err"); }
 });
 
-document.getElementById("research-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const q = document.getElementById("research-q").value.trim();
-  if (!q) return;
-  const out = document.getElementById("research-out");
-  out.innerHTML = "";
-  const spin = document.createElement("div"); spin.className = "thinking-dots";
-  spin.innerHTML = "<span></span><span></span><span></span>";
-  const lbl = document.createElement("span"); lbl.style.marginLeft = "8px";
-  lbl.textContent = "Searching live web & verifying sources…";
-  spin.appendChild(lbl); out.appendChild(spin);
-  try {
-    const res = await apiPost("/api/research", {
-      query: q,
-      deep: document.getElementById("research-deep").checked,
-    });
-    out.innerHTML = "";
-    const panel = document.createElement("div"); panel.className = "msg baxx"; panel.style.maxWidth = "100%";
-    const head = document.createElement("div"); head.className = "msg-head";
-    const title = document.createElement("span"); title.className = "msg-role"; title.textContent = "Grounded Research Summary";
-    head.appendChild(title); head.appendChild(makeCopyButton(() => res.answer || "", "Copy answer"));
-    panel.appendChild(head); panel.appendChild(renderMarkdownSafe(res.answer || "(no answer)"));
-    out.appendChild(panel);
-
-    const srcs = (res.sources || []).filter(s => s.url && /^https?:\/\//i.test(s.url));
-    if (srcs.length) {
-      const grid = document.createElement("div"); grid.className = "source-grid";
-      srcs.forEach((s, idx) => {
-        const a = document.createElement("a"); a.className = "source-card";
-        a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer";
-        const top = document.createElement("div"); top.className = "muted"; top.style.fontSize = "0.75rem";
-        try { top.textContent = "S" + (idx + 1) + " • " + new URL(s.url).hostname; }
-        catch (err) { top.textContent = "S" + (idx + 1); }
-        const st = document.createElement("strong");
-        st.style.display = "block"; st.style.fontSize = "0.86rem"; st.style.marginTop = "2px";
-        st.textContent = s.title || s.url;
-        a.appendChild(top); a.appendChild(st);
-        if (s.snippet) {
-          const sn = document.createElement("div"); sn.className = "muted"; sn.style.fontSize = "0.78rem";
-          sn.style.marginTop = "4px"; sn.textContent = s.snippet.slice(0, 120);
-          a.appendChild(sn);
-        }
-        grid.appendChild(a);
-      });
-      out.appendChild(grid);
-    }
-  } catch (err) { out.textContent = "Error: " + err.message; }
-});
-
 function renderProposal(prop) {
   currentProposal = prop;
   const card = document.getElementById("proposal-card");
@@ -2857,15 +2795,16 @@ function renderProposal(prop) {
   btns.appendChild(installBtn); btns.appendChild(cancelBtn); card.appendChild(btns);
 }
 
-async function refreshCatalog() {
-  const q = document.getElementById("catalog-search").value.trim();
-  const cat = document.getElementById("catalog-cat").value;
-  const data = await apiGet("/api/catalog?q=" + encodeURIComponent(q) + "&category=" + encodeURIComponent(cat));
+function renderCatalogData(data) {
+  if (!data) return;
+  const installedSet = new Set((cachedTools || []).map(t => String(t.name || "").toLowerCase()));
 
   const packGrid = document.getElementById("mcp-pack-grid");
   if (packGrid) {
     packGrid.innerHTML = "";
     (data.packs || []).forEach(pack => {
+      const mcpKey = ("mcp:" + (pack.name || "")).toLowerCase();
+      const isInstalled = installedSet.has(mcpKey) || installedSet.has(String(pack.id || "").toLowerCase());
       const card = document.createElement("div"); card.className = "cap-item";
       const h = document.createElement("strong"); h.textContent = (pack.title || pack.name) + " [mcp:" + pack.name + "]";
       const b = document.createElement("span"); b.className = tierBadgeClass(pack.trust_tier); b.style.marginLeft = "8px";
@@ -2873,31 +2812,52 @@ async function refreshCatalog() {
       const d = document.createElement("p"); d.className = "muted"; d.textContent = pack.description;
       const toolsLine = document.createElement("p"); toolsLine.className = "muted"; toolsLine.style.fontSize = "0.78rem";
       toolsLine.textContent = "Tools: " + ((pack.tools_preview || []).join(", ") || "discovered on connect");
-      const btn = document.createElement("button"); btn.type = "button"; btn.className = "btn primary"; btn.textContent = "Add MCP (Locked)";
-      btn.onclick = async () => {
-        btn.disabled = true; btn.textContent = "Adding…";
-        try {
-          const res = await apiPost("/api/catalog/install-mcp", { pack_id: pack.id });
-          toast("Added " + res.tool + " (locked by default). Configure it under Installed & Permissions.");
-          await refreshTools();
-          activateSubtab("tools", "installed");
-        } catch (err) { toast(err.message, "err"); }
-        finally { btn.disabled = false; btn.textContent = "Add MCP (Locked)"; }
-      };
-      card.appendChild(h); card.appendChild(b); card.appendChild(d); card.appendChild(toolsLine); card.appendChild(btn);
+
+      card.appendChild(h); card.appendChild(b);
+      if (isInstalled) {
+        const inst = document.createElement("span"); inst.className = "pill ok"; inst.style.marginLeft = "6px"; inst.textContent = "Installed";
+        card.appendChild(inst);
+      }
+      card.appendChild(d); card.appendChild(toolsLine);
+
+      const btn = document.createElement("button"); btn.type = "button";
+      if (isInstalled) {
+        btn.className = "btn";
+        btn.textContent = "Manage in Installed";
+        btn.onclick = () => activateSubtab("tools", "installed");
+      } else {
+        btn.className = "btn primary";
+        btn.textContent = "Add MCP";
+        btn.onclick = async () => {
+          btn.disabled = true; btn.textContent = "Adding…";
+          try {
+            const res = await apiPost("/api/catalog/install-mcp", { pack_id: pack.id });
+            toast("Added " + res.tool + ". Set permissions under Installed & Permissions.");
+            await refreshTools();
+            activateSubtab("tools", "installed");
+          } catch (err) { toast(err.message, "err"); }
+          finally { btn.disabled = false; btn.textContent = "Add MCP"; }
+        };
+      }
+      card.appendChild(btn);
       packGrid.appendChild(card);
     });
   }
 
   const grid = document.getElementById("catalog-grid");
+  if (!grid) return;
   grid.innerHTML = "";
   (data.entries || []).forEach(item => {
+    const idLow = String(item.id || "").toLowerCase();
+    const nmLow = String(item.name || "").toLowerCase();
+    const isInstalled = installedSet.has(idLow) || installedSet.has("mcp:" + idLow) || installedSet.has(nmLow) || (nmLow === "art" && installedSet.has("mcp:ascii_art"));
     const card = document.createElement("div"); card.className = "cap-item";
     const h = document.createElement("strong"); h.textContent = item.name + " [" + item.category + "]";
     const b = document.createElement("span"); b.className = tierBadgeClass(item.trust_tier); b.style.marginLeft = "8px";
     b.textContent = item.trust_label || (item.trust_tier === "network" ? "Needs Internet Access" : "Offline & Read-Only");
     const d = document.createElement("p"); d.className = "muted"; d.textContent = item.description;
-    const btn = document.createElement("button"); btn.type = "button"; btn.className = "btn primary"; btn.textContent = "Fetch & Review";
+    const btn = document.createElement("button"); btn.type = "button"; btn.className = isInstalled ? "btn" : "btn primary";
+    btn.textContent = isInstalled ? "Installed • Inspect" : "Fetch & Review";
     btn.onclick = async () => {
       btn.disabled = true; btn.textContent = "Fetching…";
       try {
@@ -2905,11 +2865,23 @@ async function refreshCatalog() {
         renderProposal(res.proposal);
         document.getElementById("proposal-card").scrollIntoView({ behavior: "smooth" });
       } catch (err) { toast(err.message, "err"); }
-      finally { btn.disabled = false; btn.textContent = "Fetch & Review"; }
+      finally { btn.disabled = false; btn.textContent = isInstalled ? "Installed • Inspect" : "Fetch & Review"; }
     };
-    card.appendChild(h); card.appendChild(b); card.appendChild(d); card.appendChild(btn);
+    card.appendChild(h); card.appendChild(b);
+    if (isInstalled) {
+      const inst = document.createElement("span"); inst.className = "pill ok"; inst.style.marginLeft = "6px"; inst.textContent = "Installed";
+      card.appendChild(inst);
+    }
+    card.appendChild(d); card.appendChild(btn);
     grid.appendChild(card);
   });
+}
+
+async function refreshCatalog() {
+  const q = document.getElementById("catalog-search").value.trim();
+  const cat = document.getElementById("catalog-cat").value;
+  cachedCatalogData = await apiGet("/api/catalog?q=" + encodeURIComponent(q) + "&category=" + encodeURIComponent(cat));
+  renderCatalogData(cachedCatalogData);
 }
 
 document.getElementById("catalog-search").addEventListener("input", () => { refreshCatalog(); });
@@ -3054,6 +3026,7 @@ async function refreshTools() {
   const data = await apiGet("/api/tools");
   cachedTools = data.tools || [];
   renderInstalledTools(cachedTools);
+  if (cachedCatalogData) renderCatalogData(cachedCatalogData);
   try {
     const aud = await apiGet("/api/audit");
     renderAuditTail(aud.events || []);
