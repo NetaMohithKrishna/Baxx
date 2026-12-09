@@ -1002,6 +1002,86 @@ class ParallelCodingWorkerTests(unittest.TestCase):
         self.assertTrue(out_s.closed)
         self.assertTrue(err_s.closed)
 
+    def test_agy_style_cli_flags_print_json_subcommands_and_validation(self):
+        import io
+        import json
+        import subprocess
+        from contextlib import redirect_stdout
+        from baxx import Baxx, main
+
+        launcher = Path(__file__).resolve().parent.parent / "scripts" / "baxx-run"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+            }
+            with patch.dict(os.environ, env, clear=False):
+                # 1. -p / --print text mode (clean single reply, no noisy banners)
+                out_text = io.StringIO()
+                with redirect_stdout(out_text):
+                    main(["-p", "25 * 4"])
+                self.assertEqual(out_text.getvalue().strip(), "100")
+
+                # 2. -p --output-format json mode
+                out_json = io.StringIO()
+                with redirect_stdout(out_json):
+                    main(["-p", "10 + 5", "--output-format", "json"])
+                parsed = json.loads(out_json.getvalue())
+                self.assertTrue(parsed["ok"])
+                self.assertEqual(parsed["route"], "calculation")
+                self.assertEqual(parsed["reply"], "15")
+
+                # 3. -p --output-format stream-json NDJSON mode
+                out_stream = io.StringIO()
+                with redirect_stdout(out_stream):
+                    main(["-p", "what is the square root of 81", "--output-format", "stream-json"])
+                nd_lines = [json.loads(ln) for ln in out_stream.getvalue().strip().splitlines()]
+                self.assertEqual(nd_lines[0]["type"], "init")
+                self.assertEqual(nd_lines[-1]["type"], "result")
+                self.assertIn("9", str(nd_lines[-1]["reply"]))
+
+                # 4. Subcommands: models, agents, conversations, usage, install (temp dir)
+                sub_buf = io.StringIO()
+                with redirect_stdout(sub_buf):
+                    main(["models"])
+                    main(["agents"])
+                    main(["conversations", "list"])
+                    main(["usage", "list"])
+                    main(["install", str(ws / "bin")])
+                sub_txt = sub_buf.getvalue()
+                self.assertIn("BAXX MODELS & ENGINE", sub_txt)
+                self.assertIn("BAXX CODING AGENTS", sub_txt)
+                self.assertIn("Recent Chats", sub_txt)
+                self.assertTrue((ws / "bin" / "baxx").is_symlink())
+
+                # 5. -c / -i / --remote-control forwarded cleanly to Baxx.start
+                with patch.object(Baxx, "start") as mock_start:
+                    main(["-c", "-i", "2 + 2", "--remote-control"])
+                mock_start.assert_called_once()
+                kw = mock_start.call_args.kwargs
+                self.assertEqual(kw["startup_mode"], "continue")
+                self.assertEqual(kw["initial_prompt"], "2 + 2")
+                self.assertTrue(kw["remote_control"])
+
+                # 6. Unknown flag or bare gibberish word exits 2
+                with self.assertRaises(SystemExit) as ctx1:
+                    main(["--unknown-flag-xyz"])
+                self.assertEqual(ctx1.exception.code, 2)
+                with self.assertRaises(SystemExit) as ctx2:
+                    main(["fdsfas"])
+                self.assertEqual(ctx2.exception.code, 2)
+
+        # 7. bash launcher validates help and rejects unknown words cleanly
+        res_bad = subprocess.run(["bash", str(launcher), "fdsfas"], capture_output=True, text=True)
+        self.assertEqual(res_bad.returncode, 2)
+        self.assertIn("unrecognized Baxx argument", res_bad.stderr)
+        res_help = subprocess.run(["bash", str(launcher), "--help"], capture_output=True, text=True)
+        self.assertEqual(res_help.returncode, 0)
+        self.assertIn("--output-format", res_help.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -442,7 +442,14 @@ class Baxx:
             if not quiet:
                 print("[UI] Closed local Web UI (port freed).")
 
-    def start(self):
+    def start(
+        self,
+        *,
+        startup_mode: str = "prompt",
+        resume_chat_id: str | None = None,
+        initial_prompt: str | None = None,
+        remote_control: bool = False,
+    ):
         import atexit
         import signal
 
@@ -464,12 +471,19 @@ class Baxx:
         print("=" * 32)
         print(f"{APP_NAME} v{APP_VERSION}")
         print("=" * 32)
-        print("Type /help for commands.")
-        print("Type /exit to quit.")
+        print("Type /help for commands (Tab completes `/`).")
+        print("Type /exit or /quit to stop.")
         print()
 
-        self._prompt_startup_chat_selection()
+        self._apply_startup_chat(startup_mode=startup_mode, resume_chat_id=resume_chat_id)
         self.running = True
+
+        if remote_control:
+            from core.subsystem_commands import handle_subsystem_command
+            handle_subsystem_command(self, "/ui remote")
+
+        if initial_prompt:
+            self.handle(initial_prompt)
 
         try:
             self.loop()
@@ -479,6 +493,29 @@ class Baxx:
 
         finally:
             self.shutdown()
+
+    def _apply_startup_chat(self, startup_mode: str = "prompt", resume_chat_id: str | None = None) -> str | None:
+        cs = getattr(self, "chat_store", None)
+        if resume_chat_id and cs is not None:
+            chat = cs.switch_chat(resume_chat_id)
+            self.sync_conversation_from_chat(chat.get("messages") or [])
+            print(f"Resumed chat: {chat.get('title', chat['id'])} ({len(chat.get('messages') or [])} msgs)\n")
+            return chat["id"]
+        if startup_mode == "continue" and cs is not None:
+            view = cs.list_view()
+            recent = [c for c in (view.get("recent") or []) if int(c.get("message_count") or 0) > 0]
+            if recent:
+                chat = cs.switch_chat(recent[0]["id"])
+                self.sync_conversation_from_chat(chat.get("messages") or [])
+                print(f"Continuing chat: {chat.get('title', chat['id'])} ({len(chat.get('messages') or [])} msgs)\n")
+                return chat["id"]
+            return None
+        if startup_mode == "new" and cs is not None:
+            new_chat, _ = cs.start_new_chat(require_feedback=False)
+            self.sync_conversation_from_chat([])
+            print(f"Started new chat: {new_chat['id']}\n")
+            return new_chat["id"]
+        return self._prompt_startup_chat_selection()
 
     def _prompt_startup_chat_selection(self, input_fn=None) -> str | None:
         """Ask the CLI user whether to continue an existing chat or start a new one."""
@@ -570,7 +607,7 @@ class Baxx:
 
     @staticmethod
     def _configure_tty_readline() -> None:
-        """Enable GNU readline editing and bracketed paste on interactive TTYs."""
+        """Enable GNU readline editing, bracketed paste, and slash-command completion on TTYs."""
         import sys as _sys
 
         if not _sys.stdin.isatty():
@@ -578,6 +615,25 @@ class Baxx:
         try:
             import readline
 
+            slash_cmds = [
+                "/help", "/status", "/ui", "/remote", "/models", "/agents",
+                "/tools", "/mcp", "/chats", "/conversations", "/account",
+                "/report", "/usage", "/privacy", "/persona", "/obsidian",
+                "/rag", "/research", "/plan", "/memory", "/remember",
+                "/forget", "/clear", "/clear-short", "/clear-memory",
+                "/providers", "/chains", "/subsystems", "/resources",
+                "/exit", "/quit",
+            ]
+
+            def _complete(text: str, state: int):
+                if not text.startswith("/"):
+                    return None
+                matches = [c for c in slash_cmds if c.startswith(text)]
+                return matches[state] if state < len(matches) else None
+
+            readline.set_completer_delims(" \t\n")
+            readline.set_completer(_complete)
+            readline.parse_and_bind("tab: complete")
             readline.parse_and_bind("set enable-bracketed-paste on")
         except Exception:
             pass
@@ -762,7 +818,7 @@ class Baxx:
                 )
                 return
 
-            if user_input.lower() == "/clear-short":
+            if user_input.lower() in ("/clear-short", "/clear"):
 
                 request.route = "command"
 
@@ -2776,91 +2832,9 @@ _install_tool_gate()
 
 
 def main(argv: list[str] | None = None) -> None:
-    """CLI entrypoint for launching Baxx, the Web Workbench, or printing status."""
-    import errno
-    import sys
-    import time
-
-    args = list(argv if argv is not None else sys.argv[1:])
-    usage = "Usage: baxx [status | --ui [port] | --quiet | --help]"
-    if any(a.lower() in ("-h", "--help", "help") for a in args):
-        print(usage)
-        return
-
-    quiet = "--quiet" in args or "-q" in args
-    clean_args = [a for a in args if a not in ("--quiet", "-q")]
-
-    if clean_args and clean_args[0].lower() in ("status", "--status"):
-        if len(clean_args) > 1:
-            print(f"Error: unexpected argument {clean_args[1]!r} for status", file=sys.stderr)
-            print(usage, file=sys.stderr)
-            raise SystemExit(2)
-        baxx = Baxx()
-        baxx.quiet_telemetry = quiet
-        baxx._status()
-        return
-
-    if clean_args and clean_args[0].lower() in ("--ui", "ui"):
-        from core.ui.server import start_ui_server
-
-        explicit_port = None
-        if len(clean_args) > 2:
-            print(f"Error: unexpected argument {clean_args[2]!r} for --ui", file=sys.stderr)
-            print(usage, file=sys.stderr)
-            raise SystemExit(2)
-        if len(clean_args) == 2:
-            try:
-                explicit_port = int(clean_args[1])
-            except ValueError:
-                print(f"Error: invalid port {clean_args[1]!r}. {usage}", file=sys.stderr)
-                raise SystemExit(2)
-            if not (1024 <= explicit_port <= 65535):
-                print("Port must be between 1024 and 65535.", file=sys.stderr)
-                raise SystemExit(2)
-
-        baxx = Baxx()
-        baxx.quiet_telemetry = True
-        ports = [explicit_port] if explicit_port else [8765] + list(range(8766, 8776))
-        srv = None
-        url = ""
-        for cand in ports:
-            try:
-                srv, url = start_ui_server(
-                    baxx=baxx,
-                    port=cand,
-                    background=True,
-                    idle_timeout=0,
-                )
-                break
-            except OSError as exc:
-                if exc.errno != errno.EADDRINUSE:
-                    raise
-        if srv is None:
-            print("Could not start Web UI: requested port(s) already in use.")
-            baxx.shutdown()
-            return
-        baxx._ui_server = srv
-        baxx._ui_url = url
-        baxx._ui_keep = True
-        print(f"Baxx Workbench running at: {url}")
-        print("Press Ctrl+C to stop.")
-        try:
-            while getattr(baxx, "_ui_server", None) is not None:
-                time.sleep(0.5)
-        except KeyboardInterrupt:
-            print()
-        finally:
-            baxx.shutdown()
-        return
-
-    if clean_args:
-        print(f"Error: unrecognized Baxx argument {clean_args[0]!r}", file=sys.stderr)
-        print(usage, file=sys.stderr)
-        raise SystemExit(2)
-
-    baxx = Baxx()
-    baxx.quiet_telemetry = quiet
-    baxx.start()
+    """CLI entrypoint for Baxx (agy-compatible flags, subcommands, and interactive REPL)."""
+    from core.cli import run_cli
+    run_cli(argv, Baxx)
 
 
 if __name__ == "__main__":

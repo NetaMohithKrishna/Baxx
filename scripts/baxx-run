@@ -12,46 +12,61 @@ fi
 cd "$BASE" || exit 1
 
 _usage() {
-    echo "Usage: baxx [status | --ui [port] | --quiet | --help]"
+    echo "Usage: baxx [flags] [subcommand]"
+    echo "Subcommands: status, ui, remote-control, conversations, agents, models, mcp, tools, usage, install, help"
+    echo "Flags: -p/--print, -i/--prompt-interactive, -c/--continue, -r/--resume, --output-format, --mode, --privacy, --remote-control, -q/--quiet"
 }
 
-# Validate arguments upfront so unrecognized words (e.g. 'baxx fdsfas') do not launch Baxx.
-_non_quiet=()
+_banner_suppress=0
+_first_pos=""
+_skip_next=0
 for _arg in "$@"; do
+    if [ "$_skip_next" -eq 1 ]; then
+        _skip_next=0
+        continue
+    fi
     case "$_arg" in
-        -q|--quiet) ;;
-        -h|--help|help)
+        -h|--help)
             _usage
             exit 0
             ;;
+        -q|--quiet|-p|--print|--prompt|--output-format|--output-format=*|--input-format|--input-format=*|--status)
+            _banner_suppress=1
+            case "$_arg" in
+                -p|--print|--prompt|--output-format|--input-format) _skip_next=1 ;;
+            esac
+            ;;
+        -i|--prompt-interactive|-r|--resume|--conversation|--add-dir|--workspace|--mode|--privacy|--accelerator|--model)
+            _skip_next=1
+            ;;
+        --ui)
+            if [ -z "$_first_pos" ]; then
+                _first_pos="ui"
+            fi
+            ;;
+        -*)
+            ;;
         *)
-            _non_quiet+=("$_arg")
+            if [ -z "$_first_pos" ]; then
+                _first_pos="$_arg"
+            fi
             ;;
     esac
 done
-if [ "${#_non_quiet[@]}" -gt 0 ]; then
-    case "${_non_quiet[0],,}" in
-        status|--status)
-            if [ "${#_non_quiet[@]}" -gt 1 ]; then
-                echo "Error: unexpected argument '${_non_quiet[1]}' for status" >&2
-                _usage >&2
-                exit 2
-            fi
+
+if [ -n "$_first_pos" ]; then
+    case "${_first_pos,,}" in
+        help)
+            _usage
+            exit 0
             ;;
-        ui|--ui)
-            if [ "${#_non_quiet[@]}" -gt 2 ]; then
-                echo "Error: unexpected argument '${_non_quiet[2]}' for --ui" >&2
-                _usage >&2
-                exit 2
-            fi
-            if [ "${#_non_quiet[@]}" -eq 2 ] && ! [[ "${_non_quiet[1]}" =~ ^[0-9]+$ ]]; then
-                echo "Error: invalid port '${_non_quiet[1]}' (expected 1024-65535)" >&2
-                _usage >&2
-                exit 2
-            fi
+        status|models|conversations|chats|chat|agents|agent|mcp|tools|usage|reports|install)
+            _banner_suppress=1
+            ;;
+        ui|remote-control|remote)
             ;;
         *)
-            echo "Error: unrecognized Baxx argument '${_non_quiet[0]}'" >&2
+            echo "Error: unrecognized Baxx argument '$_first_pos'" >&2
             _usage >&2
             exit 2
             ;;
@@ -109,25 +124,30 @@ done
 if [ -n "$server_dir" ]; then
     export PATH="$server_dir:$PATH"
     export LD_LIBRARY_PATH="$server_dir:${LD_LIBRARY_PATH:-}"
-    echo "llama-server : $server_dir"
-else
-    echo "WARNING      : no llama-server found under $LLAMA_BASE"
 fi
 
-echo "python       : $py"
-echo
 # Prevent sentence-transformers from hitting HuggingFace Hub on cold start;
 # the MiniLM model is already cached locally.
 export HF_HUB_OFFLINE=1
-echo "Environment:"
-echo "  BAXX_ACCELERATOR=cpu       Force CPU inference (default: auto-detect GPU)"
-echo "  BAXX_TOOL_GATE=enforce     ToolGate policy mode: enforce (default), dry-run, off"
-echo "  BAXX_MCP_SANDBOX=auto      OS sandbox for MCP tools: auto (default), enforce, off"
-echo "  BAXX_AGENT_SANDBOX=auto    OS sandbox for agents/tests: auto (default), enforce, off"
-echo "  BAXX_HOME=<path>           Override project directory"
-echo "  BAXX_LLAMA_BASE=<path>     Override llama.cpp build path"
-echo "  BAXX_AGENT_WORKSPACE       Override workspace directory for coding agent"
-echo "  BAXX_PRIVACY_LEVEL         Privacy level: local_only (default), no_training, any_free, any"
-echo "  BAXX_AIDER_ARGS            Additional arguments forwarded to aider backend"
-echo
+
+if [ "$_banner_suppress" -eq 0 ]; then
+    if [ -n "$server_dir" ]; then
+        echo "llama-server : $server_dir"
+    else
+        echo "WARNING      : no llama-server found under $LLAMA_BASE"
+    fi
+    echo "python       : $py"
+    echo
+    echo "Environment:"
+    echo "  BAXX_ACCELERATOR=cpu       Force CPU inference (default: auto-detect GPU)"
+    echo "  BAXX_TOOL_GATE=enforce     ToolGate policy mode: enforce (default), dry-run, off"
+    echo "  BAXX_MCP_SANDBOX=auto      OS sandbox for MCP tools: auto (default), enforce, off"
+    echo "  BAXX_AGENT_SANDBOX=auto    OS sandbox for agents/tests: auto (default), enforce, off"
+    echo "  BAXX_HOME=<path>           Override project directory"
+    echo "  BAXX_LLAMA_BASE=<path>     Override llama.cpp build path"
+    echo "  BAXX_AGENT_WORKSPACE       Override workspace directory for coding agent"
+    echo "  BAXX_PRIVACY_LEVEL         Privacy level: local_only (default), no_training, any_free, any"
+    echo "  BAXX_AIDER_ARGS            Additional arguments forwarded to aider backend"
+    echo
+fi
 exec "$py" baxx.py "$@"

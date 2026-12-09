@@ -40,15 +40,19 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/obsidian":   _cmd_obsidian,
         "/rag":        _cmd_rag,
         "/mcp":        _cmd_mcp,
-        "/ui":         _cmd_ui,
-        "/account":    _cmd_account,
-        "/accounts":   _cmd_account,
-        "/chat":       _cmd_chats,
-        "/chats":      _cmd_chats,
-        "/persona":    _cmd_persona,
-        "/privacy":    _cmd_privacy,
-        "/report":     _cmd_report,
-        "/reports":    _cmd_report,
+        "/ui":            _cmd_ui,
+        "/remote":        _cmd_remote,
+        "/models":        _cmd_models,
+        "/account":       _cmd_account,
+        "/accounts":      _cmd_account,
+        "/chat":          _cmd_chats,
+        "/chats":         _cmd_chats,
+        "/conversations": _cmd_chats,
+        "/persona":       _cmd_persona,
+        "/privacy":       _cmd_privacy,
+        "/report":        _cmd_report,
+        "/reports":       _cmd_report,
+        "/usage":         _cmd_report,
     }
 
     # Lazy import so a broken providers package doesn't break all
@@ -701,6 +705,20 @@ def _stop_ui_tunnel(baxx) -> None:
                 pass
         baxx._ui_tunnel_proc = None
         baxx._ui_remote_url = None
+
+
+def _cmd_remote(baxx, rest):
+    """Shortcut for /ui remote [port|stop]."""
+    arg = (rest or "").strip().lower()
+    if arg == "stop":
+        return _cmd_ui(baxx, "stop")
+    return _cmd_ui(baxx, ("remote " + rest).strip())
+
+
+def _cmd_models(baxx, rest):
+    """Show installed GGUF models, engine, and hardware profile."""
+    from core.cli import _cmd_models as _show_models
+    _show_models()
 
 
 def _cmd_ui(baxx, rest):
