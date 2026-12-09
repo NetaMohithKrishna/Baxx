@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
 import re
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -444,9 +446,73 @@ class BaxxUIApp:
             for s in mcp_list
         ]
 
+        notes_sig = "0"
+        try:
+            vdir = self.account_paths.vault_dir
+            if vdir and vdir.is_dir():
+                h_notes = hashlib.sha1()
+                n_cnt = 0
+                for p in sorted(vdir.rglob("*.md")):
+                    if p.is_symlink():
+                        continue
+                    rel = p.relative_to(vdir)
+                    if rel.parts and rel.parts[0] == "Credentials":
+                        continue
+                    n_cnt += 1
+                    try:
+                        mt = p.stat().st_mtime_ns
+                    except OSError:
+                        mt = 0
+                    h_notes.update(f"{rel}:{mt}|".encode("utf-8", errors="ignore"))
+                notes_sig = f"{n_cnt}:{h_notes.hexdigest()[:12]}"
+        except Exception:
+            pass
+
+        rag_sig = "0:0"
+        try:
+            rdb = self.account_paths.rag_db
+            if rdb and rdb.is_file():
+                with sqlite3.connect(str(rdb), timeout=1.0) as conn:
+                    row = conn.execute("SELECT COUNT(*), COALESCE(MAX(created_at), 0) FROM documents").fetchone()
+                    if row:
+                        rag_sig = f"{row[0]}:{row[1]}"
+        except Exception:
+            pass
+
+        vault_sig = "0:0:0"
+        try:
+            vst = self.secret_vault.status()
+            vault_sig = f"{int(vst.get('initialized', False))}:{int(vst.get('unlocked', False))}:{vst.get('entries_count', 0)}"
+        except Exception:
+            pass
+
+        apis_sig = "0"
+        try:
+            h_api = hashlib.sha1()
+            alist = self.web_api_manager.list_apis()
+            for a in alist:
+                h_api.update(f"{a['name']}:{int(a['enabled'])}:{int(a['credential_ready'])}:{a['rpd_used']}|".encode("utf-8"))
+            apis_sig = f"{len(alist)}:{h_api.hexdigest()[:12]}"
+        except Exception:
+            pass
+
+        browser_sig = "0"
+        try:
+            ff_db = (self.account_paths.browser_profile_dir / "ui_firefox" / "cookies.sqlite")
+            if ff_db.is_file():
+                st_b = ff_db.stat()
+                browser_sig = f"{st_b.st_mtime_ns}:{st_b.st_size}"
+        except Exception:
+            pass
+
         return {
             "ok": True,
             "seq": self._event_seq,
+            "notes_sig": notes_sig,
+            "rag_sig": rag_sig,
+            "vault_sig": vault_sig,
+            "apis_sig": apis_sig,
+            "browser_sig": browser_sig,
             "gate_mode": getattr(self.gate, "mode", "enforce"),
             "default_policy": getattr(pol, "default_policy", "deny"),
             "sandbox_mode": os.environ.get("BAXX_MCP_SANDBOX", "auto"),
@@ -1940,10 +2006,11 @@ def make_handler(app: BaxxUIApp):
                         if not allowed:
                             self._send_json({"error": f"Obsidian tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
                             return
-                    msg = ObsidianVault(vault_path=app.account_paths.vault_dir).write_note(
+                    vault = ObsidianVault(vault_path=app.account_paths.vault_dir)
+                    msg = vault.write_note(
                         name, content, append=bool(data.get("append", False))
                     )
-                    self._send_json({"ok": True, "message": msg, "name": name})
+                    self._send_json({"ok": True, "message": msg, "name": name, "notes": vault.list_notes()})
                     return
 
                 if path == "/api/notes/delete":
@@ -1976,7 +2043,7 @@ def make_handler(app: BaxxUIApp):
                     directory = str(data.get("directory") or "").strip()
                     if directory:
                         res = rag.index_directory(directory)
-                        self._send_json({"ok": True, **res})
+                        self._send_json({"ok": True, **res, "documents": rag.list_documents(), "status": rag.status()})
                         return
                     title = str(data.get("title") or "").strip()
                     text = str(data.get("text") or "")
@@ -1985,7 +2052,13 @@ def make_handler(app: BaxxUIApp):
                         return
                     safe_name = Path(title.replace("\\", "/")).name
                     chunks = rag.index_text(text=text, source=safe_name, title=title)
-                    self._send_json({"ok": True, "source": safe_name, "chunks": chunks})
+                    self._send_json({
+                        "ok": True,
+                        "source": safe_name,
+                        "chunks": chunks,
+                        "documents": rag.list_documents(),
+                        "status": rag.status(),
+                    })
                     return
 
                 if path == "/api/rag/delete":

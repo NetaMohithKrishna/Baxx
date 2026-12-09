@@ -278,25 +278,32 @@ class VaultApisBrowserTests(unittest.TestCase):
                             _post("/api/vault/reveal", {"name": "tavily"})
                         self.assertEqual(rev_locked.exception.code, 403)
 
-                        # Notes Vault hides Credentials/Index.md and supports add + delete
+                        # Notes Vault hides Credentials/Index.md and supports instant dynamic add + delete
                         notes_list = _get("/api/notes")
                         self.assertFalse(any("Credentials/" in n for n in notes_list["notes"]))
                         with self.assertRaises(urllib.error.HTTPError) as cred_ctx:
                             _get("/api/notes?name=Credentials/Index.md")
                         self.assertEqual(cred_ctx.exception.code, 403)
-                        _post("/api/notes", {"name": "user_note.md", "content": "Note body", "append": False})
-                        self.assertIn("user_note.md", _get("/api/notes")["notes"])
+                        sig_before_note = app.build_live_snapshot()["notes_sig"]
+                        add_note = _post("/api/notes", {"name": "user_note.md", "content": "Note body", "append": False})
+                        self.assertIn("user_note.md", add_note["notes"])
+                        self.assertNotEqual(app.build_live_snapshot()["notes_sig"], sig_before_note)
                         del_note = _post("/api/notes/delete", {"name": "user_note.md"})
                         self.assertTrue(del_note["deleted"])
                         self.assertNotIn("user_note.md", del_note["notes"])
+                        self.assertEqual(app.build_live_snapshot()["notes_sig"], sig_before_note)
 
-                        # RAG indexing succeeds cleanly without meta-tensor error and supports delete
+                        # RAG indexing succeeds cleanly without meta-tensor error and updates live signatures
                         _post("/api/tools/approve", {"tool": "rag", "policy": "allow"})
+                        sig_before_rag = app.build_live_snapshot()["rag_sig"]
                         rag_idx = _post("/api/rag/index", {"title": "ui_doc.txt", "text": "Baxx CPU RAG test content."})
                         self.assertEqual(rag_idx["chunks"], 1)
+                        self.assertEqual(len(rag_idx["documents"]), 1)
+                        self.assertNotEqual(app.build_live_snapshot()["rag_sig"], sig_before_rag)
                         rag_del = _post("/api/rag/delete", {"source": "ui_doc.txt"})
                         self.assertTrue(rag_del["deleted"])
                         self.assertEqual(rag_del["status"]["documents"], 0)
+                        self.assertEqual(app.build_live_snapshot()["rag_sig"], sig_before_rag)
                     finally:
                         app._closed.set()
                         app.notify_change()

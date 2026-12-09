@@ -849,6 +849,7 @@ let activeChatAbort = null;
 const INITIAL_CHAT_MSG_LIMIT = 80;
 let lastEventSeq = -1;
 let lastReportsCount = -1;
+let _lastLiveSigs = { notes: null, rag: null, vault: null, apis: null, browser: null };
 let lastToolsFilter = "";
 let cachedTools = [];
 let cachedCatalogData = null;
@@ -876,7 +877,7 @@ function toast(msg, kind = "ok", ttlMs = 5500) {
 function banner(msg, kind = "ok") { toast(msg, kind); }
 
 async function apiGet(url) {
-  const res = await fetch(url, { credentials: "same-origin" });
+  const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
   return data;
@@ -886,6 +887,7 @@ async function apiPost(url, payload) {
   const res = await fetch(url, {
     method: "POST",
     credentials: "same-origin",
+    cache: "no-store",
     headers: { "Content-Type": "application/json", "X-Baxx-CSRF": CSRF },
     body: JSON.stringify(payload || {})
   });
@@ -915,6 +917,18 @@ function activateTab(tabName) {
   if (tabName === "chat") {
     const log = document.getElementById("chat-log");
     if (log) requestAnimationFrame(() => { log.scrollTop = log.scrollHeight; });
+  } else if (tabName === "knowledge") {
+    refreshRagDocs().catch(() => {});
+    refreshNotes().catch(() => {});
+  } else if (tabName === "tools") {
+    refreshTools().catch(() => {});
+    refreshCatalog().catch(() => {});
+  } else if (tabName === "setup") {
+    refreshHealthAndSetup().catch(() => {});
+    refreshVaultAndApis().catch(() => {});
+    refreshReports().catch(() => {});
+  } else if (tabName === "accounts") {
+    refreshAccounts().catch(() => {});
   }
   closeDrawer();
 }
@@ -927,6 +941,10 @@ function activateSubtab(group, subtab) {
   document.querySelectorAll(`[id^="sub-${group}-"]`).forEach(el => {
     el.classList.toggle("active", el.id === `sub-${group}-${subtab}`);
   });
+  if (group === "knowledge" && subtab === "notes") refreshNotes().catch(() => {});
+  if (group === "knowledge" && subtab === "rag") refreshRagDocs().catch(() => {});
+  if (group === "tools" && subtab === "installed") refreshTools().catch(() => {});
+  if (group === "tools" && subtab === "store") refreshCatalog().catch(() => {});
 }
 
 document.querySelectorAll(".subtabs").forEach(bar => {
@@ -1031,6 +1049,30 @@ function applyLiveSnapshot(snap) {
   }
   if (typeof snap.reports_count === "number") {
     lastReportsCount = snap.reports_count;
+  }
+
+  if (snap.notes_sig !== undefined) {
+    if (_lastLiveSigs.notes !== null && snap.notes_sig !== _lastLiveSigs.notes) {
+      refreshNotes().catch(() => {});
+    }
+    _lastLiveSigs.notes = snap.notes_sig;
+  }
+  if (snap.rag_sig !== undefined) {
+    if (_lastLiveSigs.rag !== null && snap.rag_sig !== _lastLiveSigs.rag) {
+      refreshRagDocs().catch(() => {});
+    }
+    _lastLiveSigs.rag = snap.rag_sig;
+  }
+  if (snap.vault_sig !== undefined || snap.apis_sig !== undefined || snap.browser_sig !== undefined) {
+    const vChanged = snap.vault_sig !== undefined && _lastLiveSigs.vault !== null && snap.vault_sig !== _lastLiveSigs.vault;
+    const aChanged = snap.apis_sig !== undefined && _lastLiveSigs.apis !== null && snap.apis_sig !== _lastLiveSigs.apis;
+    const bChanged = snap.browser_sig !== undefined && _lastLiveSigs.browser !== null && snap.browser_sig !== _lastLiveSigs.browser;
+    if (vChanged || aChanged || bChanged) {
+      refreshVaultAndApis().catch(() => {});
+    }
+    if (snap.vault_sig !== undefined) _lastLiveSigs.vault = snap.vault_sig;
+    if (snap.apis_sig !== undefined) _lastLiveSigs.apis = snap.apis_sig;
+    if (snap.browser_sig !== undefined) _lastLiveSigs.browser = snap.browser_sig;
   }
 }
 
@@ -2633,49 +2675,55 @@ document.getElementById("account-create-form").addEventListener("submit", async 
   } catch (err) { toast(err.message, "err"); }
 });
 
+function renderRagDocsList(docs, enabled = true, reason = "") {
+  const box = document.getElementById("rag-docs-list");
+  if (!box) return;
+  box.innerHTML = "";
+  if (enabled === false) {
+    const m = document.createElement("span");
+    m.className = "muted";
+    m.textContent = "RAG tool is disabled in this account (" + (reason || "general tools only") + "). Enable it in Tools & Store for this account.";
+    box.appendChild(m);
+    return;
+  }
+  if (!docs || !docs.length) {
+    const m = document.createElement("span");
+    m.className = "muted";
+    m.textContent = "No documents indexed in this account yet.";
+    box.appendChild(m);
+    return;
+  }
+  docs.forEach(d => {
+    const chip = document.createElement("span");
+    chip.className = "pill";
+    chip.style.gap = "6px";
+    const lbl = document.createElement("span");
+    lbl.textContent = d.title + " (" + d.chunks + " chunks)";
+    const del = document.createElement("button");
+    del.type = "button";
+    del.title = "Delete indexed document";
+    del.textContent = "×";
+    del.style.cssText = "background:transparent; border:0; color:var(--muted); cursor:pointer; font-weight:700; padding:0 2px; line-height:1;";
+    del.onclick = async () => {
+      del.disabled = true;
+      try {
+        const res = await apiPost("/api/rag/delete", { source: d.source });
+        if (Array.isArray(res.documents)) renderRagDocsList(res.documents, true, "");
+        else chip.remove();
+        toast("Deleted indexed document: " + d.title);
+      } catch (err) { del.disabled = false; toast(err.message, "err"); }
+    };
+    chip.appendChild(lbl);
+    chip.appendChild(del);
+    box.appendChild(chip);
+  });
+}
+
 async function refreshRagDocs() {
   try {
     const data = await apiGet("/api/rag");
     document.getElementById("rag-ns-label").textContent = data.active_account_id || "account_1";
-    const docs = data.documents || [];
-    const box = document.getElementById("rag-docs-list");
-    box.innerHTML = "";
-    if (data.enabled === false) {
-      const m = document.createElement("span");
-      m.className = "muted";
-      m.textContent = "RAG tool is disabled in this account (" + (data.reason || "general tools only") + "). Enable it in Tools & Store for this account.";
-      box.appendChild(m);
-      return;
-    }
-    if (!docs.length) {
-      const m = document.createElement("span");
-      m.className = "muted";
-      m.textContent = "No documents indexed in this account yet.";
-      box.appendChild(m);
-      return;
-    }
-    docs.forEach(d => {
-      const chip = document.createElement("span");
-      chip.className = "pill";
-      chip.style.gap = "6px";
-      const lbl = document.createElement("span");
-      lbl.textContent = d.title + " (" + d.chunks + " chunks)";
-      const del = document.createElement("button");
-      del.type = "button";
-      del.title = "Delete indexed document";
-      del.textContent = "×";
-      del.style.cssText = "background:transparent; border:0; color:var(--muted); cursor:pointer; font-weight:700; padding:0 2px; line-height:1;";
-      del.onclick = async () => {
-        try {
-          await apiPost("/api/rag/delete", { source: d.source });
-          toast("Deleted indexed document: " + d.title);
-          await refreshRagDocs();
-        } catch (err) { toast(err.message, "err"); }
-      };
-      chip.appendChild(lbl);
-      chip.appendChild(del);
-      box.appendChild(chip);
-    });
+    renderRagDocsList(data.documents || [], data.enabled !== false, data.reason || "");
   } catch (e) {}
 }
 
@@ -2688,7 +2736,8 @@ document.getElementById("rag-index-form").addEventListener("submit", async (e) =
     });
     toast("Indexed " + res.chunks + " chunk(s) into active account RAG");
     document.getElementById("rag-text").value = "";
-    await refreshRagDocs();
+    if (Array.isArray(res.documents)) renderRagDocsList(res.documents, true, "");
+    else await refreshRagDocs();
   } catch (err) { toast(err.message, "err"); }
 });
 
@@ -2729,61 +2778,71 @@ function _setActiveNoteViewer(name, content) {
   }
 }
 
-async function _deleteNoteByName(name) {
+function renderNotesList(notes, enabled = true, reason = "") {
+  const box = document.getElementById("notes-list");
+  if (!box) return;
+  box.innerHTML = "";
+  if (enabled === false) {
+    const msg = document.createElement("div");
+    msg.className = "muted";
+    msg.textContent = "Notes tool is disabled in this account (" + (reason || "general tools only") + "). Enable it under Tools & Store.";
+    box.appendChild(msg);
+    return;
+  }
+  if (!notes || !notes.length) {
+    const em = document.createElement("div");
+    em.className = "muted";
+    em.textContent = "No notes saved in this account yet.";
+    box.appendChild(em);
+    if (_activeNoteName) _setActiveNoteViewer("", "");
+    return;
+  }
+  if (_activeNoteName && !notes.includes(_activeNoteName)) {
+    _setActiveNoteViewer("", "");
+  }
+  notes.forEach(n => {
+    const wrap = document.createElement("div");
+    wrap.className = "row";
+    wrap.style.gap = "4px";
+    wrap.style.margin = "0 6px 6px 0";
+
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "btn"; b.textContent = n;
+    b.onclick = async () => {
+      try {
+        const nd = await apiGet("/api/notes?name=" + encodeURIComponent(n));
+        _setActiveNoteViewer(n, nd.content || "");
+      } catch (err) { toast(err.message, "err"); }
+    };
+
+    const del = document.createElement("button");
+    del.type = "button"; del.className = "btn danger";
+    del.title = "Delete " + n;
+    del.textContent = "×";
+    del.style.padding = "6px 9px";
+    del.onclick = () => _deleteNoteByName(n, wrap);
+
+    wrap.appendChild(b);
+    wrap.appendChild(del);
+    box.appendChild(wrap);
+  });
+}
+
+async function _deleteNoteByName(name, rowEl = null) {
   if (!name) return;
   try {
-    await apiPost("/api/notes/delete", { name });
-    toast("Deleted note: " + name);
+    const res = await apiPost("/api/notes/delete", { name });
     if (_activeNoteName === name) _setActiveNoteViewer("", "");
-    await refreshNotes();
+    if (Array.isArray(res.notes)) renderNotesList(res.notes, true, "");
+    else if (rowEl && rowEl.parentNode) rowEl.remove();
+    toast("Deleted note: " + (res.note || name));
   } catch (err) { toast(err.message, "err"); }
 }
 
 async function refreshNotes() {
   try {
     const data = await apiGet("/api/notes");
-    const box = document.getElementById("notes-list");
-    box.innerHTML = "";
-    if (data.enabled === false) {
-      const msg = document.createElement("div");
-      msg.className = "muted";
-      msg.textContent = "Notes tool is disabled in this account (" + (data.reason || "general tools only") + "). Enable it under Tools & Store.";
-      box.appendChild(msg);
-      return;
-    }
-    if (!(data.notes || []).length) {
-      const em = document.createElement("div");
-      em.className = "muted";
-      em.textContent = "No notes saved in this account yet.";
-      box.appendChild(em);
-      return;
-    }
-    (data.notes || []).forEach(n => {
-      const wrap = document.createElement("div");
-      wrap.className = "row";
-      wrap.style.gap = "4px";
-      wrap.style.margin = "0 6px 6px 0";
-
-      const b = document.createElement("button");
-      b.type = "button"; b.className = "btn"; b.textContent = n;
-      b.onclick = async () => {
-        try {
-          const nd = await apiGet("/api/notes?name=" + encodeURIComponent(n));
-          _setActiveNoteViewer(n, nd.content || "");
-        } catch (err) { toast(err.message, "err"); }
-      };
-
-      const del = document.createElement("button");
-      del.type = "button"; del.className = "btn danger";
-      del.title = "Delete " + n;
-      del.textContent = "×";
-      del.style.padding = "6px 9px";
-      del.onclick = () => _deleteNoteByName(n);
-
-      wrap.appendChild(b);
-      wrap.appendChild(del);
-      box.appendChild(wrap);
-    });
+    renderNotesList(data.notes || [], data.enabled !== false, data.reason || "");
   } catch (e) {}
 }
 
@@ -2808,11 +2867,12 @@ document.getElementById("note-save-form").addEventListener("submit", async (e) =
       append: document.getElementById("note-append").checked,
     });
     toast(res.message || "Note saved.");
+    if (Array.isArray(res.notes)) renderNotesList(res.notes, true, "");
     if (nm) {
       const nd = await apiGet("/api/notes?name=" + encodeURIComponent(nm));
       _setActiveNoteViewer(nm, nd.content || "");
     }
-    await refreshNotes();
+    if (!Array.isArray(res.notes)) await refreshNotes();
   } catch (err) { toast(err.message, "err"); }
 });
 
