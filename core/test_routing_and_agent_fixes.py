@@ -551,6 +551,17 @@ class CanonicalNLUAllScenariosTests(unittest.TestCase):
                 self_q,
             )
 
+        for live_q in (
+            "What was the closing price of NVIDIA (NVDA) stock yesterday, and what were the top two news stories driving its movement",
+            "Who won the 2026 Nobel Prize in Literature, and what specific works did the Swedish Academy cite?",
+        ):
+            self.assertEqual(c.parse(live_q).intent, "search_request", live_q)
+
+        self.assertNotEqual(
+            c.parse("why don't u real time web search capabilities?").intent,
+            "search_request",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

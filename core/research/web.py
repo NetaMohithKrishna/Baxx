@@ -169,6 +169,7 @@ class WebSearchProvider:
                 logger.debug("DDGS backend %s missed: %s", backend, outcome)
             elif outcome:
                 added = 0
+                per_backend_cap = max(2, (max_results + 1) // 2) if backend == "__news__" and len(backends) > 1 else max_results
                 for item in outcome:
                     if not isinstance(item, dict):
                         continue
@@ -179,6 +180,8 @@ class WebSearchProvider:
                     seen_urls.add(key)
                     merged.append(item)
                     added += 1
+                    if added >= per_backend_cap:
+                        break
                 if added > 0:
                     succeeded_backends.append(backend)
                     if merge_deadline is None:

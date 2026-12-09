@@ -886,18 +886,30 @@ def _hard_intent(
     # Search
     # --------------------------------------------------------
 
-    if re.search(
-        r"\b(search|look up|lookup|browse|google)\b",
-        s,
-    ) or re.search(
-        r"\bfind\s+(?:me\s+)?(?:the\s+)?(?:recent|latest|official|info|information|details|"
-        r"docs|documentation|datasheet|articles?|papers?|tutorials?|repos?|repositories|"
-        r"benchmarks?|examples?|out\b|online|best\b|top\b)",
-        s,
+    _is_self_capability_q = bool(
+        re.search(
+            r"\b(?:capabilities|features|why\s+(?:do|don'?t|did|didn'?t|can|can'?t)\s+(?:you|u)\b|"
+            r"do\s+(?:you|u)\s+have\b|are\s+(?:you|u)\s+able\b)",
+            s,
+        )
+        and re.search(r"\b(?:search|web|internet|browse|google|real[- ]?time)\b", s)
+        and not re.search(r"\b(?:yourself|urself|ur\s+self|about\s+(?:you|u))\b", s)
+    )
+
+    if not _is_self_capability_q and (
+        re.search(
+            r"\b(search|look up|lookup|browse|google)\b",
+            s,
+        ) or re.search(
+            r"\bfind\s+(?:me\s+)?(?:the\s+)?(?:recent|latest|official|info|information|details|"
+            r"docs|documentation|datasheet|articles?|papers?|tutorials?|repos?|repositories|"
+            r"benchmarks?|examples?|out\b|online|best\b|top\b)",
+            s,
+        )
     ):
         return IntentResult("search_request", "hard", 0.99)
 
-    if _contains_any(
+    if not _is_self_capability_q and _contains_any(
         s,
         (
             "search the web",
@@ -987,13 +999,14 @@ def _hard_intent(
     # Real-time / Freshness queries -> web search
     # --------------------------------------------------------
 
-    if not re.search(r"\b(tools?|capabilities|integrated|memory|remember|emoji)\b", s) and (
+    if not _is_self_capability_q and not re.search(r"\b(tools?|capabilities|integrated|memory|remember|emoji)\b", s) and (
         re.search(
             r"\b(?:weather|temperature|forecast)\s+(?:in|for|at|of)\b|"
             r"\bweather\s+(?:today|tomorrow|right now|update|report)\b|"
             r"(?:^|\b(?:what(?:'s| is)\s+the|how(?:'s| is)\s+the|check\s+(?:the\s+)?|tell\s+me\s+(?:the\s+)?|today'?s)\s+)(?:weather|forecast)\b|"
-            r"\b(?:right now|currently)\b.*\b(?:economy|political|world|market|price|prices|weather|news|stock|version|score|match|happening|president|prime minister|rate|forecast|leader|election|traffic|aqi)\b|"
-            r"\b(?:economy|political|world|market|price|prices|weather|news|stock|version|score|match|happening|president|prime minister|rate|forecast|leader|election|traffic|aqi)\b.*\b(?:right now|currently)\b|"
+            r"\b(?:closing\s+price|opening\s+price|share\s+price|stock\s+price|top\s+(?:\w+\s+)?news(?:\s+stories)?|breaking\s+news)\b|"
+            r"\b(?:yesterday|today|tonight|right\s+now|currently|this\s+(?:week|month|morning|weekend)|last\s+(?:night|week|month))\b.*\b(?:economy|political|world|market|price|prices|closing|stock|share|ticker|nasdaq|nyse|crypto|bitcoin|btc|eth|weather|news|stories|headlines|version|score|match|game|won|winner|results|earnings|ipo|happening|president|prime minister|rate|rates|forecast|leader|election|traffic|aqi)\b|"
+            r"\b(?:economy|political|world|market|price|prices|closing|stock|share|ticker|nasdaq|nyse|crypto|bitcoin|btc|eth|weather|news|stories|headlines|version|score|match|game|won|winner|results|earnings|ipo|happening|president|prime minister|rate|rates|forecast|leader|election|traffic|aqi)\b.*\b(?:yesterday|today|tonight|right\s+now|currently|this\s+(?:week|month|morning|weekend)|last\s+(?:night|week|month))\b|"
             r"\b(latest news|news recently|recent news|"
             r"today'?s (?:top )?(?:news|headlines|tech news)|"
             r"current (?:price|prices|inflation|exchange rate|unemployment|interest rates?|"
@@ -1006,11 +1019,16 @@ def _hard_intent(
         )
         or (
             re.search(r"\bnews\b", s)
-            and re.search(r"\b(recent|recently|today|latest|current|tell me about)\b", s)
+            and re.search(r"\b(recent|recently|today|yesterday|latest|current|top|tell me about|stories|headlines)\b", s)
         )
         or (
-            re.search(r"\b(2026|this year)\b", s)
-            and re.search(r"\b(economy|gdp|tariff|policy|policies|adoption|version|release|news|outlook)\b", s)
+            re.search(r"\b(2025|2026|2027|this year)\b", s)
+            and re.search(
+                r"\b(won|winner|nobel|prize|awards?|oscar|grammy|championship|champion|"
+                r"election|president|prime minister|ceo|economy|gdp|tariff|policy|policies|"
+                r"adoption|version|release|launched|announced|news|outlook|stock|price|events?)\b",
+                s,
+            )
         )
     ):
         return IntentResult("search_request", "hard", 0.97)

@@ -66,8 +66,8 @@ class Baxx:
             "When the user asks who they are, say you do not know their name "
             "unless they have told you via memory. "
             "If the user asks for code directly in chat, provide complete, working code—do not claim you cannot write code. "
-            "In normal chat you do NOT have live web search results unless provided in the prompt: "
-            "NEVER pretend to search the web, never write '[Searching the web...]', and never invent news articles or URLs. "
+            "Baxx DOES have built-in live web search and deep research (`/research <query>` or search/fresh prompts), though this direct chat reply only has web results when provided in the prompt: "
+            "NEVER claim you lack live web search capabilities, NEVER write '[Searching the web...]', NEVER invent hypothetical examples/prices/winners/dates or fake URLs, and if live lookup was not included when asking about recent/current real-world facts, state clearly that no live search results were attached and suggest running `/research <query>` or phrasing as 'search ...'. "
             "NEVER append or fabricate 'Memory (...):' lines in your replies. "
             "Answer accurately, clearly, and naturally. "
             "You are encouraged to express feelings and a friendly human touch using emojis or kaomoji when appropriate. "
@@ -1453,12 +1453,14 @@ class Baxx:
             "Use supplied facts and memory when relevant. "
             "Do not invent hardware specifications."
         ))
+        from datetime import datetime as _dt
+        today_str = _dt.now().strftime("%A, %d %B %Y")
         am = getattr(self, "account_manager", None)
         active_acct = am.get_active() if am else None
         if active_acct is not None:
-            system = f"{base_system}\n\n[Active Account: {active_acct.name} ({active_acct.id})]"
+            system = f"{base_system}\n\n[Active Account: {active_acct.name} ({active_acct.id})]\n[Current Date: {today_str}]"
         else:
-            system = base_system
+            system = f"{base_system}\n\n[Current Date: {today_str}]"
 
         parts = [system]
 
