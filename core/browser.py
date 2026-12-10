@@ -199,35 +199,42 @@ class BrowserProfileManager:
             return []
         same_site_map = {0: "None", 1: "Lax", 2: "Strict"}
         out: list[dict[str, Any]] = []
-        mem_conn = sqlite3.connect(":memory:")
         try:
-            src_conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=2.0)
-            try:
-                src_conn.backup(mem_conn)
-            finally:
-                src_conn.close()
-            rows = mem_conn.execute(
-                "SELECT name, value, host, path, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies"
-            ).fetchall()
-            for name, value, host, path, expiry, is_sec, is_http, same_site in rows:
-                name_s = str(name or "")
-                host_s = str(host or "")
-                if not name_s or not self._is_external_cookie_host(host_s, name_s):
-                    continue
-                out.append({
-                    "name": name_s,
-                    "value": str(value or ""),
-                    "domain": host_s,
-                    "path": str(path or "/") or "/",
-                    "expires": float(expiry) if expiry else -1,
-                    "httpOnly": bool(is_http),
-                    "secure": bool(is_sec),
-                    "sameSite": same_site_map.get(int(same_site or 0), "Lax"),
-                })
-        except sqlite3.Error:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tdir = Path(tmp_dir)
+                tmp_db = tdir / "cookies.sqlite"
+                shutil.copyfile(db_path, tmp_db)
+                wal_path = db_path.with_name(db_path.name + "-wal")
+                has_wal = wal_path.is_file() and wal_path.stat().st_size > 0
+                if has_wal:
+                    shutil.copyfile(wal_path, tdir / wal_path.name)
+                    conn = sqlite3.connect(str(tmp_db), timeout=1.0)
+                else:
+                    # Copy without -shm and open immutable so live Firefox WAL/SHM locks never stall status checks.
+                    conn = sqlite3.connect(f"file:{tmp_db}?immutable=1", uri=True, timeout=1.0)
+                try:
+                    rows = conn.execute(
+                        "SELECT name, value, host, path, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies"
+                    ).fetchall()
+                finally:
+                    conn.close()
+        except (sqlite3.Error, OSError):
             return []
-        finally:
-            mem_conn.close()
+        for name, value, host, path, expiry, is_sec, is_http, same_site in rows:
+            name_s = str(name or "")
+            host_s = str(host or "")
+            if not name_s or not self._is_external_cookie_host(host_s, name_s):
+                continue
+            out.append({
+                "name": name_s,
+                "value": str(value or ""),
+                "domain": host_s,
+                "path": str(path or "/") or "/",
+                "expires": float(expiry) if expiry else -1,
+                "httpOnly": bool(is_http),
+                "secure": bool(is_sec),
+                "sameSite": same_site_map.get(int(same_site or 0), "Lax"),
+            })
         return out
 
     def sync_ui_cookies_to_vault(self, *, replace: bool = False) -> dict[str, Any]:

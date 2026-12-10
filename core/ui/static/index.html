@@ -878,12 +878,21 @@ function toast(msg, kind = "ok", ttlMs = 5500) {
 }
 function banner(msg, kind = "ok") { toast(msg, kind); }
 
-async function apiGet(url) {
+async function apiGet(url, timeoutMs = 10000) {
   let res;
+  const ctrl = (typeof AbortController !== "undefined" && timeoutMs > 0) ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
   try {
-    res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+    res = await fetch(url, {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: ctrl ? ctrl.signal : undefined,
+    });
   } catch (e) {
+    if (e && e.name === "AbortError") throw new Error("Timed out fetching " + url + ".");
     throw new Error("Cannot reach Baxx UI server (it may have closed or restarted — run /ui or /ui keep).");
+  } finally {
+    if (timer) clearTimeout(timer);
   }
   const text = await res.text();
   let data = {};
@@ -3782,33 +3791,37 @@ function renderVaultWorkspace() {
 }
 
 async function refreshVaultAndApis() {
-  const [vRes, aRes, bRes] = await Promise.allSettled([
-    apiGet("/api/vault"),
-    apiGet("/api/web-apis"),
-    apiGet("/api/browser/status"),
-  ]);
-  if (vRes.status === "fulfilled") {
+  const pVault = apiGet("/api/vault").then(val => {
     _vaultState.loadError = "";
-    _vaultState.vaultStatus = vRes.value.status || {};
-    _vaultState.entries = vRes.value.entries || [];
+    _vaultState.vaultStatus = val.status || {};
+    _vaultState.entries = val.entries || [];
     if (!_vaultState.vaultStatus.unlocked) _vaultState.revealed = {};
-  } else {
-    _vaultState.loadError = (vRes.reason && vRes.reason.message) || "Failed to load /api/vault";
-  }
-  if (aRes.status === "fulfilled") {
+    renderVaultWorkspace();
+  }).catch(err => {
+    _vaultState.loadError = (err && err.message) || "Failed to load /api/vault";
+    renderVaultWorkspace();
+  });
+
+  const pApis = apiGet("/api/web-apis").then(val => {
     _vaultState.apisError = "";
-    _vaultState.apis = aRes.value.apis || [];
-  } else {
-    _vaultState.apisError = (aRes.reason && aRes.reason.message) || "Failed to load /api/web-apis";
-  }
-  if (bRes.status === "fulfilled") {
+    _vaultState.apis = val.apis || [];
+    renderVaultWorkspace();
+  }).catch(err => {
+    _vaultState.apisError = (err && err.message) || "Failed to load /api/web-apis";
+    renderVaultWorkspace();
+  });
+
+  const pBrowser = apiGet("/api/browser/status").then(val => {
     _vaultState.browserError = "";
-    _vaultState.browserStatus = bRes.value.status || {};
-  } else {
-    _vaultState.browserError = (bRes.reason && bRes.reason.message) || "Failed to load /api/browser/status";
+    _vaultState.browserStatus = val.status || {};
+    renderVaultWorkspace();
+  }).catch(err => {
+    _vaultState.browserError = (err && err.message) || "Failed to load /api/browser/status";
     _vaultState.browserStatus = { ui_ready: false, ready: false };
-  }
-  renderVaultWorkspace();
+    renderVaultWorkspace();
+  });
+
+  await Promise.allSettled([pVault, pApis, pBrowser]);
 }
 
 document.getElementById("vault-cat-tabs").addEventListener("click", (e) => {
