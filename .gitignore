@@ -65,6 +65,10 @@ data/resources/
 data/staging/
 data/vault/
 data/test_results/
+data/browser_profile/
+data/secrets.vault.enc
+data/web_apis.json
+data/traces/
 agent-sandbox/
 mini-review-test/
 .venv-trial/
