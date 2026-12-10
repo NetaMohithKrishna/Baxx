@@ -879,21 +879,35 @@ function toast(msg, kind = "ok", ttlMs = 5500) {
 function banner(msg, kind = "ok") { toast(msg, kind); }
 
 async function apiGet(url) {
-  const res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
-  const data = await res.json();
+  let res;
+  try {
+    res = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+  } catch (e) {
+    throw new Error("Cannot reach Baxx UI server (it may have closed or restarted — run /ui or /ui keep).");
+  }
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (e) {}
   if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
   return data;
 }
 
 async function apiPost(url, payload) {
-  const res = await fetch(url, {
-    method: "POST",
-    credentials: "same-origin",
-    cache: "no-store",
-    headers: { "Content-Type": "application/json", "X-Baxx-CSRF": CSRF },
-    body: JSON.stringify(payload || {})
-  });
-  const data = await res.json();
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-Baxx-CSRF": CSRF },
+      body: JSON.stringify(payload || {})
+    });
+  } catch (e) {
+    throw new Error("Cannot reach Baxx UI server (it may have closed or restarted — run /ui or /ui keep).");
+  }
+  const text = await res.text();
+  let data = {};
+  try { data = text ? JSON.parse(text) : {}; } catch (e) {}
   if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
   return data;
 }
@@ -3360,6 +3374,9 @@ let _vaultState = {
   category: "all",
   query: "",
   revealed: {},
+  loadError: "",
+  apisError: "",
+  browserError: "",
 };
 
 function _copyTextSafe(text, label) {
@@ -3402,10 +3419,15 @@ function renderVaultWorkspace() {
 
   const badge = document.getElementById("vault-state-badge");
   if (badge) {
-    badge.textContent = !st.initialized
-      ? "Not Initialized"
-      : (unlocked ? ("Unlocked (" + entries.length + ")") : ("Locked (" + (st.entries_count || 0) + ")"));
-    badge.className = unlocked ? "pill ok" : "pill warn";
+    if (_vaultState.loadError) {
+      badge.textContent = "Disconnected";
+      badge.className = "pill bad";
+    } else {
+      badge.textContent = !st.initialized
+        ? "Not Initialized"
+        : (unlocked ? ("Unlocked (" + entries.length + ")") : ("Locked (" + (st.entries_count || 0) + ")"));
+      badge.className = unlocked ? "pill ok" : "pill warn";
+    }
   }
 
   const lockedBox = document.getElementById("vault-locked-box");
@@ -3419,7 +3441,11 @@ function renderVaultWorkspace() {
     const formEl = document.getElementById("vault-entry-form");
     if (formEl) formEl.style.display = "none";
   }
-  if (lockTitle) lockTitle.textContent = st.initialized ? "Vault is Locked" : "Create Your Encrypted Vault";
+  if (lockTitle) {
+    lockTitle.textContent = _vaultState.loadError
+      ? "UI Server Disconnected / Session Expired"
+      : (st.initialized ? "Vault is Locked" : "Create Your Encrypted Vault");
+  }
   if (lockHint) {
     lockHint.textContent = st.initialized
       ? "Enter your master passphrase to unlock saved passwords, API keys, and cookies. Public Web APIs stay active below."
@@ -3429,18 +3455,33 @@ function renderVaultWorkspace() {
   const resetBtn = document.getElementById("btn-vault-reset");
   if (resetBtn) resetBtn.style.display = (st.initialized && !unlocked) ? "" : "none";
   const errEl = document.getElementById("vault-auth-error");
-  if (errEl && unlocked) { errEl.style.display = "none"; errEl.textContent = ""; }
+  if (errEl) {
+    if (_vaultState.loadError) {
+      errEl.textContent = _vaultState.loadError;
+      errEl.style.display = "block";
+    } else if (unlocked) {
+      errEl.style.display = "none";
+      errEl.textContent = "";
+    }
+  }
 
   const bBadge = document.getElementById("browser-profile-badge");
   if (bBadge) {
-    const engineLabel = bSt.ready
-      ? ("Chromium + " + (bSt.ui_engine === "firefox" ? "Firefox" : "UI") + " Ready")
-      : (bSt.ui_ready ? ((bSt.ui_engine === "firefox" ? "Firefox" : "Browser") + " Profile Ready") : "Unavailable");
-    const vCookies = bSt.cookie_count || 0;
-    const fCookies = bSt.firefox_cookie_count || 0;
-    const cookiePart = (vCookies || fCookies) ? (" • " + (vCookies || fCookies) + " cookies") : "";
-    bBadge.textContent = "AI Profile: " + engineLabel + cookiePart;
-    bBadge.className = (bSt.ready || bSt.ui_ready) ? "pill ok" : "pill warn";
+    if (_vaultState.browserError) {
+      bBadge.textContent = "AI Profile: Offline";
+      bBadge.title = _vaultState.browserError;
+      bBadge.className = "pill bad";
+    } else {
+      const engineLabel = bSt.ready
+        ? ("Chromium + " + (bSt.ui_engine === "firefox" ? "Firefox" : "UI") + " Ready")
+        : (bSt.ui_ready ? ((bSt.ui_engine === "firefox" ? "Firefox" : "Browser") + " Profile Ready") : "Unavailable");
+      const vCookies = bSt.cookie_count || 0;
+      const fCookies = bSt.firefox_cookie_count || 0;
+      const cookiePart = (vCookies || fCookies) ? (" • " + (vCookies || fCookies) + " cookies") : "";
+      bBadge.textContent = "AI Profile: " + engineLabel + cookiePart;
+      bBadge.title = "";
+      bBadge.className = (bSt.ready || bSt.ui_ready) ? "pill ok" : "pill warn";
+    }
   }
 
   const loginItems = entries.filter(e => e.kind === "login");
@@ -3637,6 +3678,14 @@ function renderVaultWorkspace() {
     aBox.innerHTML = "";
     const showApis = (cat === "all" || cat === "apis");
     if (showApis) {
+      if (_vaultState.apisError && apis.length === 0) {
+        const errDiv = document.createElement("div");
+        errDiv.className = "muted";
+        errDiv.style.color = "var(--red)";
+        errDiv.style.fontSize = "0.84rem";
+        errDiv.textContent = "Web APIs unavailable: " + _vaultState.apisError;
+        aBox.appendChild(errDiv);
+      }
       const filteredApis = apis.filter(api =>
         matchesQuery([api.name, api.display_name, api.kind, api.description, api.base_url, api.credential_source])
       );
@@ -3739,16 +3788,24 @@ async function refreshVaultAndApis() {
     apiGet("/api/browser/status"),
   ]);
   if (vRes.status === "fulfilled") {
+    _vaultState.loadError = "";
     _vaultState.vaultStatus = vRes.value.status || {};
     _vaultState.entries = vRes.value.entries || [];
     if (!_vaultState.vaultStatus.unlocked) _vaultState.revealed = {};
+  } else {
+    _vaultState.loadError = (vRes.reason && vRes.reason.message) || "Failed to load /api/vault";
   }
   if (aRes.status === "fulfilled") {
+    _vaultState.apisError = "";
     _vaultState.apis = aRes.value.apis || [];
+  } else {
+    _vaultState.apisError = (aRes.reason && aRes.reason.message) || "Failed to load /api/web-apis";
   }
   if (bRes.status === "fulfilled") {
+    _vaultState.browserError = "";
     _vaultState.browserStatus = bRes.value.status || {};
   } else {
+    _vaultState.browserError = (bRes.reason && bRes.reason.message) || "Failed to load /api/browser/status";
     _vaultState.browserStatus = { ui_ready: false, ready: false };
   }
   renderVaultWorkspace();
