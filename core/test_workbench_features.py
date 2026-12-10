@@ -1565,13 +1565,135 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
 
             with patch("core.research.fetcher.validate_public_url", side_effect=lambda u: u), \
                  patch("core.integration.security.validate_public_url", side_effect=lambda u: u), \
-                 patch("core.research.fetcher.PageFetcher.fetch", side_effect=RuntimeError("offline")):
+                 patch("core.research.fetcher.PageFetcher.fetch", side_effect=RuntimeError("offline")), \
+                 patch.object(b.browser_manager, "surf_and_extract", side_effect=RuntimeError("offline")):
                 off_ctx, off_urls = b._gather_url_context("Check https://github.com/NetaMohithKrishna/Baxx")
             self.assertIn("Do NOT guess webpage contents, creation dates", off_ctx)
             self.assertEqual(off_urls, [])
 
             ssrf_ctx, _ = b._gather_url_context("Check http://127.0.0.1:8080/admin")
             self.assertIn("URL blocked by safety policy", ssrf_ctx)
+        finally:
+            b.shutdown()
+
+    def test_browser_auto_research_captcha_handoff_and_user_apis(self):
+        from baxx import Baxx
+        from core.apis import WebAPIManager
+        from core.browser import CaptchaChallengeError
+        from core.research.hybrid_client import HybridResearchClient
+        from core.research.web import WebSearchProvider
+        from core.subsystem_commands import handle_subsystem_command
+        from core.vault import SecretVault
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            # 1. Custom & keyed user WebAPIs (Serper / custom search API / Finnhub)
+            sv = SecretVault(path=ws / "secrets.vault.enc", obsidian_dir=ws / "vault")
+            sv.init_vault("VaultKey!123")
+            sv.set_entry("serper", "api_key", {"api_key": "serper_test_key"}, pinned_hosts=["google.serper.dev"])
+            sv.set_entry("mysearch", "api_key", {"api_key": "custom_key"}, url="https://search.example.org")
+
+            wm = WebAPIManager(path=ws / "web_apis.json", secret_vault=sv)
+            wm.set_enabled("serper", True)
+
+            def _mock_call(name, endpoint_or_url="", **kwargs):
+                if name == "serper":
+                    return {
+                        "ok": True, "api": "serper", "status": 200,
+                        "data": {"organic": [{"title": "Serper Result", "link": "https://example.org/serper", "snippet": "Latest update from Serper."}]},
+                    }
+                if name == "mysearch":
+                    return {
+                        "ok": True, "api": "mysearch", "status": 200,
+                        "data": {"results": [{"title": "Custom API Hit", "url": "https://example.org/custom", "snippet": "Custom search payload."}]},
+                    }
+                return {"ok": True, "api": name, "status": 200, "data": {}}
+
+            with patch.object(wm, "call", side_effect=_mock_call):
+                serp_hits = wm.search_via_keyed_apis("latest release", max_results=3)
+                self.assertEqual(serp_hits[0]["source"], "serper_api")
+                self.assertEqual(serp_hits[0]["href"], "https://example.org/serper")
+
+                wm.set_enabled("serper", False)
+                wm.register_api("mysearch", "https://search.example.org", auth_type="bearer", vault_entry="mysearch", kind="search")
+                custom_hits = wm.search_via_keyed_apis("custom query", max_results=3)
+                self.assertEqual(custom_hits[0]["source"], "api:mysearch")
+                self.assertEqual(custom_hits[0]["href"], "https://example.org/custom")
+
+            # 2. HybridResearchClient falls back to BrowserProfileManager when HTTP fetch fails & detects CAPTCHA
+            fake_bm_ok = SimpleNamespace(
+                fetch_rendered=lambda u: {
+                    "ok": True, "captcha_blocked": False, "url": u, "title": "Rendered SPA",
+                    "text": "Baxx browser extracted latest quarterly figures cleanly across verified reports.",
+                }
+            )
+            client_ok = HybridResearchClient(browser_manager=fake_bm_ok)
+            with patch.object(client_ok._get_fetcher() if False else HybridResearchClient, "_get_fetcher", return_value=SimpleNamespace(fetch=lambda u: (_ for _ in ()).throw(RuntimeError("HTTP 403")))):
+                ev = client_ok.retrieve_evidence("latest quarterly figures", [{"url": "https://example.com/spa", "title": "SPA"}], top_k=2)
+            self.assertEqual(len(ev), 1)
+            self.assertIn("quarterly figures", ev[0].content)
+
+            fake_bm_cap = SimpleNamespace(
+                fetch_rendered=lambda u: {"ok": False, "captcha_blocked": True, "url": u, "title": "Just a moment..."}
+            )
+            client_cap = HybridResearchClient(browser_manager=fake_bm_cap)
+            with patch.object(HybridResearchClient, "_get_fetcher", return_value=SimpleNamespace(fetch=lambda u: (_ for _ in ()).throw(RuntimeError("HTTP 403")))):
+                with self.assertRaises(CaptchaChallengeError) as ctx_cap:
+                    client_cap.retrieve_evidence("anything", [{"url": "https://protected.example/doc", "title": "Protected"}], top_k=2)
+            self.assertIn("protected.example", ctx_cap.exception.url)
+
+            # 3. WebSearchProvider browser search fallback surfaces CAPTCHA cleanly
+            ws_prov = WebSearchProvider(browser_manager=SimpleNamespace(
+                search_via_browser=lambda q, max_results=5: {"ok": False, "captcha_blocked": True, "url": "https://html.duckduckgo.com", "title": "Verify"}
+            ))
+            with patch.object(ws_prov, "_search_with_fallback", return_value=[]), \
+                 patch.object(ws_prov, "_duckduckgo_instant_search", return_value=[]), \
+                 patch.object(ws_prov, "_github_repo_search", return_value=[]), \
+                 patch.object(ws_prov, "_wikipedia_fallback", return_value=[]):
+                with self.assertRaises(CaptchaChallengeError):
+                    ws_prov.search("something blocked")
+
+        # 4. Baxx auto-escalates when local LLM doesn't know & handles CAPTCHA challenge politely
+        b = Baxx()
+        b.quiet_telemetry = True
+        b.runtime.start = lambda: None
+        b.runtime.is_healthy = lambda: False
+        try:
+            b.llm.generate = lambda p, **kw: "I do not know and I don't have real-time data for that event."
+            fake_ans = SimpleNamespace(
+                answer="Verified latest result summary from official announcements. [S1]\n\n### Sources\n- [S1] https://example.com/news",
+                sources=[SimpleNamespace(url="https://example.com/news")],
+            )
+            buf_auto = io.StringIO()
+            with patch.object(b._get_research_manager(), "research", return_value=fake_ans), \
+                 contextlib.redirect_stdout(buf_auto):
+                b.handle("Tell me about the obscure quantum chip ZQX-900 outcome")
+            self.assertIn("Verified latest result summary", buf_auto.getvalue())
+            self.assertIn("[S1]", buf_auto.getvalue())
+
+            # CAPTCHA challenge asks user to solve it rather than bypassing
+            buf_cap = io.StringIO()
+            with patch.object(b.browser_manager, "open_captcha_in_ai_profile", return_value={"ok": True}), \
+                 patch.object(b._get_research_manager(), "research", side_effect=CaptchaChallengeError("https://verify.example/check", "Human Check")), \
+                 contextlib.redirect_stdout(buf_cap):
+                b.handle("search the web for something behind captcha")
+            self.assertIn("CAPTCHA", buf_cap.getvalue())
+            self.assertIn("Please solve the CAPTCHA yourself", buf_cap.getvalue())
+
+            # 5. /browser surf <url> returns Google-AI-Overview-style cited summary
+            buf_surf = io.StringIO()
+            with patch.object(
+                b.browser_manager,
+                "surf_and_extract",
+                return_value={
+                    "ok": True,
+                    "captcha_blocked": False,
+                    "pages": [{"url": "https://example.com/docs", "title": "Docs", "text": "Key release notes for Baxx v4 browser overview."}],
+                },
+            ), contextlib.redirect_stdout(buf_surf):
+                handle_subsystem_command(b, "/browser surf https://example.com/docs release notes")
+            self.assertIn("https://example.com/docs", buf_surf.getvalue())
+            self.assertIn("[S1]", buf_surf.getvalue())
         finally:
             b.shutdown()
 

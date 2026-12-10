@@ -107,9 +107,12 @@ class HybridResearchClient:
         self,
         endpoint: str = DEFAULT_ENDPOINT,
         timeout: float = 90.0,
+        browser_manager=None,
     ):
         self.endpoint = endpoint  # stored for compat
         self.timeout = timeout    # stored for compat
+        self.browser_manager = browser_manager
+        self.last_captcha_block: dict | None = None
         self._fetcher = None
 
     def _get_fetcher(self):
@@ -171,6 +174,8 @@ class HybridResearchClient:
 
         fetcher = self._get_fetcher()
         candidates: list[RetrievedEvidence] = []
+        self.last_captcha_block = None
+        captcha_hits: list[dict[str, str]] = []
 
         valid_sources = [
             (idx, source)
@@ -196,6 +201,43 @@ class HybridResearchClient:
         elif valid_sources:
             fetched_rows = [_fetch_one(valid_sources[0])]
 
+        # Browser fallback (serially via Playwright) when static HTTP failed or returned empty JS shell
+        bm = getattr(self, "browser_manager", None)
+        if bm is not None and callable(getattr(bm, "fetch_rendered", None)):
+            from types import SimpleNamespace
+            from core.browser import BrowserProfileManager
+
+            upgraded_rows: list[tuple[int, dict, object | None]] = []
+            browser_tries = 0
+            for idx, source, page in fetched_rows:
+                raw_txt = (getattr(page, "text", "") or "").strip() if page is not None else ""
+                raw_ttl = (getattr(page, "title", "") or "") if page is not None else ""
+                if page is not None and BrowserProfileManager._has_captcha_gate(raw_ttl, raw_txt):
+                    captcha_hits.append({"url": source.get("url", ""), "title": raw_ttl})
+                    upgraded_rows.append((idx, source, None))
+                    continue
+                if (page is None or len(raw_txt) < 40) and browser_tries < 2:
+                    browser_tries += 1
+                    try:
+                        bres = bm.fetch_rendered(source.get("url", ""))
+                        if isinstance(bres, dict) and bres.get("captcha_blocked"):
+                            captcha_hits.append({
+                                "url": str(bres.get("url") or source.get("url", "")),
+                                "title": str(bres.get("title") or ""),
+                            })
+                            upgraded_rows.append((idx, source, None))
+                            continue
+                        if isinstance(bres, dict) and bres.get("ok") and bres.get("text"):
+                            page = SimpleNamespace(
+                                url=str(bres.get("url") or source.get("url", "")),
+                                title=str(bres.get("title") or source.get("title", "")),
+                                text=str(bres.get("text") or ""),
+                            )
+                    except Exception as exc:
+                        logger.debug("browser fetch fallback skipped for %s: %s", source.get("url", ""), exc)
+                upgraded_rows.append((idx, source, page))
+            fetched_rows = upgraded_rows
+
         for idx, source, page in fetched_rows:
             url = source.get("url", "")
             source_rank = source.get("source_rank", idx + 1)
@@ -205,6 +247,11 @@ class HybridResearchClient:
 
             text = (page.text or "") if page is not None else ""
             title = (page.title if page is not None else "") or source.get("title", "")
+            if page is not None:
+                from core.browser import BrowserProfileManager
+                if BrowserProfileManager._has_captcha_gate(title, text):
+                    captcha_hits.append({"url": url, "title": title})
+                    text = ""
             passages = _split_passages(text) if text else []
 
             matched_for_source = 0
@@ -277,6 +324,13 @@ class HybridResearchClient:
                     ))
 
         if not candidates:
+            if captcha_hits:
+                from core.browser import CaptchaChallengeError
+                self.last_captcha_block = dict(captcha_hits[0])
+                raise CaptchaChallengeError(
+                    url=captcha_hits[0]["url"],
+                    title=captcha_hits[0].get("title", ""),
+                )
             raise RuntimeError(
                 "Local retrieval produced no evidence "
                 "(sources could not be fetched or none matched the query)."

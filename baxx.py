@@ -144,6 +144,8 @@ class Baxx:
                 self.secret_vault.lock()
             except Exception:
                 pass
+        self._research_manager = None
+        self._deep_research_manager = None
         if getattr(self, "mcp_manager", None) is not None:
             try:
                 self.mcp_manager.close_all()
@@ -391,7 +393,7 @@ class Baxx:
             flags=re.IGNORECASE,
         ).strip()
         cleaned = re.sub(
-            r"^(?:search(?:\s+(?:the\s+(?:web|internet)|online))?|research|look\s+up|lookup|google|browse(?:\s+the\s+web)?|find(?:\s+out|\s+me)?)\s+",
+            r"^(?:search(?:\s+(?:the\s+(?:web|internet)|online))?|research|look\s+up|lookup|google|browse(?:\s+the\s+web)?|surf(?:\s+the\s+web)?|open\s+browser\s+(?:and\s+)?(?:search|browse|look\s+up)?|find(?:\s+out|\s+me)?)\s+",
             "",
             cleaned,
             flags=re.IGNORECASE,
@@ -432,17 +434,103 @@ class Baxx:
             acct_paths = getattr(self, "account_paths", None)
             cache_path = (acct_paths.root / "research.db") if acct_paths is not None else None
             rm = ResearchManager(cache_path=cache_path)
-            rm.web.web_api_manager = getattr(self, "web_api_manager", None)
-            if hasattr(rm, "hybrid") and hasattr(rm.hybrid, "search"):
-                rm.hybrid.search.web_api_manager = getattr(self, "web_api_manager", None)
+            wm = getattr(self, "web_api_manager", None)
+            bm = getattr(self, "browser_manager", None)
+            rm.web.web_api_manager = wm
+            rm.web.browser_manager = bm
+            if hasattr(rm, "hybrid"):
+                if hasattr(rm.hybrid, "search"):
+                    rm.hybrid.search.web_api_manager = wm
+                    rm.hybrid.search.browser_manager = bm
+                if hasattr(rm.hybrid, "client"):
+                    rm.hybrid.client.browser_manager = bm
             self._research_manager = rm
         return self._research_manager
 
     def _get_deep_research_manager(self):
         if self._deep_research_manager is None:
             from core.research.deep_research import DeepResearchManager
-            self._deep_research_manager = DeepResearchManager()
+            drm = DeepResearchManager()
+            wm = getattr(self, "web_api_manager", None)
+            bm = getattr(self, "browser_manager", None)
+            if hasattr(drm, "pipeline"):
+                if hasattr(drm.pipeline, "search"):
+                    drm.pipeline.search.web_api_manager = wm
+                    drm.pipeline.search.browser_manager = bm
+                if hasattr(drm.pipeline, "client"):
+                    drm.pipeline.client.browser_manager = bm
+            self._deep_research_manager = drm
         return self._deep_research_manager
+
+    def _handle_captcha_challenge(self, exc) -> str:
+        """Pause automated browsing and ask the user to solve CAPTCHA manually."""
+        url = str(getattr(exc, "url", "") or "").strip()
+        title = str(getattr(exc, "title", "") or "").strip()
+        bm = getattr(self, "browser_manager", None)
+        opened_msg = ""
+        if bm is not None and url and callable(getattr(bm, "open_captcha_in_ai_profile", None)):
+            try:
+                res = bm.open_captcha_in_ai_profile(url)
+                if res.get("ok"):
+                    opened_msg = "\nI opened this page in your isolated BAXX AI PROFILE browser window."
+            except Exception:
+                pass
+        hdr = f" ({title})" if title else ""
+        return (
+            f"Human verification / CAPTCHA required at {url or 'the target website'}{hdr}."
+            f"{opened_msg}\n"
+            "Please solve the CAPTCHA yourself in the Baxx AI browser profile "
+            "(or run `/browser open " + (url or "<url>") + "`), then ask me again once verified."
+        )
+
+    def _synthesize_browser_pages(self, query_or_url: str, pages: list[dict]) -> str:
+        """Turn browser-extracted pages into a Google AI Overview–style cited summary."""
+        from urllib.parse import urlparse
+        from core.research.hybrid_client import RetrievedEvidence
+
+        evidence: list[RetrievedEvidence] = []
+        for idx, pg in enumerate(pages[:5], start=1):
+            u = str(pg.get("url") or "").strip()
+            t = str(pg.get("title") or u).strip()
+            body = " ".join(str(pg.get("text") or "").split())[:900]
+            if not u or not body:
+                continue
+            evidence.append(
+                RetrievedEvidence(
+                    rank=idx,
+                    score=1.0,
+                    final_score=1.0,
+                    retrieval_score=1.0,
+                    authority_score=None,
+                    source_index=idx,
+                    source_rank=idx,
+                    title=t,
+                    url=u,
+                    domain=urlparse(u).netloc.lower(),
+                    evidence_level="secondary",
+                    header=None,
+                    parent_headers=[],
+                    content=body,
+                )
+            )
+        if not evidence:
+            return "No readable page content was extracted."
+
+        try:
+            synth = self._get_research_manager().synthesizer
+            ans = synth.synthesize(query_or_url, evidence)
+            if ans and getattr(ans, "answer", None):
+                return ans.answer
+        except Exception:
+            pass
+
+        lines = [f"Browser summary for: {query_or_url}", ""]
+        for ev in evidence:
+            lines.append(f"- {ev.title} [S{ev.rank}]: {ev.content[:260]}")
+        lines.append("\n### Sources")
+        for ev in evidence:
+            lines.append(f"- [S{ev.rank}] {ev.url}")
+        return "\n".join(lines)
 
     # ==================================================
     # START
@@ -1279,6 +1367,26 @@ class Baxx:
                         return
 
                 try:
+                    from core.browser import CaptchaChallengeError
+                    url_matches = re.findall(r"https?://[^\s<>'\"\)\]\},]+", user_input or "", flags=re.IGNORECASE)
+                    if url_matches and re.search(r"\b(?:browse|surf|open)\b", user_input or "", re.IGNORECASE):
+                        bm = getattr(self, "browser_manager", None)
+                        target_u = url_matches[0].rstrip(".,;:!?")
+                        if bm is not None and callable(getattr(bm, "surf_and_extract", None)):
+                            request.route = "browser_surf"
+                            sres = bm.surf_and_extract(target_u, query=user_input, max_pages=3)
+                            if sres.get("captcha_blocked"):
+                                raise CaptchaChallengeError(str(sres.get("url") or target_u), str(sres.get("title") or ""))
+                            pages = sres.get("pages") or []
+                            if pages:
+                                result = self._synthesize_browser_pages(user_input, pages)
+                                visited = [str(p.get("url") or "") for p in pages if p.get("url")]
+                                if isinstance(getattr(self, "_current_trace", None), dict) and visited:
+                                    self._current_trace["fetched_urls"].extend(visited[:8])
+                                print(f"Baxx: {result}")
+                                self._record_turn(user_input, result)
+                                return
+
                     normalized = (
                         self._normalize_self_research_query(
                             user_input
@@ -1328,6 +1436,10 @@ class Baxx:
                         if isinstance(getattr(self, "_current_trace", None), dict) and src_urls:
                             self._current_trace["fetched_urls"].extend(src_urls[:8])
 
+                except CaptchaChallengeError as exc:
+                    request.route = "captcha_challenge"
+                    result = self._handle_captcha_challenge(exc)
+
                 except Exception as exc:
                     result = (
                         "Research could not be completed right now. "
@@ -1364,11 +1476,28 @@ class Baxx:
                     self._record_turn(user_input, mcp_out)
                     return
 
-                result = self._ask_llm(
+                from core.browser import CaptchaChallengeError
+                try:
+                    result = self._ask_llm(
+                        user_input,
+                        request,
+                        intent=intent,
+                    )
+                except CaptchaChallengeError as exc:
+                    request.route = "captcha_challenge"
+                    result = self._handle_captcha_challenge(exc)
+                    print(f"Baxx: {result}")
+                    self._record_turn(user_input, result)
+                    return
+
+                auto_ok, auto_route, auto_res = self._maybe_auto_browser_research(
                     user_input,
-                    request,
+                    result,
                     intent=intent,
                 )
+                if auto_ok:
+                    request.route = auto_route
+                    result = auto_res
 
                 print(
                     f"Baxx: {result}"
@@ -1612,22 +1741,131 @@ class Baxx:
                 except Exception:
                     pass
 
+            from core.browser import BrowserProfileManager, CaptchaChallengeError
+            page = None
+            fetch_err: Exception | None = None
             try:
                 page = fetcher.fetch(safe_url)
+            except Exception as exc:
+                fetch_err = exc
+
+            if page is not None and BrowserProfileManager._has_captcha_gate(page.title or "", page.text or ""):
+                raise CaptchaChallengeError(page.url or safe_url, page.title or "")
+
+            text_clean = (page.text or "").strip() if page is not None else ""
+            if page is not None and len(text_clean) >= 40:
                 fetched_ok.append(page.url or safe_url)
-                snippet = " ".join((page.text or "").split())[:1400]
+                snippet = " ".join(text_clean.split())[:1400]
                 blocks.append(
                     f"Live fetched page ({page.url or safe_url}):\n"
                     f"Title: {page.title or '(no title)'}\n"
                     f"Excerpt: {snippet}"
                 )
-            except Exception as exc:
+                continue
+
+            bm = getattr(self, "browser_manager", None)
+            if bm is not None and callable(getattr(bm, "surf_and_extract", None)):
+                try:
+                    sres = bm.surf_and_extract(safe_url, query=user_input, max_pages=2)
+                    if isinstance(sres, dict) and sres.get("captcha_blocked"):
+                        raise CaptchaChallengeError(
+                            str(sres.get("url") or safe_url),
+                            str(sres.get("title") or ""),
+                        )
+                    pages = (sres.get("pages") or []) if isinstance(sres, dict) else []
+                    if pages:
+                        for pg in pages[:2]:
+                            pu = str(pg.get("url") or safe_url)
+                            fetched_ok.append(pu)
+                            snippet = " ".join(str(pg.get("text") or "").split())[:1100]
+                            blocks.append(
+                                f"Live browser-rendered page ({pu}):\n"
+                                f"Title: {pg.get('title') or '(no title)'}\n"
+                                f"Excerpt: {snippet}"
+                            )
+                        continue
+                except CaptchaChallengeError:
+                    raise
+                except Exception as bexc:
+                    if fetch_err is None:
+                        fetch_err = bexc
+
+            if page is not None and text_clean:
+                fetched_ok.append(page.url or safe_url)
+                snippet = " ".join(text_clean.split())[:1400]
                 blocks.append(
-                    f"[Live URL fetch unavailable for {safe_url}: {exc}. "
+                    f"Live fetched page ({page.url or safe_url}):\n"
+                    f"Title: {page.title or '(no title)'}\n"
+                    f"Excerpt: {snippet}"
+                )
+            else:
+                blocks.append(
+                    f"[Live URL fetch unavailable for {safe_url}: {fetch_err or 'no readable content'}. "
                     "Do NOT guess webpage contents, creation dates, commit dates, or statistics.]"
                 )
 
         return "\n\n".join(blocks), fetched_ok
+
+    @staticmethod
+    def _llm_indicates_missing_knowledge(reply: str) -> bool:
+        """Detect when the local LLM says it lacks verified or real-time information."""
+        low = (reply or "").lower()
+        markers = (
+            r"\bi don'?t have (?:verified|real[- ]?time|live|current|up-to-date|recent|access to)\b",
+            r"\bi do not have (?:verified|real[- ]?time|live|current|up-to-date|recent|access to)\b",
+            r"\bdon'?t have live web\b",
+            r"\bno live search results\b",
+            r"\bas of my knowledge cutoff\b",
+            r"\bcannot (?:verify|access real[- ]?time|access live)\b",
+            r"\bcan'?t (?:verify|access real[- ]?time|access live)\b",
+            r"\bi (?:do not|don'?t) know\b",
+            r"\bhypothetical (?:example|scenario)\b",
+            r"\bhasn'?t occurred yet\b",
+        )
+        return any(re.search(pat, low) for pat in markers)
+
+    def _maybe_auto_browser_research(
+        self,
+        user_input: str,
+        llm_reply: str,
+        *,
+        intent: str | None = None,
+    ) -> tuple[bool, str, str]:
+        """Automatically escalate to API/web/browser research when local LLM lacks facts."""
+        if not self._llm_indicates_missing_knowledge(llm_reply):
+            return False, "", ""
+        if (intent or "").lower() in (
+            "greeting", "thanks", "feedback", "memory_write",
+            "memory_recall", "memory_delete", "calculation", "date_time", "coding",
+        ):
+            return False, "", ""
+        words = (user_input or "").strip().split()
+        if len(words) < 3:
+            return False, "", ""
+        if Router._is_provenance_followup((user_input or "").lower()):
+            return False, "", ""
+
+        from core.browser import CaptchaChallengeError
+        query = self._clean_search_query(user_input)
+        print("Baxx: Checking live web APIs & browser for verified information...")
+        try:
+            ans = self._get_research_manager().research(query)
+        except CaptchaChallengeError as exc:
+            return True, "captcha_challenge", self._handle_captcha_challenge(exc)
+        except Exception:
+            return False, "", ""
+
+        txt = str(getattr(ans, "answer", "") or "").strip()
+        if not txt:
+            return False, "", ""
+        src_urls = [
+            str(getattr(s, "url", "") or "")
+            for s in (getattr(ans, "sources", None) or ())
+            if getattr(s, "url", None)
+        ]
+        if isinstance(getattr(self, "_current_trace", None), dict) and src_urls:
+            self._current_trace["fetched_urls"].extend(src_urls[:8])
+        return True, "auto_research", txt
 
     def _build_llm_prompt(
         self,

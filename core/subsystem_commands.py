@@ -1522,16 +1522,20 @@ def _cmd_api(baxx, rest: str):
             print(f"  Disabled Web API {out['name']!r}.")
     elif action == "add":
         if len(args) < 2:
-            print("Usage: /api add <name> <base_url> [none|bearer|header|query] [vault:<handle>|env:<VAR>] [header_param]")
+            print("Usage: /api add <name> <base_url> [none|bearer|header|query] [vault:<handle>|env:<VAR>] [header_param] [search|research|finance|rest]")
         else:
             name, base_url = args[0], args[1]
             auth_type = args[2].lower() if len(args) >= 3 else "none"
             cred_ref = args[3] if len(args) >= 4 else ""
             param = args[4] if len(args) >= 5 else ""
+            kind = args[5].lower() if len(args) >= 6 else ""
+            if not kind:
+                hint = f"{name} {base_url}".lower()
+                kind = "search" if any(t in hint for t in ("search", "serper", "tavily", "brave", "exa", "searx", "serpapi", "kagi")) else "rest"
             vault_entry = cred_ref.split(":", 1)[1] if cred_ref.startswith("vault:") else ""
             env_var = cred_ref.split(":", 1)[1] if cred_ref.startswith("env:") else ""
-            out = mgr.register_api(name, base_url, auth_type=auth_type, auth_param=param, vault_entry=vault_entry, api_key_env=env_var)
-            print(f"  Registered Web API {out['name']!r} -> {out['base_url']} (hosts: {out['allowed_hosts']}).")
+            out = mgr.register_api(name, base_url, auth_type=auth_type, auth_param=param, vault_entry=vault_entry, api_key_env=env_var, kind=kind)
+            print(f"  Registered Web API {out['name']!r} [{out['kind']}] -> {out['base_url']} (hosts: {out['allowed_hosts']}).")
     elif action == "test":
         if not args:
             print("Usage: /api test <name>")
@@ -1585,14 +1589,35 @@ def _cmd_browser(baxx, rest: str):
         print("  Opening isolated Baxx AI browser profile for sign-in (cookies auto-store when Vault is unlocked)...")
         res = bm.open_login_session(url)
         print(" ", res)
-    elif action == "fetch":
+    elif action in ("fetch", "surf"):
         if not args:
-            print("Usage: /browser fetch <url>")
+            print(f"Usage: /browser {action} <url>" + (" [topic]" if action == "surf" else ""))
         else:
-            res = bm.fetch_rendered(args[0])
-            print(f"  Title: {res.get('title')} | URL: {res.get('url')} | Refs: {len(res.get('refs') or [])}")
-            print()
-            print((res.get("text") or "")[:2000])
+            url = args[0]
+            topic = " ".join(args[1:]).strip()
+            if action == "surf" and hasattr(bm, "surf_and_extract"):
+                res = bm.surf_and_extract(url, query=topic, max_pages=3)
+                pages = res.get("pages") or []
+            else:
+                res = bm.fetch_rendered(url)
+                pages = [{"url": res.get("url") or url, "title": res.get("title") or "", "text": res.get("text") or ""}] if res.get("ok") else []
+
+            if res.get("captcha_blocked"):
+                from core.browser import CaptchaChallengeError
+                err = CaptchaChallengeError(str(res.get("url") or url), str(res.get("title") or ""))
+                if hasattr(baxx, "_handle_captcha_challenge"):
+                    print(baxx._handle_captcha_challenge(err))
+                else:
+                    print(f"  CAPTCHA verification required at {err.url}. Please solve it in `/browser open {err.url}`.")
+            elif not pages:
+                print(f"  Could not extract content from {url}.")
+            else:
+                if hasattr(baxx, "_synthesize_browser_pages"):
+                    print(baxx._synthesize_browser_pages(topic or url, pages))
+                else:
+                    print(f"  Title: {pages[0].get('title')} | URL: {pages[0].get('url')}")
+                    print()
+                    print((pages[0].get("text") or "")[:2000])
     elif action == "vault-login":
         if not args:
             print("Usage: /browser vault-login <vault_entry_name> [url]")

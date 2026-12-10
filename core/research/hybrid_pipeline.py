@@ -187,6 +187,9 @@ class HybridResearchPipeline:
                 max_results=max_sources * 2,
             )
         except Exception as exc:
+            from core.browser import CaptchaChallengeError
+            if isinstance(exc, CaptchaChallengeError):
+                raise
             # Normal web search is best-effort. Continue to targeted
             # official-source discovery even when every DDGS backend fails.
             logger.warning(

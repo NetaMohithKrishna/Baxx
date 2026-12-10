@@ -892,13 +892,13 @@ def _hard_intent(
             r"do\s+(?:you|u)\s+have\b|are\s+(?:you|u)\s+able\b)",
             s,
         )
-        and re.search(r"\b(?:search|web|internet|browse|google|real[- ]?time)\b", s)
+        and re.search(r"\b(?:search|web|internet|browse|surf|google|real[- ]?time)\b", s)
         and not re.search(r"\b(?:yourself|urself|ur\s+self|about\s+(?:you|u))\b", s)
     )
 
     if not _is_self_capability_q and (
         re.search(
-            r"\b(search|look up|lookup|browse|google)\b",
+            r"\b(search|look up|lookup|browse|surf|google)\b",
             s,
         ) or re.search(
             r"\bfind\s+(?:me\s+)?(?:the\s+)?(?:recent|latest|official|info|information|details|"
@@ -1014,7 +1014,8 @@ def _hard_intent(
             r"latest (?:version|release|updates?|news|models?|breakthroughs?)|"
             r"newest (?:version|open weights|models?)|recent (?:developments|breakthroughs|updates)|"
             r"trending on github|stock market|in theaters|premier league|this week|this month|"
-            r"what happened (?:in|at|yesterday)|economic condition|political situation)\b",
+            r"what happened (?:in|at|yesterday)|economic condition|political situation)\b|"
+            r"\bwho won (?:the )?(?:latest|last|20\d{2}|yesterday'?s|today'?s)\b",
             s,
         )
         or (

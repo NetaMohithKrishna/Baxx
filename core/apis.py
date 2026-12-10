@@ -185,6 +185,38 @@ def _default_builtin_apis() -> dict[str, WebAPISpec]:
             kind="finance",
             description="Stock quotes & company market news API (uses SecretVault `finnhub` or FINNHUB_API_KEY).",
         ),
+        WebAPISpec(
+            name="serper",
+            display_name="Serper Google Search API (Optional Key)",
+            base_url="https://google.serper.dev",
+            allowed_hosts=["google.serper.dev"],
+            auth_type="header",
+            auth_param="X-API-KEY",
+            api_key_env="SERPER_API_KEY",
+            vault_entry="serper",
+            rpm=30,
+            rpd=500,
+            enabled=False,
+            free_builtin=False,
+            kind="search",
+            description="Google SERP search & news API (uses SecretVault `serper` or SERPER_API_KEY).",
+        ),
+        WebAPISpec(
+            name="exa",
+            display_name="Exa Neural Search API (Optional Key)",
+            base_url="https://api.exa.ai",
+            allowed_hosts=["api.exa.ai"],
+            auth_type="header",
+            auth_param="x-api-key",
+            api_key_env="EXA_API_KEY",
+            vault_entry="exa",
+            rpm=20,
+            rpd=500,
+            enabled=False,
+            free_builtin=False,
+            kind="search",
+            description="Neural web search & page text API (uses SecretVault `exa` or EXA_API_KEY).",
+        ),
     )
     return {p.name: p for p in presets}
 
@@ -384,12 +416,19 @@ class WebAPIManager:
                 return next(a for a in self.list_apis() if a["name"] == clean_name)
         clean_url = (url or "").strip()
         if clean_url and "://" in clean_url:
+            low_hint = f"{clean_name} {clean_url}".lower()
+            kind = (
+                "search"
+                if any(tok in low_hint for tok in ("search", "serper", "tavily", "brave", "exa", "searx", "serpapi", "kagi"))
+                else ("finance" if any(tok in low_hint for tok in ("finnhub", "alphavantage", "polygon", "stock", "yahoo")) else "rest")
+            )
             try:
                 return self.register_api(
                     clean_name,
                     clean_url,
                     auth_type="bearer",
                     vault_entry=clean_name,
+                    kind=kind,
                     description=f"Auto-linked from SecretVault entry `{clean_name}`.",
                     enabled=True,
                 )
@@ -537,24 +576,106 @@ class WebAPIManager:
             "arxiv": "?search_query=all:transformer&max_results=1",
             "brave_search": "/web/search?q=Python&count=1",
             "tavily": "/search",
+            "serper": "/search",
+            "exa": "/search",
             "finnhub": "/quote?symbol=NVDA",
         }.get(spec.name, "")
         try:
             if spec.name == "tavily":
                 res = self.call(spec.name, probe_ep, method="POST", json_body={"query": "Python", "max_results": 1})
+            elif spec.name == "serper":
+                res = self.call(spec.name, probe_ep, method="POST", json_body={"q": "Python", "num": 1})
+            elif spec.name == "exa":
+                res = self.call(spec.name, probe_ep, method="POST", json_body={"query": "Python", "numResults": 1})
             else:
                 res = self.call(spec.name, probe_ep)
             return {"ok": True, "api": spec.name, "status": res["status"], "credential_source": cred_src}
         except Exception as exc:
             return {"ok": False, "api": spec.name, "error": str(exc), "credential_source": cred_src}
 
+    @staticmethod
+    def _extract_generic_search_items(payload: Any, source_tag: str) -> list[dict[str, str]]:
+        """Normalize heterogeneous JSON search responses into SearchResult dicts."""
+        if not isinstance(payload, dict):
+            rows = payload if isinstance(payload, list) else []
+        else:
+            rows = (
+                payload.get("results")
+                or payload.get("organic")
+                or payload.get("items")
+                or (payload.get("web") or {}).get("results")
+                or payload.get("data")
+                or []
+            )
+        if not isinstance(rows, list):
+            return []
+        items: list[dict[str, str]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            url = str(row.get("url") or row.get("link") or row.get("href") or "").strip()
+            title = str(row.get("title") or row.get("name") or url).strip()
+            body = str(
+                row.get("snippet")
+                or row.get("description")
+                or row.get("content")
+                or row.get("text")
+                or row.get("body")
+                or row.get("abstract")
+                or ""
+            ).strip()
+            if title and url:
+                items.append({"title": title, "href": url, "body": body[:600], "source": source_tag})
+        return items
+
+    def _query_finance_if_relevant(self, q: str) -> list[dict[str, str]]:
+        """Query Finnhub quote API when enabled/keyed and prompt asks about stocks/markets."""
+        if not re.search(r"\b(?:stock|share|closing|quote|ticker|nasdaq|nyse|earnings|market|nvda|aapl|msft|tsla|googl|amzn|meta)\b", q, re.I):
+            return []
+        spec = self.get_api("finnhub")
+        if spec is None or not spec.enabled or not self._has_credential(spec)[0]:
+            return []
+        tickers = re.findall(r"\b([A-Z]{2,5})\b", q)
+        name_map = {
+            "nvidia": "NVDA", "apple": "AAPL", "microsoft": "MSFT",
+            "tesla": "TSLA", "google": "GOOGL", "alphabet": "GOOGL",
+            "amazon": "AMZN", "meta": "META", "amd": "AMD", "intel": "INTC",
+        }
+        for word, sym in name_map.items():
+            if word in q.lower() and sym not in tickers:
+                tickers.append(sym)
+        skip = {"US", "USA", "CEO", "AI", "IPO", "GDP", "USD", "API", "THE", "AND", "FOR"}
+        symbols = [t for t in tickers if t not in skip][:2]
+        out: list[dict[str, str]] = []
+        for sym in symbols:
+            try:
+                res = self.call("finnhub", "/quote", params={"symbol": sym})
+                d = res.get("data") if isinstance(res.get("data"), dict) else {}
+                c_price = d.get("c")
+                pc_price = d.get("pc")
+                if c_price:
+                    out.append({
+                        "title": f"{sym} Live Market Quote (Finnhub)",
+                        "href": f"https://finnhub.io/api/v1/quote?symbol={sym}",
+                        "body": (
+                            f"{sym} current price: {c_price}, previous close: {pc_price}, "
+                            f"change: {d.get('d')} ({d.get('dp')}%), high: {d.get('h')}, low: {d.get('l')}."
+                        ),
+                        "source": "finnhub_api",
+                    })
+            except Exception:
+                continue
+        return out
+
     def search_via_keyed_apis(self, query: str, max_results: int = 5) -> list[dict[str, str]]:
-        """Query enabled, authenticated keyed search APIs (Brave/Tavily) cleanly."""
+        """Query enabled, authenticated keyed & custom user search APIs cleanly."""
         q = (query or "").strip()
         if not q:
             return []
         out: list[dict[str, str]] = []
-        for api_name in ("brave_search", "tavily"):
+        out.extend(self._query_finance_if_relevant(q))
+
+        for api_name in ("brave_search", "tavily", "serper", "exa"):
             spec = self.get_api(api_name)
             if spec is None or not spec.enabled:
                 continue
@@ -564,22 +685,40 @@ class WebAPIManager:
             try:
                 if api_name == "brave_search":
                     res = self.call("brave_search", "/web/search", params={"q": q, "count": max(1, min(max_results, 10))})
-                    for item in ((res["data"].get("web") or {}).get("results") or []):
-                        u = str(item.get("url") or "").strip()
-                        t = str(item.get("title") or "").strip()
-                        b = str(item.get("description") or "").strip()
-                        if t and u:
-                            out.append({"title": t, "href": u, "body": b, "source": "brave_api"})
+                    out.extend(self._extract_generic_search_items(res.get("data"), "brave_api"))
                 elif api_name == "tavily":
                     res = self.call("tavily", "/search", method="POST", json_body={"query": q, "max_results": max(1, min(max_results, 8))})
-                    for item in (res["data"].get("results") or []):
-                        u = str(item.get("url") or "").strip()
-                        t = str(item.get("title") or "").strip()
-                        b = str(item.get("content") or "").strip()
-                        if t and u:
-                            out.append({"title": t, "href": u, "body": b, "source": "tavily_api"})
-                if out:
+                    out.extend(self._extract_generic_search_items(res.get("data"), "tavily_api"))
+                elif api_name == "serper":
+                    res = self.call("serper", "/search", method="POST", json_body={"q": q, "num": max(1, min(max_results, 10))})
+                    out.extend(self._extract_generic_search_items(res.get("data"), "serper_api"))
+                elif api_name == "exa":
+                    res = self.call("exa", "/search", method="POST", json_body={"query": q, "numResults": max(1, min(max_results, 8)), "contents": {"text": True}})
+                    out.extend(self._extract_generic_search_items(res.get("data"), "exa_api"))
+                if len(out) >= max_results:
                     return out[:max_results]
             except Exception:
                 continue
-        return out
+
+        # Also query any custom user-registered search/research APIs
+        builtin_handled = {"brave_search", "tavily", "serper", "exa", "finnhub", "github", "wikipedia", "duckduckgo", "open_meteo", "arxiv"}
+        for spec in sorted(self._apis.values(), key=lambda x: x.name):
+            if spec.name in builtin_handled or spec.free_builtin or not spec.enabled:
+                continue
+            if spec.kind not in ("search", "research"):
+                continue
+            if not self._has_credential(spec)[0]:
+                continue
+            try:
+                res = self.call(spec.name, params={"q": q})
+                items = self._extract_generic_search_items(res.get("data"), f"api:{spec.name}")
+                if not items:
+                    res2 = self.call(spec.name, "/search", params={"q": q})
+                    items = self._extract_generic_search_items(res2.get("data"), f"api:{spec.name}")
+                out.extend(items)
+                if len(out) >= max_results:
+                    return out[:max_results]
+            except Exception:
+                continue
+
+        return out[:max_results]

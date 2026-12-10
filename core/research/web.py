@@ -83,9 +83,10 @@ class WebSearchProvider:
         "https://github.com/NetaMohithKrishna/Baxx)"
     )
 
-    def __init__(self, web_api_manager: Any = None) -> None:
+    def __init__(self, web_api_manager: Any = None, browser_manager: Any = None) -> None:
         self.timeout = 6
         self.web_api_manager = web_api_manager
+        self.browser_manager = browser_manager
 
     def _active_text_backends(self) -> tuple[str, ...]:
         installed = _installed_text_engines()
@@ -520,6 +521,21 @@ class WebSearchProvider:
             raw_results = self._github_repo_search(query, max_results)
         if not raw_results:
             raw_results = self._wikipedia_fallback(query, max_results)
+        if not raw_results and self.browser_manager is not None and callable(getattr(self.browser_manager, "search_via_browser", None)):
+            from core.browser import CaptchaChallengeError
+            try:
+                bres = self.browser_manager.search_via_browser(query, max_results=max_results)
+                if isinstance(bres, dict) and bres.get("captcha_blocked"):
+                    raise CaptchaChallengeError(
+                        url=str(bres.get("url") or "https://html.duckduckgo.com"),
+                        title=str(bres.get("title") or ""),
+                    )
+                if isinstance(bres, dict) and bres.get("results"):
+                    raw_results = list(bres["results"])
+            except CaptchaChallengeError:
+                raise
+            except Exception as exc:
+                logger.debug("Browser search fallback skipped: %s", exc)
 
         if not raw_results:
             logger.warning("Web search returned no results across all providers for %r", query)

@@ -54,7 +54,22 @@ _CAPTCHA_MARKERS = (
     "hcaptcha",
     "captcha",
     "checking your browser before accessing",
+    "attention required! | cloudflare",
+    "unusual traffic from your computer",
+    "are you a robot",
 )
+
+
+class CaptchaChallengeError(RuntimeError):
+    """Raised cleanly when a website demands human CAPTCHA / anti-bot verification."""
+
+    def __init__(self, url: str, title: str = "", message: str = "") -> None:
+        self.url = str(url or "")
+        self.title = str(title or "")
+        self.message = message or (
+            f"Website requires human CAPTCHA verification before continuing: {self.url}"
+        )
+        super().__init__(self.message)
 
 
 def detect_playwright_browser() -> dict[str, Any]:
@@ -81,7 +96,12 @@ def detect_playwright_browser() -> dict[str, Any]:
         if p
     ]
     ui_browser = None
-    for cand in cached_bins + sys_bins:
+    ui_candidates = (
+        [p for p in sys_bins if "firefox" in Path(p).name.lower()]
+        + [p for p in cached_bins if "headless" not in Path(p).name.lower()]
+        + sys_bins
+    )
+    for cand in ui_candidates:
         if cand and Path(cand).is_file():
             ui_browser = cand
             break
@@ -814,3 +834,217 @@ class BrowserProfileManager:
                     }
                 finally:
                     browser.close()
+
+    def search_via_browser(
+        self,
+        query: str,
+        *,
+        max_results: int = 5,
+        timeout_ms: int = 18000,
+    ) -> dict[str, Any]:
+        """Search the web using headless Playwright Chromium in Baxx's isolated profile."""
+        from urllib.parse import parse_qs, quote_plus, unquote
+
+        q = (query or "").strip()
+        if not q:
+            return {"ok": True, "captcha_blocked": False, "results": []}
+
+        search_url = validate_public_url(f"https://html.duckduckgo.com/html/?q={quote_plus(q)}")
+        with self._lock:
+            self._require_ready_browser()
+            if self._is_profile_locked():
+                raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
+            from playwright.sync_api import sync_playwright
+
+            state_before = self._load_storage_state_from_vault()
+            with sync_playwright() as p:
+                browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
+                try:
+                    ctx_kw: dict[str, Any] = {}
+                    if state_before:
+                        ctx_kw["storage_state"] = state_before
+                    context = browser.new_context(**ctx_kw)
+                    self._attach_ssrf_guard(context)
+                    page = context.new_page()
+                    page.goto(search_url, wait_until="domcontentloaded", timeout=timeout_ms)
+                    snap = self._extract_dom_snapshot(page, max_elements=60)
+                    title = str(snap.get("title") or "")
+                    text = str(snap.get("text") or "")
+                    if self._has_captcha_gate(title, text):
+                        return {
+                            "ok": False,
+                            "captcha_blocked": True,
+                            "url": str(snap.get("url") or search_url),
+                            "title": title,
+                            "results": [],
+                        }
+
+                    raw_items = page.evaluate(
+                        """(limit) => {
+                          const out = [];
+                          const links = document.querySelectorAll("a.result__a, a.result-link, .web-result a[href]");
+                          for (const a of links) {
+                            if (out.length >= limit) break;
+                            const href = a.getAttribute("href") || "";
+                            const t = (a.innerText || "").replace(/\\s+/g, " ").trim();
+                            if (!t || !href) continue;
+                            const card = a.closest(".result, .web-result, tr") || a.parentElement;
+                            const snipEl = card ? card.querySelector(".result__snippet, .result-snippet") : null;
+                            const body = snipEl ? (snipEl.innerText || "").replace(/\\s+/g, " ").trim() : "";
+                            out.push({ title: t, href, body });
+                          }
+                          return out;
+                        }""",
+                        max(5, int(max_results) * 2),
+                    )
+                    results: list[dict[str, str]] = []
+                    seen: set[str] = set()
+                    for item in (raw_items or []):
+                        href = str(item.get("href") or "").strip()
+                        if href.startswith("//"):
+                            href = "https:" + href
+                        elif href.startswith("/"):
+                            href = "https://html.duckduckgo.com" + href
+                        parsed = urlparse(href)
+                        if "duckduckgo.com" in (parsed.hostname or "").lower() and parsed.path.startswith("/l/"):
+                            uddg = (parse_qs(parsed.query).get("uddg") or [""])[0]
+                            if uddg:
+                                href = unquote(uddg)
+                        try:
+                            safe = validate_public_url(href)
+                        except Exception:
+                            continue
+                        key = safe.lower().rstrip("/")
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        results.append({
+                            "title": str(item.get("title") or safe)[:200],
+                            "href": safe,
+                            "body": str(item.get("body") or "")[:400],
+                            "source": "browser_search",
+                        })
+                        if len(results) >= max_results:
+                            break
+                    if self.secret_vault is not None and self.secret_vault.is_unlocked():
+                        with suppress(Exception):
+                            self._save_storage_state_to_vault(context.storage_state())
+                    return {"ok": True, "captcha_blocked": False, "url": str(snap.get("url") or search_url), "results": results}
+                finally:
+                    browser.close()
+
+    def surf_and_extract(
+        self,
+        url: str,
+        *,
+        query: str = "",
+        max_pages: int = 3,
+        timeout_ms: int = 18000,
+    ) -> dict[str, Any]:
+        """Visit a URL in headless Chromium, extract content, follow top relevant links, and pause on CAPTCHA."""
+        from urllib.parse import urljoin
+
+        start_url = validate_public_url(url)
+        q_terms = {t for t in re.findall(r"[A-Za-z0-9_]{3,}", (query or "").lower())}
+        with self._lock:
+            self._require_ready_browser()
+            if self._is_profile_locked():
+                raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
+            from playwright.sync_api import sync_playwright
+
+            state_before = self._load_storage_state_from_vault()
+            with sync_playwright() as p:
+                browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
+                try:
+                    ctx_kw = {"storage_state": state_before} if state_before else {}
+                    context = browser.new_context(**ctx_kw)
+                    self._attach_ssrf_guard(context)
+                    page = context.new_page()
+
+                    pages_out: list[dict[str, Any]] = []
+                    visited: set[str] = set()
+                    queue: list[str] = [start_url]
+                    partial_captcha_url = ""
+
+                    while queue and len(pages_out) < max(1, min(int(max_pages), 5)):
+                        cur = queue.pop(0)
+                        norm_cur = cur.lower().rstrip("/")
+                        if norm_cur in visited:
+                            continue
+                        visited.add(norm_cur)
+                        try:
+                            safe_cur = validate_public_url(cur)
+                        except Exception:
+                            continue
+                        page.goto(safe_cur, wait_until="domcontentloaded", timeout=timeout_ms)
+                        with suppress(Exception):
+                            page.wait_for_load_state("networkidle", timeout=3500)
+                        snap = self._extract_dom_snapshot(page, max_elements=50)
+                        title = str(snap.get("title") or "")
+                        text = str(snap.get("text") or "")
+                        final_u = str(snap.get("url") or safe_cur)
+                        if self._has_captcha_gate(title, text):
+                            if not pages_out:
+                                return {
+                                    "ok": False,
+                                    "captcha_blocked": True,
+                                    "url": final_u,
+                                    "title": title,
+                                    "pages": [],
+                                }
+                            partial_captcha_url = final_u
+                            break
+                        pages_out.append({
+                            "url": final_u,
+                            "title": title,
+                            "text": text,
+                            "refs": snap.get("refs") or [],
+                        })
+
+                        if len(pages_out) >= max_pages:
+                            break
+                        scored_links: list[tuple[int, str]] = []
+                        cur_host = (urlparse(final_u).hostname or "").lower()
+                        for ref in (snap.get("refs") or []):
+                            if ref.get("tag") != "a":
+                                continue
+                            raw_href = str(ref.get("href") or "").strip()
+                            if not raw_href or raw_href.startswith(("#", "javascript:", "mailto:")):
+                                continue
+                            cand_u = urljoin(final_u, raw_href)
+                            try:
+                                safe_cand = validate_public_url(cand_u)
+                            except Exception:
+                                continue
+                            if safe_cand.lower().rstrip("/") in visited or safe_cand in queue:
+                                continue
+                            lbl = str(ref.get("label") or "").lower()
+                            score = sum(2 for tok in q_terms if tok in lbl or tok in safe_cand.lower())
+                            if (urlparse(safe_cand).hostname or "").lower() == cur_host:
+                                score += 1
+                            scored_links.append((score, safe_cand))
+                        scored_links.sort(key=lambda pair: pair[0], reverse=True)
+                        for _, link_u in scored_links[:2]:
+                            queue.append(link_u)
+
+                    if self.secret_vault is not None and self.secret_vault.is_unlocked():
+                        with suppress(Exception):
+                            self._save_storage_state_to_vault(context.storage_state())
+                    return {
+                        "ok": bool(pages_out),
+                        "captcha_blocked": False,
+                        "partial_captcha_url": partial_captcha_url,
+                        "url": pages_out[0]["url"] if pages_out else start_url,
+                        "title": pages_out[0]["title"] if pages_out else "",
+                        "pages": pages_out,
+                    }
+                finally:
+                    browser.close()
+
+    def open_captcha_in_ai_profile(self, url: str) -> dict[str, Any]:
+        """If a display server exists, open the CAPTCHA URL in the visible BAXX AI PROFILE window for human completion."""
+        target = validate_public_url(url)
+        has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+        if not has_display:
+            return {"ok": False, "opened": False, "url": target, "reason": "No graphical DISPLAY available."}
+        return self.open_url_in_ai_profile(target)

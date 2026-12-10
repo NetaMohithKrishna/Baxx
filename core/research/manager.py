@@ -178,6 +178,9 @@ class ResearchManager:
             self.last_answer = answer
             return answer
         except Exception as exc:
+            from core.browser import CaptchaChallengeError
+            if isinstance(exc, CaptchaChallengeError):
+                raise
             _msg = str(exc)
             if "LLM server unavailable" in _msg or "Connection refused" in _msg:
                 logger.warning(
