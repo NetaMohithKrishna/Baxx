@@ -1697,6 +1697,103 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
         finally:
             b.shutdown()
 
+    def test_live_trace_inspector_sse_endpoints_and_document_archive(self):
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        from baxx import Baxx
+        from core.trace_store import emit_trace_step
+        from core.ui.server import BaxxUIApp, make_handler
+
+        b = Baxx()
+        b.quiet_telemetry = True
+        b.runtime.start = lambda: None
+        b.runtime.is_healthy = lambda: False
+        try:
+            b.llm.generate = lambda p, **kw: "Grounded trace reply"
+            with contextlib.redirect_stdout(io.StringIO()):
+                b.handle("what is 2 + 2")
+            cli_docs = b.trace_store.list_documents(limit=5)
+            self.assertGreaterEqual(len(cli_docs), 1)
+            d0 = b.trace_store.get_document(cli_docs[0]["trace_id"])
+            self.assertIn("# Baxx Execution Trace:", d0["markdown"])
+            self.assertIn("Chat Name", d0["markdown"])
+            self.assertIn("Baxx Version", d0["markdown"])
+            self.assertIn("User Persona Profile", d0["markdown"])
+            self.assertGreaterEqual(len(d0["trace"]["steps"]), 2)
+            self.assertTrue(any(s.get("block") and s.get("why") for s in d0["trace"]["steps"]))
+
+            # HTTP Inspector + SSE /api/trace/stream + Web UI chat trace archiving
+            app = BaxxUIApp(baxx=b)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+            port = srv.server_port
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                html_insp = urllib.request.urlopen(base + "/inspector", timeout=5).read().decode("utf-8")
+                self.assertIn("Baxx Live Execution", html_insp)
+                self.assertIn("/api/trace/stream", html_insp)
+
+                def _chat_with_emit(prompt: str, **kw):
+                    emit_trace_step("web_api", "core/apis.py:WebAPIManager.call", "GET serper", why="Mock API step", details={"api": "serper"})
+                    emit_trace_step("browser", "core/browser.py:BrowserProfileManager.fetch_rendered", "Opened https://example.com", why="JS render", details={"url": "https://example.com"})
+                    return "Hello from trace test"
+
+                b.llm.generate = _chat_with_emit
+                req = urllib.request.Request(
+                    base + "/api/chat",
+                    data=json.dumps({"message": "Explain sk-secret999999999999999999 test prompt"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                    method="POST",
+                )
+                chat_res = json.loads(urllib.request.urlopen(req, timeout=8).read().decode("utf-8"))
+                self.assertTrue(chat_res["ok"])
+                tid = chat_res.get("trace_id")
+                self.assertTrue(tid)
+
+                listed = json.loads(urllib.request.urlopen(base + "/api/traces?limit=10", timeout=5).read().decode("utf-8"))
+                self.assertTrue(listed["ok"])
+                self.assertTrue(any(x["trace_id"] == tid for x in listed["documents"]))
+
+                doc_json = json.loads(urllib.request.urlopen(base + f"/api/traces/doc?id={tid}", timeout=5).read().decode("utf-8"))
+                self.assertEqual(doc_json["trace"]["chat_id"], chat_res["active_chat_id"])
+                self.assertNotIn("sk-secret999999999999999999", doc_json["markdown"])
+                self.assertIn("serper", doc_json["markdown"])
+                self.assertIn("Browser Actions", doc_json["markdown"])
+
+                md_dl = urllib.request.urlopen(base + f"/api/traces/doc?id={tid}&format=md&download=1", timeout=5).read().decode("utf-8")
+                self.assertIn("## Intermediate Code Blocks & Decisions", md_dl)
+
+                # Verify SSE /api/trace/stream sends immediate trace event
+                with urllib.request.urlopen(base + "/api/trace/stream", timeout=5) as sse_resp:
+                    chunk_lines = []
+                    for _ in range(12):
+                        ln = sse_resp.readline().decode("utf-8", errors="replace")
+                        chunk_lines.append(ln)
+                        if ln.startswith("data: "):
+                            break
+                    joined = "".join(chunk_lines)
+                    self.assertIn("event: trace", joined)
+                    self.assertIn('"recent_turns"', joined)
+
+                clr_req = urllib.request.Request(
+                    base + "/api/traces/clear",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                    method="POST",
+                )
+                clr_res = json.loads(urllib.request.urlopen(clr_req, timeout=5).read().decode("utf-8"))
+                self.assertTrue(clr_res["ok"])
+                self.assertGreaterEqual(clr_res["removed"], 2)
+            finally:
+                app._closed.set()
+                with app.trace_bus.cond:
+                    app.trace_bus.cond.notify_all()
+                srv.shutdown()
+                srv.server_close()
+        finally:
+            b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

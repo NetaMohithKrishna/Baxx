@@ -470,11 +470,27 @@ class WebSearchProvider:
         if not query:
             return []
 
+        from core.trace_store import emit_trace_step
+        emit_trace_step(
+            "web_search",
+            "core/research/web.py:WebSearchProvider.search",
+            f"Search query: {query}",
+            why="Searching configured APIs & multi-backend web engines for live sources",
+            details={"query": query, "max_results": max_results},
+        )
         raw_results: list[dict] = []
 
         if self.web_api_manager is not None and callable(getattr(self.web_api_manager, "search_via_keyed_apis", None)):
             try:
                 raw_results = list(self.web_api_manager.search_via_keyed_apis(query, max_results=max_results) or [])
+                if raw_results:
+                    emit_trace_step(
+                        "web_search",
+                        "core/apis.py:WebAPIManager.search_via_keyed_apis",
+                        f"Keyed/user Web API returned {len(raw_results)} hit(s)",
+                        why="User-enabled search API returned results directly, skipping scraper backends",
+                        details={"query": query, "hits": len(raw_results)},
+                    )
             except Exception as exc:
                 logger.debug("Keyed WebAPIManager search skipped: %s", exc)
 
@@ -517,12 +533,19 @@ class WebSearchProvider:
 
         if not raw_results:
             raw_results = self._duckduckgo_instant_search(query, max_results)
+            if raw_results:
+                emit_trace_step("web_search", "core/research/web.py:_duckduckgo_instant_search", f"DDG Instant fallback: {len(raw_results)} hit(s)", why="Primary DDGS returned empty; fell back to DuckDuckGo Instant API", details={"query": query})
         if not raw_results:
             raw_results = self._github_repo_search(query, max_results)
+            if raw_results:
+                emit_trace_step("web_search", "core/research/web.py:_github_repo_search", f"GitHub repo search fallback: {len(raw_results)} hit(s)", why="Query matched software/repo keywords; queried GitHub search API", details={"query": query})
         if not raw_results:
             raw_results = self._wikipedia_fallback(query, max_results)
+            if raw_results:
+                emit_trace_step("web_search", "core/research/web.py:_wikipedia_fallback", f"Wikipedia fallback: {len(raw_results)} hit(s)", why="General web/instant yielded no hits; fell back to Wikipedia API", details={"query": query})
         if not raw_results and self.browser_manager is not None and callable(getattr(self.browser_manager, "search_via_browser", None)):
             from core.browser import CaptchaChallengeError
+            emit_trace_step("web_search", "core/browser.py:BrowserProfileManager.search_via_browser", f"Escalating search to Playwright Chromium browser: {query}", why="All HTTP/API search backends returned 0 results", details={"query": query})
             try:
                 bres = self.browser_manager.search_via_browser(query, max_results=max_results)
                 if isinstance(bres, dict) and bres.get("captcha_blocked"):
@@ -563,4 +586,11 @@ class WebSearchProvider:
                 snippet=snippet,
                 source=source,
             ))
+        emit_trace_step(
+            "web_search",
+            "core/research/web.py:WebSearchProvider.search",
+            f"Final search URLs ({len(results)})",
+            why="Deduplicated & SSRF-validated search results",
+            details={"query": query, "count": len(results), "sources": [r.source for r in results], "urls": [r.url for r in results]},
+        )
         return results

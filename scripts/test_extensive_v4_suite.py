@@ -147,6 +147,7 @@ def run_angle_1_prompts() -> None:
                 "BAXX_WEB_APIS_FILE": str(ws / "accounts" / "account_1" / "web_apis.json"),
                 "BAXX_BROWSER_PROFILE_DIR": str(ws / "accounts" / "account_1" / "browser_profile"),
                 "BAXX_CODING_LESSONS_FILE": str(ws / "coding_lessons.jsonl"),
+                "BAXX_TRACES_DIR": str(ws / "accounts" / "account_1" / "traces"),
             },
         )
         env_patch.start()

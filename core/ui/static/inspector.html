@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="baxx-csrf" content="__BAXX_CSRF__">
+<title>Baxx Live Execution &amp; Debug Inspector</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #101116;
+    --panel: #181a22;
+    --panel-2: #202330;
+    --border: rgba(255,255,255,0.11);
+    --text: #ececf3;
+    --muted: #98a0b3;
+    --accent: #8ab4f8;
+    --ok: #34d399;
+    --warn: #fbbf24;
+    --err: #f87171;
+    --purple: #c084fc;
+    --cyan: #22d3ee;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+  }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  header.top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 18px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1rem; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+  }
+  .pill.live { border-color: rgba(52,211,153,0.45); color: var(--ok); }
+  .pill.warn { border-color: rgba(251,191,36,0.45); color: var(--warn); }
+  .pill.err { border-color: rgba(248,113,113,0.45); color: var(--err); }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%; background: var(--ok);
+    animation: pulse 1.4s infinite ease-in-out;
+  }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.95fr);
+    gap: 14px;
+    padding: 14px 18px;
+    flex: 1;
+    min-height: 0;
+  }
+  @media (max-width: 1020px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+    padding: 6px 11px;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.active { background: rgba(138,180,248,0.18); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .btn.danger { border-color: rgba(248,113,113,0.45); color: var(--err); }
+  input[type="search"] {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 0.85rem;
+  }
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 8px;
+    margin: 10px 0;
+  }
+  .meta-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 0.78rem;
+  }
+  .meta-k { color: var(--muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  .meta-v { margin-top: 2px; word-break: break-word; font-weight: 600; }
+  .prompt-banner {
+    background: rgba(138,180,248,0.08);
+    border: 1px solid rgba(138,180,248,0.28);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 0.88rem;
+    margin-bottom: 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .timeline {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: calc(100dvh - 300px);
+    padding-right: 4px;
+  }
+  .step {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-size: 0.82rem;
+  }
+  .step[data-stage="browser"] { border-left-color: var(--cyan); }
+  .step[data-stage="web_api"], .step[data-stage="web_search"], .step[data-stage="http_fetch"] { border-left-color: var(--ok); }
+  .step[data-stage="nlu"], .step[data-stage="dispatcher"], .step[data-stage="auto_research"] { border-left-color: var(--purple); }
+  .step[data-stage="llm"], .step[data-stage="coding"], .step[data-stage="mcp"] { border-left-color: var(--warn); }
+  .step[data-stage="safety"], .step[data-stage="captcha"] { border-left-color: var(--err); }
+  .stage-badge {
+    font-size: 0.69rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+  }
+  .block-code {
+    font-size: 0.74rem;
+    color: var(--accent);
+    background: rgba(138,180,248,0.08);
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .why-line { color: #c7d2fe; font-size: 0.78rem; margin-top: 4px; }
+  details { margin-top: 6px; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 0.74rem; }
+  pre.det {
+    margin: 6px 0 0 0;
+    padding: 8px;
+    background: #0b0c10;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 0.74rem;
+    overflow-x: auto;
+    max-height: 240px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .doc-list {
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    max-height: calc(100dvh - 230px);
+    margin-top: 10px;
+  }
+  .doc-item {
+    text-align: left;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 10px;
+    cursor: pointer;
+    color: var(--text);
+  }
+  .doc-item:hover, .doc-item.selected { border-color: var(--accent); background: rgba(138,180,248,0.08); }
+  .muted { color: var(--muted); font-size: 0.78rem; }
+</style>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span>Baxx Live Execution &amp; Debug Inspector</span>
+      <span id="sse-pill" class="pill live"><span class="dot"></span>Connecting…</span>
+      <span id="turn-status-pill" class="pill">Idle</span>
+    </div>
+    <div class="row">
+      <button class="btn" id="btn-follow" type="button">Following Live</button>
+      <button class="btn" id="btn-view-md" type="button" style="display:none;">View Markdown</button>
+      <a class="btn" id="btn-dl-md" href="#" style="display:none;">Download .md</a>
+      <a class="btn" id="btn-dl-json" href="#" style="display:none;">Download .json</a>
+      <a class="btn" href="/">Back to Chat</a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:6px;">
+        <div class="row" id="stage-filters">
+          <button class="btn active" data-filter="all" type="button">All</button>
+          <button class="btn" data-filter="browser" type="button">Browser</button>
+          <button class="btn" data-filter="api_search" type="button">APIs &amp; Search</button>
+          <button class="btn" data-filter="nlu_dispatch" type="button">NLU / MCP / Coding</button>
+          <button class="btn" data-filter="llm" type="button">LLM</button>
+        </div>
+        <span id="step-count-label" class="muted">0 steps</span>
+      </div>
+
+      <div id="turn-meta" class="meta-grid"></div>
+      <div id="turn-prompt" class="prompt-banner muted">Waiting for a prompt in Chat or CLI… Every NLU decision, API call, search backend, browser navigation, and code block will appear here live.</div>
+
+      <div id="timeline" class="timeline"></div>
+      <div id="md-preview-wrap" style="display:none; margin-top:8px;">
+        <div class="row" style="justify-content:space-between; margin-bottom:4px;">
+          <strong style="font-size:0.84rem;">Saved Markdown Trace Document</strong>
+          <button class="btn" id="btn-close-md" type="button">Close Markdown</button>
+        </div>
+        <pre id="md-preview" class="det" style="max-height:360px;"></pre>
+      </div>
+    </section>
+
+    <aside class="card">
+      <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+        <strong style="font-size:0.95rem;">Saved Trace Documents (<span id="docs-count">0</span>)</strong>
+        <div class="row">
+          <button class="btn" id="btn-refresh-docs" type="button">Refresh</button>
+          <button class="btn danger" id="btn-clear-docs" type="button">Clear</button>
+        </div>
+      </div>
+      <div id="docs-dir-label" class="muted mono" style="font-size:0.72rem; margin-bottom:8px; word-break:break-all;"></div>
+      <input id="docs-search" type="search" placeholder="Filter by chat name, prompt, route, API…">
+      <div id="docs-list" class="doc-list"></div>
+    </aside>
+  </main>
+
+<script>
+const CSRF = (document.querySelector('meta[name="baxx-csrf"]') || {}).content || "";
+let followLive = true;
+let activeFilter = "all";
+let selectedDocId = "";
+let selectedDocData = null;
+let liveState = { seq: 0, active_turn: null, recent_turns: [] };
+let lastSeenSeq = -1;
+
+function escHtml(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function stageMatches(stage) {
+  if (activeFilter === "all") return true;
+  if (activeFilter === "browser") return stage === "browser" || stage === "captcha";
+  if (activeFilter === "api_search") return ["web_api", "web_search", "http_fetch", "auto_research", "research", "url_grounding"].includes(stage);
+  if (activeFilter === "nlu_dispatch") return ["intake", "safety", "nlu", "dispatcher", "mcp", "coding", "command", "provenance"].includes(stage);
+  if (activeFilter === "llm") return stage === "llm" || stage === "auto_research";
+  return true;
+}
+
+function getDisplayedTurn() {
+  if (followLive) {
+    if (liveState.active_turn) return liveState.active_turn;
+    if (liveState.recent_turns && liveState.recent_turns.length) return liveState.recent_turns[0];
+  }
+  if (selectedDocData && selectedDocData.trace) return selectedDocData.trace;
+  if (liveState.active_turn) return liveState.active_turn;
+  if (liveState.recent_turns && liveState.recent_turns.length) return liveState.recent_turns[0];
+  return null;
+}
+
+function renderTurn() {
+  const turn = getDisplayedTurn();
+  const metaEl = document.getElementById("turn-meta");
+  const promptEl = document.getElementById("turn-prompt");
+  const timelineEl = document.getElementById("timeline");
+  const statusPill = document.getElementById("turn-status-pill");
+  const countLabel = document.getElementById("step-count-label");
+  const btnMd = document.getElementById("btn-view-md");
+  const dlMd = document.getElementById("btn-dl-md");
+  const dlJson = document.getElementById("btn-dl-json");
+
+  if (!turn) {
+    statusPill.textContent = "Idle";
+    statusPill.className = "pill";
+    metaEl.innerHTML = "";
+    timelineEl.innerHTML = "";
+    countLabel.textContent = "0 steps";
+    btnMd.style.display = "none";
+    dlMd.style.display = "none";
+    dlJson.style.display = "none";
+    return;
+  }
+
+  const st = turn.status || "done";
+  statusPill.textContent = (st === "running" ? "RUNNING · " : st.toUpperCase() + " · ") + Math.round(turn.duration_ms || 0) + " ms";
+  statusPill.className = st === "running" ? "pill warn" : (st === "error" ? "pill err" : "pill live");
+
+  const ver = turn.version || {};
+  const acct = turn.account || {};
+  const prof = turn.profile || {};
+  const tel = turn.telemetry || {};
+
+  metaEl.innerHTML = [
+    ["Chat Name", (turn.chat_title || "New Chat") + (turn.chat_id ? " (" + turn.chat_id + ")" : "")],
+    ["Timestamp", turn.timestamp_local || turn.timestamp_utc || "-"],
+    ["Version", (ver.app_name || "Baxx") + " " + (ver.app_version || "") + " (" + (ver.git_commit || "-") + ")"],
+    ["Profile / Account", (acct.name || "Account 1") + " [" + (acct.id || "account_1") + "] · " + (prof.privacy_level || "local_only")],
+    ["Route / Intent", (turn.route || "pending") + " / " + (turn.intent || "-")],
+    ["AI / Tokens", (tel.ai_mode || "-") + (tel.total_tokens ? " · " + tel.total_tokens + " tok" : "")],
+  ].map(([k, v]) => (
+    '<div class="meta-box"><div class="meta-k">' + escHtml(k) + '</div><div class="meta-v">' + escHtml(v) + '</div></div>'
+  )).join("");
+
+  promptEl.className = "prompt-banner";
+  promptEl.innerHTML = "<strong>Prompt:</strong> " + escHtml(turn.prompt || "");
+
+  const steps = (turn.steps || []).filter(s => stageMatches(s.stage || ""));
+  countLabel.textContent = steps.length + " / " + (turn.steps || []).length + " step(s)";
+
+  timelineEl.innerHTML = steps.map((s, idx) => {
+    const det = s.details && Object.keys(s.details).length ? JSON.stringify(s.details, null, 2) : "";
+    return (
+      '<div class="step" data-stage="' + escHtml(s.stage || "") + '">' +
+        '<div class="row" style="justify-content:space-between;">' +
+          '<div class="row">' +
+            '<span class="stage-badge">' + escHtml(s.stage || "step") + '</span>' +
+            '<code class="block-code">' + escHtml(s.block || "") + '</code>' +
+          '</div>' +
+          '<span class="muted mono">#' + (idx + 1) + ' · +' + escHtml(s.elapsed_ms) + ' ms (' + escHtml(s.time_local || "") + ')</span>' +
+        '</div>' +
+        '<div style="margin-top:5px; font-weight:600;">' + escHtml(s.action || "") + '</div>' +
+        (s.why ? '<div class="why-line">Why: ' + escHtml(s.why) + '</div>' : '') +
+        (det ? '<details><summary>Inspect raw details</summary><pre class="det">' + escHtml(det) + '</pre></details>' : '') +
+      '</div>'
+    );
+  }).join("") || '<div class="muted">No steps matched this filter.</div>';
+
+  if (selectedDocData && selectedDocData.trace_id === turn.trace_id) {
+    btnMd.style.display = "inline-flex";
+    dlMd.style.display = "inline-flex";
+    dlJson.style.display = "inline-flex";
+    dlMd.href = "/api/traces/doc?id=" + encodeURIComponent(turn.trace_id) + "&format=md&download=1";
+    dlJson.href = "/api/traces/doc?id=" + encodeURIComponent(turn.trace_id) + "&format=json&download=1";
+  } else if (st !== "running" && turn.trace_id) {
+    dlMd.style.display = "inline-flex";
+    dlJson.style.display = "inline-flex";
+    dlMd.href = "/api/traces/doc?id=" + encodeURIComponent(turn.trace_id) + "&format=md&download=1";
+    dlJson.href = "/api/traces/doc?id=" + encodeURIComponent(turn.trace_id) + "&format=json&download=1";
+  } else {
+    btnMd.style.display = "none";
+    dlMd.style.display = "none";
+    dlJson.style.display = "none";
+  }
+}
+
+async function loadSavedDocs() {
+  const q = document.getElementById("docs-search").value.trim();
+  const res = await fetch("/api/traces?limit=100&q=" + encodeURIComponent(q));
+  const data = await res.json();
+  if (!res.ok) return;
+  document.getElementById("docs-dir-label").textContent = "Archive: " + (data.traces_dir || "");
+  const docs = data.documents || [];
+  document.getElementById("docs-count").textContent = String(docs.length);
+  const listEl = document.getElementById("docs-list");
+  listEl.innerHTML = docs.map(d => {
+    const ver = (d.version || {}).app_version || "";
+    const badges = [
+      d.route || "llm",
+      (d.steps_count || 0) + " steps",
+      d.browser_steps ? d.browser_steps + " browser" : "",
+      d.search_steps ? d.search_steps + " search" : "",
+      (d.apis_used && d.apis_used.length) ? "api:" + d.apis_used.join(",") : "",
+    ].filter(Boolean).join(" · ");
+    return (
+      '<button type="button" class="doc-item ' + (selectedDocId === d.trace_id ? 'selected' : '') + '" data-tid="' + escHtml(d.trace_id) + '">' +
+        '<div style="font-weight:600; font-size:0.83rem;">' + escHtml(d.prompt_preview || "(empty)") + '</div>' +
+        '<div class="muted" style="font-size:0.74rem; margin-top:3px;">Chat: ' + escHtml(d.chat_title || "New Chat") + ' · ' + escHtml((d.account || {}).name || "Account 1") + ' · v' + escHtml(ver) + '</div>' +
+        '<div class="muted mono" style="font-size:0.72rem; margin-top:2px;">' + escHtml(d.timestamp_local || "") + ' · ' + escHtml(badges) + '</div>' +
+      '</button>'
+    );
+  }).join("") || '<div class="muted">No saved trace documents yet.</div>';
+
+  listEl.querySelectorAll(".doc-item").forEach(btn => {
+    btn.addEventListener("click", () => openDoc(btn.getAttribute("data-tid")));
+  });
+}
+
+async function openDoc(tid) {
+  if (!tid) return;
+  followLive = false;
+  updateFollowBtn();
+  selectedDocId = tid;
+  const res = await fetch("/api/traces/doc?id=" + encodeURIComponent(tid));
+  const data = await res.json();
+  if (!res.ok) return;
+  selectedDocData = data;
+  document.getElementById("md-preview").textContent = data.markdown || "";
+  renderTurn();
+  loadSavedDocs();
+}
+
+function updateFollowBtn() {
+  const b = document.getElementById("btn-follow");
+  b.textContent = followLive ? "Following Live" : "Resume Live Follow";
+  b.className = followLive ? "btn active" : "btn";
+}
+
+document.getElementById("btn-follow").addEventListener("click", () => {
+  followLive = !followLive;
+  if (followLive) {
+    document.getElementById("md-preview-wrap").style.display = "none";
+  }
+  updateFollowBtn();
+  renderTurn();
+});
+
+document.getElementById("btn-view-md").addEventListener("click", () => {
+  const w = document.getElementById("md-preview-wrap");
+  w.style.display = w.style.display === "none" ? "block" : "none";
+});
+document.getElementById("btn-close-md").addEventListener("click", () => {
+  document.getElementById("md-preview-wrap").style.display = "none";
+});
+
+document.querySelectorAll("#stage-filters button").forEach(btn => {
+  btn.addEventListener("click", () => {
+    activeFilter = btn.getAttribute("data-filter") || "all";
+    document.querySelectorAll("#stage-filters button").forEach(x => x.classList.toggle("active", x === btn));
+    renderTurn();
+  });
+});
+
+document.getElementById("btn-refresh-docs").addEventListener("click", loadSavedDocs);
+document.getElementById("docs-search").addEventListener("input", loadSavedDocs);
+document.getElementById("btn-clear-docs").addEventListener("click", async () => {
+  const res = await fetch("/api/traces/clear", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Baxx-CSRF": CSRF },
+    body: "{}",
+  });
+  if (res.ok) {
+    selectedDocId = "";
+    selectedDocData = null;
+    loadSavedDocs();
+    renderTurn();
+  }
+});
+
+function connectTraceStream() {
+  const pill = document.getElementById("sse-pill");
+  const es = new EventSource("/api/trace/stream");
+  es.addEventListener("open", () => {
+    pill.innerHTML = '<span class="dot"></span>Live Stream Connected';
+    pill.className = "pill live";
+  });
+  es.addEventListener("trace", (ev) => {
+    try {
+      const snap = JSON.parse(ev.data);
+      liveState = snap;
+      if (snap.seq !== lastSeenSeq) {
+        const hadActive = !!snap.active_turn;
+        lastSeenSeq = snap.seq;
+        renderTurn();
+        if (!hadActive) {
+          loadSavedDocs();
+        }
+      }
+    } catch (_) {}
+  });
+  es.addEventListener("error", () => {
+    pill.textContent = "Reconnecting…";
+    pill.className = "pill warn";
+  });
+}
+
+updateFollowBtn();
+loadSavedDocs();
+connectTraceStream();
+</script>
+</body>
+</html>

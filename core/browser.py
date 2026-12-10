@@ -739,7 +739,15 @@ class BrowserProfileManager:
             if self._is_profile_locked():
                 raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
             from playwright.sync_api import sync_playwright
+            from core.trace_store import emit_trace_step
 
+            emit_trace_step(
+                "browser",
+                "core/browser.py:BrowserProfileManager.fetch_rendered",
+                f"Playwright Chromium launching & opening {url}",
+                why="Rendering JS page in isolated browser profile (--disable-gpu)",
+                details={"url": url, "headless": True},
+            )
             state_before = self._load_storage_state_from_vault()
             with sync_playwright() as p:
                 browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
@@ -757,6 +765,13 @@ class BrowserProfileManager:
                         pass
                     snap = self._extract_dom_snapshot(page)
                     captcha = self._has_captcha_gate(snap.get("title", ""), snap.get("text", ""))
+                    emit_trace_step(
+                        "browser",
+                        "core/browser.py:BrowserProfileManager._extract_dom_snapshot",
+                        ("CAPTCHA detected — stopping" if captcha else f"Extracted DOM ({len(snap.get('text', ''))} chars, {len(snap.get('refs', []))} refs)"),
+                        why=("Human verification gate present; pausing instead of bypassing" if captcha else "Captured rendered DOM text and interactive link refs"),
+                        details={"url": snap.get("url", url), "title": snap.get("title", ""), "captcha_blocked": captcha, "refs": len(snap.get("refs", []))},
+                    )
                     if not captcha and self.secret_vault is not None and self.secret_vault.is_unlocked():
                         try:
                             self._save_storage_state_to_vault(context.storage_state())
@@ -855,7 +870,15 @@ class BrowserProfileManager:
             if self._is_profile_locked():
                 raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
             from playwright.sync_api import sync_playwright
+            from core.trace_store import emit_trace_step
 
+            emit_trace_step(
+                "browser",
+                "core/browser.py:BrowserProfileManager.search_via_browser",
+                f"Browser searching via Chromium: {q}",
+                why="Navigating isolated headless browser to search engine page",
+                details={"query": q, "url": search_url},
+            )
             state_before = self._load_storage_state_from_vault()
             with sync_playwright() as p:
                 browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
@@ -929,6 +952,13 @@ class BrowserProfileManager:
                     if self.secret_vault is not None and self.secret_vault.is_unlocked():
                         with suppress(Exception):
                             self._save_storage_state_to_vault(context.storage_state())
+                    emit_trace_step(
+                        "browser",
+                        "core/browser.py:BrowserProfileManager.search_via_browser",
+                        f"Extracted {len(results)} search link(s)",
+                        why="Parsed & SSRF-validated search result anchors in browser DOM",
+                        details={"query": q, "urls": [r["href"] for r in results]},
+                    )
                     return {"ok": True, "captcha_blocked": False, "url": str(snap.get("url") or search_url), "results": results}
                 finally:
                     browser.close()
@@ -951,7 +981,15 @@ class BrowserProfileManager:
             if self._is_profile_locked():
                 raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
             from playwright.sync_api import sync_playwright
+            from core.trace_store import emit_trace_step
 
+            emit_trace_step(
+                "browser",
+                "core/browser.py:BrowserProfileManager.surf_and_extract",
+                f"Starting multi-page browser surf at {start_url}",
+                why="Visiting target URL and scoring relevant links in isolated Chromium profile",
+                details={"start_url": start_url, "query": query, "max_pages": max_pages},
+            )
             state_before = self._load_storage_state_from_vault()
             with sync_playwright() as p:
                 browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
@@ -984,6 +1022,13 @@ class BrowserProfileManager:
                         text = str(snap.get("text") or "")
                         final_u = str(snap.get("url") or safe_cur)
                         if self._has_captcha_gate(title, text):
+                            emit_trace_step(
+                                "browser",
+                                "core/browser.py:BrowserProfileManager.surf_and_extract",
+                                f"CAPTCHA gate encountered at {final_u}",
+                                why="Stopping automated surfing to ask user to verify human check",
+                                details={"url": final_u, "title": title},
+                            )
                             if not pages_out:
                                 return {
                                     "ok": False,
@@ -994,6 +1039,13 @@ class BrowserProfileManager:
                                 }
                             partial_captcha_url = final_u
                             break
+                        emit_trace_step(
+                            "browser",
+                            "core/browser.py:BrowserProfileManager.surf_and_extract",
+                            f"Surfed page {len(pages_out) + 1}: {final_u}",
+                            why="Extracted rendered DOM text & clickable refs",
+                            details={"url": final_u, "title": title, "chars": len(text), "refs": len(snap.get("refs") or [])},
+                        )
                         pages_out.append({
                             "url": final_u,
                             "title": title,

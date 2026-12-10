@@ -531,8 +531,17 @@ class WebAPIManager:
                     raise PermissionError(f"Blocked cross-host redirect from {host!r} to {nh!r}.")
                 return super().redirect_request(req, fp, code, msg, hdrs, validated)
 
+        from core.trace_store import emit_trace_step
+        emit_trace_step(
+            "web_api",
+            "core/apis.py:WebAPIManager.call",
+            f"{clean_method} {spec.name} ({host})",
+            why=f"Calling Web API '{spec.name}' (kind={spec.kind}, pinned host={host})",
+            details={"api": spec.name, "method": clean_method, "host": host, "endpoint": ep or "/"},
+        )
         req = Request(url, data=body_bytes, headers=headers, method=clean_method)
         opener = build_opener(_PinnedRedirect())
+        t_api = time.monotonic()
         try:
             with opener.open(req, timeout=timeout) as resp:
                 raw_data = resp.read(_MAX_RESPONSE_BYTES + 1)
@@ -541,9 +550,30 @@ class WebAPIManager:
                 status = resp.status
                 ctype = (resp.headers.get("Content-Type") or "").lower()
         except HTTPError as exc:
+            emit_trace_step(
+                "web_api",
+                "core/apis.py:WebAPIManager.call",
+                f"{spec.name} failed HTTP {exc.code}",
+                why="External API returned HTTP error",
+                details={"api": spec.name, "status": exc.code},
+            )
             raise RuntimeError(f"API {spec.name} HTTP {exc.code}: {redact_secrets(str(exc.reason))}") from exc
         except URLError as exc:
+            emit_trace_step(
+                "web_api",
+                "core/apis.py:WebAPIManager.call",
+                f"{spec.name} network error",
+                why="Network unreachable while calling Web API",
+                details={"api": spec.name, "error": str(exc.reason)},
+            )
             raise RuntimeError(f"API {spec.name} network error: {redact_secrets(str(exc.reason))}") from exc
+        emit_trace_step(
+            "web_api",
+            "core/apis.py:WebAPIManager.call",
+            f"{spec.name} -> HTTP {status} ({len(raw_data)} bytes in {round((time.monotonic() - t_api) * 1000.0, 1)} ms)",
+            why="API response received cleanly and passed size/SSRF checks",
+            details={"api": spec.name, "status": status, "bytes": len(raw_data), "content_type": ctype},
+        )
 
         text = raw_data.decode("utf-8", errors="replace")
         if "json" in ctype or text.lstrip().startswith(("{", "[")):

@@ -108,7 +108,11 @@ class Baxx:
         self.account_paths = None
         self._current_trace = None
         self._last_turn_trace = None
+        self._last_finished_trace = None
         self.auto_report_errors = True
+        from core.trace_store import TraceLiveBus
+        self.trace_bus = TraceLiveBus()
+        self.trace_store = None
         self._bind_account(self.account_manager.get_active().id)
         self.quiet_telemetry = False
 
@@ -255,6 +259,13 @@ class Baxx:
         self.browser_manager = BrowserProfileManager(profile_dir=browser_dir, secret_vault=self.secret_vault)
         if getattr(self, "mcp_manager", None) is not None:
             self.mcp_manager.secret_vault = self.secret_vault
+        from core.trace_store import TraceDocumentStore
+        traces_dir = (
+            Path(os.environ["BAXX_TRACES_DIR"])
+            if (acct.id == "account_1" and os.environ.get("BAXX_TRACES_DIR"))
+            else (paths.root / "traces")
+        )
+        self.trace_store = TraceDocumentStore(traces_dir=traces_dir)
         return acct
 
     def sync_conversation_from_chat(self, messages: list[dict] | None = None) -> None:
@@ -427,6 +438,44 @@ class Baxx:
         else:
             cleaned = cleaned.rstrip("?.!").strip()
         return cleaned if cleaned else raw
+
+    def _build_trace_profile_snapshot(self) -> dict:
+        """Assemble non-secret active profile/system state for live trace & saved docs."""
+        from core.browser import detect_playwright_browser
+        persona_mgr = getattr(self, "persona", None)
+        persona_dict = {}
+        if persona_mgr is not None and getattr(persona_mgr, "state", None) is not None:
+            st = persona_mgr.state
+            persona_dict = {
+                "tone": getattr(st, "tone", ""),
+                "mood": getattr(st, "mood", ""),
+                "expressiveness": getattr(st, "expressiveness", ""),
+                "use_emojis": getattr(st, "use_emojis", True),
+            }
+        mcp_count = len(self.mcp_manager.list_servers()) if getattr(self, "mcp_manager", None) else 0
+        enabled_apis = 0
+        if getattr(self, "web_api_manager", None) is not None:
+            try:
+                enabled_apis = sum(1 for a in self.web_api_manager.list_apis() if a.get("enabled"))
+            except Exception:
+                pass
+        try:
+            bw = detect_playwright_browser()
+        except Exception:
+            bw = {}
+        return {
+            "privacy_level": os.environ.get("BAXX_PRIVACY_LEVEL", "local_only"),
+            "persona": persona_dict,
+            "browser_ready": bool(bw.get("ready")),
+            "ui_browser": bw.get("ui_browser") or "",
+            "mcp_count": mcp_count,
+            "enabled_apis_count": enabled_apis,
+        }
+
+    def _trace_step(self, stage: str, block: str, action: str, *, why: str = "", details: dict | None = None) -> None:
+        tb = getattr(self, "trace_bus", None)
+        if tb is not None:
+            tb.add_step(stage=stage, block=block, action=action, why=why, details=details)
 
     def _get_research_manager(self):
         if self._research_manager is None:
@@ -851,6 +900,7 @@ class Baxx:
         request = telemetry.start_request()
         is_report_cmd = (user_input or "").strip().lower().startswith("/report")
         prev_trace = getattr(self, "_current_trace", None)
+        tb = getattr(self, "trace_bus", None)
         if not is_report_cmd:
             self._current_trace = {
                 "user_prompt": user_input,
@@ -864,6 +914,37 @@ class Baxx:
                 "error": None,
                 "traceback": None,
             }
+            if tb is not None and (user_input or "").strip():
+                acct_obj = self.account_manager.get_active() if getattr(self, "account_manager", None) else None
+                chat_id, chat_title = "", "New Chat"
+                wcm = getattr(self, "_web_chat_meta", None) if getattr(self, "_in_web_ui", False) else None
+                if isinstance(wcm, dict) and wcm.get("chat_id"):
+                    chat_id = str(wcm.get("chat_id") or "")
+                    chat_title = str(wcm.get("chat_title") or "New Chat")
+                else:
+                    cs = getattr(self, "chat_store", None)
+                    if cs is not None and not getattr(self, "_in_web_ui", False):
+                        try:
+                            ac = cs.get_active_chat()
+                            chat_id = str(ac.get("id") or "")
+                            chat_title = str(ac.get("title") or "New Chat")
+                        except Exception:
+                            pass
+                tb.start_turn(
+                    prompt=user_input,
+                    chat_id=chat_id,
+                    chat_title=chat_title,
+                    account=acct_obj.to_dict() if acct_obj else {"id": "account_1", "name": "Account 1"},
+                    profile=self._build_trace_profile_snapshot(),
+                    source="web_ui" if getattr(self, "_in_web_ui", False) else "cli",
+                )
+                self._trace_step(
+                    "intake",
+                    "baxx.py:Baxx.handle",
+                    "Prompt received & turn trace initialized",
+                    why="Entry point for command check, safety guard, NLU routing, and subsystem execution",
+                    details={"source": "web_ui" if getattr(self, "_in_web_ui", False) else "cli"},
+                )
 
         try:
 
@@ -878,6 +959,12 @@ class Baxx:
             from core.subsystem_commands import handle_subsystem_command
             if handle_subsystem_command(self, user_input):
                 request.route = "command"
+                self._trace_step(
+                    "command",
+                    "core/subsystem_commands.py:handle_subsystem_command",
+                    f"Executed slash command: {user_input.split()[0]}",
+                    why="Input matched registered subsystem slash-command prefix",
+                )
                 return
 
             # ------------------------------------------
@@ -1007,6 +1094,12 @@ class Baxx:
                 safety_block = self._check_safety_guard(user_input)
                 if safety_block:
                     request.route = "safety_guard"
+                    self._trace_step(
+                        "safety",
+                        "baxx.py:Baxx._check_safety_guard",
+                        "Blocked prompt at safety guard",
+                        why="Prompt matched prompt-injection / tool-override / secret-exfiltration policy",
+                    )
                     print(f"Baxx: {safety_block}")
                     self._record_turn(user_input, safety_block)
                     return
@@ -1015,6 +1108,12 @@ class Baxx:
                 mcp_handled, mcp_out, mcp_route = self._try_explicit_mcp(user_input)
                 if mcp_handled:
                     request.route = mcp_route
+                    self._trace_step(
+                        "mcp",
+                        "baxx.py:Baxx._try_explicit_mcp",
+                        f"Direct MCP tool call ({mcp_route})",
+                        why="Explicit 'use/call/run mcp' syntax matched",
+                    )
                     print(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
                     self._record_turn(user_input, mcp_out)
                     return
@@ -1022,6 +1121,12 @@ class Baxx:
                 # Route coding tasks to the autonomous agent
                 if self._looks_like_coding_task(user_input):
                     request.route = "coding_agent"
+                    self._trace_step(
+                        "coding",
+                        "baxx.py:Baxx._looks_like_coding_task -> _handle_coding_task",
+                        "Handed off to autonomous multi-worker coding agent",
+                        why="Prompt requested file creation/editing/bugfixing/testing in workspace",
+                    )
                     self._handle_coding_task(user_input)
                     return
 
@@ -1112,6 +1217,15 @@ class Baxx:
                         "bir_route": getattr(data.get("bir"), "route", None),
                         "entities": getattr(data.get("bir"), "entities", None),
                     }
+                if tb is not None:
+                    tb.update_metadata(route=request.route, intent=intent)
+                    self._trace_step(
+                        "nlu",
+                        "core/nlu/canonicalizer.py:Canonicalizer.parse -> core/router.py:Router.route",
+                        f"Selected route={route!r}, intent={intent!r}",
+                        why=f"Classifier source={data.get('source')!r} (confidence={data.get('confidence')})",
+                        details={"route": route, "intent": intent, "source": data.get("source"), "confidence": data.get("confidence"), "entities": {k: v for k, v in (getattr(data.get("bir"), "entities", None) or {}).items() if k in ("expression", "memory_text", "memory_query")}},
+                    )
 
             # ------------------------------------------
             # GREETING / THANKS FAST-PATH
@@ -1149,6 +1263,12 @@ class Baxx:
             # Decomposes and executes multi-capability requests
             # ------------------------------------------
             if hasattr(self, "dispatcher") and self.dispatcher and self.dispatcher.is_compound(user_input):
+                self._trace_step(
+                    "dispatcher",
+                    "core/dispatcher.py:CapabilityDispatcher.dispatch_compound",
+                    "Executing multi-capability compound plan",
+                    why="Prompt contained multiple distinct tool intents joined cleanly",
+                )
                 comp_ok, comp_result = self.dispatcher.dispatch_compound(user_input)
                 if comp_ok and comp_result is not None:
                     print(f"Baxx: {comp_result}")
@@ -1169,6 +1289,13 @@ class Baxx:
             )
 
             if dispatched and cap_result is not None:
+                self._trace_step(
+                    "dispatcher",
+                    "core/dispatcher.py:CapabilityDispatcher.dispatch",
+                    f"Dispatched built-in capability for route={route!r}",
+                    why="CapabilityRegistry + ToolGate allowed deterministic execution without LLM",
+                    details={"route": route, "intent": intent},
+                )
                 # If a compound prompt paired a deterministic tool with an
                 # open-ended question/instruction (e.g. "calculate 15*24 and
                 # explain how you solved it"), answer the open clause too.
@@ -1465,6 +1592,12 @@ class Baxx:
                 prov_ok, prov_out = self._try_answer_provenance_followup(user_input)
                 if prov_ok:
                     request.route = "provenance"
+                    self._trace_step(
+                        "provenance",
+                        "baxx.py:Baxx._try_answer_provenance_followup",
+                        "Answered directly from previous turn execution trace",
+                        why="User asked whether internet/browser/search was used on previous turn",
+                    )
                     print(f"Baxx: {prov_out}")
                     self._record_turn(user_input, prov_out)
                     return
@@ -1472,6 +1605,12 @@ class Baxx:
                 mcp_ok, mcp_out, mcp_route = self._try_mcp_tool_call(user_input, request)
                 if mcp_ok:
                     request.route = mcp_route
+                    self._trace_step(
+                        "mcp",
+                        "baxx.py:Baxx._try_mcp_tool_call",
+                        f"Answered via verified MCP tool ({mcp_route})",
+                        why="Active MCP tools matched the user request",
+                    )
                     print(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
                     self._record_turn(user_input, mcp_out)
                     return
@@ -1575,6 +1714,32 @@ class Baxx:
                 self._current_trace["route"] = self._current_trace.get("route") or request.route
                 self._current_trace["telemetry"] = request.summary()
                 self._last_turn_trace = dict(self._current_trace)
+                if tb is not None:
+                    chat_id_fin, chat_title_fin = None, None
+                    cs_fin = getattr(self, "chat_store", None)
+                    if cs_fin is not None and not getattr(self, "_in_web_ui", False):
+                        try:
+                            ac_fin = cs_fin.get_active_chat()
+                            chat_id_fin = str(ac_fin.get("id") or "")
+                            chat_title_fin = str(ac_fin.get("title") or "New Chat")
+                        except Exception:
+                            pass
+                    fin_turn = tb.finish_turn(
+                        route=self._current_trace["route"],
+                        intent=self._current_trace.get("intent"),
+                        output=self._current_trace.get("output") or "",
+                        error=self._current_trace.get("error"),
+                        telemetry=self._current_trace.get("telemetry"),
+                        chat_id=chat_id_fin,
+                        chat_title=chat_title_fin,
+                    )
+                    if fin_turn is not None:
+                        self._last_finished_trace = fin_turn
+                        if not getattr(self, "_in_web_ui", False) and getattr(self, "trace_store", None) is not None:
+                            try:
+                                self.trace_store.save_turn(fin_turn)
+                            except Exception:
+                                pass
             if is_report_cmd:
                 self._current_trace = prev_trace
 
@@ -1847,6 +2012,13 @@ class Baxx:
 
         from core.browser import CaptchaChallengeError
         query = self._clean_search_query(user_input)
+        self._trace_step(
+            "auto_research",
+            "baxx.py:Baxx._maybe_auto_browser_research",
+            f"Escalating unknown/real-time prompt to live APIs & browser: {query}",
+            why="Local LLM indicated missing, unverified, or real-time information",
+            details={"query": query, "intent": intent},
+        )
         print("Baxx: Checking live web APIs & browser for verified information...")
         try:
             ans = self._get_research_manager().research(query)
@@ -2041,6 +2213,20 @@ class Baxx:
         built = "\n\n".join(parts)
         if isinstance(getattr(self, "_current_trace", None), dict):
             self._current_trace["llm_prompt"] = built
+        self._trace_step(
+            "llm",
+            "baxx.py:Baxx._build_llm_prompt -> core/llm.py:LLM.generate",
+            f"Built LLM prompt ({len(built)} chars)",
+            why="Assembled system instructions, grounded references/URLs/memory, and conversation turns",
+            details={
+                "intent": intent,
+                "has_reference": bool(reference),
+                "has_memory": bool(memory_context),
+                "has_git_history": bool(git_ctx),
+                "has_url_context": bool(url_ctx),
+                "history_included": bool(needs_history),
+            },
+        )
         return built
 
     # ==================================================
@@ -3281,6 +3467,11 @@ Lifecycle:
 
     def shutdown(self):
 
+        if getattr(self, "trace_bus", None) is not None:
+            try:
+                self.trace_bus.close()
+            except Exception:
+                pass
         if getattr(self, "secret_vault", None) is not None and self.secret_vault.is_unlocked():
             if getattr(self, "browser_manager", None) is not None:
                 try:

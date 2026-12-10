@@ -35,6 +35,7 @@ from core.installer import (
 from core.integration.security import redact_secrets
 
 STATIC_INDEX = Path(__file__).resolve().parent / "static" / "index.html"
+STATIC_INSPECTOR = Path(__file__).resolve().parent / "static" / "inspector.html"
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB upload cap
 _REMOTE_COOKIE_NAME = "baxx_remote_session"
 _AI_PROFILE_COOKIE_NAME = "baxx_ai_profile_session"
@@ -175,6 +176,8 @@ class BaxxUIApp:
         self._account_vaults: dict[str, Any] = {}
         self._account_web_apis: dict[str, Any] = {}
         self._account_browsers: dict[str, Any] = {}
+        self._account_traces: dict[str, Any] = {}
+        self._fallback_trace_bus = None
         self.csrf_token = secrets.token_urlsafe(24)
         self.remote_enabled = bool(remote_enabled)
         self.remote_token = (
@@ -736,6 +739,29 @@ class BaxxUIApp:
             self._account_browsers[paths.account_id] = bm
         return bm
 
+    @property
+    def trace_bus(self):
+        tb = getattr(self.baxx, "trace_bus", None)
+        if tb is not None:
+            return tb
+        if self._fallback_trace_bus is None:
+            from core.trace_store import TraceLiveBus
+            self._fallback_trace_bus = TraceLiveBus()
+        return self._fallback_trace_bus
+
+    @property
+    def trace_store(self):
+        if getattr(self.baxx, "trace_store", None) is not None and not self._account_traces:
+            if getattr(self.baxx, "account_paths", None) == self.account_paths:
+                return self.baxx.trace_store
+        paths = self.account_paths
+        ts = self._account_traces.get(paths.account_id)
+        if ts is None:
+            from core.trace_store import TraceDocumentStore
+            ts = TraceDocumentStore(traces_dir=paths.root / "traces")
+            self._account_traces[paths.account_id] = ts
+        return ts
+
     def _serialize_account(self, acct) -> dict[str, Any]:
         d = dict(acct) if isinstance(acct, dict) else asdict(acct)
         paths = self.accounts.get_paths(d["id"])
@@ -1066,6 +1092,14 @@ def make_handler(app: BaxxUIApp):
                     app.baxx.quiet_telemetry = True
                     app.baxx._in_web_ui = True
                     app.baxx._suppress_chat_store = True
+                    try:
+                        _ac_meta = app.chats.get_active_chat()
+                        app.baxx._web_chat_meta = {
+                            "chat_id": str(_ac_meta.get("id") or ""),
+                            "chat_title": str(_ac_meta.get("title") or "New Chat"),
+                        }
+                    except Exception:
+                        app.baxx._web_chat_meta = None
                     if pol is not None and prev_confirm is not None:
                         pol.confirm_interactive = _web_confirm
                     if emit is not None and prev_rt_start is not None:
@@ -1122,6 +1156,17 @@ def make_handler(app: BaxxUIApp):
                     )
                 except Exception:
                     saved_chat = None
+            saved_trace_id = None
+            fin_turn = getattr(app.baxx, "_last_finished_trace", None)
+            if isinstance(fin_turn, dict):
+                try:
+                    target_chat = saved_chat or app.chats.get_active_chat()
+                    fin_turn["chat_id"] = str(target_chat.get("id") or fin_turn.get("chat_id") or "")
+                    fin_turn["chat_title"] = str(target_chat.get("title") or fin_turn.get("chat_title") or "New Chat")
+                    saved_doc = app.trace_store.save_turn(fin_turn)
+                    saved_trace_id = saved_doc.get("trace_id")
+                except Exception:
+                    saved_trace_id = None
             app.notify_change()
             return {
                 "ok": True,
@@ -1134,6 +1179,7 @@ def make_handler(app: BaxxUIApp):
                 "chats_view": app.chats.list_view(),
                 "telemetry": tel_summary,
                 "duration_ms": duration_ms,
+                "trace_id": saved_trace_id,
             }
 
         def _send_html(self, html_bytes: bytes, status: int = HTTPStatus.OK) -> None:
@@ -1177,7 +1223,7 @@ def make_handler(app: BaxxUIApp):
                     self.end_headers()
                     return
 
-                if path in ("/", "/index.html"):
+                if path in ("/", "/index.html", "/inspector"):
                     if self._is_remote_request() and not self._is_remote_authenticated():
                         qs = parse_qs(parsed.query)
                         q_tok = (qs.get("token") or [""])[0].strip()
@@ -1185,7 +1231,7 @@ def make_handler(app: BaxxUIApp):
                             sid = app.issue_remote_session(self.headers.get("User-Agent") or "")
                             self.send_response(HTTPStatus.FOUND)
                             self.send_header("Set-Cookie", self._remote_cookie_header(sid))
-                            self.send_header("Location", "/")
+                            self.send_header("Location", path if path == "/inspector" else "/")
                             self._send_security_headers()
                             self.end_headers()
                             return
@@ -1201,7 +1247,7 @@ def make_handler(app: BaxxUIApp):
                                 "Set-Cookie",
                                 f"{_AI_PROFILE_COOKIE_NAME}={ai_sid}; Path=/; HttpOnly; SameSite=Strict",
                             )
-                            self.send_header("Location", "/")
+                            self.send_header("Location", path if path == "/inspector" else "/")
                             self._send_security_headers()
                             self.end_headers()
                             return
@@ -1213,10 +1259,11 @@ def make_handler(app: BaxxUIApp):
                         ).encode("utf-8")
                         self._send_html(blocked_html, status=HTTPStatus.FORBIDDEN)
                         return
-                    if not STATIC_INDEX.is_file():
+                    asset = STATIC_INSPECTOR if path == "/inspector" else STATIC_INDEX
+                    if not asset.is_file():
                         self._send_json({"error": "UI assets missing"}, HTTPStatus.NOT_FOUND)
                         return
-                    html_text = STATIC_INDEX.read_text(encoding="utf-8")
+                    html_text = asset.read_text(encoding="utf-8")
                     html_text = html_text.replace("__BAXX_CSRF__", app.csrf_token)
                     self._send_html(html_text.encode("utf-8"))
                     return
@@ -1265,6 +1312,73 @@ def make_handler(app: BaxxUIApp):
 
                 if path == "/api/audit":
                     self._send_json({"events": app.read_audit_tail(50)})
+                    return
+
+                if path == "/api/traces":
+                    qs = parse_qs(urlparse(self.path).query)
+                    chat_id = (qs.get("chat_id") or [""])[0].strip()
+                    q = (qs.get("q") or [""])[0].strip()
+                    try:
+                        lim = max(1, min(int((qs.get("limit") or ["80"])[0]), 200))
+                    except ValueError:
+                        lim = 80
+                    self._send_json({
+                        "ok": True,
+                        "traces_dir": str(app.trace_store.traces_dir),
+                        "documents": app.trace_store.list_documents(limit=lim, chat_id=chat_id, q=q),
+                        "live": app.trace_bus.snapshot(),
+                    })
+                    return
+
+                if path == "/api/traces/doc":
+                    qs = parse_qs(urlparse(self.path).query)
+                    tid = (qs.get("id") or [""])[0].strip()
+                    fmt = (qs.get("format") or [""])[0].strip().lower()
+                    dl = (qs.get("download") or [""])[0].strip().lower() in ("1", "true", "yes")
+                    doc = app.trace_store.get_document(tid)
+                    if dl and fmt == "md":
+                        raw_b = doc["markdown"].encode("utf-8")
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                        self.send_header("Content-Length", str(len(raw_b)))
+                        self.send_header("Content-Disposition", f'attachment; filename="{doc["trace_id"]}.md"')
+                        self._send_security_headers()
+                        self.end_headers()
+                        self.wfile.write(raw_b)
+                        return
+                    if dl and fmt == "json":
+                        raw_b = json.dumps(doc["trace"], indent=2, ensure_ascii=False).encode("utf-8")
+                        self.send_response(HTTPStatus.OK)
+                        self.send_header("Content-Type", "application/json; charset=utf-8")
+                        self.send_header("Content-Length", str(len(raw_b)))
+                        self.send_header("Content-Disposition", f'attachment; filename="{doc["trace_id"]}.json"')
+                        self._send_security_headers()
+                        self.end_headers()
+                        self.wfile.write(raw_b)
+                        return
+                    self._send_json({"ok": True, **doc})
+                    return
+
+                if path == "/api/trace/stream":
+                    self._start_sse()
+                    tb = app.trace_bus
+                    last_seq = -1
+                    while not app._closed.is_set():
+                        snap = tb.snapshot()
+                        cur_seq = int(snap.get("seq", 0))
+                        if cur_seq != last_seq:
+                            last_seq = cur_seq
+                            if not self._send_sse("trace", snap):
+                                break
+                        else:
+                            try:
+                                self.wfile.write(b": keepalive\n\n")
+                                self.wfile.flush()
+                            except (BrokenPipeError, ConnectionResetError, OSError):
+                                break
+                        with tb.cond:
+                            if tb.seq == last_seq:
+                                tb.cond.wait(timeout=1.0)
                     return
 
                 if path == "/api/events":
@@ -2418,6 +2532,12 @@ def make_handler(app: BaxxUIApp):
                 if path == "/api/browser/clear":
                     cleared = app.browser_manager.clear_session()
                     self._send_json({"ok": True, "cleared": cleared, "status": app.browser_manager.status()})
+                    return
+
+                if path == "/api/traces/clear":
+                    removed = app.trace_store.clear_documents()
+                    app.notify_change()
+                    self._send_json({"ok": True, "removed": removed})
                     return
 
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)

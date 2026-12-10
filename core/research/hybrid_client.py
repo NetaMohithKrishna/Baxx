@@ -192,6 +192,15 @@ class HybridResearchClient:
                 logger.debug("fetch failed for %s: %s", url, exc)
                 return idx, source, None
 
+        from core.trace_store import emit_trace_step
+        emit_trace_step(
+            "http_fetch",
+            "core/research/hybrid_client.py:HybridResearchClient.retrieve_evidence",
+            f"Fetching {len(valid_sources)} candidate source URL(s) via HTTP PageFetcher",
+            why="Collecting full page text before passage extraction",
+            details={"urls": [s.get("url", "") for _, s in valid_sources]},
+        )
+
         fetched_rows: list[tuple[int, dict, object | None]] = []
         if len(valid_sources) > 1:
             from concurrent.futures import ThreadPoolExecutor
@@ -218,6 +227,13 @@ class HybridResearchClient:
                     continue
                 if (page is None or len(raw_txt) < 40) and browser_tries < 2:
                     browser_tries += 1
+                    emit_trace_step(
+                        "http_fetch",
+                        "core/research/hybrid_client.py -> core/browser.py:fetch_rendered",
+                        f"Escalating {source.get('url', '')} to Playwright browser",
+                        why="Static HTTP fetch failed or returned a thin/empty JS shell (<40 chars)",
+                        details={"url": source.get("url", ""), "static_chars": len(raw_txt)},
+                    )
                     try:
                         bres = bm.fetch_rendered(source.get("url", ""))
                         if isinstance(bres, dict) and bres.get("captcha_blocked"):
