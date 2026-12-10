@@ -68,6 +68,7 @@ class Baxx:
             "If the user asks for code directly in chat, provide complete, working code—do not claim you cannot write code. "
             "Baxx DOES have built-in live web search and deep research (`/research <query>` or search/fresh prompts), though this direct chat reply only has web results when provided in the prompt: "
             "NEVER claim you lack live web search capabilities, NEVER write '[Searching the web...]', NEVER invent hypothetical examples/prices/winners/dates or fake URLs, and if live lookup was not included when asking about recent/current real-world facts, state clearly that no live search results were attached and suggest running `/research <query>` or phrasing as 'search ...'. "
+            "NEVER invent repository creation dates, first commit dates, release dates, version histories, or statistics; only state dates, history, or page contents verified by local git context, fetched URL metadata, or search evidence provided in the prompt. "
             "NEVER append or fabricate 'Memory (...):' lines in your replies. "
             "Answer accurately, clearly, and naturally. "
             "You are encouraged to express feelings and a friendly human touch using emojis or kaomoji when appropriate. "
@@ -428,7 +429,9 @@ class Baxx:
     def _get_research_manager(self):
         if self._research_manager is None:
             from core.research.manager import ResearchManager
-            rm = ResearchManager()
+            acct_paths = getattr(self, "account_paths", None)
+            cache_path = (acct_paths.root / "research.db") if acct_paths is not None else None
+            rm = ResearchManager(cache_path=cache_path)
             rm.web.web_api_manager = getattr(self, "web_api_manager", None)
             if hasattr(rm, "hybrid") and hasattr(rm.hybrid, "search"):
                 rm.hybrid.search.web_api_manager = getattr(self, "web_api_manager", None)
@@ -768,6 +771,7 @@ class Baxx:
                 "nlu": None,
                 "llm_prompt": None,
                 "mcp_calls": [],
+                "fetched_urls": [],
                 "output": "",
                 "error": None,
                 "traceback": None,
@@ -1301,6 +1305,13 @@ class Baxx:
                         )
 
                         result = deep_result.answer.answer
+                        ev_urls = [
+                            str(getattr(ev, "url", "") or "")
+                            for ev in (getattr(deep_result, "evidence", None) or ())
+                            if getattr(ev, "url", None)
+                        ]
+                        if isinstance(getattr(self, "_current_trace", None), dict) and ev_urls:
+                            self._current_trace["fetched_urls"].extend(ev_urls[:8])
                     else:
                         request.route = "research"
 
@@ -1309,6 +1320,13 @@ class Baxx:
                         )
 
                         result = research_result.answer
+                        src_urls = [
+                            str(getattr(s, "url", "") or "")
+                            for s in (getattr(research_result, "sources", None) or ())
+                            if getattr(s, "url", None)
+                        ]
+                        if isinstance(getattr(self, "_current_trace", None), dict) and src_urls:
+                            self._current_trace["fetched_urls"].extend(src_urls[:8])
 
                 except Exception as exc:
                     result = (
@@ -1332,6 +1350,13 @@ class Baxx:
             # ------------------------------------------
 
             if route == "llm":
+                prov_ok, prov_out = self._try_answer_provenance_followup(user_input)
+                if prov_ok:
+                    request.route = "provenance"
+                    print(f"Baxx: {prov_out}")
+                    self._record_turn(user_input, prov_out)
+                    return
+
                 mcp_ok, mcp_out, mcp_route = self._try_mcp_tool_call(user_input, request)
                 if mcp_ok:
                     request.route = mcp_route
@@ -1431,6 +1456,179 @@ class Baxx:
     # BUILD LLM PROMPT
     # ==================================================
 
+    def _try_answer_provenance_followup(self, user_input: str) -> tuple[bool, str]:
+        """Answer web/search provenance follow-ups truthfully from _last_turn_trace."""
+        raw = (user_input or "").strip()
+        if not raw or not Router._is_provenance_followup(raw.lower()):
+            return False, ""
+        if not re.search(
+            r"\b(?:internet|web\s*search|web|search|browser|online|fetch(?:ed)?|url|sources?|ready)\b",
+            raw,
+            re.IGNORECASE,
+        ):
+            return False, ""
+
+        prev = getattr(self, "_last_turn_trace", None)
+        if not isinstance(prev, dict) or not prev:
+            return (
+                True,
+                "No prior turn trace is available in this active session, so I did not execute a background web search for an earlier turn.",
+            )
+
+        prev_route = str(prev.get("route") or "llm")
+        prev_urls = [str(u) for u in (prev.get("fetched_urls") or []) if u]
+        used_live = prev_route in ("research", "deep_research") or bool(prev_urls)
+        if used_live:
+            src_note = f" (fetched: {', '.join(prev_urls[:4])})" if prev_urls else ""
+            return True, f"Yes — the previous turn used live lookup (route={prev_route}){src_note}."
+        return (
+            True,
+            f"No — the previous turn ran locally on route '{prev_route}' without internet/web search or browser fetching.",
+        )
+
+    @staticmethod
+    def _gather_self_git_history(user_input: str) -> str:
+        """Read local git history when the user asks about Baxx's own version/history."""
+        import subprocess as _sp
+        from urllib.parse import urlsplit as _urlsplit
+        from core.config import BASE_DIR
+
+        norm = re.sub(r"\bu\b", "you", (user_input or "").lower())
+        norm = re.sub(r"\bur\b", "your", norm)
+        if not re.search(
+            r"\b(?:your|baxx(?:'s)?)\s+(?:history|origins?|first\s+version|version\s+history|timeline|commits?|changelog)\b"
+            r"|\bwhen\s+(?:was|were)\s+(?:your|baxx(?:'s)?)\s+(?:first\s+version|created|started|first\s+commit|built)\b",
+            norm,
+        ):
+            return ""
+        if not (BASE_DIR / ".git").exists():
+            return ""
+
+        def _git(*args: str) -> str:
+            res = _sp.run(
+                ["git", "-C", str(BASE_DIR), *args],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+            )
+            return res.stdout.strip() if res.returncode == 0 else ""
+
+        try:
+            first = _git("log", "--reverse", "-n", "1", "--format=%cs (%h) %s")
+            latest = _git("log", "-n", "1", "--format=%cs (%h) %s")
+            count = _git("rev-list", "--count", "HEAD")
+            origin = _git("remote", "get-url", "origin")
+            if origin:
+                parts = _urlsplit(origin)
+                if parts.username or parts.password:
+                    host = parts.hostname or ""
+                    port = f":{parts.port}" if parts.port else ""
+                    origin = parts._replace(netloc=f"{host}{port}").geturl()
+            lines = [f"- App version: {APP_NAME} {APP_VERSION}"]
+            if origin:
+                lines.append(f"- Repository remote: {origin}")
+            if first:
+                lines.append(f"- Earliest recorded git commit on disk: {first}")
+            if count:
+                lines.append(f"- Total git commits on current branch: {count}")
+            if latest:
+                lines.append(f"- Latest git commit on disk: {latest}")
+            lines.append("- Instruction: Report ONLY these verified local facts; never invent older years or releases.")
+            return "Verified local Baxx repository history:\n" + "\n".join(lines)
+        except Exception:
+            return ""
+
+    def _gather_url_context(self, user_input: str) -> tuple[str, list[str]]:
+        """Safely fetch public URLs mentioned in user_input (or referenced repo follow-ups)."""
+        import json as _json
+        from core.integration.security import validate_public_url
+        from core.research.fetcher import PageFetcher
+
+        url_re = re.compile(r"https?://[^\s<>'\"\)\]\},]+", re.IGNORECASE)
+        urls = [u.rstrip(".,;:!?") for u in url_re.findall(user_input or "")]
+        if not urls and re.search(r"\b(?:the|that|this)\s+(?:repo|repository|url|link|page|site)\b", user_input or "", re.I):
+            for msg in reversed(self.conversation.get_messages()):
+                content = msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")
+                found = [u.rstrip(".,;:!?") for u in url_re.findall(str(content or ""))]
+                if found:
+                    urls = found
+                    break
+
+        unique_urls: list[str] = []
+        for u in urls:
+            if u not in unique_urls:
+                unique_urls.append(u)
+            if len(unique_urls) >= 2:
+                break
+        if not unique_urls:
+            return "", []
+
+        fetcher = PageFetcher(timeout=4.0)
+        blocks: list[str] = []
+        fetched_ok: list[str] = []
+
+        for raw_url in unique_urls:
+            try:
+                safe_url = validate_public_url(raw_url)
+            except Exception as exc:
+                blocks.append(f"[URL blocked by safety policy ({raw_url}): {exc}]")
+                continue
+
+            gh = re.match(
+                r"^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git|/.*)?$",
+                safe_url,
+                re.IGNORECASE,
+            )
+            if gh:
+                owner, repo = gh.group(1), gh.group(2)
+                api_url = f"https://api.github.com/repos/{owner}/{repo}"
+                try:
+                    page = fetcher.fetch(api_url)
+                    data = _json.loads(page.text)
+                    commits_info = ""
+                    try:
+                        c_page = fetcher.fetch(f"{api_url}/commits?per_page=1")
+                        c_data = _json.loads(c_page.text)
+                        if isinstance(c_data, list) and c_data:
+                            top = c_data[0]
+                            c_date = ((top.get("commit") or {}).get("author") or {}).get("date") or ""
+                            c_msg = (((top.get("commit") or {}).get("message") or "").splitlines() or [""])[0]
+                            commits_info = f"\n- Latest commit: {str(top.get('sha') or '')[:7]} on {c_date} — {c_msg[:120]}"
+                    except Exception:
+                        pass
+                    fetched_ok.append(safe_url)
+                    blocks.append(
+                        f"Live GitHub repository metadata ({safe_url}):\n"
+                        f"- Full name: {data.get('full_name')}\n"
+                        f"- Description: {data.get('description') or 'none'}\n"
+                        f"- Created at: {data.get('created_at')}\n"
+                        f"- Last pushed: {data.get('pushed_at')}\n"
+                        f"- Default branch: {data.get('default_branch')}\n"
+                        f"- Language: {data.get('language')}\n"
+                        f"- Stars: {data.get('stargazers_count')} | Forks: {data.get('forks_count')}"
+                        + commits_info
+                    )
+                    continue
+                except Exception:
+                    pass
+
+            try:
+                page = fetcher.fetch(safe_url)
+                fetched_ok.append(page.url or safe_url)
+                snippet = " ".join((page.text or "").split())[:1400]
+                blocks.append(
+                    f"Live fetched page ({page.url or safe_url}):\n"
+                    f"Title: {page.title or '(no title)'}\n"
+                    f"Excerpt: {snippet}"
+                )
+            except Exception as exc:
+                blocks.append(
+                    f"[Live URL fetch unavailable for {safe_url}: {exc}. "
+                    "Do NOT guess webpage contents, creation dates, commit dates, or statistics.]"
+                )
+
+        return "\n\n".join(blocks), fetched_ok
+
     def _build_llm_prompt(
         self,
         user_input: str,
@@ -1521,6 +1719,16 @@ class Baxx:
 
         if memory_context:
             parts.append("Relevant memory:\n" + memory_context)
+
+        git_ctx = self._gather_self_git_history(user_input)
+        if git_ctx:
+            parts.append(git_ctx)
+
+        url_ctx, url_list = self._gather_url_context(user_input)
+        if url_ctx:
+            parts.append(url_ctx)
+        if url_list and isinstance(getattr(self, "_current_trace", None), dict):
+            self._current_trace["fetched_urls"].extend(url_list)
 
         if any(tok in lowered for tok in ("model", "models", "gguf", "llama", "provider", "llm")):
             try:
@@ -1637,6 +1845,12 @@ class Baxx:
                 "my project",
                 "my setup",
                 "my system",
+                "how did you know",
+                "how do you know",
+                "how do u know",
+                "how do u get",
+                "details u have",
+                "details you have",
             )
 
             needs_memory = any(

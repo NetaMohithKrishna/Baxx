@@ -1480,6 +1480,101 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
             finally:
                 b.shutdown()
 
+    def test_chat_history1_grounding_provenance_and_isolation(self):
+        from baxx import Baxx
+        from core.config import BASE_DIR
+        from core.facts import is_capabilities_query
+        from core.router import Router
+        from core.research.fetcher import FetchedPage
+
+        # 1. Capability u-normalization & browser-for-web-search routing
+        self.assertTrue(is_capabilities_query("can u use browser for web search"))
+        self.assertTrue(is_capabilities_query("what can u do?"))
+        self.assertTrue(is_capabilities_query("what are you most confident in?"))
+
+        router = Router()
+        rt_cap, data_cap = router.route("can u use browser for web search")
+        self.assertEqual(rt_cap, "respond")
+        self.assertIn("Research:", data_cap["text"])
+
+        # 2. Provenance follow-up must NEVER hijack into web search_request
+        rt_prov, data_prov = router.route("did you even use internet or web search then reported?")
+        self.assertEqual(rt_prov, "llm")
+        self.assertNotEqual(data_prov.get("intent"), "search_request")
+
+        b = Baxx()
+        b.quiet_telemetry = True
+        try:
+            # 3. conftest.py / env isolation keeps Baxx() out of user BASE_DIR/data
+            self.assertNotEqual(b.chat_store.chats_dir.resolve(), (BASE_DIR / "data" / "chats").resolve())
+            self.assertNotEqual(b.persona.path.resolve(), (BASE_DIR / "data" / "persona.json").resolve())
+
+            # 4. Provenance answer reflects actual previous turn trace accurately
+            b._last_turn_trace = {"route": "llm", "fetched_urls": []}
+            buf_no = io.StringIO()
+            with contextlib.redirect_stdout(buf_no):
+                b.handle("did you even use internet or web search then reported?")
+            self.assertIn("without internet/web search", buf_no.getvalue().lower())
+
+            b._last_turn_trace = {"route": "research", "fetched_urls": ["https://github.com/NetaMohithKrishna/Baxx"]}
+            buf_yes = io.StringIO()
+            with contextlib.redirect_stdout(buf_yes):
+                b.handle("did you use web search?")
+            self.assertIn("used live lookup", buf_yes.getvalue().lower())
+            self.assertIn("github.com/NetaMohithKrishna/Baxx", buf_yes.getvalue())
+
+            # 5. Self-history grounding reads verified local git history on disk
+            hist_prompt = b._build_llm_prompt("when was your first version?")
+            self.assertIn("Verified local Baxx repository history:", hist_prompt)
+            self.assertIn("Earliest recorded git commit on disk:", hist_prompt)
+
+            # 6. GitHub URL grounding attaches real metadata (mocked HTTP) and guards when offline
+            def _fake_fetch(url: str):
+                if url.endswith("/commits?per_page=1"):
+                    return FetchedPage(
+                        url=url,
+                        title="",
+                        text=json.dumps([{"sha": "abcdef123456", "commit": {"author": {"date": "2026-12-10T01:00:00Z"}, "message": "init"}}]),
+                        status_code=200,
+                        content_type="application/json",
+                    )
+                return FetchedPage(
+                    url=url,
+                    title="",
+                    text=json.dumps({
+                        "full_name": "NetaMohithKrishna/Baxx",
+                        "description": "Local AI assistant",
+                        "created_at": "2026-11-30T10:00:00Z",
+                        "pushed_at": "2026-12-10T01:00:00Z",
+                        "default_branch": "master",
+                        "language": "Python",
+                        "stargazers_count": 5,
+                        "forks_count": 1,
+                    }),
+                    status_code=200,
+                    content_type="application/json",
+                )
+
+            with patch("core.research.fetcher.validate_public_url", side_effect=lambda u: u), \
+                 patch("core.integration.security.validate_public_url", side_effect=lambda u: u), \
+                 patch("core.research.fetcher.PageFetcher.fetch", side_effect=_fake_fetch):
+                ctx, urls = b._gather_url_context("https://github.com/NetaMohithKrishna/Baxx/ this is your repo right?")
+            self.assertIn("2026-11-30T10:00:00Z", ctx)
+            self.assertIn("abcdef1", ctx)
+            self.assertEqual(urls, ["https://github.com/NetaMohithKrishna/Baxx/"])
+
+            with patch("core.research.fetcher.validate_public_url", side_effect=lambda u: u), \
+                 patch("core.integration.security.validate_public_url", side_effect=lambda u: u), \
+                 patch("core.research.fetcher.PageFetcher.fetch", side_effect=RuntimeError("offline")):
+                off_ctx, off_urls = b._gather_url_context("Check https://github.com/NetaMohithKrishna/Baxx")
+            self.assertIn("Do NOT guess webpage contents, creation dates", off_ctx)
+            self.assertEqual(off_urls, [])
+
+            ssrf_ctx, _ = b._gather_url_context("Check http://127.0.0.1:8080/admin")
+            self.assertIn("URL blocked by safety policy", ssrf_ctx)
+        finally:
+            b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

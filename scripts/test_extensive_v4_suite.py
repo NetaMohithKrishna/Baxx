@@ -139,6 +139,14 @@ def run_angle_1_prompts() -> None:
                 "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
                 "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
                 "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                "BAXX_MEMORY_FILE": str(ws / "accounts" / "account_1" / "memory.json"),
+                "BAXX_PERSONA_FILE": str(ws / "accounts" / "account_1" / "persona.json"),
+                "BAXX_REPORTS_FILE": str(ws / "accounts" / "account_1" / "reports.jsonl"),
+                "BAXX_CHATS_DIR": str(ws / "accounts" / "account_1" / "chats"),
+                "BAXX_SECRET_VAULT_FILE": str(ws / "accounts" / "account_1" / "secrets.vault.enc"),
+                "BAXX_WEB_APIS_FILE": str(ws / "accounts" / "account_1" / "web_apis.json"),
+                "BAXX_BROWSER_PROFILE_DIR": str(ws / "accounts" / "account_1" / "browser_profile"),
+                "BAXX_CODING_LESSONS_FILE": str(ws / "coding_lessons.jsonl"),
             },
         )
         env_patch.start()

@@ -230,6 +230,17 @@ class Router:
             }
 
         # --------------------------------------------------
+        # Provenance / meta-execution follow-ups
+        # Never hijack provenance questions ("did you use internet?") into web search
+        # --------------------------------------------------
+        if self._is_provenance_followup(lower):
+            return "llm", {
+                "intent": "general_chat",
+                "source": "hard",
+                "confidence": 1.0,
+            }
+
+        # --------------------------------------------------
         # Intent engine
         # --------------------------------------------------
         result = self.intent_engine.classify(
@@ -321,6 +332,19 @@ class Router:
             "source": result.source,
             "confidence": result.confidence,
         }
+
+    @staticmethod
+    def _is_provenance_followup(lower: str) -> bool:
+        """Return True for meta questions about how Baxx produced or fetched a prior turn."""
+        norm = re.sub(r"\bu\b", "you", re.sub(r"\s+", " ", (lower or "").strip()))
+        norm = re.sub(r"\bur\b", "your", norm)
+        patterns = (
+            r"^did you (?:even |actually )?(?:use|check|browse|search|fetch|access|read|get)\b.*\b(?:internet|web|web search|search|browser|url|github|online|sources?|report(?:ed)?)\b",
+            r"^how did you (?:get|find|know|retrieve|fetch|obtain|generate|produce)\b",
+            r"^where did you (?:get|find|read|see|pull)\b",
+            r"^are (?:the )?(?:results|report|details|info) ready\??$",
+        )
+        return any(re.search(pat, norm) for pat in patterns)
 
     # ------------------------------------------------------
     # Date detection

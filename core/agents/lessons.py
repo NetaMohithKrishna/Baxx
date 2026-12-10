@@ -166,10 +166,10 @@ class CodingLessonsStore:
         self.report_manager = report_manager
         if path is not None:
             self.path = Path(path)
-        elif os.environ.get("BAXX_CODING_LESSONS_FILE"):
-            self.path = Path(os.environ["BAXX_CODING_LESSONS_FILE"])
         elif report_manager is not None and getattr(report_manager, "path", None):
             self.path = Path(report_manager.path).with_name("coding_lessons.jsonl")
+        elif os.environ.get("BAXX_CODING_LESSONS_FILE"):
+            self.path = Path(os.environ["BAXX_CODING_LESSONS_FILE"])
         else:
             self.path = DEFAULT_LESSONS_PATH
 

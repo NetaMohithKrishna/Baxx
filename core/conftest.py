@@ -1,0 +1,32 @@
+"""Pytest-wide runtime isolation so tests never mutate user data/ files."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import pytest
+
+
+_OVERRIDE_VARS = (
+    "BAXX_MEMORY_FILE",
+    "BAXX_PERSONA_FILE",
+    "BAXX_REPORTS_FILE",
+    "BAXX_CHATS_DIR",
+    "BAXX_SECRET_VAULT_FILE",
+    "BAXX_WEB_APIS_FILE",
+    "BAXX_BROWSER_PROFILE_DIR",
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_baxx_test_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Redirect AccountManager primary storage and lessons store to tmp_path per test."""
+    iso = tmp_path / "baxx_test_state"
+    iso.mkdir(parents=True, exist_ok=True)
+    for var in _OVERRIDE_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("BAXX_ACCOUNTS_FILE", str(iso / "accounts.json"))
+    monkeypatch.setenv("BAXX_ACCOUNTS_ROOT", str(iso / "accounts"))
+    monkeypatch.setenv("BAXX_ACCOUNTS_ISOLATE_PRIMARY", "1")
+    monkeypatch.setenv("BAXX_CODING_LESSONS_FILE", str(iso / "coding_lessons.jsonl"))
+    monkeypatch.setattr("core.reports.DEFAULT_REPORTS_PATH", iso / "reports.jsonl")
+    monkeypatch.setattr("core.agents.lessons.DEFAULT_LESSONS_PATH", iso / "coding_lessons.jsonl")

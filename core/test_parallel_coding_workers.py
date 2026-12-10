@@ -852,7 +852,7 @@ class ParallelCodingWorkerTests(unittest.TestCase):
                     loc_res = json.loads(loc.getresponse().read().decode("utf-8"))
                     loc.close()
                     self.assertFalse(loc_res["standby"])
-                    self.assertTrue(app._closed.is_set())
+                    self.assertTrue(app._closed.wait(timeout=2.0))
                     self.assertEqual(len(app.remote_sessions), 0)
                 finally:
                     app._closed.set()

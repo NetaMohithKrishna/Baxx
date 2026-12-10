@@ -45,6 +45,9 @@ def is_capabilities_query(text: str) -> bool:
     lower = " ".join((text or "").lower().strip().split())
     if not lower:
         return False
+    lower = _re.sub(r"\bu\b", "you", lower)
+    lower = _re.sub(r"\bur\b", "your", lower)
+    lower = _re.sub(r"\burself\b", "yourself", lower)
 
     direct_patterns = (
         r"^(?:what|which) tools (?:do you have|have you(?: got)?|do you|can i|can you use|can you|are associated with you|are integrated(?: right now)?|are active|are installed|do you support)\??$",
@@ -54,15 +57,17 @@ def is_capabilities_query(text: str) -> bool:
         r"^what (?:capabilities|plugins|integrations|commands) do you (?:have|support)\??$",
         r"^what (?:integrations|commands) do you support\??$",
         r"^what can (?:you|baxx) do\??$",
+        r"^what are you (?:good at|capable of|best at|most confident in|designed for)\??$",
         r"^what can i ask you to build\??$",
         r"^how do i use your coding agent\??$",
         r"^what hardware do you know about\??$",
-        r"^do you have (?:any )?(?:built-in tools|internet access|web search|rag|an autonomous coding agent)\??$",
+        r"^do you (?:have|use) (?:any )?(?:built-in tools|internet access|web search|(?:a )?(?:web )?browser|rag|an autonomous coding agent)\??$",
         r"^do you support multi-step tasks\??$",
         r"^(?:can you|are you able to|could you|would you be able to) (?:"
         r"create games|create a game|write code(?: for me)?|build apps|"
         r"make a desktop app|edit files(?: on my computer)?|run terminal commands|"
-        r"browse the web|search the internet|access (?:the )?internet|do math|calculate things|"
+        r"browse(?: the web)?|search the (?:internet|web)|use (?:a |the )?browser(?: (?:for|to) (?:web )?search)?|"
+        r"access (?:the )?(?:internet|web)|do math|calculate things|"
         r"remember things(?: for me)?|read my obsidian notes|search my documents|"
         r"use aider|run pytest|fix bugs(?: in my code)?|write python scripts|"
         r"generate html pages|help me with coding projects|do deep research|"
