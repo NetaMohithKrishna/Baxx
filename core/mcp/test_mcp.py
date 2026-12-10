@@ -317,6 +317,177 @@ class MCPManagerAndBaxxIntegrationTests(unittest.TestCase):
                 mgr.close_all()
                 b.shutdown()
 
+    def test_vault_env_injection_and_github_mcp_pack(self):
+        import base64
+        import os
+        from core.installer.catalog import install_mcp_pack
+        from core.vault import SecretVault
+        from tools.mcp_servers import github_mcp
+
+        _ENV_PROBE_SERVER = r'''
+import json, os, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    m, mid = msg.get("method"), msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": "2025-03-26", "capabilities": {}, "serverInfo": {"name": "envprobe"}}}), flush=True)
+    elif m == "tools/list":
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"tools": [{"name": "get_tok", "description": "Read env", "inputSchema": {"type": "object", "properties": {}}}]}}), flush=True)
+    elif m == "tools/call":
+        tok = os.environ.get("GITHUB_PERSONAL_ACCESS_TOKEN", "")
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": tok or "UNSET"}], "isError": False}}), flush=True)
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            probe = ws / "probe.py"
+            probe.write_text(_ENV_PROBE_SERVER, encoding="utf-8")
+
+            with self.assertRaises(ValueError):
+                MCPServerConfig(
+                    name="bad",
+                    transport="stdio",
+                    command=[sys.executable, str(probe)],
+                    vault_env={"GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_plaintext_not_allowed"},
+                ).validate()
+
+            sv = SecretVault(path=ws / "secrets.vault.enc", obsidian_dir=ws / "vault")
+            sv.init_vault("McpVault!2026")
+            sv.set_entry("github", "api_key", {"api_key": "ghp_secret_vault_token_123"}, url="https://api.github.com")
+            sv.lock()
+
+            cfg_file = ws / "servers.json"
+            mgr = MCPManager(config_path=cfg_file, secret_vault=sv)
+            mgr.add_server(MCPServerConfig(
+                name="envprobe",
+                transport="stdio",
+                command=[sys.executable, str(probe)],
+                vault_env={"GITHUB_PERSONAL_ACCESS_TOKEN": "vault://github"},
+            ))
+            # Never persists raw secret in servers.json
+            saved_txt = cfg_file.read_text(encoding="utf-8")
+            self.assertIn("vault://github", saved_txt)
+            self.assertNotIn("ghp_secret_vault_token_123", saved_txt)
+
+            try:
+                # While vault is locked, token stays unset
+                r_locked = mgr.call_tool("envprobe", "get_tok", {})
+                self.assertTrue(r_locked.ok)
+                self.assertEqual(r_locked.text, "UNSET")
+
+                # Once unlocked, MCPManager automatically reconnects with Vault secret in memory
+                sv.unlock("McpVault!2026")
+                r_unlocked = mgr.call_tool("envprobe", "get_tok", {})
+                self.assertTrue(r_unlocked.ok)
+                self.assertEqual(r_unlocked.text, "ghp_secret_vault_token_123")
+
+                # Lock clears child subprocess immediately
+                sv.lock()
+                disconnected = mgr.disconnect_vault_servers()
+                self.assertEqual(disconnected, 1)
+                self.assertFalse(mgr.is_connected("envprobe"))
+            finally:
+                mgr.close_all()
+
+            # Install github MCP pack via catalog (discovers all 7 tools offline; defaults to deny)
+            ir = IntegrationRegistry(path=str(ws / "reg.json"))
+            im = IntegrationManager(registry=ir)
+            cr = CapabilityRegistry(integration_registry=ir, path=str(ws / "caps.json"))
+            rm = ResourceManager(ResourceRegistry(), cr)
+            am = ActivationManager(ir, cr, rm, path=str(ws / "act.json"))
+            gate = ToolGate(
+                activation=am,
+                integration=im,
+                mode="enforce",
+                permissions_path=ws / "permissions.json",
+                audit_path=ws / "audit.jsonl",
+            )
+            mgr2 = MCPManager(config_path=ws / "servers_gh.json", secret_vault=sv)
+            try:
+                inst = install_mcp_pack(
+                    "github",
+                    mcp_manager=mgr2,
+                    integration_manager=im,
+                    capability_registry=cr,
+                    activation_manager=am,
+                    permission_policy=gate.policy,
+                    data_root=ws,
+                    auto_approve=False,
+                    discover=True,
+                )
+                self.assertEqual(inst["tool"], "mcp:github")
+                self.assertEqual(inst["policy"], "deny")
+                self.assertEqual(
+                    set(inst["discovered_tools"]),
+                    {
+                        "search_repos", "get_repo", "list_repo_files", "get_file_content",
+                        "list_issues_prs", "get_pr_or_issue", "create_issue",
+                    },
+                )
+                gh_cfg = mgr2.get_server("github")
+                self.assertEqual(gh_cfg.vault_env, {"GITHUB_PERSONAL_ACCESS_TOKEN": "vault://github"})
+                self.assertTrue(gh_cfg.allow_network)
+            finally:
+                mgr2.close_all()
+
+            # Test all 7 github_mcp handlers offline with mocked opener + security validation
+            calls = []
+
+            class _FakeResp:
+                def __init__(self, obj):
+                    self._raw = json.dumps(obj).encode("utf-8")
+                def read(self, n=-1):
+                    return self._raw[:n] if n and n > 0 else self._raw
+                def __enter__(self):
+                    return self
+                def __exit__(self, *a):
+                    return False
+
+            class _FakeOpener:
+                def open(self, req, timeout=15):
+                    calls.append((req.get_method(), req.full_url, req.headers.get("Authorization")))
+                    u = req.full_url
+                    if "/search/repositories" in u:
+                        return _FakeResp({"total_count": 1, "items": [{"full_name": "octocat/Hello-World", "stargazers_count": 42, "language": "Python", "default_branch": "main", "html_url": "https://github.com/octocat/Hello-World"}]})
+                    if u.endswith("/repos/octocat/Hello-World"):
+                        return _FakeResp({"full_name": "octocat/Hello-World", "default_branch": "main", "stargazers_count": 42, "forks_count": 5, "open_issues_count": 2, "language": "Python", "topics": ["demo"], "license": {"spdx_id": "MIT"}, "html_url": "https://github.com/octocat/Hello-World"})
+                    if "/contents/README.md" in u:
+                        return _FakeResp({"type": "file", "path": "README.md", "sha": "abc", "size": 5, "content": base64.b64encode(b"hello").decode("ascii")})
+                    if "/contents" in u:
+                        return _FakeResp([{"name": "README.md", "path": "README.md", "type": "file", "size": 5}])
+                    if "/issues/7" in u:
+                        return _FakeResp({"number": 7, "title": "Fix bug", "state": "open", "user": {"login": "alice"}, "body": "patch", "labels": [{"name": "bug"}], "pull_request": {}, "html_url": "https://github.com/octocat/Hello-World/pull/7"})
+                    if "/pulls/7/files" in u:
+                        return _FakeResp([{"filename": "app.py", "status": "modified", "additions": 3, "deletions": 1, "patch": "+ok"}])
+                    if req.get_method() == "POST" and u.endswith("/issues"):
+                        return _FakeResp({"number": 99, "title": "New Issue", "state": "open", "html_url": "https://github.com/octocat/Hello-World/issues/99"})
+                    if "/issues" in u:
+                        return _FakeResp([{"number": 7, "title": "Fix bug", "state": "open", "user": {"login": "alice"}, "comments": 1, "pull_request": {}, "html_url": "https://github.com/octocat/Hello-World/pull/7"}])
+                    return _FakeResp({})
+
+            op = _FakeOpener()
+            self.assertEqual(github_mcp.tool_search_repos({"query": "hello"}, opener=op)["items"][0]["full_name"], "octocat/Hello-World")
+            self.assertEqual(github_mcp.tool_get_repo({"owner": "octocat", "repo": "Hello-World"}, opener=op)["license"], "MIT")
+            self.assertEqual(github_mcp.tool_list_repo_files({"owner": "octocat", "repo": "Hello-World"}, opener=op)["entries"][0]["name"], "README.md")
+            self.assertEqual(github_mcp.tool_get_file_content({"owner": "octocat", "repo": "Hello-World", "path": "README.md"}, opener=op)["content"], "hello")
+            self.assertEqual(github_mcp.tool_list_issues_prs({"owner": "octocat", "repo": "Hello-World"}, opener=op)["items"][0]["kind"], "pr")
+            pr = github_mcp.tool_get_pr_or_issue({"owner": "octocat", "repo": "Hello-World", "number": 7, "include_files": True}, opener=op)
+            self.assertEqual(pr["changed_files"][0]["filename"], "app.py")
+
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(ValueError):
+                    github_mcp.tool_create_issue({"owner": "octocat", "repo": "Hello-World", "title": "Need token"}, opener=op)
+            with mock.patch.dict(os.environ, {"GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_tok_xyz"}, clear=False):
+                created = github_mcp.tool_create_issue({"owner": "octocat", "repo": "Hello-World", "title": "New Issue", "labels": ["bug"]}, opener=op)
+                self.assertTrue(created["created"])
+                self.assertEqual(created["number"], 99)
+
+            with self.assertRaises(ValueError):
+                github_mcp.tool_get_file_content({"owner": "octocat", "repo": "Hello-World", "path": "../../etc/passwd"}, opener=op)
+            self.assertIn("[REDACTED_GITHUB_TOKEN]", github_mcp._redact_token("bad token ghp_secret12345"))
+
 
 if __name__ == "__main__":
     unittest.main()

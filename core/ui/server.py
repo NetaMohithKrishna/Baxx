@@ -604,7 +604,10 @@ class BaxxUIApp:
 
     @property
     def mcp(self):
-        return getattr(self.baxx, "mcp_manager", None)
+        mgr = getattr(self.baxx, "mcp_manager", None)
+        if mgr is not None and getattr(mgr, "secret_vault", None) is None:
+            mgr.secret_vault = self.secret_vault
+        return mgr
 
     @property
     def accounts(self):
@@ -2271,6 +2274,8 @@ def make_handler(app: BaxxUIApp):
                         app.browser_manager.sync_ui_cookies_to_vault()
                     app.secret_vault.lock()
                     app.browser_manager._wipe_transient_state()
+                    if app.mcp is not None:
+                        app.mcp.disconnect_vault_servers()
                     self._send_json({"ok": True, "status": app.secret_vault.status(), "entries": []})
                     return
 
@@ -2279,6 +2284,8 @@ def make_handler(app: BaxxUIApp):
                         raise ValueError("Reset requires explicit confirmation ('RESET_VAULT').")
                     st = app.secret_vault.reset_vault()
                     app.browser_manager._wipe_transient_state()
+                    if app.mcp is not None:
+                        app.mcp.disconnect_vault_servers()
                     self._send_json({"ok": True, "status": st, "entries": []})
                     return
 

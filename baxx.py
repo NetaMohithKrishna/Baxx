@@ -250,6 +250,8 @@ class Baxx:
         self.secret_vault = SecretVault(path=vault_path, obsidian_dir=paths.vault_dir)
         self.web_api_manager = WebAPIManager(path=web_apis_path, secret_vault=self.secret_vault)
         self.browser_manager = BrowserProfileManager(profile_dir=browser_dir, secret_vault=self.secret_vault)
+        if getattr(self, "mcp_manager", None) is not None:
+            self.mcp_manager.secret_vault = self.secret_vault
         return acct
 
     def sync_conversation_from_chat(self, messages: list[dict] | None = None) -> None:

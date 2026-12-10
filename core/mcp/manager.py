@@ -21,11 +21,18 @@ DEFAULT_MCP_CONFIG_PATH = BASE_DIR / "data" / "mcp" / "servers.json"
 class MCPManager:
     """Lifecycle and execution manager for external MCP servers."""
 
-    def __init__(self, config_path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        config_path: str | Path | None = None,
+        *,
+        secret_vault: Any = None,
+    ) -> None:
         self.config_path = Path(config_path) if config_path else DEFAULT_MCP_CONFIG_PATH
+        self.secret_vault = secret_vault
         self._servers: dict[str, MCPServerConfig] = {}
         self._tools_cache: dict[str, list[MCPToolSpec]] = {}
         self._clients: dict[str, MCPStdioClient | MCPHttpClient] = {}
+        self._vault_fingerprints: dict[str, Any] = {}
         self._load()
 
     # ------------------------------------------------------------------
@@ -132,6 +139,7 @@ class MCPManager:
                     transport="stdio",
                     command=full_cmd,
                     env={str(k): str(v) for k, v in (spec.get("env") or {}).items()},
+                    vault_env={str(k): str(v) for k, v in (spec.get("vault_env") or {}).items()},
                     timeout=float(spec.get("timeout", 30.0)),
                 )
             added.append(self.add_server(cfg))
@@ -155,6 +163,68 @@ class MCPManager:
     # Connection & Discovery
     # ------------------------------------------------------------------
 
+    def _resolve_vault_tokens(self, cfg: MCPServerConfig) -> tuple[dict[str, str], Any]:
+        """Resolve `vault://handle` mappings from SecretVault strictly in memory (never written to disk)."""
+        if not cfg.vault_env:
+            return {}, None
+        sv = self.secret_vault
+        if sv is None or not sv.is_unlocked():
+            return {}, (False, ())
+        resolved: dict[str, str] = {}
+        fp_items: list[tuple[str, str]] = []
+        for env_var, ref in sorted(cfg.vault_env.items()):
+            ref_s = str(ref or "").strip()
+            handle = ref_s[len("vault://"):].strip() if ref_s.startswith("vault://") else ref_s
+            if not handle:
+                continue
+            try:
+                sec = sv.get_secret_internal(handle)
+            except KeyError:
+                continue
+            fields = sec.get("secret_fields") or {}
+            token = str(
+                fields.get("api_key")
+                or fields.get("token")
+                or fields.get("password")
+                or fields.get("value")
+                or ""
+            ).strip()
+            if token:
+                resolved[str(env_var)] = token
+                fp_items.append((str(env_var), f"{handle}:{sec.get('updated_at') or ''}"))
+        return resolved, (True, tuple(fp_items))
+
+    def _runtime_config_with_vault(self, cfg: MCPServerConfig) -> tuple[MCPServerConfig, Any]:
+        vault_tokens, fp = self._resolve_vault_tokens(cfg)
+        if not vault_tokens:
+            return cfg, fp
+        merged_env = {**cfg.env, **vault_tokens}
+        runtime_cfg = MCPServerConfig(
+            name=cfg.name,
+            transport=cfg.transport,
+            command=list(cfg.command),
+            url=cfg.url,
+            env=merged_env,
+            vault_env=dict(cfg.vault_env),
+            headers=dict(cfg.headers),
+            enabled=cfg.enabled,
+            timeout=cfg.timeout,
+            description=cfg.description,
+            allow_network=cfg.allow_network,
+            ro_paths=list(cfg.ro_paths),
+            rw_paths=list(cfg.rw_paths),
+        )
+        return runtime_cfg, fp
+
+    def disconnect_vault_servers(self) -> int:
+        """Close any live MCP subprocesses configured with SecretVault credentials."""
+        count = 0
+        for name, cfg in list(self._servers.items()):
+            if cfg.vault_env and name in self._clients:
+                self.disconnect(name)
+                count += 1
+        return count
+
     def connect(self, name: str) -> MCPStdioClient | MCPHttpClient:
         cfg = self._servers.get(name)
         if cfg is None:
@@ -162,18 +232,22 @@ class MCPManager:
         if not cfg.enabled:
             raise MCPError(f"MCP server {name!r} is disabled.")
 
+        runtime_cfg, fp = self._runtime_config_with_vault(cfg)
         existing = self._clients.get(name)
         if existing is not None:
-            if not isinstance(existing, MCPStdioClient) or existing.is_alive():
+            same_vault = (not cfg.vault_env) or (self._vault_fingerprints.get(name) == fp)
+            if same_vault and (not isinstance(existing, MCPStdioClient) or existing.is_alive()):
                 return existing
-            existing.close()
+            self.disconnect(name)
 
-        client = connect_mcp_client(cfg)
+        client = connect_mcp_client(runtime_cfg)
         client.initialize()
         self._clients[name] = client
+        self._vault_fingerprints[name] = fp
         return client
 
     def disconnect(self, name: str) -> None:
+        self._vault_fingerprints.pop(name, None)
         client = self._clients.pop(name, None)
         if client is not None:
             try:

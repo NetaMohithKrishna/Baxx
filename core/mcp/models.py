@@ -15,6 +15,7 @@ class MCPServerConfig:
     command: list[str] = field(default_factory=list)
     url: str = ""
     env: dict[str, str] = field(default_factory=dict)
+    vault_env: dict[str, str] = field(default_factory=dict)
     headers: dict[str, str] = field(default_factory=dict)
     enabled: bool = True
     timeout: float = 30.0
@@ -35,6 +36,11 @@ class MCPServerConfig:
         for p in (*self.ro_paths, *self.rw_paths):
             if str(p).strip() == "/":
                 raise ValueError("Mounting filesystem root '/' in MCP config is disallowed.")
+        for env_var, ref in self.vault_env.items():
+            if not str(env_var).strip():
+                raise ValueError("vault_env variable name cannot be empty.")
+            if not str(ref).strip().startswith("vault://"):
+                raise ValueError(f"vault_env reference for {env_var!r} must start with 'vault://'.")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -43,6 +49,7 @@ class MCPServerConfig:
             "command": list(self.command),
             "url": self.url,
             "env": dict(self.env),
+            "vault_env": dict(self.vault_env),
             "headers": dict(self.headers),
             "enabled": bool(self.enabled),
             "timeout": float(self.timeout),
@@ -60,6 +67,7 @@ class MCPServerConfig:
             command=[str(x) for x in (data.get("command") or [])],
             url=str(data.get("url") or ""),
             env={str(k): str(v) for k, v in (data.get("env") or {}).items()},
+            vault_env={str(k): str(v) for k, v in (data.get("vault_env") or {}).items()},
             headers={str(k): str(v) for k, v in (data.get("headers") or {}).items()},
             enabled=bool(data.get("enabled", True)),
             timeout=float(data.get("timeout", 30.0)),

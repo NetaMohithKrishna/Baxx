@@ -493,8 +493,10 @@ def _cmd_mcp(baxx, rest: str):
 
     mgr: MCPManager | None = getattr(baxx, "mcp_manager", None)
     if mgr is None:
-        mgr = MCPManager()
+        mgr = MCPManager(secret_vault=_get_vault_stack(baxx))
         baxx.mcp_manager = mgr
+    elif getattr(mgr, "secret_vault", None) is None:
+        mgr.secret_vault = getattr(baxx, "secret_vault", None)
 
     text = (rest or "").strip()
     parts = text.split(maxsplit=1) if text else ["list"]
@@ -1422,6 +1424,9 @@ def _cmd_vault(baxx, rest: str):
             bm.sync_ui_cookies_to_vault()
             bm._wipe_transient_state()
         sv.lock()
+        mcp_mgr = getattr(baxx, "mcp_manager", None)
+        if mcp_mgr is not None:
+            mcp_mgr.disconnect_vault_servers()
         print("  SecretVault locked, AI browser cookies synced, and decrypted keys cleared from memory.")
     elif action == "list":
         items = sv.list_entries()
@@ -1475,6 +1480,9 @@ def _cmd_vault(baxx, rest: str):
             print("  Cancelled (passphrase vault not deleted).")
         else:
             st = sv.reset_vault()
+            mcp_mgr = getattr(baxx, "mcp_manager", None)
+            if mcp_mgr is not None:
+                mcp_mgr.disconnect_vault_servers()
             print(f"  Vault reset cleanly (initialized={st['initialized']}). Run `/vault init` to set a new passphrase.")
     else:
         print("Usage: /vault [status|init|unlock|lock|list|add-api|add-login|add-secret|delete|sync-obsidian|reset]")
