@@ -1,0 +1,14 @@
+# Baxx Optional Document Parsing & Local 1.5B QLoRA Training Dependencies
+-r requirements.txt
+
+# Extended document conversion (Office / PDF / HTML -> Markdown)
+markitdown>=0.1.0
+
+# Local 1.5B QLoRA fine-tuning (fits 3.68 GB VRAM with 4-bit NF4)
+accelerate>=1.0.0
+peft>=0.14.0
+trl>=0.15.0
+bitsandbytes>=0.45.0
+datasets>=3.0.0
+transformers==4.57.6
+huggingface-hub==0.36.2

@@ -150,6 +150,33 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
         handler._send_json({"ok": True, "eval": rep})
         return True
 
+    if path == "/api/training/run":
+        from core.agents.lessons import DEFAULT_LESSONS_PATH
+        from core.training import LoraPipelineManager, TrainingDatasetCurator
+
+        cur = TrainingDatasetCurator(app.adaptive.adaptive_dir)
+        man = cur.collect_and_export(
+            skills=app.adaptive.skills.list_skills(),
+            lessons_path=os.environ.get("BAXX_CODING_LESSONS_FILE") or DEFAULT_LESSONS_PATH,
+            chats_dir=app.account_paths.chats_dir,
+        )
+        lm = LoraPipelineManager(account_root=app.account_paths.root, adaptive_dir=app.adaptive.adaptive_dir)
+        res = lm.run_local_1_5b_qlora(
+            man.get("train_file") or cur.train_path,
+            base_model=str(data.get("base_model") or "Qwen/Qwen2.5-1.5B-Instruct").strip(),
+            force=bool(data.get("force", False)),
+            runtime=getattr(app.baxx, "runtime", None),
+            baxx=app.baxx,
+        )
+        app.notify_change()
+        handler._send_json({
+            **res,
+            "manifest": man,
+            "adapters": lm.list_adapters(),
+            "active_adapter": lm.get_active_adapter(),
+        })
+        return True
+
     if path == "/api/training/adapter":
         from core.training import LoraPipelineManager
 

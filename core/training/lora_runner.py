@@ -56,6 +56,40 @@ def detect_training_readiness() -> dict[str, Any]:
     }
 
 
+def build_qlora_script(
+    train_jsonl: str | Path,
+    peft_out: str | Path,
+    *,
+    base_model: str = "Qwen/Qwen2.5-1.5B-Instruct",
+) -> str:
+    """Build a self-contained 1.5B 4-bit QLoRA training script compatible with trl 0.x and 1.x."""
+    return (
+        "import inspect\n"
+        "import json\n"
+        "from pathlib import Path\n"
+        "import torch\n"
+        "from datasets import Dataset\n"
+        "from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, TrainingArguments\n"
+        "from peft import LoraConfig\n"
+        "from trl import SFTTrainer\n"
+        f"rows = [json.loads(l) for l in Path({str(train_jsonl)!r}).read_text(encoding='utf-8').splitlines() if l.strip()]\n"
+        "ds = Dataset.from_list(rows)\n"
+        "bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type='nf4', bnb_4bit_compute_dtype=torch.float16)\n"
+        f"tok = AutoTokenizer.from_pretrained({base_model!r})\n"
+        "if tok.pad_token is None:\n"
+        "    tok.pad_token = tok.eos_token\n"
+        f"model = AutoModelForCausalLM.from_pretrained({base_model!r}, quantization_config=bnb, device_map='auto')\n"
+        "lora = LoraConfig(r=8, lora_alpha=16, target_modules=['q_proj', 'v_proj'], lora_dropout=0.05, task_type='CAUSAL_LM')\n"
+        f"args = TrainingArguments(output_dir={str(peft_out)!r}, per_device_train_batch_size=1, gradient_accumulation_steps=4, num_train_epochs=2, learning_rate=2e-4, fp16=torch.cuda.is_available(), gradient_checkpointing=True, max_steps=120, logging_steps=10)\n"
+        "_tok_kw = {'processing_class': tok} if 'processing_class' in inspect.signature(SFTTrainer.__init__).parameters else {'tokenizer': tok}\n"
+        "trainer = SFTTrainer(model=model, train_dataset=ds, peft_config=lora, args=args, **_tok_kw)\n"
+        "trainer.train()\n"
+        f"trainer.model.save_pretrained({str(peft_out)!r})\n"
+        f"tok.save_pretrained({str(peft_out)!r})\n"
+        f"model.config.save_pretrained({str(peft_out)!r})\n"
+    )
+
+
 class LoraPipelineManager:
     """Manages per-account GGUF LoRA adapters, rollback state, and local 1.5B QLoRA jobs."""
 
@@ -207,32 +241,24 @@ class LoraPipelineManager:
         peft_out.mkdir(parents=True, exist_ok=True)
         gguf_out = self.adapters_dir / Path(output_name).name
 
-        runner_code = (
-            "import json\n"
-            "from pathlib import Path\n"
-            "import torch\n"
-            "from datasets import Dataset\n"
-            "from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, TrainingArguments\n"
-            "from peft import LoraConfig\n"
-            "from trl import SFTTrainer\n"
-            f"rows = [json.loads(l) for l in Path({str(tpath)!r}).read_text(encoding='utf-8').splitlines() if l.strip()]\n"
-            "ds = Dataset.from_list(rows)\n"
-            "bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type='nf4', bnb_4bit_compute_dtype=torch.float16)\n"
-            f"tok = AutoTokenizer.from_pretrained({base_model!r})\n"
-            f"model = AutoModelForCausalLM.from_pretrained({base_model!r}, quantization_config=bnb, device_map='auto')\n"
-            "lora = LoraConfig(r=8, lora_alpha=16, target_modules=['q_proj', 'v_proj'], lora_dropout=0.05, task_type='CAUSAL_LM')\n"
-            f"args = TrainingArguments(output_dir={str(peft_out)!r}, per_device_train_batch_size=1, gradient_accumulation_steps=4, num_train_epochs=2, learning_rate=2e-4, fp16=torch.cuda.is_available(), gradient_checkpointing=True, max_steps=120, logging_steps=10)\n"
-            "trainer = SFTTrainer(model=model, train_dataset=ds, tokenizer=tok, peft_config=lora, args=args)\n"
-            "trainer.train()\n"
-            f"trainer.model.save_pretrained({str(peft_out)!r})\n"
-            f"tok.save_pretrained({str(peft_out)!r})\n"
-        )
+        runner_code = build_qlora_script(tpath, peft_out, base_model=base_model)
         proc = subprocess.run([sys.executable, "-c", runner_code], capture_output=True, text=True, timeout=1800)
         if proc.returncode != 0:
             return {"ok": False, "error": f"1.5B QLoRA training failed: {(proc.stderr or proc.stdout)[-400:]}"}
 
+        conv_cmd = [
+            sys.executable,
+            readiness["gguf_converter_path"],
+            "--outfile",
+            str(gguf_out),
+        ]
+        if (peft_out / "config.json").is_file():
+            conv_cmd.extend(["--base", str(peft_out)])
+        else:
+            conv_cmd.extend(["--base-model-id", str(base_model)])
+        conv_cmd.append(str(peft_out))
         conv_proc = subprocess.run(
-            [sys.executable, readiness["gguf_converter_path"], "--outfile", str(gguf_out), str(peft_out)],
+            conv_cmd,
             capture_output=True,
             text=True,
             timeout=300,

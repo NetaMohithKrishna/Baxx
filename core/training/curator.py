@@ -12,6 +12,7 @@ from core.integration.security import contains_secret_or_unsafe, redact_secrets
 
 _COLAB_7B_TEMPLATE = '''"""Portable QLoRA 7B fine-tuning script (run on 16GB+ GPU e.g. Colab T4/L4)."""
 # Requirements: pip install -U torch transformers datasets peft trl bitsandbytes
+import inspect
 import json
 from pathlib import Path
 from datasets import Dataset
@@ -29,15 +30,18 @@ ds = Dataset.from_list(rows)
 
 bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=torch.float16)
 tok = AutoTokenizer.from_pretrained(BASE_MODEL)
+if tok.pad_token is None:
+    tok.pad_token = tok.eos_token
 model = AutoModelForCausalLM.from_pretrained(BASE_MODEL, quantization_config=bnb, device_map="auto")
 lora = LoraConfig(r=16, lora_alpha=32, target_modules=["q_proj", "v_proj", "k_proj", "o_proj"], lora_dropout=0.05, task_type="CAUSAL_LM")
 
+_tok_kw = dict(processing_class=tok) if "processing_class" in inspect.signature(SFTTrainer.__init__).parameters else dict(tokenizer=tok)
 trainer = SFTTrainer(
     model=model,
     train_dataset=ds,
-    tokenizer=tok,
     peft_config=lora,
     args=TrainingArguments(output_dir=OUT_DIR, per_device_train_batch_size=1, gradient_accumulation_steps=4, num_train_epochs=2, learning_rate=2e-4, fp16=True, logging_steps=5),
+    **_tok_kw,
 )
 trainer.train()
 trainer.model.save_pretrained(OUT_DIR)

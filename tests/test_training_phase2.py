@@ -51,6 +51,7 @@ class TestTrainingPhase2(unittest.TestCase):
             self.assertGreaterEqual(man["train_count"], 3)
             self.assertGreaterEqual(man["val_count"], 1)
             self.assertTrue(Path(man["colab_7b_script"]).is_file())
+            compile(Path(man["colab_7b_script"]).read_text(encoding="utf-8"), man["colab_7b_script"], "exec")
             train_txt = Path(man["train_file"]).read_text(encoding="utf-8")
             val_txt = Path(man["val_file"]).read_text(encoding="utf-8")
             self.assertNotIn("sk-test1234567890abcdef", train_txt + val_txt)
@@ -66,7 +67,42 @@ class TestTrainingPhase2(unittest.TestCase):
                 self.assertFalse(res_missing["ok"])
                 self.assertIn("Missing local training package", res_missing["error"])
 
-            # 4. Activate GGUF LoRA -> Eval Gate -> runtime --lora flag -> rollback
+            # 4. Validate QLoRA script & converter CLI invocation cleanly (mocking readiness & GPU subprocess)
+            from core.training.lora_runner import build_qlora_script
+
+            script_txt = build_qlora_script(man["train_file"], b.adaptive.adaptive_dir / "ckpt")
+            self.assertIn("processing_class", script_txt)
+            self.assertIn("model.config.save_pretrained", script_txt)
+            compile(script_txt, "<qlora_script>", "exec")
+            with mock.patch("subprocess.run") as sub_mock, mock.patch(
+                "core.training.lora_runner.detect_training_readiness",
+                return_value={
+                    "packages": {k: True for k in ("torch", "transformers", "datasets", "peft", "trl", "bitsandbytes")},
+                    "cuda_available": True,
+                    "vram_gb": 3.68,
+                    "local_1_5b_qlora_ready": True,
+                    "local_7b_qlora_feasible": False,
+                    "gguf_converter_found": True,
+                    "gguf_converter_path": "/tmp/convert_lora_to_gguf.py",
+                    "missing_for_local_qlora": [],
+                },
+            ):
+                def _fake_sub(cmd, **_kw):
+                    if any("convert_lora_to_gguf.py" in str(x) for x in cmd):
+                        out_idx = cmd.index("--outfile") + 1
+                        Path(cmd[out_idx]).write_bytes(b"GGUF_TRAINED")
+                    return mock.Mock(returncode=0, stdout="", stderr="")
+
+                sub_mock.side_effect = _fake_sub
+                tr_ok = b.lora_manager.run_local_1_5b_qlora(man["train_file"], force=True, runtime=b.runtime, baxx=b)
+                self.assertTrue(tr_ok["ok"], tr_ok)
+                self.assertTrue(tr_ok.get("activated"))
+                self.assertEqual(sub_mock.call_count, 2)
+                conv_cmd = sub_mock.call_args_list[1][0][0]
+                self.assertTrue(any(f in conv_cmd for f in ("--base", "--base-model-id")), conv_cmd)
+                b.lora_manager.rollback_or_clear(runtime=b.runtime)
+
+            # 5. Activate GGUF LoRA -> Eval Gate -> runtime --lora flag -> rollback
             fake_lora = b.lora_manager.adapters_dir / "user-style.gguf"
             fake_lora.write_bytes(b"GGUF_MOCK_LORA")
 
@@ -146,9 +182,24 @@ class TestTrainingPhase2(unittest.TestCase):
                 self.assertTrue(st_res["ok"])
                 self.assertIsNotNone(st_res["latest_eval"])
 
+                run_req = urllib.request.Request(
+                    base + "/api/training/run",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                    method="POST",
+                )
+                run_res = json.loads(urllib.request.urlopen(run_req, timeout=5).read().decode("utf-8"))
+                self.assertFalse(run_res["ok"])
+                self.assertTrue(
+                    "Need at least" in run_res["error"] or "Missing local training package" in run_res["error"],
+                    run_res,
+                )
+
                 html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
                 self.assertIn("Offline Eval Gate &amp; LoRA Weight Training", html)
                 self.assertIn("/api/training/eval", html)
+                self.assertIn("/api/training/run", html)
+                self.assertIn("btn-train-lora", html)
             finally:
                 app._closed.set()
                 with app._event_cond:

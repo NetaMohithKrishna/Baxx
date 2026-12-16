@@ -115,6 +115,18 @@ echo "[3/5] Installing core dependencies (requirements.txt)..."
 
 if pip install --timeout 5 --retries 1 -r requirements.txt --quiet 2>/dev/null; then
     echo "  [✓] Core runtime packages installed successfully."
+    for _flag in "$@"; do
+        case "$_flag" in
+            --with-training|--with-all)
+                echo "  Installing optional training & document packages (requirements-training.txt)..."
+                pip install --timeout 10 --retries 1 -r requirements-training.txt --quiet || true
+                ;;
+            --with-docs)
+                echo "  Installing optional document conversion package (markitdown)..."
+                pip install --timeout 10 --retries 1 pypdf markitdown --quiet || true
+                ;;
+        esac
+    done
 else
     echo "  [i] Remote package index unreachable; using existing installed environment."
 fi
