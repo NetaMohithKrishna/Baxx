@@ -146,29 +146,17 @@ if fetched:
         record("4", "fetcher returned page content", "pass" if has_content else "fail",
                f"{len(text)} chars")
 
-# Extractor
+# Extractor (HTML -> Markdown)
 try:
-    import core.research.extractor as ext_mod
-    ext_cls = None
-    for name in dir(ext_mod):
-        obj = getattr(ext_mod, name)
-        if isinstance(obj, type) and "extract" in name.lower():
-            ext_cls = obj
-            break
-    if ext_cls:
-        record("4", "extractor class found", "info", ext_cls.__name__)
-        def do_extract():
-            e = ext_cls()
-            html = b"<html><body><h1>Test</h1><p>Hello world content here.</p></body></html>"
-            for method_name in ("extract", "extract_text", "parse"):
-                if hasattr(e, method_name):
-                    return getattr(e, method_name)(html)
-            raise RuntimeError("no extract method")
-        try_call("4", "extractor.extract(sample html)", do_extract)
-    else:
-        record("4", "extractor class", "info", "not found by name pattern")
-except ImportError:
-    record("4", "extractor module", "info", "core.research.extractor missing")
+    from core.research.fetcher import extract_html_markdown
+    record("4", "extractor function found", "info", "extract_html_markdown")
+    try_call(
+        "4",
+        "extract_html_markdown(sample html)",
+        lambda: extract_html_markdown("<html><body><h1>Test</h1><p>Hello world content here.</p></body></html>"),
+    )
+except ImportError as exc:
+    record("4", "extractor module", "fail", f"extract_html_markdown missing: {exc}")
 
 
 # ============================================================

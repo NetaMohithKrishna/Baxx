@@ -73,7 +73,7 @@ SKIP = {".git", ".venv", ".venv-trial", ".venv-popos", "__pycache__", "llama.cpp
 #                               the main dspy 2.4.9 pin. Install in a separate venv if needed.
 #   agent-sandbox/            — pytest fixture used by the coding-agent feedback loop.
 #   mini-review-test/         — pytest fixture for the mini-SWE review path.
-DORMANT_DIRS = {"agent-sandbox", "mini-review-test"}
+DORMANT_DIRS = {"agent-sandbox", "mini-review-test", "workspace"}
 py_files = [
     p for p in ROOT.rglob("*.py")
     if not any(part in SKIP for part in p.parts)
@@ -135,8 +135,14 @@ for p in py_files:
                 if isinstance(d, (ast.List, ast.Dict, ast.Set)):
                     counts["mutable_default"] += 1
                     add("LOW", "ast", f"{rel}:{node.lineno}: mutable default in {node.name}")
-    for m in re.finditer(r"#\s*(TODO|FIXME|XXX)\b", p.read_text(encoding="utf-8")):
-        counts["todo"] += 1
+    import tokenize
+    src_text = p.read_text(encoding="utf-8")
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(src_text).readline):
+            if tok.type == tokenize.COMMENT and re.search(r"#\s*(TODO|FIXME|XXX)\b", tok.string):
+                counts["todo"] += 1
+    except tokenize.TokenError:
+        pass
 print(f"  bare excepts:     {counts['bare_except']}")
 print(f"  mutable defaults: {counts['mutable_default']}")
 print(f"  TODO/FIXME:       {counts['todo']}")
@@ -310,14 +316,17 @@ if shell_hits == 0:
     print(f"  [OK]   no shell=True")
 eval_hits = 0
 for p in py_files:
-    src = p.read_text(encoding="utf-8")
     # skip tools/calculator.py — safe AST evaluator
     if "calculator" in str(p):
         continue
-    for m in re.finditer(r"\b(?:eval|exec)\s*\(", src):
-        eval_hits += 1
-        line = src[:m.start()].count("\n") + 1
-        add("MED", "sec", f"{p.relative_to(ROOT)}:{line}: eval/exec")
+    try:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+    except Exception:
+        continue
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("eval", "exec"):
+            eval_hits += 1
+            add("MED", "sec", f"{p.relative_to(ROOT)}:{node.lineno}: {node.func.id}()")
 if eval_hits == 0:
     print(f"  [OK]   no eval/exec outside calculator")
 # permissions on data/
@@ -339,8 +348,6 @@ try:
             add("MED", "deferred", f"{tool} not integrated")
 except Exception as e:
     add("LOW", "deferred", f"integration check: {e}")
-except Exception:
-    pass
 
 
 # ---------- Report ----------

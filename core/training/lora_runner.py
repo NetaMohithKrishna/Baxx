@@ -7,6 +7,7 @@ import json
 import subprocess
 import sys
 import time
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,13 @@ def detect_training_readiness() -> dict[str, Any]:
     pkgs: dict[str, bool] = {}
     for mod in ("torch", "transformers", "datasets", "peft", "trl", "bitsandbytes"):
         try:
-            importlib.import_module(mod)
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message=r".*Transformers < 5\.6 is deprecated in PEFT.*",
+                    category=FutureWarning,
+                )
+                importlib.import_module(mod)
             pkgs[mod] = True
         except Exception:
             pkgs[mod] = False
