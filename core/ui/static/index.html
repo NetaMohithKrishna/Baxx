@@ -606,6 +606,10 @@
           </div>
           <div class="card">
             <h2>Add Document to Memory</h2>
+            <div id="rag-dropzone" class="cap-item" style="margin-bottom:10px; border-style:dashed; text-align:center; padding:12px;">
+              <div class="muted" style="font-size:0.84rem; margin-bottom:6px;">Drag &amp; drop or choose a file (<code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.py</code>, <code>.json</code>, <code>.html</code>, <code>.docx</code>, <code>.pdf</code>)</div>
+              <input id="rag-file-input" type="file" accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.js,.ts,.log,.yaml,.yml,.html,.htm,.docx,.pdf" style="width:auto; display:inline-block;">
+            </div>
             <form id="rag-index-form" style="display:grid; gap:10px;">
               <input id="rag-title" type="text" placeholder="Document title (e.g. biology_ch1.txt)">
               <textarea id="rag-text" placeholder="Paste study notes, specifications, or reference text to index…"></textarea>
@@ -823,7 +827,78 @@
           </div>
 
           <div id="vault-entries-list" style="display:grid; gap:8px; margin-bottom:10px;"></div>
-          <div id="web-apis-list" style="display:grid; gap:8px;"></div>
+          <div id="web-apis-list" style="display:grid; gap:8px; margin-bottom:10px;"></div>
+          <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+            <button class="btn" id="btn-api-toggle-add" type="button">+ Register Custom Web API</button>
+          </div>
+          <form id="api-register-form" class="cap-item" style="display:none; gap:8px; flex-wrap:wrap; align-items:center;">
+            <input id="ar-name" type="text" placeholder="API name (e.g. weather_api)" style="max-width:160px;" required>
+            <input id="ar-url" type="url" placeholder="Base URL (https://api.example.com)" style="flex:1; min-width:210px;" required>
+            <select id="ar-auth-type" style="width:auto;">
+              <option value="none">No Auth</option>
+              <option value="bearer">Bearer Token</option>
+              <option value="header">Header Key</option>
+              <option value="query">Query Param</option>
+            </select>
+            <input id="ar-auth-param" type="text" placeholder="Header/param (optional)" style="max-width:160px;">
+            <input id="ar-vault-entry" type="text" placeholder="Vault key name (optional)" style="max-width:160px;">
+            <button class="btn good" type="submit">Register API</button>
+          </form>
+        </div>
+        <div class="card">
+          <h2 style="margin:0 0 8px 0;">Persona &amp; Style</h2>
+          <form id="persona-form" class="row" style="gap:8px; flex-wrap:wrap; align-items:center;">
+            <input id="ps-name" type="text" placeholder="Your name" style="max-width:150px;">
+            <input id="ps-location" type="text" placeholder="City / Location" style="max-width:160px;">
+            <select id="ps-tone" style="width:auto;">
+              <option value="warm">Tone: warm</option>
+              <option value="playful">Tone: playful</option>
+              <option value="concise">Tone: concise</option>
+              <option value="formal">Tone: formal</option>
+              <option value="balanced">Tone: balanced</option>
+            </select>
+            <select id="ps-expr" style="width:auto;">
+              <option value="high">Expressiveness: high</option>
+              <option value="medium">Expressiveness: medium</option>
+              <option value="low">Expressiveness: low</option>
+            </select>
+            <button class="btn primary" type="submit">Save Persona</button>
+          </form>
+        </div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+            <div>
+              <h2 style="margin:0;">Adaptation, Curiosity &amp; Learned Skills</h2>
+              <div class="muted" style="font-size:0.82rem;">Episodic session continuity, gated curiosity questions, <code>SKILL.md</code> recipes, and curated feedback dataset.</div>
+            </div>
+            <div class="row" style="gap:6px;">
+              <span id="adaptive-pairs-pill" class="pill">0 training pairs</span>
+              <button class="btn" id="btn-curiosity-toggle" type="button">Curiosity: On</button>
+            </div>
+          </div>
+          <div id="adaptive-continuity-brief" class="cap-item muted" style="font-size:0.82rem; margin-bottom:10px;">No episodic session continuity distilled yet.</div>
+          <form id="skill-add-form" class="row" style="gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+            <input id="sk-name" type="text" placeholder="Skill name (e.g. Hardware Brief)" style="max-width:170px;" required>
+            <input id="sk-triggers" type="text" placeholder="Triggers (e.g. esp32, datasheet)" style="max-width:210px;">
+            <input id="sk-instr" type="text" placeholder="Instructions (e.g. Always include pinout + voltage)" style="flex:1; min-width:200px;" required>
+            <button class="btn good" type="submit">+ Save SKILL.md</button>
+          </form>
+          <div id="adaptive-skills-list" style="display:grid; gap:6px; margin-bottom:8px;"></div>
+          <div id="adaptive-curiosity-list" class="muted" style="font-size:0.8rem;"></div>
+        </div>
+        <div class="card">
+          <div class="row" style="justify-content:space-between; margin-bottom:8px; flex-wrap:wrap; gap:8px;">
+            <div>
+              <h2 style="margin:0;">Offline Eval Gate &amp; LoRA Weight Training</h2>
+              <div class="muted" style="font-size:0.82rem;">Curate secret-redacted training pairs, gate changes with offline regression evals, and manage GGUF <code>--lora</code> adapters.</div>
+            </div>
+            <div class="row" style="gap:6px; flex-wrap:wrap;">
+              <button class="btn" id="btn-run-eval" type="button">Run Eval Gate</button>
+              <button class="btn primary" id="btn-curate-ds" type="button">Curate Dataset</button>
+              <button class="btn danger" id="btn-lora-rollback" type="button">Rollback / Clear LoRA</button>
+            </div>
+          </div>
+          <div id="training-status-box" class="cap-item muted" style="font-size:0.82rem;">Checking training &amp; eval readiness…</div>
         </div>
         <div class="card">
           <div class="row" style="justify-content:space-between; margin-bottom:8px;">
@@ -1071,6 +1146,9 @@ function applyLiveSnapshot(snap) {
         refreshReports().catch(() => {});
       }
       refreshChats({ loadMessages: false }).catch(() => {});
+      refreshAdaptive().catch(() => {});
+      refreshTraining().catch(() => {});
+      refreshPersona().catch(() => {});
     }
   }
   if (typeof snap.reports_count === "number") {
@@ -1240,6 +1318,9 @@ async function onAccountSwitched() {
     refreshRagDocs(),
     refreshReports(),
     refreshVaultAndApis(),
+    refreshAdaptive(),
+    refreshTraining(),
+    refreshPersona(),
     refreshChats({ loadMessages: true, askSessionChoice: true }),
   ]);
 }
@@ -1294,6 +1375,23 @@ async function refreshAccounts() {
       } catch (err) { toast(err.message, "err"); useBtn.disabled = false; }
     };
     actions.appendChild(useBtn);
+
+    const renBtn = document.createElement("button");
+    renBtn.type = "button";
+    renBtn.className = "btn";
+    renBtn.textContent = "Rename";
+    renBtn.onclick = async () => {
+      const nv = window.prompt("New account name:", a.name || "");
+      if (!nv || !nv.trim()) return;
+      renBtn.disabled = true;
+      try {
+        await apiPost("/api/accounts/rename", { id: a.id, name: nv.trim() });
+        toast("Renamed account to " + nv.trim());
+        await refreshAccounts();
+      } catch (err) { toast(err.message, "err"); }
+      finally { renBtn.disabled = false; }
+    };
+    actions.appendChild(renBtn);
 
     if (!a.is_initial) {
       const delBtn = document.createElement("button");
@@ -1951,12 +2049,101 @@ function createBubbleElement(who, text, metaText = "", userPrompt = "", attachme
     actions.style.gap = "6px";
     actions.appendChild(makeCopyButton(() => div.dataset.rawText || text, "Copy"));
 
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "copy-btn";
+    upBtn.textContent = "👍";
+    upBtn.title = "Good answer (adapt & save for training)";
+    actions.appendChild(upBtn);
+
+    const dnBtn = document.createElement("button");
+    dnBtn.type = "button";
+    dnBtn.className = "copy-btn";
+    dnBtn.textContent = "👎";
+    dnBtn.title = "Needs improvement";
+    actions.appendChild(dnBtn);
+
+    const teachBtn = document.createElement("button");
+    teachBtn.type = "button";
+    teachBtn.className = "copy-btn";
+    teachBtn.textContent = "Teach";
+    teachBtn.title = "Provide preferred answer to adapt Baxx";
+    actions.appendChild(teachBtn);
+
     const repBtn = document.createElement("button");
     repBtn.type = "button";
     repBtn.className = "copy-btn";
     repBtn.textContent = "Report";
     actions.appendChild(repBtn);
     head.appendChild(actions);
+
+    let teachBox = null;
+    upBtn.onclick = async () => {
+      upBtn.disabled = true;
+      try {
+        await apiPost("/api/chat/feedback", {
+          rating: "up",
+          prompt: div.dataset.userPrompt || userPrompt || lastPromptMessage || "",
+          output: div.dataset.rawText || text,
+          chat_id: activeChatId || "",
+        });
+        upBtn.textContent = "👍 ✓";
+        toast("Saved positive feedback for adaptation & LoRA curation.");
+        refreshAdaptive().catch(() => {});
+      } catch (err) { upBtn.disabled = false; toast(err.message, "err"); }
+    };
+    dnBtn.onclick = async () => {
+      dnBtn.disabled = true;
+      try {
+        await apiPost("/api/chat/feedback", {
+          rating: "down",
+          prompt: div.dataset.userPrompt || userPrompt || lastPromptMessage || "",
+          output: div.dataset.rawText || text,
+          chat_id: activeChatId || "",
+        });
+        dnBtn.textContent = "👎 ✓";
+        toast("Recorded negative feedback.");
+        refreshAdaptive().catch(() => {});
+      } catch (err) { dnBtn.disabled = false; toast(err.message, "err"); }
+    };
+    teachBtn.onclick = () => {
+      if (!teachBox) {
+        teachBox = document.createElement("div");
+        teachBox.style.cssText = "display:none; margin-top:8px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--panel-2, rgba(0,0,0,0.2));";
+        const ta = document.createElement("textarea");
+        ta.placeholder = "Write the ideal response Baxx should have given…";
+        ta.style.minHeight = "64px";
+        const row = document.createElement("div");
+        row.className = "row"; row.style.marginTop = "6px"; row.style.gap = "6px";
+        const sv = document.createElement("button");
+        sv.type = "button"; sv.className = "btn good"; sv.textContent = "Save Correction";
+        const cn = document.createElement("button");
+        cn.type = "button"; cn.className = "btn"; cn.textContent = "Cancel";
+        row.appendChild(sv); row.appendChild(cn);
+        teachBox.appendChild(ta); teachBox.appendChild(row);
+        cn.onclick = () => { teachBox.style.display = "none"; };
+        sv.onclick = async () => {
+          if (!ta.value.trim()) return;
+          sv.disabled = true;
+          try {
+            await apiPost("/api/chat/feedback", {
+              rating: "correct",
+              prompt: div.dataset.userPrompt || userPrompt || lastPromptMessage || "",
+              output: div.dataset.rawText || text,
+              corrected_output: ta.value.trim(),
+              chat_id: activeChatId || "",
+            });
+            teachBox.style.display = "none";
+            teachBtn.textContent = "Taught ✓";
+            teachBtn.disabled = true;
+            toast("Saved corrected response for training.");
+            refreshAdaptive().catch(() => {});
+          } catch (err) { sv.disabled = false; toast(err.message, "err"); }
+        };
+        div.appendChild(teachBox);
+      }
+      teachBox.style.display = teachBox.style.display === "none" ? "block" : "none";
+    };
 
     const bodyWrap = document.createElement("div");
     bodyWrap.className = "bubble-body";
@@ -2218,6 +2405,9 @@ async function sendChat(msg, approvedTools = []) {
       renderChatsView(finalDone.chats_view, { loadMessages: false });
     } else {
       refreshChats({ loadMessages: false }).catch(() => {});
+      refreshAdaptive().catch(() => {});
+      refreshTraining().catch(() => {});
+      refreshPersona().catch(() => {});
     }
   } catch (err) {
     if (err.name === "AbortError") toast("Request cancelled.", "err");
@@ -2751,6 +2941,50 @@ async function refreshRagDocs() {
     document.getElementById("rag-ns-label").textContent = data.active_account_id || "account_1";
     renderRagDocsList(data.documents || [], data.enabled !== false, data.reason || "");
   } catch (e) {}
+}
+
+async function uploadRagFile(file) {
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) {
+    toast("File exceeds 5 MB limit.", "err");
+    return;
+  }
+  try {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    const step = 8192;
+    for (let i = 0; i < bytes.length; i += step) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + step));
+    }
+    const content_b64 = btoa(bin);
+    const res = await apiPost("/api/rag/upload", { filename: file.name, content_b64 });
+    toast("Uploaded & indexed " + res.source + " (" + res.chunks + " chunks)");
+    if (Array.isArray(res.documents)) renderRagDocsList(res.documents, true, "");
+    else await refreshRagDocs();
+  } catch (err) {
+    toast(err.message, "err");
+  }
+}
+
+const ragFileInput = document.getElementById("rag-file-input");
+if (ragFileInput) {
+  ragFileInput.addEventListener("change", () => {
+    if (ragFileInput.files && ragFileInput.files[0]) {
+      uploadRagFile(ragFileInput.files[0]).finally(() => { ragFileInput.value = ""; });
+    }
+  });
+}
+const ragDropzone = document.getElementById("rag-dropzone");
+if (ragDropzone) {
+  ragDropzone.addEventListener("dragover", (e) => { e.preventDefault(); ragDropzone.style.borderColor = "var(--accent)"; });
+  ragDropzone.addEventListener("dragleave", () => { ragDropzone.style.borderColor = ""; });
+  ragDropzone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    ragDropzone.style.borderColor = "";
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) uploadRagFile(f);
+  });
 }
 
 document.getElementById("rag-index-form").addEventListener("submit", async (e) => {
@@ -3955,12 +4189,213 @@ document.getElementById("btn-browser-open").addEventListener("click", async () =
   } catch (err) { toast(err.message, "err"); }
 });
 
+let _curiosityEnabled = true;
+async function refreshPersona() {
+  try {
+    const res = await apiGet("/api/persona");
+    const p = (res && res.persona) || {};
+    const nm = document.getElementById("ps-name");
+    const loc = document.getElementById("ps-location");
+    const tn = document.getElementById("ps-tone");
+    const ex = document.getElementById("ps-expr");
+    if (nm) nm.value = p.user_name || "";
+    if (loc) loc.value = p.location || "";
+    if (tn && p.tone) tn.value = p.tone;
+    if (ex && p.expressiveness) ex.value = p.expressiveness;
+  } catch (e) {}
+}
+
+const personaForm = document.getElementById("persona-form");
+if (personaForm) {
+  personaForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiPost("/api/persona", {
+        user_name: document.getElementById("ps-name").value.trim(),
+        location: document.getElementById("ps-location").value.trim(),
+        tone: document.getElementById("ps-tone").value,
+        expressiveness: document.getElementById("ps-expr").value,
+      });
+      toast("Saved Persona & Style preferences.");
+      await Promise.allSettled([refreshPersona(), refreshAccounts()]);
+    } catch (err) { toast(err.message, "err"); }
+  });
+}
+
+const btnApiToggleAdd = document.getElementById("btn-api-toggle-add");
+const apiRegForm = document.getElementById("api-register-form");
+if (btnApiToggleAdd && apiRegForm) {
+  btnApiToggleAdd.addEventListener("click", () => {
+    apiRegForm.style.display = apiRegForm.style.display === "none" ? "flex" : "none";
+  });
+  apiRegForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const res = await apiPost("/api/web-apis/register", {
+        name: document.getElementById("ar-name").value.trim(),
+        base_url: document.getElementById("ar-url").value.trim(),
+        auth_type: document.getElementById("ar-auth-type").value,
+        auth_param: document.getElementById("ar-auth-param").value.trim(),
+        vault_entry: document.getElementById("ar-vault-entry").value.trim(),
+      });
+      document.getElementById("ar-name").value = "";
+      document.getElementById("ar-url").value = "";
+      document.getElementById("ar-auth-param").value = "";
+      document.getElementById("ar-vault-entry").value = "";
+      apiRegForm.style.display = "none";
+      toast("Registered custom Web API: " + ((res.api && res.api.name) || "ok"));
+      await refreshVaultAndApis();
+    } catch (err) { toast(err.message, "err"); }
+  });
+}
+async function refreshTraining() {
+  try {
+    const res = await apiGet("/api/training");
+    if (!res.ok) return;
+    const rd = res.readiness || {};
+    const man = res.manifest || {};
+    const ev = res.latest_eval;
+    const box = document.getElementById("training-status-box");
+    if (!box) return;
+    const parts = [];
+    parts.push("1.5B Local QLoRA: " + (rd.local_1_5b_qlora_ready ? "Ready" : ("Missing [" + (rd.missing_for_local_qlora || []).join(", ") + "]")) + " (VRAM: " + (rd.vram_gb || 0) + " GB)");
+    parts.push("Curated Dataset: " + (man.total_examples || 0) + " examples (train=" + (man.train_count || 0) + ", val=" + (man.val_count || 0) + ")");
+    if (ev) {
+      parts.push("Last Eval Gate (" + (ev.candidate || "-") + "): " + (ev.passed ? "PASSED" : "FAILED") + " " + ev.passed_count + "/" + ev.total_count);
+    }
+    parts.push("Active GGUF LoRA: " + (res.active_adapter || "none") + " · Adapters on disk: " + ((res.adapters || []).length));
+    box.textContent = parts.join(" · ");
+  } catch (e) {}
+}
+
+const btnRunEval = document.getElementById("btn-run-eval");
+if (btnRunEval) {
+  btnRunEval.addEventListener("click", async () => {
+    btnRunEval.disabled = true;
+    try {
+      const res = await apiPost("/api/training/eval", { candidate: "ui" });
+      const ev = res.eval || {};
+      toast("Eval Gate " + (ev.passed ? "PASSED" : "FAILED") + " (" + ev.passed_count + "/" + ev.total_count + ")", ev.passed ? "ok" : "err");
+      await refreshTraining();
+    } catch (err) { toast(err.message, "err"); }
+    finally { btnRunEval.disabled = false; }
+  });
+}
+const btnCurateDs = document.getElementById("btn-curate-ds");
+if (btnCurateDs) {
+  btnCurateDs.addEventListener("click", async () => {
+    btnCurateDs.disabled = true;
+    try {
+      const res = await apiPost("/api/training/collect", {});
+      const m = res.manifest || {};
+      toast("Curated " + (m.total_examples || 0) + " examples (train=" + (m.train_count || 0) + ", val=" + (m.val_count || 0) + ")");
+      await refreshTraining();
+    } catch (err) { toast(err.message, "err"); }
+    finally { btnCurateDs.disabled = false; }
+  });
+}
+const btnRollback = document.getElementById("btn-lora-rollback");
+if (btnRollback) {
+  btnRollback.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/training/adapter", { action: "rollback" });
+      toast("Cleared / rolled back active GGUF LoRA adapter.");
+      await refreshTraining();
+    } catch (err) { toast(err.message, "err"); }
+  });
+}
+async function refreshAdaptive() {
+  try {
+    const res = await apiGet("/api/adaptive");
+    if (!res.ok) return;
+    const ds = res.dataset || {};
+    const cur = res.curiosity || {};
+    const cont = res.continuity || {};
+    _curiosityEnabled = cur.enabled !== false;
+    const cBtn = document.getElementById("btn-curiosity-toggle");
+    if (cBtn) cBtn.textContent = _curiosityEnabled ? "Curiosity: On" : "Curiosity: Off";
+    const pPill = document.getElementById("adaptive-pairs-pill");
+    if (pPill) pPill.textContent = (ds.training_pairs || 0) + " training pairs";
+    const briefEl = document.getElementById("adaptive-continuity-brief");
+    if (briefEl) briefEl.textContent = cont.brief || "No episodic session continuity distilled yet (saved/ended chats build this automatically).";
+
+    const skBox = document.getElementById("adaptive-skills-list");
+    if (skBox) {
+      skBox.innerHTML = "";
+      (res.skills || []).forEach(sk => {
+        const row = document.createElement("div");
+        row.className = "cap-item row";
+        row.style.justifyContent = "space-between";
+        row.style.padding = "7px 10px";
+        const left = document.createElement("div");
+        const titleEl = document.createElement("strong");
+        titleEl.textContent = sk.name || "";
+        const trigEl = document.createElement("span");
+        trigEl.className = "muted";
+        trigEl.textContent = " [" + (sk.triggers || []).join(", ") + "]";
+        const instrEl = document.createElement("div");
+        instrEl.className = "muted";
+        instrEl.style.fontSize = "0.8rem";
+        instrEl.textContent = sk.instructions || "";
+        left.appendChild(titleEl); left.appendChild(trigEl); left.appendChild(instrEl);
+        const del = document.createElement("button");
+        del.type = "button"; del.className = "btn danger"; del.textContent = "Delete";
+        del.onclick = async () => {
+          await apiPost("/api/adaptive/skills", { action: "delete", slug: sk.slug });
+          toast("Deleted skill " + sk.name);
+          refreshAdaptive().catch(() => {});
+        };
+        row.appendChild(left); row.appendChild(del);
+        skBox.appendChild(row);
+      });
+    }
+    const qBox = document.getElementById("adaptive-curiosity-list");
+    if (qBox) {
+      const qn = (cur.queued || []).length;
+      const an = cur.answered_count || 0;
+      qBox.textContent = "Curiosity queue: " + qn + " pending · " + an + " answered (cooldown " + (cur.turns_since_last || 0) + "/" + (cur.cooldown_turns || 5) + " turns).";
+    }
+  } catch (e) {}
+}
+
+const cToggleBtn = document.getElementById("btn-curiosity-toggle");
+if (cToggleBtn) {
+  cToggleBtn.addEventListener("click", async () => {
+    try {
+      await apiPost("/api/adaptive/curiosity", { action: "toggle", enabled: !_curiosityEnabled });
+      await refreshAdaptive();
+    } catch (err) { toast(err.message, "err"); }
+  });
+}
+const skAddForm = document.getElementById("skill-add-form");
+if (skAddForm) {
+  skAddForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await apiPost("/api/adaptive/skills", {
+        action: "save",
+        name: document.getElementById("sk-name").value.trim(),
+        triggers: document.getElementById("sk-triggers").value.trim(),
+        instructions: document.getElementById("sk-instr").value.trim(),
+      });
+      document.getElementById("sk-name").value = "";
+      document.getElementById("sk-triggers").value = "";
+      document.getElementById("sk-instr").value = "";
+      toast("Saved learned SKILL.md recipe.");
+      await refreshAdaptive();
+    } catch (err) { toast(err.message, "err"); }
+  });
+}
+
 (async () => {
   connectEventStream();
   refreshVaultAndApis().catch(() => {});
   refreshNotes().catch(() => {});
   refreshReports().catch(() => {});
   refreshRagDocs().catch(() => {});
+  refreshAdaptive().catch(() => {});
+  refreshTraining().catch(() => {});
+  refreshPersona().catch(() => {});
   await Promise.allSettled([
     refreshHealthAndSetup(),
     refreshAccounts(),

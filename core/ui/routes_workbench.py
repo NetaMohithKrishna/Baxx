@@ -1,0 +1,172 @@
+"""Extracted HTTP handlers for adaptive, training, browser, traces, and feedback UI endpoints."""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+
+def handle_workbench_get(handler: Any, app: Any, path: str) -> bool:
+    """Handle workbench GET routes; returns True if the request was handled."""
+    if path == "/api/web-apis":
+        handler._send_json({"ok": True, "apis": app.web_api_manager.list_apis()})
+        return True
+
+    if path == "/api/browser/status":
+        if app.secret_vault.is_unlocked():
+            app.browser_manager.sync_ui_cookies_to_vault()
+        handler._send_json({"ok": True, "status": app.browser_manager.status()})
+        return True
+
+    if path == "/api/adaptive":
+        handler._send_json({"ok": True, **app.adaptive.status()})
+        return True
+
+    if path == "/api/training":
+        from core.training import EvalRegressionGate, LoraPipelineManager, TrainingDatasetCurator, detect_training_readiness
+
+        adp_dir = app.adaptive.adaptive_dir
+        cur = TrainingDatasetCurator(adp_dir)
+        ev = EvalRegressionGate(adp_dir)
+        lm = LoraPipelineManager(account_root=app.account_paths.root, adaptive_dir=adp_dir)
+        handler._send_json({
+            "ok": True,
+            "readiness": detect_training_readiness(),
+            "manifest": cur.load_manifest(),
+            "latest_eval": ev.latest(),
+            "adapters": lm.list_adapters(),
+            "active_adapter": lm.get_active_adapter(),
+        })
+        return True
+
+    return False
+
+
+def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any]) -> bool:
+    """Handle workbench POST routes; returns True if the request was handled."""
+    if path == "/api/browser/sync":
+        up = app.browser_manager.sync_ui_cookies_to_vault()
+        dn = app.browser_manager.restore_vault_cookies_to_ui()
+        from core.trace_store import emit_trace_step
+        emit_trace_step("browser", "core/browser.py:BrowserProfileManager.sync_ui_cookies_to_vault", "Synced AI browser cookies with SecretVault")
+        app.notify_change()
+        handler._send_json({
+            "ok": True,
+            "sync": up,
+            "restore": dn,
+            "status": app.browser_manager.status(),
+        })
+        return True
+
+    if path == "/api/browser/open":
+        target_url = str(data.get("url") or "")
+        res = app.browser_manager.open_url_in_ai_profile(target_url)
+        from core.trace_store import emit_trace_step
+        emit_trace_step("browser", "core/browser.py:BrowserProfileManager.open_url_in_ai_profile", f"Opened {target_url or 'AI profile'} in Baxx Browser Profile", details={"ok": res.get("ok")})
+        app.notify_change()
+        handler._send_json(res)
+        return True
+
+    if path == "/api/browser/clear":
+        cleared = app.browser_manager.clear_session()
+        from core.trace_store import emit_trace_step
+        emit_trace_step("browser", "core/browser.py:BrowserProfileManager.clear_session", "Cleared Baxx AI browser profile session & cookies")
+        app.notify_change()
+        handler._send_json({"ok": True, "cleared": cleared, "status": app.browser_manager.status()})
+        return True
+
+    if path == "/api/traces/clear":
+        removed = app.trace_store.clear_documents()
+        app.notify_change()
+        handler._send_json({"ok": True, "removed": removed})
+        return True
+
+    if path == "/api/chat/feedback":
+        res = app.adaptive.feedback.record_feedback(
+            rating=str(data.get("rating") or ""),
+            prompt=str(data.get("prompt") or ""),
+            output=str(data.get("output") or ""),
+            corrected_output=str(data.get("corrected_output") or ""),
+            note=str(data.get("note") or ""),
+            route=str(data.get("route") or ""),
+            chat_id=str(data.get("chat_id") or ""),
+            persona=app.persona,
+        )
+        app.notify_change()
+        handler._send_json(res)
+        return True
+
+    if path == "/api/adaptive/curiosity":
+        act = str(data.get("action") or "toggle").strip().lower()
+        if act == "clear":
+            st = app.adaptive.curiosity.clear()
+        else:
+            st = app.adaptive.curiosity.set_enabled(bool(data.get("enabled", True)))
+        app.notify_change()
+        handler._send_json({"ok": True, "curiosity": st})
+        return True
+
+    if path == "/api/adaptive/skills":
+        act = str(data.get("action") or "save").strip().lower()
+        if act == "delete":
+            deleted = app.adaptive.skills.delete_skill(str(data.get("name") or data.get("slug") or ""))
+            app.notify_change()
+            handler._send_json({"ok": True, "deleted": deleted, "skills": app.adaptive.skills.list_skills()})
+            return True
+        sk = app.adaptive.skills.save_skill(
+            str(data.get("name") or ""),
+            triggers=str(data.get("triggers") or ""),
+            instructions=str(data.get("instructions") or ""),
+            description=str(data.get("description") or ""),
+        )
+        app.notify_change()
+        handler._send_json({"ok": True, "skill": sk, "skills": app.adaptive.skills.list_skills()})
+        return True
+
+    if path == "/api/training/collect":
+        from core.agents.lessons import DEFAULT_LESSONS_PATH
+        from core.training import TrainingDatasetCurator
+
+        cur = TrainingDatasetCurator(app.adaptive.adaptive_dir)
+        man = cur.collect_and_export(
+            skills=app.adaptive.skills.list_skills(),
+            lessons_path=os.environ.get("BAXX_CODING_LESSONS_FILE") or DEFAULT_LESSONS_PATH,
+            chats_dir=app.account_paths.chats_dir,
+        )
+        app.notify_change()
+        handler._send_json({"ok": True, "manifest": man})
+        return True
+
+    if path == "/api/training/eval":
+        from core.training import EvalRegressionGate
+
+        ev = EvalRegressionGate(app.adaptive.adaptive_dir)
+        rep = ev.run(
+            candidate_label=str(data.get("candidate") or "ui"),
+            baxx=app.baxx,
+            check_live_llm=bool(data.get("check_live_llm", False)),
+        )
+        app.notify_change()
+        handler._send_json({"ok": True, "eval": rep})
+        return True
+
+    if path == "/api/training/adapter":
+        from core.training import LoraPipelineManager
+
+        lm = LoraPipelineManager(account_root=app.account_paths.root, adaptive_dir=app.adaptive.adaptive_dir)
+        act = str(data.get("action") or "").strip().lower()
+        if act == "rollback":
+            res = lm.rollback_or_clear(runtime=getattr(app.baxx, "runtime", None))
+        elif act == "activate":
+            res = lm.activate_adapter(
+                str(data.get("adapter") or ""),
+                runtime=getattr(app.baxx, "runtime", None),
+                baxx=app.baxx,
+            )
+        else:
+            raise ValueError("action must be 'activate' or 'rollback'")
+        app.notify_change()
+        handler._send_json({**res, "adapters": lm.list_adapters(), "active_adapter": lm.get_active_adapter()})
+        return True
+
+    return False

@@ -177,6 +177,7 @@ class BaxxUIApp:
         self._account_web_apis: dict[str, Any] = {}
         self._account_browsers: dict[str, Any] = {}
         self._account_traces: dict[str, Any] = {}
+        self._account_adaptive: dict[str, Any] = {}
         self._fallback_trace_bus = None
         self.csrf_token = secrets.token_urlsafe(24)
         self.remote_enabled = bool(remote_enabled)
@@ -762,6 +763,19 @@ class BaxxUIApp:
             self._account_traces[paths.account_id] = ts
         return ts
 
+    @property
+    def adaptive(self):
+        if getattr(self.baxx, "adaptive", None) is not None and not self._account_adaptive:
+            if getattr(self.baxx, "account_paths", None) == self.account_paths:
+                return self.baxx.adaptive
+        paths = self.account_paths
+        adp = self._account_adaptive.get(paths.account_id)
+        if adp is None:
+            from core.adaptive import AdaptiveHookPipeline
+            adp = AdaptiveHookPipeline(paths.root / "adaptive")
+            self._account_adaptive[paths.account_id] = adp
+        return adp
+
     def _serialize_account(self, acct) -> dict[str, Any]:
         d = dict(acct) if isinstance(acct, dict) else asdict(acct)
         paths = self.accounts.get_paths(d["id"])
@@ -1165,6 +1179,7 @@ def make_handler(app: BaxxUIApp):
                     fin_turn["chat_title"] = str(target_chat.get("title") or fin_turn.get("chat_title") or "New Chat")
                     saved_doc = app.trace_store.save_turn(fin_turn)
                     saved_trace_id = saved_doc.get("trace_id")
+                    app.trace_bus.notify_saved(saved_trace_id)
                 except Exception:
                     saved_trace_id = None
             app.notify_change()
@@ -1591,14 +1606,8 @@ def make_handler(app: BaxxUIApp):
                     self._send_json({"ok": True, "status": st, "entries": entries})
                     return
 
-                if path == "/api/web-apis":
-                    self._send_json({"ok": True, "apis": app.web_api_manager.list_apis()})
-                    return
-
-                if path == "/api/browser/status":
-                    if app.secret_vault.is_unlocked():
-                        app.browser_manager.sync_ui_cookies_to_vault()
-                    self._send_json({"ok": True, "status": app.browser_manager.status()})
+                from core.ui.routes_workbench import handle_workbench_get
+                if handle_workbench_get(self, app, path):
                     return
 
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
@@ -1781,6 +1790,7 @@ def make_handler(app: BaxxUIApp):
                             if cap.startswith(tool + "_") or (tool == "coding_agent" and cap == "coding_agent"):
                                 app.pol.capabilities[cap] = "deny"
                         app.pol.save()
+                    app.notify_change()
                     self._send_json(res)
                     return
 
@@ -1960,6 +1970,13 @@ def make_handler(app: BaxxUIApp):
                     cs = app.chats
                     try:
                         summary = cs.summarize_chat(cid)
+                        chat_obj = cs.get_chat(summary["id"])
+                        app.adaptive.continuity.distill_chat(
+                            chat_obj["id"],
+                            chat_obj.get("messages") or [],
+                            chat_title=str(chat_obj.get("title") or "Chat"),
+                            persona=app.persona,
+                        )
                     except KeyError as exc:
                         self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
                         return
@@ -1973,6 +1990,12 @@ def make_handler(app: BaxxUIApp):
                     feedback = str(data.get("feedback") or "").strip()
                     try:
                         saved = cs.save_chat(cid, feedback=feedback)
+                        app.adaptive.continuity.distill_chat(
+                            saved["id"],
+                            saved.get("messages") or [],
+                            chat_title=str(saved.get("title") or "Chat"),
+                            persona=app.persona,
+                        )
                     except KeyError as exc:
                         self._send_json({"error": str(exc)}, HTTPStatus.NOT_FOUND)
                         return
@@ -2181,6 +2204,44 @@ def make_handler(app: BaxxUIApp):
                         return
                     safe_name = Path(title.replace("\\", "/")).name
                     chunks = rag.index_text(text=text, source=safe_name, title=title)
+                    app.notify_change()
+                    self._send_json({
+                        "ok": True,
+                        "source": safe_name,
+                        "chunks": chunks,
+                        "documents": rag.list_documents(),
+                        "status": rag.status(),
+                    })
+                    return
+
+                if path == "/api/rag/upload":
+                    import base64
+                    from tools.rag import LocalRAG, extract_text_from_upload
+                    allowed, reason = self._check_ui_gate("rag", "rag_index", "ui-upload")
+                    if not allowed:
+                        self._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
+                        return
+                    filename = str(data.get("filename") or "").strip()
+                    b64_payload = str(data.get("content_b64") or "").strip()
+                    if not filename or not b64_payload:
+                        self._send_json({"error": "Provide both filename and file content."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    try:
+                        raw_bytes = base64.b64decode(b64_payload, validate=True)
+                    except Exception:
+                        self._send_json({"error": "Invalid base64 file payload."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    if len(raw_bytes) > 5 * 1024 * 1024:
+                        self._send_json({"error": "Uploaded document exceeds 5 MB limit."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    extracted = extract_text_from_upload(filename, raw_bytes)
+                    if not extracted.strip():
+                        self._send_json({"error": "No readable text found in uploaded file."}, HTTPStatus.BAD_REQUEST)
+                        return
+                    safe_name = Path(filename.replace("\\", "/")).name or "upload.txt"
+                    rag = LocalRAG(db_path=app.account_paths.rag_db)
+                    chunks = rag.index_text(text=extracted, source=safe_name, title=safe_name)
+                    app.notify_change()
                     self._send_json({
                         "ok": True,
                         "source": safe_name,
@@ -2202,6 +2263,7 @@ def make_handler(app: BaxxUIApp):
                         return
                     rag = LocalRAG(db_path=app.account_paths.rag_db)
                     deleted = rag.delete_document(source)
+                    app.notify_change()
                     self._send_json({"ok": True, "deleted": deleted, "status": rag.status(), "documents": rag.list_documents()})
                     return
 
@@ -2362,6 +2424,9 @@ def make_handler(app: BaxxUIApp):
                 if path == "/api/vault/init":
                     st = app.secret_vault.init_vault(str(data.get("passphrase") or ""))
                     sync_res = app.browser_manager.sync_ui_cookies_to_vault()
+                    from core.trace_store import emit_trace_step
+                    emit_trace_step("vault", "core/vault.py:SecretVault.init_vault", "Initialized encrypted SecretVault")
+                    app.notify_change()
                     self._send_json({
                         "ok": True,
                         "status": st,
@@ -2374,6 +2439,9 @@ def make_handler(app: BaxxUIApp):
                     st = app.secret_vault.unlock(str(data.get("passphrase") or ""))
                     sync_res = app.browser_manager.sync_ui_cookies_to_vault()
                     restore_res = app.browser_manager.restore_vault_cookies_to_ui()
+                    from core.trace_store import emit_trace_step
+                    emit_trace_step("vault", "core/vault.py:SecretVault.unlock", "Unlocked SecretVault & synced browser cookies")
+                    app.notify_change()
                     self._send_json({
                         "ok": True,
                         "status": st,
@@ -2390,6 +2458,9 @@ def make_handler(app: BaxxUIApp):
                     app.browser_manager._wipe_transient_state()
                     if app.mcp is not None:
                         app.mcp.disconnect_vault_servers()
+                    from core.trace_store import emit_trace_step
+                    emit_trace_step("vault", "core/vault.py:SecretVault.lock", "Locked SecretVault & wiped transient browser state")
+                    app.notify_change()
                     self._send_json({"ok": True, "status": app.secret_vault.status(), "entries": []})
                     return
 
@@ -2400,6 +2471,7 @@ def make_handler(app: BaxxUIApp):
                     app.browser_manager._wipe_transient_state()
                     if app.mcp is not None:
                         app.mcp.disconnect_vault_servers()
+                    app.notify_change()
                     self._send_json({"ok": True, "status": st, "entries": []})
                     return
 
@@ -2492,11 +2564,17 @@ def make_handler(app: BaxxUIApp):
 
                 if path == "/api/web-apis/toggle":
                     res = app.web_api_manager.set_enabled(str(data.get("name") or ""), bool(data.get("enabled", True)))
+                    from core.trace_store import emit_trace_step
+                    emit_trace_step("web_api", "core/apis.py:WebAPIManager.set_enabled", f"Toggled API {res.get('name')} -> enabled={res.get('enabled')}")
+                    app.notify_change()
                     self._send_json({"ok": True, "api": res})
                     return
 
                 if path == "/api/web-apis/test":
                     res = app.web_api_manager.test_api(str(data.get("name") or ""))
+                    from core.trace_store import emit_trace_step
+                    emit_trace_step("web_api", "core/apis.py:WebAPIManager.test_api", f"Tested Web API {data.get('name')} -> ok={res.get('ok')}", details={"ok": res.get("ok"), "status": res.get("status")})
+                    app.notify_change()
                     self._send_json(res)
                     return
 
@@ -2510,34 +2588,12 @@ def make_handler(app: BaxxUIApp):
                         api_key_env=str(data.get("api_key_env") or ""),
                         description=str(data.get("description") or ""),
                     )
+                    app.notify_change()
                     self._send_json({"ok": True, "api": res})
                     return
 
-                if path == "/api/browser/sync":
-                    up = app.browser_manager.sync_ui_cookies_to_vault()
-                    dn = app.browser_manager.restore_vault_cookies_to_ui()
-                    self._send_json({
-                        "ok": True,
-                        "sync": up,
-                        "restore": dn,
-                        "status": app.browser_manager.status(),
-                    })
-                    return
-
-                if path == "/api/browser/open":
-                    res = app.browser_manager.open_url_in_ai_profile(str(data.get("url") or ""))
-                    self._send_json(res)
-                    return
-
-                if path == "/api/browser/clear":
-                    cleared = app.browser_manager.clear_session()
-                    self._send_json({"ok": True, "cleared": cleared, "status": app.browser_manager.status()})
-                    return
-
-                if path == "/api/traces/clear":
-                    removed = app.trace_store.clear_documents()
-                    app.notify_change()
-                    self._send_json({"ok": True, "removed": removed})
+                from core.ui.routes_workbench import handle_workbench_post
+                if handle_workbench_post(self, app, path, data):
                     return
 
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
