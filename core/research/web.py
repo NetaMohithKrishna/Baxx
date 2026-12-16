@@ -46,6 +46,10 @@ _STOPWORDS = frozenset({
     "decide", "balance", "explain", "describe",
     "search", "find", "lookup", "look", "show", "tell",
     "information", "info", "browse", "google",
+    "pricing", "price", "context", "window", "rate", "limit", "limits",
+    "tier", "tiers", "current", "latest", "stable", "version", "release",
+    "contents", "summary", "settings", "config", "configs", "notes",
+    "keynote", "hardware", "event", "march", "official", "read",
 })
 
 
@@ -328,7 +332,7 @@ class WebSearchProvider:
             return False
         terms = cls._significant_terms(query)
         if not terms:
-            return True
+            return False
         needed = min(2, len(terms))
         for r in results:
             haystack = (
@@ -347,8 +351,8 @@ class WebSearchProvider:
         if not q:
             return []
 
-        # site: is DDGS syntax; Wikipedia can't match it
-        if "site:" in q.lower():
+        # site: is DDGS syntax; local paths/files shouldn't query Wikipedia
+        if "site:" in q.lower() or re.search(r"(?:^|\s)\.?/(?:[\w.-]+/)+[\w.-]+|\bnonexistent_\w+", q, re.I):
             return []
 
         candidates: list[str] = [q]

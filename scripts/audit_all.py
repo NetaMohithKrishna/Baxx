@@ -209,6 +209,22 @@ else:
 
 
 # ---------- 9. Route matrix ----------
+# Isolate runtime state (chats, traces, memory, accounts, coding lessons)
+# so running audit_all.py never pollutes user data/ files.
+import atexit as _atexit
+import shutil as _shutil
+import tempfile as _tempfile
+
+_AUDIT_ISO_DIR = Path(_tempfile.mkdtemp(prefix="baxx_audit_iso_"))
+_atexit.register(lambda: _shutil.rmtree(_AUDIT_ISO_DIR, ignore_errors=True))
+os.environ["BAXX_ACCOUNTS_FILE"] = str(_AUDIT_ISO_DIR / "accounts.json")
+os.environ["BAXX_ACCOUNTS_ROOT"] = str(_AUDIT_ISO_DIR / "accounts")
+os.environ["BAXX_ACCOUNTS_ISOLATE_PRIMARY"] = "1"
+os.environ["BAXX_CHATS_DIR"] = str(_AUDIT_ISO_DIR / "chats")
+os.environ["BAXX_TRACES_DIR"] = str(_AUDIT_ISO_DIR / "traces")
+os.environ["BAXX_CODING_LESSONS_FILE"] = str(_AUDIT_ISO_DIR / "coding_lessons.jsonl")
+os.environ["BAXX_MEMORY_FILE"] = str(_AUDIT_ISO_DIR / "memory.json")
+
 section("Route matrix")
 ROUTES = [
     "hi", "hello", "who are you", "who am i",

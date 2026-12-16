@@ -116,6 +116,8 @@ class TraceLiveBus:
         self.seq = 0
         self.active_turn: dict[str, Any] | None = None
         self.recent_turns: deque[dict[str, Any]] = deque(maxlen=max_turns)
+        self.standalone_steps: deque[dict[str, Any]] = deque(maxlen=40)
+        self.last_saved_trace_id: str = ""
         self.active_account_id: str = ""
         with _BUS_LOCK:
             _ACTIVE_BUSES.append(self)
@@ -201,6 +203,15 @@ class TraceLiveBus:
                 steps = self.active_turn["steps"]
                 if len(steps) < 300:
                     steps.append(step)
+            else:
+                self.standalone_steps.append(step)
+            self._bump()
+
+    def notify_saved(self, trace_id: str | None = None) -> None:
+        """Wake SSE trace listeners once a finished turn has been persisted to disk."""
+        with self._lock:
+            if trace_id:
+                self.last_saved_trace_id = str(trace_id)
             self._bump()
 
     def update_metadata(
@@ -272,6 +283,8 @@ class TraceLiveBus:
                 "seq": self.seq,
                 "active_turn": active,
                 "recent_turns": list(self.recent_turns)[:10],
+                "standalone_steps": list(self.standalone_steps),
+                "last_saved_trace_id": self.last_saved_trace_id,
             }
 
 

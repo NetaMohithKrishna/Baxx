@@ -259,6 +259,17 @@ class CapabilityDispatcher:
                     workflow="interactive",
                     success=True,
                 )
+                try:
+                    from core.trace_store import emit_trace_step
+                    emit_trace_step(
+                        "dispatcher",
+                        f"core/dispatcher.py:CapabilityDispatcher._execute_capability",
+                        f"Executed {tool_name}.{capability} ({len(str(result))} chars)",
+                        why="Capability passed ToolGate & executed deterministically",
+                        details={"tool": tool_name, "capability": capability, "preview": str(result)[:160]},
+                    )
+                except Exception:
+                    pass
                 return True, result
             else:
                 return False, None

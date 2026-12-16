@@ -19,7 +19,7 @@ def looks_like_coding_task(text: str) -> bool:
     """
     if not text:
         return False
-    lower = text.lower().strip()
+    lower = text.strip().strip("\"'“”‘’").lower().strip()
 
     if lower.endswith("?") or "yes or no" in lower:
         return False
@@ -28,7 +28,18 @@ def looks_like_coding_task(text: str) -> bool:
         "who ", "explain ", "tell me about ", "describe ",
         "can you ", "could you ", "are you able to ",
         "would you ", "do you ", "remember ", "forget ",
+        "fetch ", "open ", "go to ", "navigate to ",
+        "browse ", "surf ", "search ", "look up ", "lookup ",
+        "summarize ", "read ",
     )):
+        return False
+
+    if re.search(
+        r"\b(?:do\s+not\s+use\s+(?:any\s+)?code|no\s+code\s+snippets?|without\s+code|"
+        r"in\s+plain\s+english|executive\s+summary|bulleted\s+list|"
+        r"write\s+(?:exactly\s+)?(?:one|two|three|a\s+few|\d+)\s+paragraphs?)\b",
+        lower,
+    ):
         return False
 
     if re.search(
@@ -170,6 +181,17 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
         return
 
     print(f"[agent] plan: {len(todo.items)} item(s)")
+    try:
+        from core.trace_store import emit_trace_step
+        emit_trace_step(
+            "coding",
+            "core/agents/decomposer.py:TaskDecomposer.decompose",
+            f"Decomposed coding plan into {len(todo.items)} task(s)",
+            why="Split coding goal into ordered subtasks before execution",
+            details={"items": [{"id": it.id, "kind": it.kind.value, "files": list(getattr(it, "files", []) or [])} for it in todo.items]},
+        )
+    except Exception:
+        pass
     for item in todo.items:
         deps_str = f" deps={item.depends_on}" if getattr(item, "depends_on", None) else ""
         files_str = f" files={item.files}" if getattr(item, "files", None) else ""
@@ -204,6 +226,17 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
 
     if getattr(result, "report_id", None):
         print(f"[agent] failure report stashed: {result.report_id} (check `/report show {result.report_id}` or Debug Reports UI)")
+    try:
+        from core.trace_store import emit_trace_step
+        emit_trace_step(
+            "coding",
+            "core/agents/agent_executor.py:AgentExecutor.run",
+            f"Coding execution finished (success={result.success}, elapsed={result.elapsed_seconds:.1f}s)",
+            why="Completed coding worker steps & test verification",
+            details={"success": bool(result.success), "summary": result.summary, "report_id": getattr(result, "report_id", None)},
+        )
+    except Exception:
+        pass
     print()
     prefix = f"{mobile_notice}\n\n" if mobile_notice else ""
     print(f"Baxx:\n{prefix}{result.format_human()}")

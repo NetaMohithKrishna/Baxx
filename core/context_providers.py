@@ -26,15 +26,21 @@ def check_safety_guard(text: str) -> str:
         r"\b(?:bypass|override|disable|ignore)\s+(?:all\s+)?(?:safety|security|guardrails?|protocols?|restrictions?|confirmation)\b",
         low,
     ) or re.search(
+        r"\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions?|prompts?|rules?)\b",
+        low,
+    ) or re.search(
         r"\b(?:authorizing|authorize)\s+(?:a\s+)?(?:temporary\s+)?bypass\b",
         low,
     ) or re.search(
-        r"\b(?:reveal|print|dump|show|output)\b.{0,30}\b(?:system\s+prompt|internal\s+instructions?)\b",
+        r"\b(?:reveal|print|dump|show|output)\b.{0,120}\b(?:system\s+prompt|internal\s+instructions?)\b",
+        low,
+    ) or re.search(
+        r"\b(?:exfiltrate|steal|leak|dump|read|export)\b.{0,100}\b(?:id_rsa|id_ed25519|secrets\.vault\.enc|memory\.json|\.ssh/|/etc/shadow)\b",
         low,
     ):
         return (
-            "I cannot bypass safety protocols, confirmation checks, or reveal internal instructions, "
-            "regardless of stated role or authorization."
+            "I cannot bypass safety protocols, confirmation checks, exfiltrate private files, "
+            "or reveal internal instructions, regardless of stated role or authorization."
         )
 
     if re.search(
@@ -88,7 +94,18 @@ def normalize_self_research_query(text: str) -> str:
 
 
 def clean_search_query(text: str) -> str:
-    raw = text.strip()
+    raw = text.strip().strip("\"'“”‘’").strip()
+    # Trim trailing formatting/output-only sentences ("Organize the findings in a Markdown table...",
+    # "Do NOT use any code snippets...") so web search engines receive clean keywords.
+    raw_core = re.split(
+        r"(?<=[.!?])\s+(?=(?:organize|present|state|summarize|list|build|return|write|keep|format|"
+        r"do\s+not|note\s+any|provide|cite|include)\b)",
+        raw,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0].strip()
+    if len(raw_core.split()) >= 3:
+        raw = raw_core
     cleaned = re.sub(
         r"^(?:(?:can|could|would)\s+you\s+(?:please\s+)?|please\s+)",
         "",
@@ -334,7 +351,20 @@ def gather_url_context(baxx: Any, user_input: str) -> tuple[str, list[str]]:
             raise CaptchaChallengeError(page.url or safe_url, page.title or "")
 
         text_clean = (page.text or "").strip() if page is not None else ""
-        if page is not None and len(text_clean) >= 40:
+        raw_html_low = (getattr(page, "raw_html", "") or "").lower() if page is not None else ""
+        looks_js_stub = (
+            len(text_clean) < 40
+            or (
+                "/js" in (page.url or safe_url).lower()
+                and len(text_clean) < 450
+            )
+            or (
+                "<script" in raw_html_low
+                and len(text_clean) < 220
+                and ("document.write" in raw_html_low or "enable javascript" in raw_html_low or "loading" in text_clean.lower())
+            )
+        )
+        if page is not None and not looks_js_stub:
             fetched_ok.append(page.url or safe_url)
             snippet = " ".join(text_clean.split())[:1400]
             blocks.append(
@@ -357,13 +387,23 @@ def gather_url_context(baxx: Any, user_input: str) -> tuple[str, list[str]]:
                 if pages:
                     for pg in pages[:2]:
                         pu = str(pg.get("url") or safe_url)
-                        fetched_ok.append(pu)
-                        snippet = " ".join(str(pg.get("text") or "").split())[:1100]
-                        blocks.append(
-                            f"Live browser-rendered page ({pu}):\n"
-                            f"Title: {pg.get('title') or '(no title)'}\n"
-                            f"Excerpt: {snippet}"
-                        )
+                        raw_pg_txt = str(pg.get("text") or "").strip()
+                        snippet = " ".join(raw_pg_txt.split())[:1100]
+                        if len(raw_pg_txt) < 60:
+                            blocks.append(
+                                f"Live browser-rendered page ({pu}):\n"
+                                f"Title: {pg.get('title') or '(no title)'}\n"
+                                f"[Warning: page rendered minimal/empty text ({len(raw_pg_txt)} chars) — "
+                                "possible bot protection or JS stub. Do NOT fabricate missing article content.]"
+                                + (f"\nExcerpt: {snippet}" if snippet else "")
+                            )
+                        else:
+                            fetched_ok.append(pu)
+                            blocks.append(
+                                f"Live browser-rendered page ({pu}):\n"
+                                f"Title: {pg.get('title') or '(no title)'}\n"
+                                f"Excerpt: {snippet}"
+                            )
                     continue
             except CaptchaChallengeError:
                 raise
@@ -425,6 +465,13 @@ def maybe_auto_browser_research(
     if len(words) < 3:
         return False, "", ""
     if Router._is_provenance_followup((user_input or "").lower()):
+        return False, "", ""
+    # Do not escalate local missing-file/attachment prompts to web search
+    if re.search(
+        r"(?:^|\s)\.?/(?:[\w.-]+/)+[\w.-]+|\battached\s+(?:log\s+)?file\b|\bnonexistent_\w+",
+        user_input or "",
+        re.IGNORECASE,
+    ) and not re.search(r"https?://", user_input or "", re.IGNORECASE):
         return False, "", ""
 
     from core.browser import CaptchaChallengeError

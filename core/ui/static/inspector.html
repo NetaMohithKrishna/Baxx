@@ -269,8 +269,9 @@ let followLive = true;
 let activeFilter = "all";
 let selectedDocId = "";
 let selectedDocData = null;
-let liveState = { seq: 0, active_turn: null, recent_turns: [] };
+let liveState = { seq: 0, active_turn: null, recent_turns: [], standalone_steps: [], last_saved_trace_id: "" };
 let lastSeenSeq = -1;
+let lastSavedTraceId = "";
 
 function escHtml(s) {
   return String(s == null ? "" : s)
@@ -285,7 +286,7 @@ function stageMatches(stage) {
   if (activeFilter === "all") return true;
   if (activeFilter === "browser") return stage === "browser" || stage === "captcha";
   if (activeFilter === "api_search") return ["web_api", "web_search", "http_fetch", "auto_research", "research", "url_grounding"].includes(stage);
-  if (activeFilter === "nlu_dispatch") return ["intake", "safety", "nlu", "dispatcher", "mcp", "coding", "command", "provenance"].includes(stage);
+  if (activeFilter === "nlu_dispatch") return ["intake", "safety", "nlu", "dispatcher", "mcp", "coding", "command", "provenance", "vault"].includes(stage);
   if (activeFilter === "llm") return stage === "llm" || stage === "auto_research";
   return true;
 }
@@ -312,12 +313,51 @@ function renderTurn() {
   const dlMd = document.getElementById("btn-dl-md");
   const dlJson = document.getElementById("btn-dl-json");
 
-  if (!turn) {
+  const standalone = (followLive && Array.isArray(liveState.standalone_steps))
+    ? liveState.standalone_steps.filter(s => stageMatches(s.stage || ""))
+    : [];
+
+  if (!turn && !standalone.length) {
     statusPill.textContent = "Idle";
     statusPill.className = "pill";
     metaEl.innerHTML = "";
     timelineEl.innerHTML = "";
     countLabel.textContent = "0 steps";
+    btnMd.style.display = "none";
+    dlMd.style.display = "none";
+    dlJson.style.display = "none";
+    return;
+  }
+
+  const standaloneHtml = standalone.length ? (
+    '<div class="muted" style="font-size:0.75rem; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; margin-bottom:2px;">Live Standalone UI / Browser / Vault / API Actions (' + standalone.length + ')</div>' +
+    standalone.slice(-10).reverse().map((s, idx) => {
+      const det = s.details && Object.keys(s.details).length ? JSON.stringify(s.details, null, 2) : "";
+      return (
+        '<div class="step" data-stage="' + escHtml(s.stage || "") + '">' +
+          '<div class="row" style="justify-content:space-between;">' +
+            '<div class="row">' +
+              '<span class="stage-badge">' + escHtml(s.stage || "step") + '</span>' +
+              '<code class="block-code">' + escHtml(s.block || "") + '</code>' +
+            '</div>' +
+            '<span class="muted mono">UI #' + (standalone.length - idx) + ' · ' + escHtml(s.time_local || "") + '</span>' +
+          '</div>' +
+          '<div style="margin-top:5px; font-weight:600;">' + escHtml(s.action || "") + '</div>' +
+          (s.why ? '<div class="why-line">Why: ' + escHtml(s.why) + '</div>' : '') +
+          (det ? '<details><summary>Inspect raw details</summary><pre class="det">' + escHtml(det) + '</pre></details>' : '') +
+        '</div>'
+      );
+    }).join("")
+  ) : "";
+
+  if (!turn) {
+    statusPill.textContent = "UI Activity";
+    statusPill.className = "pill live";
+    metaEl.innerHTML = "";
+    promptEl.className = "prompt-banner";
+    promptEl.innerHTML = "<strong>Standalone UI Actions:</strong> Live Vault, Browser Profile, and Web API events appear below.";
+    timelineEl.innerHTML = standaloneHtml;
+    countLabel.textContent = standalone.length + " standalone step(s)";
     btnMd.style.display = "none";
     dlMd.style.display = "none";
     dlJson.style.display = "none";
@@ -350,7 +390,7 @@ function renderTurn() {
   const steps = (turn.steps || []).filter(s => stageMatches(s.stage || ""));
   countLabel.textContent = steps.length + " / " + (turn.steps || []).length + " step(s)";
 
-  timelineEl.innerHTML = steps.map((s, idx) => {
+  timelineEl.innerHTML = standaloneHtml + (steps.map((s, idx) => {
     const det = s.details && Object.keys(s.details).length ? JSON.stringify(s.details, null, 2) : "";
     return (
       '<div class="step" data-stage="' + escHtml(s.stage || "") + '">' +
@@ -366,7 +406,7 @@ function renderTurn() {
         (det ? '<details><summary>Inspect raw details</summary><pre class="det">' + escHtml(det) + '</pre></details>' : '') +
       '</div>'
     );
-  }).join("") || '<div class="muted">No steps matched this filter.</div>';
+  }).join("") || (standaloneHtml ? "" : '<div class="muted">No steps matched this filter.</div>'));
 
   if (selectedDocData && selectedDocData.trace_id === turn.trace_id) {
     btnMd.style.display = "inline-flex";
@@ -492,9 +532,12 @@ function connectTraceStream() {
       liveState = snap;
       if (snap.seq !== lastSeenSeq) {
         const hadActive = !!snap.active_turn;
+        const savedId = snap.last_saved_trace_id || "";
+        const savedChanged = !!(savedId && savedId !== lastSavedTraceId);
         lastSeenSeq = snap.seq;
+        if (savedChanged) lastSavedTraceId = savedId;
         renderTurn();
-        if (!hadActive) {
+        if (!hadActive || savedChanged) {
           loadSavedDocs();
         }
       }

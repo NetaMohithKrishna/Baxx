@@ -15,7 +15,9 @@ class Router:
         previous_user: str = "",
         previous_intent: str | None = None,
     ):
-        text = text.replace("\x00", "").strip()
+        text = text.replace("\x00", "").strip().strip('"“”').strip()
+        if len(text) >= 2 and text[0] in ("'", "‘") and text[-1] in ("'", "’"):
+            text = text[1:-1].strip()
 
         if not text:
             return "empty", None
@@ -215,12 +217,16 @@ class Router:
             r"^investigate\b",
         )
 
-        if any(
-            re.search(
-                pattern,
-                lower,
+        if (
+            any(re.search(pattern, lower) for pattern in research_patterns)
+            or (
+                re.search(
+                    r"\b(?:current\s+(?:stable\s+version|free[- ]?tier|pricing|rate\s+limits?)|"
+                    r"latest\s+(?:stable\s+)?(?:version|release))\b",
+                    lower,
+                )
+                and not re.search(r"\b(?:baxx|this\s+repo|local\s+model)\b", lower)
             )
-            for pattern in research_patterns
         ):
             return "llm", {
                 "intent": "search_request",

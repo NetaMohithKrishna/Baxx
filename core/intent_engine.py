@@ -194,7 +194,11 @@ ROUTE_SEEDS = {
 # ============================================================
 
 def _norm(text: str) -> str:
-    return " ".join(text.lower().strip().split())
+    cleaned = " ".join(text.lower().strip().split())
+    cleaned = cleaned.strip('"“”').strip()
+    if len(cleaned) >= 2 and cleaned[0] in ("'", "‘") and cleaned[-1] in ("'", "’"):
+        cleaned = cleaned[1:-1].strip()
+    return cleaned
 
 
 def _contains_any(text: str, phrases: tuple[str, ...]) -> bool:
@@ -688,7 +692,10 @@ def _hard_intent(
     # Date / time
     # --------------------------------------------------------
 
-    if _contains_any(
+    if not re.search(
+        r"\b(notes?|memory|save|store|record|reachabl|ping|check\s+if|https?://|\.yaml|\.json|\.log)\b",
+        s,
+    ) and _contains_any(
         s,
         (
             "what time",
@@ -905,6 +912,13 @@ def _hard_intent(
             r"docs|documentation|datasheet|articles?|papers?|tutorials?|repos?|repositories|"
             r"benchmarks?|examples?|out\b|online|best\b|top\b)",
             s,
+        ) or (
+            re.search(
+                r"\b(?:current\s+(?:stable\s+version|free[- ]?tier|pricing|rate\s+limits?)|"
+                r"latest\s+(?:stable\s+)?(?:version|release)|newest\s+\w+\s+release)\b",
+                s,
+            )
+            and not re.search(r"\b(?:baxx|this\s+repo|local\s+model)\b", s)
         )
     ):
         return IntentResult("search_request", "hard", 0.99)
@@ -1175,7 +1189,10 @@ def _hard_intent(
     # Clarification
     # --------------------------------------------------------
 
-    if _contains_any(
+    if not re.search(
+        r"\b(notes?|memory|save|store|record|reachabl|ping|check\s+if|https?://|\.yaml|\.json|\.log)\b",
+        s,
+    ) and _contains_any(
         s,
         (
             "i don't understand",
@@ -1223,7 +1240,10 @@ def _hard_intent(
     # Unknown vague requests
     # --------------------------------------------------------
 
-    if _contains_any(
+    if not re.search(
+        r"\b(notes?|memory|save|store|record|reachabl|ping|check\s+if|https?://|\.yaml|\.json|\.log)\b",
+        s,
+    ) and _contains_any(
         s,
         (
             "somehow",

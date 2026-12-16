@@ -40,6 +40,9 @@ class Canonicalizer:
     ) -> CanonicalRequest:
 
         raw = str(text).strip()
+        # Strip stray outer quotes if the prompt is quoted ("What is 19 * 47?")
+        if len(raw) >= 2 and ((raw[0] in "\"'“‘" and raw[-1] in "\"'”’") or (raw.count(raw[0]) == 1 and raw[0] in "\"“") or (raw.count(raw[-1]) == 1 and raw[-1] in "\"”")):
+            raw = raw.strip("\"'“”‘’").strip()
 
         normalized = normalize(raw)
 
@@ -140,7 +143,7 @@ class Canonicalizer:
     @staticmethod
     def _canonical_memory_text(text: str) -> str:
 
-        value = str(text).strip()
+        value = str(text).strip().strip("\"'“”‘’").strip()
 
         value = re.sub(
             r"^\s*(?:please\s+)?(?:remember|save|store|retain|keep|record|note|add)(?:\s+(?:that|this|it|the\s+following|to\s+memory))?\s+",
