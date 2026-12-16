@@ -10,7 +10,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      HF_HUB_OFFLINE: "1"
+      HF_HUB_OFFLINE: "0"
+      TRANSFORMERS_OFFLINE: "0"
       PYTHONDONTWRITEBYTECODE: "1"
       BAXX_TOOL_GATE: "enforce"
 
@@ -23,6 +24,12 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
+
+      - name: Cache HuggingFace embeddings
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-minilm-${{ runner.os }}
 
       - name: Install dependencies (CPU PyTorch + dev/test deps)
         run: |
