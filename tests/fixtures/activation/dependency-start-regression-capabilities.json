@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "dependency_start_regression_capability",
-    "tool_name": "dependency-start-regression-provider",
-    "resource_name": "dependency-start-regression-main",
-    "priority": 100
-  }
-]

@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "partial_dependency_regression_capability",
-    "tool_name": "partial-dependency-regression-provider",
-    "resource_name": "partial-regression-main",
-    "priority": 100
-  }
-]

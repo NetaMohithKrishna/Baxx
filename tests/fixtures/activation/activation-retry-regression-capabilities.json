@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "activation_retry_capability",
-    "tool_name": "activation-retry-provider",
-    "resource_name": "activation-retry-resource",
-    "priority": 100
-  }
-]

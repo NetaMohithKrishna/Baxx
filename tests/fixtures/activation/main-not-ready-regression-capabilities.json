@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "main_not_ready_regression_capability",
-    "tool_name": "main-not-ready-regression-provider",
-    "resource_name": "main-not-ready-regression-main",
-    "priority": 100
-  }
-]

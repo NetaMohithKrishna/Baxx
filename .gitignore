@@ -69,6 +69,7 @@ data/browser_profile/
 data/secrets.vault.enc
 data/web_apis.json
 data/traces/
+data/**/*.lock
 agent-sandbox/
 mini-review-test/
 .venv-trial/

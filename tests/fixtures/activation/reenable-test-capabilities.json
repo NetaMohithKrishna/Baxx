@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "reenable_test_capability",
-    "tool_name": "reenable-test-provider",
-    "resource_name": "reenable-test-resource",
-    "priority": 100
-  }
-]

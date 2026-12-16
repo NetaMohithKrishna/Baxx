@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "shared_dependency_dedup_capability",
-    "tool_name": "shared-dependency-dedup-provider",
-    "resource_name": "shared-dependency-main",
-    "priority": 100
-  }
-]

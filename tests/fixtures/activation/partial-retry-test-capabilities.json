@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "partial_retry_capability",
-    "tool_name": "partial-retry-provider",
-    "resource_name": "partial-retry-resource",
-    "priority": 100
-  }
-]

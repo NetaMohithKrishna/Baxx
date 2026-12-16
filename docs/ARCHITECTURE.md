@@ -150,10 +150,10 @@ High-confidence deterministic regex patterns handle:
 - Hardware and tech facts
 
 ### Layer 2: Composite Intent Decomposition (<3ms)
-When a user provides a compound query with multiple actions (e.g., `"calculate 25 * 37 and remember that as my project cost"`), [`CapabilityDispatcher`](file:///home/mohith/Project/Baxx/core/dispatcher.py) automatically decomposes the clauses, passes context across stages, and executes both capabilities through `ToolGate` with 0 LLM calls.
+When a user provides a compound query with multiple actions (e.g., `"calculate 25 * 37 and remember that as my project cost"`), [`CapabilityDispatcher`](../core/dispatcher.py) automatically decomposes the clauses, passes context across stages, and executes both capabilities through `ToolGate` with 0 LLM calls.
 
 ### Layer 3: Schema-Driven Task Planner (`core/planner/`)
-For complex, multi-step requests or explicit `/plan [-x]` commands, Baxx invokes the local Qwen Task Planner with JSON Schema enforcement ([`core/planner/schema.json`](file:///home/mohith/Project/Baxx/core/planner/schema.json)), ensuring all requested capabilities are validated against `CapabilityRegistry`.
+For complex, multi-step requests or explicit `/plan [-x]` commands, Baxx invokes the local Qwen Task Planner with JSON Schema enforcement ([`core/planner/schema.json`](../core/planner/schema.json)), ensuring all requested capabilities are validated against `CapabilityRegistry`.
 
 ### Layer 4: Semantic Router & Reranker
 Ambiguous queries use local sentence embeddings (`sentence-transformers/all-MiniLM-L6-v2`) with steady-state reranking latency of 13–17 ms.
@@ -217,7 +217,7 @@ Baxx uses `llama.cpp` (`llama-server`) with local GGUF models:
 
 ## 9. Validation & Test Suites
 
-- **Unit & Integration Suite (`pytest`):** 40 passed, 1 skipped.
-- **Tool Verification (`scripts/verify_tools.py`):** 50 / 50 passed (`gate.check` evaluates to `activation:ok|permission:ok`).
-- **Compilation & Layout Audit (`scripts/audit_all.py`):** 122 files compile, AST clean, 0 bare excepts, 0 mutable defaults.
-- **Full Deep Audit (`scripts/audit_full.py --fast`):** 0 HIGH, 0 MED, 0 LOW, SQLite verified, latency drift -0.2 ms.
+- **Unit & Integration Suite (`pytest`):** Runs `tests/` with temporary-directory state isolation (`tests/conftest.py`).
+- **Extensive Prompt, Scale & Security Suite (`scripts/test_extensive_v4_suite.py`):** Prompt matrix, large-scale RAG/Vault stress, SSRF/CSRF/origin/archive/sandbox checks.
+- **Subsystem Smoke Check (`verify_all.py`):** Imports and hardware/microkernel sanity checks.
+- **Deep Audits (`scripts/audit_all.py`, `scripts/audit_full.py --fast`):** Compilation, AST hygiene, SQLite, and policy checks.

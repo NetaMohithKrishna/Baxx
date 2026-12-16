@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "self_dependency_capability",
-    "tool_name": "self-dependency-provider",
-    "resource_name": "self-dependent-resource",
-    "priority": 100
-  }
-]

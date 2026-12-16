@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "reactivation_test_capability",
-    "tool_name": "reactivation-test-provider",
-    "resource_name": "reactivation-test-resource",
-    "priority": 100
-  }
-]

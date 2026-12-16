@@ -1,6 +1,8 @@
 # Baxx
 
-**Baxx is a local-first AI assistant and extensible microkernel operating system written in Python.** It combines sub-millisecond deterministic tool dispatching, conversational memory, local LLM inference via `llama.cpp`, research pipelines, and an active capability-gated subsystem architecture.
+[![CI](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/ci.yml/badge.svg)](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/ci.yml)
+
+**Baxx is a local-first AI assistant and extensible microkernel runtime written in Python.** It combines sub-millisecond deterministic tool dispatching, conversational memory, local LLM inference via `llama.cpp`, web/browser research pipelines, and an active capability-gated subsystem architecture.
 
 > **Version:** 4.0.0  
 > **Latency Policy:** 0-or-1 LLM call policy (sub-millisecond deterministic fast-path).  
@@ -45,15 +47,16 @@ flowchart TD
 ## Key Features
 
 * **Deterministic Fast-Path (0 LLM Calls, <3ms)**: Mathematical calculations, date/time queries, hardware facts, and memory writes/recalls execute deterministically without invoking the LLM.
-* **Dynamic Capability Dispatch**: Replaced static if/else branching with [`CapabilityDispatcher`](file:///home/mohith/Project/Baxx/core/dispatcher.py), resolving providers dynamically via [`CapabilityRegistry`](file:///home/mohith/Project/Baxx/core/resources/capabilities.py).
+* **Dynamic Capability Dispatch**: Replaced static if/else branching with [`CapabilityDispatcher`](core/dispatcher.py), resolving providers dynamically via [`CapabilityRegistry`](core/resources/capabilities.py).
 * **Composite Intent Planning & Execution**: Automatically decomposes multi-action user queries (e.g., `"calculate 25 * 37 and remember that as my project budget"`) and pipes context across tools with zero LLM overhead for deterministic queries.
-* **Schema-Validated Task Planner**: Leverages local Qwen models with strict JSON schema validation ([`core/planner/schema.json`](file:///home/mohith/Project/Baxx/core/planner/schema.json)) to decompose multi-step tasks (`/plan [-x] <task>`).
-* **Active Activation Subsystem & Tool Leases**: Tools and packages acquire runtime leases through [`ActivationManager`](file:///home/mohith/Project/Baxx/core/activation/manager.py) and [`ResourceManager`](file:///home/mohith/Project/Baxx/core/resources/manager.py).
+* **Schema-Validated Task Planner**: Leverages local Qwen models with strict JSON schema validation ([`core/planner/schema.json`](core/planner/schema.json)) to decompose multi-step tasks (`/plan [-x] <task>`).
+* **Active Activation Subsystem & Tool Leases**: Tools and packages acquire runtime leases through [`ActivationManager`](core/activation/manager.py) and [`ResourceManager`](core/resources/manager.py).
 * **Zero-Trust Security & Isolation**: `BAXX_TOOL_GATE=enforce` and `default_policy=deny` gate all tools, MCP servers, and coding agents; SSRF/path/secret filters protect files and memory; external MCP and test runner subprocesses receive a stripped environment with no API keys or `.env` secrets.
-* **MCP & Safe Tool Store / GitHub Installer (`/mcp`, `/ui`, `--ui`)**: Browse a curated directory of ready-to-install open-source tools, paste any public GitHub repository URL (`https://github.com/owner/repo`), or upload `.zip`/`.tar.gz` archives through the local `127.0.0.1` Web Workbench (`http://127.0.0.1:8765`). Supports Python top-level functions, class methods, and CLI `console_scripts`, isolated per-tool `.venv` provisioning, automatic sandboxed smoke tests, and plain-English Trust Tiers (`Offline & Read-Only`, `Needs Workspace Access`, `Needs Internet Access`) backed by strict `deny`-by-default locking.
-* **AI Profiles & Scoped RAG (`/profile`)**: Switch personas (`Research Assistant`, `Study Tutor`, `Data Analyst`, `Code Helper`) or describe a new AI in one sentence—each profile bundles a role prompt, scoped tools, and its own isolated RAG document namespace.
-* **Zero-Config Hardware-Matched Setup**: Detects system RAM and GPU VRAM to recommend and download a matching GGUF model and `llama-server` directly inside the Workbench UI.
-* **5-State Integration FSM & Telemetry**: Every tool execution feeds live metrics (`total_uses`, `successful_uses`, `capability_usage`, `workflow_usage`) into [`IntegrationManager`](file:///home/mohith/Project/Baxx/core/integration/manager.py).
+* **MCP & Safe Tool Store / GitHub Installer (`/mcp`, `/ui`, `--ui`)**: Browse curated tools, paste any public GitHub repository URL (`https://github.com/owner/repo`), or upload `.zip`/`.tar.gz` archives through the local `127.0.0.1` Web Workbench (`http://127.0.0.1:8765`). Supports isolated per-tool `.venv` provisioning, automatic sandboxed smoke tests, and Trust Tiers (`Offline & Read-Only`, `Needs Workspace Access`, `Needs Internet Access`).
+* **Encrypted SecretVault, Web APIs & Isolated AI Browser Profile (`/vault`, `/api`, `/browser`)**: Per-account AES-256-GCM vault (`secrets.vault.enc`), pinned external APIs (`serper`, `tavily`, `brave_search`, `exa`, `finnhub`, custom APIs), and isolated Playwright/Firefox AI browser profile with automatic CAPTCHA handoff to the user.
+* **Multi-Account Isolation, Persistent Chats & Live Debug Inspector (`/account`, `/chats`, `/inspector`)**: Strictly partitioned account directories (`AccountPaths`), compressed multi-chat sessions, and a dedicated `/inspector` browser tab streaming live NLU/API/search/browser/LLM traces while archiving Markdown + JSON trace documents.
+* **Zero-Config Hardware-Matched Setup**: Detects system RAM and GPU VRAM to recommend and download a matching GGUF model and `llama-server` directly inside the Workbench UI (**Engine & Setup** tab).
+* **5-State Integration FSM & Telemetry**: Every tool execution feeds live metrics (`total_uses`, `successful_uses`, `capability_usage`, `workflow_usage`) into [`IntegrationManager`](core/integration/manager.py).
 * **Private & Secure**: Sensitive memory, permissions, integration, audit logs, and activation records are stored atomically with mode `0600` (owner-only) permissions.
 
 ---
@@ -76,13 +79,19 @@ Baxx/
 │   ├── providers/          # Model provider registry & chain manager
 │   ├── research/           # In-process hybrid research, SSRF-guarded fetcher & synthesizer
 │   ├── resources/          # CapabilityRegistry, ResourceManager & adapters
-│   ├── ui/                 # Local-only (127.0.0.1) CSRF-protected Web UI (/ui)
+│   ├── ui/                 # Local-only (127.0.0.1) CSRF-protected Web UI (/ui & /inspector)
+│   ├── apis.py             # SecretVault-pinned Web/Search/Finance API manager
+│   ├── browser.py          # Isolated Playwright/Firefox AI browser profile
 │   ├── config.py           # Configuration settings
+│   ├── context_providers.py# Safety guard, URL/Git context, auto-research escalation
 │   ├── dispatcher.py       # Dynamic CapabilityDispatcher & composite router
 │   ├── memory.py           # Persistent memory storage (with secret filtering)
+│   ├── repl.py             # CLI REPL, TTY readline & startup chat selector
 │   ├── router.py           # Intent router & rule engine
-│   └── runtime.py          # Local llama.cpp process manager
-├── data/
+│   ├── runtime.py          # Local llama.cpp process manager
+│   └── trace_store.py      # Live SSE trace bus & per-account Markdown/JSON archive
+├── tests/                  # Pytest unit, integration, security & isolation suites
+├── data/                   # Runtime state directory (per-account isolated data)
 │   ├── activation/         # Runtime activation records (0600)
 │   ├── installed_tools/    # Verified Git repo tools & isolated .venv environments
 │   ├── integrations/       # Capabilities & integration registry (0600)
@@ -154,22 +163,10 @@ python baxx.py --quiet          # CLI without per-turn telemetry output
 
 ### 4. Local LLM Engine (for chat & reasoning)
 
-Baxx's calculator, memory, date/time, facts, Obsidian notes, and RAG all work **without any model**. For general conversation and coding assistance you need:
+Baxx's calculator, memory, date/time, facts, Obsidian notes, and RAG all work **without any model**. For local chat and coding assistance:
 
-1. **Build `llama.cpp`** (one time):
-   ```bash
-   git clone https://github.com/ggml-org/llama.cpp.git
-   cmake -B llama.cpp/build llama.cpp && cmake --build llama.cpp/build -j
-   ```
-2. **Download a GGUF model** into `models/`:
-   ```bash
-   # 8 GB RAM (recommended entry point)
-   huggingface-cli download Qwen/Qwen2.5-3B-Instruct-GGUF qwen2.5-3b-instruct-q4_k_m.gguf --local-dir models
-
-   # 16 GB RAM (better quality)
-   huggingface-cli download Qwen/Qwen2.5-7B-Instruct-GGUF qwen2.5-7b-instruct-q4_k_m.gguf --local-dir models
-   ```
-3. Baxx auto-starts and auto-stops `llama-server` on demand — no manual management needed.
+- **Recommended (Zero-Config inside Web UI):** Launch `python baxx.py --ui`, open the **Engine & Setup** tab, and let Baxx detect your GPU/RAM to download `llama-server` and a matching GGUF model automatically.
+- **Manual Alternative (Optional):** Clone and build [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp), then place a GGUF model (such as `Qwen2.5-3B-Instruct` or `Qwen2.5-7B-Instruct`) inside `models/`. Baxx starts and stops `llama-server` on demand.
 
 ### Environment Configuration
 
@@ -221,48 +218,50 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 * `/research <query>` — Execute a deep research query across web and factual sources.
 * `/agents <task> | <test_cmd>` — Run the autonomous coding feedback loop.
 * `/obsidian [list|read|write|daily|search]` — Manage personal Obsidian markdown vault notes and daily journals.
-* `/rag [status|index|query]` — Local SQLite vector database & document RAG search (automatically scoped when an AI Profile namespace is active).
-* `/profile [list|use <id>|create <goal>|delete <id>]` — List, switch, or build persona AI Profiles with scoped tools and documents.
+* `/rag [status|index|query]` — Local SQLite vector database & document RAG search scoped per account.
+* `/account [list|use|create|rename|delete]` — Manage strictly isolated user accounts.
+* `/vault [status|init|unlock|lock|list|add-api|add-login|delete|sync-obsidian]` — Manage AES-256-GCM credentials and redacted Obsidian index.
+* `/api [list|add|enable|disable|test|call]` — Manage free and vault-keyed external Web/Search/Finance APIs.
+* `/browser [status|open|login|sync|fetch|surf|vault-login|clear]` — Dedicated isolated Baxx AI browser profile with CAPTCHA handoff.
 * `/mcp [list|add|add-http|import|connect|approve|deny|tools|call|remove]` — Manage and authorize external MCP servers.
-* `/ui [port|keep|stop]` — Launch/stop the local `127.0.0.1` Web Workbench (`python baxx.py --ui` launches standalone without CLI prompts).
+* `/ui [port|keep|remote|stop]` — Launch/stop the local `127.0.0.1` Web Workbench (`/` chat + `/inspector` live execution trace tab).
 
 ---
 
-## Subsystem Status & Verification
+## Subsystems & Verification
 
-| Subsystem | Components | Verification Status |
+All automated suites run isolated against temporary state (`tests/conftest.py`) and are verified via GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+
+| Area | Modules | Automated Coverage |
 |:---|:---|:---|
-| **Deterministic Dispatch** | `CapabilityDispatcher`, `Calculator`, `DateTime`, `Facts` | **PASSED (50/50)** in `verify_tools.py` |
-| **Obsidian Vault** | `tools/obsidian.py`, markdown vault notes & daily log | **PASSED** (atomic 0600 writes & path isolation) |
-| **Local Vector RAG** | `tools/rag.py`, SQLite database, MiniLM embeddings | **PASSED** (vector cosine similarity & auto-chunking) |
-| **Memory System** | `core/memory.py`, semantic embeddings, short/long tiers | **PASSED** (tested with persistence & retrieval) |
-| **Integration FSM** | `IntegrationRegistry`, `IntegrationManager`, `ToolGate` | **ACTIVE** (live usage & telemetry tracked) |
-| **Activation Engine** | `ActivationManager`, `ResourceManager` | **ACTIVE** (`activation:ok\|permission:ok`, `/activation`) |
-| **Task Planner** | `Planner`, `PlannerValidator`, `schema.json` | **ACTIVE** (tested with composite execution & `/plan -x`) |
-| **Research Pipeline** | `PageFetcher`, `ContentExtractor`, DDGS, Wikipedia fallback | **PASSED** (fallback & extraction verified) |
-| **Local LLM Runtime** | `llama.cpp`, `LLMRuntime`, CUDA offloading | **PASSED** (healthy startup, generation, shutdown) |
+| **Deterministic Dispatch & NLU** | [`core/dispatcher.py`](core/dispatcher.py), [`core/router.py`](core/router.py), [`core/nlu/`](core/nlu/) | `pytest`, `scripts/test_extensive_v4_suite.py` |
+| **Security, Sandboxing & Vault** | [`core/integration/tool_gate.py`](core/integration/tool_gate.py), [`core/integration/security.py`](core/integration/security.py), [`core/vault.py`](core/vault.py) | `tests/integration/test_security.py`, `tests/test_vault_apis_browser.py` |
+| **Multi-Account, Chats & Traces** | [`core/accounts.py`](core/accounts.py), [`core/chats.py`](core/chats.py), [`core/trace_store.py`](core/trace_store.py) | `tests/test_accounts_isolation.py`, `tests/test_chats.py`, `tests/test_workbench_features.py` |
+| **Web Research & AI Browser** | [`core/research/`](core/research/), [`core/apis.py`](core/apis.py), [`core/browser.py`](core/browser.py) | `tests/test_vault_apis_browser.py`, `tests/test_workbench_features.py` |
+| **MCP & Git Repo Installer** | [`core/mcp/`](core/mcp/), [`core/installer/`](core/installer/) | `tests/mcp/test_mcp.py`, `tests/installer/test_repo_installer.py` |
+| **Coding Agent & Task Planner** | [`core/agents/`](core/agents/), [`core/planner/`](core/planner/) | `tests/test_parallel_coding_workers.py`, `tests/planner/test_planner.py` |
 
 ---
 
 ## Test & Audit Suites
 
-Run all automated test and validation suites using the virtual environment:
+Run all automated test and validation suites using your virtual environment (`.venv` created by `./setup.sh`):
 
 ```bash
-# 1. Core Unit & Integration Test Suite
-./.venv-trial/bin/pytest core
+# 1. Core Unit & Integration Test Suite (isolated in tmp_path)
+./.venv/bin/pytest -rs -q
 
-# 2. 110-Scenario End-to-End Suite
-./.venv-trial/bin/python scripts/test_all_scenarios.py
+# 2. Extensive Prompt, Scale & Security Suite (202 checks)
+./.venv/bin/python scripts/test_extensive_v4_suite.py
 
-# 3. Subsystem & Import Smoke Check (11 checks)
-./.venv-trial/bin/python verify_all.py
+# 3. Subsystem & Import Smoke Check
+./.venv/bin/python verify_all.py
 
 # 4. System Compilation, Imports & Route Matrix Audit
-./.venv-trial/bin/python scripts/audit_all.py
+./.venv/bin/python scripts/audit_all.py
 
 # 5. Deep Security, SQLite, Latency Drift & Permissions Audit
-./.venv-trial/bin/python scripts/audit_full.py --fast
+./.venv/bin/python scripts/audit_full.py --fast
 ```
 
 ---

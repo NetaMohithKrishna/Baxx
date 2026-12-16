@@ -1,8 +1,0 @@
-[
-  {
-    "capability": "main_start_failure_capability",
-    "tool_name": "main-start-failure-provider",
-    "resource_name": "main-start-failure-resource",
-    "priority": 100
-  }
-]
