@@ -1,0 +1,203 @@
+"""LLM prompt assembly with references, memory, continuity, skills, URL/git context, and grounding guards."""
+
+from __future__ import annotations
+
+from datetime import datetime as _dt
+import re
+from typing import Any
+
+from core.facts import get_reference
+
+_FOLLOWUP_MARKERS = (
+    "tell me more", "explain more", "more details", "continue", "what about",
+    "how about", "why is that", "what did you mean", "earlier", "previous",
+    "that ", "this ", "it ", "they ", "them ", "those ", "these ",
+    "said", "say", "mention", "mentioned", "talk", "talked", "last ",
+    "before", "again", "repeat", "what was", "who was", "where was",
+)
+
+
+def build_llm_prompt(
+    baxx: Any,
+    user_input: str,
+    memory_context: str = "",
+    intent: str | None = None,
+) -> str:
+    """Build the smallest useful grounded prompt for the active account."""
+    reference = get_reference(user_input)
+    lowered = " " + user_input.lower().strip() + " "
+
+    has_messages = len(baxx.conversation.get_messages()) >= 2
+    needs_history = has_messages and (
+        any(marker in lowered for marker in _FOLLOWUP_MARKERS)
+        or not reference
+    )
+
+    if reference and not memory_context and not needs_history:
+        return (
+            "Answer accurately and concisely using only the reference. "
+            "Do not invent specifications.\n"
+            f"Reference: {reference}\n"
+            f"User: {user_input.strip()}\n"
+            "Assistant:"
+        )
+
+    base_system = getattr(baxx, "system_prompt", None) or (
+        "You are Baxx. "
+        "Answer accurately and concisely in English unless the user clearly writes in another natural language "
+        "(never switch languages on gibberish, symbols, or emojis). "
+        "Use supplied facts and memory when relevant. "
+        "Do not invent hardware specifications, missing attachment/file contents, webpage quotes, "
+        "product prices/UPCs, or simulated HTTP/form responses you did not actually run."
+    )
+    today_str = _dt.now().strftime("%A, %d %B %Y")
+    am = getattr(baxx, "account_manager", None)
+    active_acct = am.get_active() if am else None
+    if active_acct is not None:
+        system = f"{base_system}\n\n[Active Account: {active_acct.name} ({active_acct.id})]\n[Current Date: {today_str}]"
+    else:
+        system = f"{base_system}\n\n[Current Date: {today_str}]"
+
+    parts = [system]
+
+    persona_mgr = getattr(baxx, "persona", None)
+    _intent_low = (intent or "").lower()
+    if persona_mgr is not None and _intent_low not in ("coding", "explanation", "comparison"):
+        persona_ctx = persona_mgr.build_persona_context()
+        if persona_ctx:
+            parts.append("Personalization & style:\n" + persona_ctx)
+
+    if reference:
+        parts.append("Trusted reference:\n" + reference)
+
+    if memory_context:
+        parts.append("Relevant memory:\n" + memory_context)
+
+    adp = getattr(baxx, "adaptive", None)
+    if adp is not None:
+        try:
+            adp_ctx = adp.before_prompt(
+                user_input,
+                is_new_session=(len(baxx.conversation.get_messages()) < 2),
+            )
+            if adp_ctx:
+                parts.append(adp_ctx)
+        except Exception:
+            pass
+
+    git_ctx = baxx._gather_self_git_history(user_input)
+    if git_ctx:
+        parts.append(git_ctx)
+
+    url_ctx, url_list = baxx._gather_url_context(user_input)
+    if url_ctx:
+        parts.append(url_ctx)
+    if url_list and isinstance(getattr(baxx, "_current_trace", None), dict):
+        baxx._current_trace["fetched_urls"].extend(url_list)
+
+    if url_ctx and re.search(
+        r"\b(?:fill(?:\s+in|\s+out)?|submit\s+(?:the\s+)?form|click\s+into)\b",
+        user_input or "",
+        re.I,
+    ):
+        parts.append(
+            "[System grounding note: Baxx's browser tool is read-only / link-following here and did NOT "
+            "submit any HTML form, fill inputs, or click interactive product pages unless shown in the "
+            "extracted text above. Do NOT fabricate server JSON echoes, UPCs, prices, or stock counts not present above.]"
+        )
+
+    if not url_ctx and (
+        re.search(r"\battached\s+(?:[\w-]+\s+)?file\b", user_input or "", re.I)
+        or re.search(r"(?:^|\s)\.?/(?:[\w.-]+/)+[\w.-]+|\bnonexistent_\w+", user_input or "", re.I)
+    ):
+        parts.append(
+            "[System grounding note: No attached file content is present in this prompt, and arbitrary local "
+            "file paths cannot be read here. State clearly that the attachment/file is missing or unreadable "
+            "instead of inventing contents.]"
+        )
+
+    if any(tok in lowered for tok in ("model", "models", "gguf", "llama", "provider", "llm")):
+        try:
+            from core.setup_wizard import setup_status
+            st = setup_status(runtime=getattr(baxx, "runtime", None))
+            installed = st.get("models_installed") or []
+            names = [f"{m['name']} ({m['size_mb']} MB)" for m in installed]
+            rec = (st.get("recommended_model") or {}).get("name") or ""
+            parts.append(
+                "Local AI models runtime info:\n"
+                "- Active local engine: llama.cpp (baxx-local-qwen2.5-7b)\n"
+                f"- Installed .gguf models on disk: {', '.join(names) if names else 'none'}\n"
+                + (f"- Hardware-recommended model tier: {rec}" if rec else "")
+            )
+        except Exception:
+            pass
+
+    if needs_history:
+        messages = baxx.conversation.get_messages()
+        if len(messages) >= 2:
+            history_msgs = messages[-8:]
+            previous_user = history_msgs[-2]
+            previous_user_text = (
+                previous_user.get("content", "")
+                if isinstance(previous_user, dict)
+                else previous_user.content
+            )
+            followup_reference = get_reference(previous_user_text)
+            if followup_reference and not reference:
+                parts.append("Trusted reference:\n" + followup_reference)
+
+            followup_memory = baxx.memory.build_context(
+                previous_user_text,
+                limit=2,
+                long_only=True,
+            ).strip()
+            if followup_memory and not memory_context:
+                parts.append("Relevant memory:\n" + followup_memory)
+
+            if len(history_msgs) == 2:
+                previous_assistant = history_msgs[-1]
+                previous_assistant_text = (
+                    previous_assistant.get("content", "")
+                    if isinstance(previous_assistant, dict)
+                    else previous_assistant.content
+                )
+                parts.append(
+                    "Previous exchange:\n"
+                    f"User: {previous_user_text}\n"
+                    f"Assistant: {previous_assistant_text}"
+                )
+            else:
+                lines = []
+                for msg in history_msgs:
+                    role = msg.get("role", "") if isinstance(msg, dict) else getattr(msg, "role", "")
+                    content = msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")
+                    label = "User" if role == "user" else "Assistant"
+                    lines.append(f"{label}: {content}")
+                parts.append("Recent conversation:\n" + "\n".join(lines))
+
+    safe_user_line = re.sub(
+        r"(?im)^(\s*)(user|assistant|system)\s*:",
+        r"\1[\2]:",
+        user_input.strip(),
+    )
+    parts.append("User: " + safe_user_line)
+    parts.append("Assistant:")
+
+    built = "\n\n".join(parts)
+    if isinstance(getattr(baxx, "_current_trace", None), dict):
+        baxx._current_trace["llm_prompt"] = built
+    baxx._trace_step(
+        "llm",
+        "baxx.py:Baxx._build_llm_prompt -> core/llm.py:LLM.generate",
+        f"Built LLM prompt ({len(built)} chars)",
+        why="Assembled system instructions, grounded references/URLs/memory, and conversation turns",
+        details={
+            "intent": intent,
+            "has_reference": bool(reference),
+            "has_memory": bool(memory_context),
+            "has_git_history": bool(git_ctx),
+            "has_url_context": bool(url_ctx),
+            "history_included": bool(needs_history),
+        },
+    )
+    return built

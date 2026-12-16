@@ -379,6 +379,11 @@ Memory & Accounts:
   /privacy [level]                  View/set privacy level for cloud coding fallback (local_only|no_training|any_free|any)
   /memory                           Show current memory state
   /persona [tone|express|name|city|reset]  View or customize Baxx persona & preferences
+  /curiosity [on|off|status|clear]  Manage Baxx's gated curiosity question queue
+  /skill [list|save|delete]         Manage learned SKILL.md workflow recipes
+  /adaptive                         Inspect continuity context, skills & training dataset stats
+  /eval [--live]                    Run offline NLU/safety/grounding regression eval gate
+  /train [status|collect|run|adapters|activate|rollback]  Curate dataset & manage GGUF LoRA adapters
   /remember <text>                  Store long-term memory
   /forget <text>                    Remove long-term memory
   /clear-short                      Clear short-term context

@@ -55,6 +55,8 @@ class LLMRuntime:
         self._model_alias = "baxx-local-qwen2.5-7b"
         self.slots = max(1, int(os.environ.get("BAXX_LLM_SLOTS", str(slots or 1))))
         self.kv_cache_quant = bool(kv_cache_quant)
+        env_lora = os.environ.get("BAXX_LORA_PATH", "").strip()
+        self.lora_paths: list[Path] = [Path(p.strip()) for p in env_lora.split(",") if p.strip()] if env_lora else []
 
         if server_path is not None:
             self.server_path = str(server_path)
@@ -186,6 +188,11 @@ class LLMRuntime:
         ]
 
         command.extend(compute_args)
+
+        if not self.is_using_worker_model():
+            valid_loras = [str(Path(p)) for p in (self.lora_paths or []) if Path(p).is_file()]
+            if valid_loras:
+                command.extend(["--lora", ",".join(valid_loras)])
 
         if compute_plan.device_ids:
             command.extend([
@@ -377,6 +384,15 @@ class LLMRuntime:
         if worker is None:
             return False
         return self.switch_model(worker, slots=slots, alias="baxx-local-qwen2.5-1.5b-worker")
+
+    def set_lora_adapters(self, adapters: list[str | Path] | None, *, restart_if_running: bool = True) -> list[str]:
+        """Configure GGUF LoRA adapters for llama-server --lora (restarts managed server if active)."""
+        valid = [Path(p) for p in (adapters or []) if str(p).strip() and Path(p).is_file()]
+        self.lora_paths = valid
+        if restart_if_running and self.process is not None and self.process.poll() is None and not self.is_using_worker_model():
+            self.stop()
+            self.start()
+        return [str(p) for p in valid]
 
     def restore_primary_model(self, *, slots: int = 1) -> bool:
         """Restore the default 7B model for general chat, intent capture, planning, and debugging."""

@@ -119,6 +119,13 @@ class PersonaManager:
         self.state.feedback_count += 1
         return True
 
+    def add_learned_preference(self, pref: str) -> bool:
+        """Persist a new preference note safely to persona.json."""
+        added = self._add_preference(pref)
+        if added:
+            self._save()
+        return added
+
     def set_tone(self, tone: str) -> PersonaState:
         t = (tone or "").strip().lower()
         if t not in VALID_TONES:

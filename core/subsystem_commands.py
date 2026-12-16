@@ -53,6 +53,12 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/chats":         _cmd_chats,
         "/conversations": _cmd_chats,
         "/persona":       _cmd_persona,
+        "/curiosity":     _cmd_curiosity,
+        "/skill":         _cmd_skill,
+        "/skills":        _cmd_skill,
+        "/adaptive":      _cmd_adaptive,
+        "/eval":          _cmd_eval,
+        "/train":         _cmd_train,
         "/privacy":       _cmd_privacy,
         "/report":        _cmd_report,
         "/reports":       _cmd_report,
@@ -1629,5 +1635,152 @@ def _cmd_browser(baxx, rest: str):
         print(f"  Cleared encrypted & local AI profile cookies/session: {ok}")
     else:
         print("Usage: /browser [status|open|login|sync|fetch|vault-login|clear]")
+    print()
+
+
+def _cmd_curiosity(baxx, rest: str):
+    """Toggle or inspect Baxx's gated curiosity engine (/curiosity [on|off|status|clear])."""
+    adp = getattr(baxx, "adaptive", None)
+    if adp is None:
+        print("  Adaptive subsystem is not initialized.")
+        return
+    toks = rest.strip().split()
+    act = toks[0].lower() if toks else "status"
+    print()
+    if act == "on":
+        st = adp.curiosity.set_enabled(True)
+        print(f"  Curiosity enabled (cooldown={st['cooldown_turns']} turns, queued={len(st['queued'])}).")
+    elif act == "off":
+        adp.curiosity.set_enabled(False)
+        print("  Curiosity disabled.")
+    elif act == "clear":
+        adp.curiosity.clear()
+        print("  Cleared queued curiosity questions.")
+    else:
+        st = adp.curiosity.status()
+        print(f"  Enabled: {st['enabled']} | Cooldown: {st['turns_since_last']}/{st['cooldown_turns']} | Queued: {len(st['queued'])} | Answered: {st['answered_count']}")
+        for q in st["queued"][:5]:
+            print(f"   - [{q['topic']}] {q['question']}")
+    print()
+
+
+def _cmd_skill(baxx, rest: str):
+    """Manage learned SKILL.md workflows (/skill [list|save <name> | <triggers> | <instructions>|delete <name>])."""
+    adp = getattr(baxx, "adaptive", None)
+    if adp is None:
+        print("  Adaptive subsystem is not initialized.")
+        return
+    raw = (rest or "").strip()
+    parts = raw.split(maxsplit=1)
+    act = parts[0].lower() if parts else "list"
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    print()
+    if act == "save":
+        segs = [s.strip() for s in arg.split("|", 2)]
+        if len(segs) < 3:
+            print("  Usage: /skill save <name> | <trigger1, trigger2> | <instructions>")
+        else:
+            sk = adp.skills.save_skill(segs[0], triggers=segs[1], instructions=segs[2])
+            print(f"  Saved SKILL.md '{sk['name']}' (triggers: {', '.join(sk['triggers'])})")
+    elif act == "delete":
+        ok = adp.skills.delete_skill(arg)
+        print(f"  Deleted skill '{arg}': {ok}")
+    else:
+        skills = adp.skills.list_skills()
+        if not skills:
+            print("  No learned SKILL.md workflows saved yet.")
+        for sk in skills:
+            print(f"  - {sk['name']} ({', '.join(sk['triggers'])}): {sk['instructions'][:90]}")
+    print()
+
+
+def _cmd_adaptive(baxx, rest: str):
+    """Inspect continuity context, skills, curiosity queue, and curated feedback dataset."""
+    adp = getattr(baxx, "adaptive", None)
+    if adp is None:
+        print("  Adaptive subsystem is not initialized.")
+        return
+    st = adp.status()
+    ds = st["dataset"]
+    print()
+    print("  [Adaptive Continuity & Learning]")
+    print("  Context brief:", st["continuity"]["brief"] or "(empty)")
+    print("  Learned skills:", len(st["skills"]))
+    print("  Curiosity queued/answered:", f"{len(st['curiosity']['queued'])} / {st['curiosity']['answered_count']}")
+    print("  Feedback counts:", ds["feedback_counts"], "| Training pairs:", ds["training_pairs"])
+    print()
+
+
+def _cmd_eval(baxx, rest: str):
+    """Run offline eval regression gate (/eval [--live])."""
+    eg = getattr(baxx, "eval_gate", None)
+    if eg is None:
+        print("  EvalRegressionGate is not initialized.")
+        return
+    check_live = "--live" in (rest or "").lower()
+    res = eg.run(candidate_label="cli", baxx=baxx, check_live_llm=check_live)
+    print()
+    status_lbl = "PASSED" if res["passed"] else "FAILED"
+    print(f"  [Eval Gate: {status_lbl}] {res['passed_count']}/{res['total_count']} (score={res['score']})")
+    for f_item in res.get("failed") or []:
+        print(f"   - FAIL {f_item['name']}: {f_item['detail']}")
+    print()
+
+
+def _cmd_train(baxx, rest: str):
+    """Manage dataset curation, local 1.5B QLoRA, and GGUF LoRA adapters (/train [status|collect|run|adapters|activate <file>|rollback])."""
+    from core.training import detect_training_readiness
+
+    curator = getattr(baxx, "curator", None)
+    lora_mgr = getattr(baxx, "lora_manager", None)
+    adp = getattr(baxx, "adaptive", None)
+    if curator is None or lora_mgr is None:
+        print("  Training subsystem is not initialized.")
+        return
+    toks = (rest or "").strip().split()
+    act = toks[0].lower() if toks else "status"
+    arg = " ".join(toks[1:]).strip() if len(toks) > 1 else ""
+    print()
+    if act == "collect":
+        from core.agents.lessons import DEFAULT_LESSONS_PATH
+        lessons_p = getattr(getattr(baxx, "account_paths", None), "root", None)
+        man = curator.collect_and_export(
+            skills=adp.skills.list_skills() if adp else None,
+            lessons_path=os.environ.get("BAXX_CODING_LESSONS_FILE") or DEFAULT_LESSONS_PATH,
+            chats_dir=getattr(getattr(baxx, "chat_store", None), "chats_dir", None),
+        )
+        print(f"  Curated {man['total_examples']} unique example(s): train={man['train_count']}, val={man['val_count']}")
+        print(f"  7B Colab script: {man['colab_7b_script']}")
+    elif act == "run":
+        man = curator.load_manifest()
+        res = lora_mgr.run_local_1_5b_qlora(
+            man.get("train_file") or curator.train_path,
+            force="--force" in (rest or "").lower(),
+            runtime=getattr(baxx, "runtime", None),
+            baxx=baxx,
+        )
+        print(" ", res)
+    elif act == "adapters":
+        items = lora_mgr.list_adapters()
+        if not items:
+            print(f"  No .gguf LoRA adapters in {lora_mgr.adapters_dir}")
+        for it in items:
+            mark = " [ACTIVE]" if it["active"] else ""
+            print(f"  - {it['name']} ({it['size_mb']} MB){mark}")
+    elif act == "activate":
+        if not arg:
+            print("  Usage: /train activate <adapter.gguf>")
+        else:
+            res = lora_mgr.activate_adapter(arg, runtime=getattr(baxx, "runtime", None), baxx=baxx)
+            print(" ", res)
+    elif act == "rollback":
+        res = lora_mgr.rollback_or_clear(runtime=getattr(baxx, "runtime", None))
+        print("  Active adapter now:", res.get("active_adapter") or "(none)")
+    else:
+        rd = detect_training_readiness()
+        man = curator.load_manifest()
+        print("  Readiness:", rd)
+        print("  Dataset manifest:", man)
+        print("  Active adapter:", lora_mgr.get_active_adapter() or "(none)")
     print()
 
