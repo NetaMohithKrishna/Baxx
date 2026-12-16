@@ -707,6 +707,9 @@ class ParallelCodingWorkerTests(unittest.TestCase):
                     self.assertIn("https://xyz-demo.trycloudflare.com/?token=", buf.getvalue())
                     self.assertTrue(handle_subsystem_command(b, "/ui stop"))
                 self.assertTrue(dummy_proc.terminated)
+                from core.ui.server import _TRYCLOUDFLARE_RE
+                self.assertIsNone(_TRYCLOUDFLARE_RE.search("Post https://api.trycloudflare.com/tunnel"))
+                self.assertIsNotNone(_TRYCLOUDFLARE_RE.search("https://xyz-demo-abc.trycloudflare.com"))
                 b.shutdown()
 
     def test_remote_multi_session_standby_tool_reuse_and_ram_wait(self):

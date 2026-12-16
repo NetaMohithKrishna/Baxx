@@ -33,7 +33,7 @@ STATIC_INSPECTOR = Path(__file__).resolve().parent / "static" / "inspector.html"
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB upload cap
 _REMOTE_COOKIE_NAME = "baxx_remote_session"
 _AI_PROFILE_COOKIE_NAME = "baxx_ai_profile_session"
-_TRYCLOUDFLARE_RE = re.compile(r"https://[A-Za-z0-9-]+\.trycloudflare\.com\b")
+_TRYCLOUDFLARE_RE = re.compile(r"https://(?!api\.|www\.|update\.)[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+\.trycloudflare\.com\b")
 
 _REMOTE_LOGIN_HTML = """<!doctype html>
 <html lang="en">
@@ -1616,6 +1616,7 @@ def start_quick_tunnel(
         bufsize=1,
     )
     found_url: list[str] = []
+    tail_lines: list[str] = []
     done_ev = threading.Event()
 
     def _reader() -> None:
@@ -1623,17 +1624,26 @@ def start_quick_tunnel(
             return
         try:
             for line in proc.stdout:
+                s = line.strip()
+                if s:
+                    tail_lines.append(s)
+                    if len(tail_lines) > 8:
+                        del tail_lines[0]
                 m = _TRYCLOUDFLARE_RE.search(line)
                 if m and not found_url:
                     found_url.append(m.group(0))
                     done_ev.set()
         except Exception:
             pass
+        finally:
+            if proc.poll() is not None and not found_url:
+                done_ev.set()
 
     threading.Thread(target=_reader, daemon=True).start()
     done_ev.wait(timeout=max(1.0, float(wait_seconds)))
     if proc.poll() is not None and not found_url:
-        return None, None, f"cloudflared exited early (rc={proc.returncode})"
+        detail = tail_lines[-1] if tail_lines else f"rc={proc.returncode}"
+        return None, None, f"cloudflared exited early ({detail})"
     if not found_url:
         return proc, None, "tunnel started; URL not emitted within wait window"
     return proc, found_url[0], None
