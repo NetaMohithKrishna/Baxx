@@ -1,0 +1,209 @@
+"""Autonomous coding-task intake and workspace orchestration for Baxx."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def looks_like_coding_task(text: str) -> bool:
+    """Deterministic: does this ask to create/modify code?
+
+    Excludes questions ("what is", "explain"), creative writing,
+    destructive OS commands, fix requests without cloud providers,
+    and anything not referencing a code artifact.
+    """
+    if not text:
+        return False
+    lower = text.lower().strip()
+
+    if lower.endswith("?") or "yes or no" in lower:
+        return False
+    if lower.startswith((
+        "what ", "how ", "why ", "when ", "where ",
+        "who ", "explain ", "tell me about ", "describe ",
+        "can you ", "could you ", "are you able to ",
+        "would you ", "do you ", "remember ", "forget ",
+    )):
+        return False
+
+    if re.search(
+        r"\b(poem|haiku|sonnet|limerick|story|rap|song|lyrics|joke|riddle|"
+        r"dialogue|monologue|tongue\s+twister|essay|email|letter|"
+        r"commit\s+message|metaphor)\b",
+        lower,
+    ):
+        return False
+
+    if re.search(
+        r"\b(delete|remove|rm|wipe|erase|format)\b.*\b(all files|everything|root|system)\b",
+        lower,
+    ) or re.search(r"\brm\s+-rf\b|\bin\s+/\s*$", lower):
+        return False
+
+    is_fix_request = any(w in lower for w in (
+        "fix ", "repair ", "correct ", "debug ", "broken", " bug", "bug ",
+        "not working", "doesn't work", "does not work",
+        "failing test", "test fails",
+    ))
+    if is_fix_request:
+        cloud_ready = bool(
+            os.environ.get("GROQ_API_KEY")
+            or os.environ.get("CEREBRAS_API_KEY")
+        )
+        if not cloud_ready:
+            return False
+
+    has_verb = bool(
+        re.search(
+            r"\b(add|create|write|implement|build|generate|program|develop|produce)\b",
+            lower,
+        )
+        or re.match(r"^code\s+(?:a|an|the|this|my)\b", lower)
+        or re.search(r"\bmake\s+(?:a|an)\b", lower)
+        or re.match(r"^(fix|repair|debug|correct)\b", lower)
+    )
+    if not has_verb:
+        return False
+
+    code_indicators = (
+        ".py", ".js", ".ts", ".jsx", ".tsx",
+        ".go", ".rs", ".java", ".html", ".css",
+        ".sh", ".rb", ".php", ".c", ".cpp", ".h",
+        "function", "method", "class", "script",
+        "endpoint", "route", "module", "api",
+        "python", "javascript", "typescript", "rust",
+        "verilog", "vhdl", "gtk", "pyside", "pygame",
+        "widget", "desktop pet", "tray indicator",
+        "parser", "dashboard", "solver", "algorithm",
+        "decorator", "regex", "makefile", "dockerfile",
+        "systemd", "service file", "http server",
+        "one-liner",
+        "website", "web page", "webpage", "web app",
+        "webapp", "landing page", "portfolio site",
+        "html page", "html file", "frontend",
+        "cli tool", "command line tool", "shell script",
+        "bot", "game", "calculator app", "todo app",
+        "api server", "server that",
+        "notepad", "notepad app", "text editor",
+        "code editor", "editor app",
+        "gui app", "gui application", "desktop app",
+        "desktop application", "tkinter",
+        "pyqt", "pyqt5", "kivy",
+        " app ", "application", "software", "tool that",
+        "utility that", "program that",
+    )
+    if not any(ind in lower for ind in code_indicators):
+        if not (
+            re.search(r"\b(app|application|program|code|package|clone)\b", lower)
+            or re.search(r"\bin\s+(?:c|c\+\+|go|rust|java|python|js|bash)\b", lower)
+        ):
+            return False
+
+    return True
+
+
+def handle_coding_task(baxx: Any, user_input: str) -> None:
+    """Run decomposer -> executor for a coding task.
+
+    Workspace precedence: BAXX_AGENT_WORKSPACE env > ./agent-sandbox > cwd.
+    """
+    mobile_notice = ""
+    low_in = (user_input or "").lower()
+    if re.search(r"\b(android|ios|apk|ipa|play store|android phone|iphone|mobile app)\b", low_in):
+        has_mobile_sdk = any(
+            shutil.which(cmd) is not None
+            for cmd in ("gradle", "adb", "flutter", "xcodebuild")
+        ) or bool(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT"))
+        if not has_mobile_sdk:
+            mobile_notice = (
+                "Warning: No native Android/iOS SDK (gradle, adb, flutter, ANDROID_HOME) "
+                "detected on this machine. Building a standalone Python prototype instead of a compiled APK/IPA."
+            )
+            print(f"[agent] {mobile_notice}")
+
+    from core.agents.agent_executor import AgentExecutor
+    from core.agents.decomposer import TaskDecomposer
+
+    gate = getattr(baxx, "tool_gate", None)
+    if gate is not None:
+        allowed, reason = gate.check("coding_agent", detail=user_input[:80])
+        if not allowed and getattr(gate, "mode", "enforce") == "enforce":
+            print(f"Baxx: Execution blocked: coding_agent ({reason})")
+            return
+
+    workspace = os.environ.get("BAXX_AGENT_WORKSPACE")
+    if not workspace:
+        if os.path.isdir("agent-sandbox"):
+            workspace = "agent-sandbox"
+        else:
+            workspace = os.getcwd()
+
+    ws_resolved = Path(workspace).expanduser().resolve()
+    home_resolved = Path.home().resolve()
+    if ws_resolved in (Path("/"), home_resolved) or str(ws_resolved).startswith(("/etc", "/root", "/usr", "/bin")):
+        print(f"Baxx: Execution blocked: unsafe coding workspace {ws_resolved}")
+        return
+
+    print(f"\n[agent] workspace: {workspace}")
+
+    try:
+        if callable(getattr(baxx.runtime, "is_using_worker_model", None)) and baxx.runtime.is_using_worker_model():
+            baxx.runtime.restore_primary_model()
+        if not baxx.runtime.is_healthy():
+            print("[agent] starting 7B llama-server for task segmentation...")
+            baxx.runtime.start()
+    except Exception as exc:
+        print(f"[agent] warning: llama-server not startable: {exc}")
+
+    print("[agent] decomposing on 7B (with past coding lessons)...")
+    try:
+        todo = TaskDecomposer(
+            report_manager=getattr(baxx, "report_manager", None),
+        ).decompose(user_input)
+    except Exception as exc:
+        print(f"[agent] decomposer failed: {exc}")
+        return
+
+    print(f"[agent] plan: {len(todo.items)} item(s)")
+    for item in todo.items:
+        deps_str = f" deps={item.depends_on}" if getattr(item, "depends_on", None) else ""
+        files_str = f" files={item.files}" if getattr(item, "files", None) else ""
+        print(f"  [{item.id}] ({item.kind.value}{deps_str}{files_str}) {item.description}")
+
+    interactive = (
+        sys.stdin.isatty()
+        and not getattr(baxx, "_in_web_ui", False)
+        and getattr(baxx, "_ui_server", None) is None
+    )
+    print(f"[agent] executing (interactive={interactive})...")
+    try:
+        ex = AgentExecutor(
+            workspace=workspace,
+            interactive=interactive,
+            max_aider_retries=2,
+            max_total_seconds=300,
+            runtime=baxx.runtime,
+            baxx=baxx,
+            report_manager=getattr(baxx, "report_manager", None),
+        )
+        result = ex.run(todo)
+    except Exception as exc:
+        print(f"[agent] executor failed: {exc}")
+        return
+    finally:
+        if callable(getattr(baxx.runtime, "is_using_worker_model", None)) and baxx.runtime.is_using_worker_model():
+            try:
+                baxx.runtime.restore_primary_model()
+            except Exception:
+                pass
+
+    if getattr(result, "report_id", None):
+        print(f"[agent] failure report stashed: {result.report_id} (check `/report show {result.report_id}` or Debug Reports UI)")
+    print()
+    prefix = f"{mobile_notice}\n\n" if mobile_notice else ""
+    print(f"Baxx:\n{prefix}{result.format_human()}")

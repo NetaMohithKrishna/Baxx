@@ -43,7 +43,7 @@ include = ["core*", "tools*"]
 exclude = ["core.*.tests*", "*.tests*"]
 
 [tool.pytest.ini_options]
-testpaths = ["core"]
+testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["*Test*", "*Tests*"]
 python_functions = ["test_*"]

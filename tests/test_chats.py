@@ -289,7 +289,7 @@ class MultiChatTests(unittest.TestCase):
                     baxx_msg = next(m for m in res_sw["chat"]["messages"] if m["who"] == "baxx")
                     self.assertFalse(str(baxx_msg.get("metaText", "")).startswith("Baxx •"))
 
-                    html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+                    html = (Path(__file__).resolve().parent.parent / "core" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
                     self.assertIn("Recent Chats (Max 5)", html)
                     self.assertIn("End Chat &amp; Summarize", html)
                     self.assertIn("Save Takeaway to Memory", html)
@@ -306,7 +306,7 @@ class MultiChatTests(unittest.TestCase):
 
         node = shutil.which("node")
         if node:
-            html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+            html = (Path(__file__).resolve().parent.parent / "core" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
             m_seg = re.search(r"function humanizeMathSegment\(s\) \{[\s\S]*?\n\}", html)
             m_md = re.search(r"function humanizeMathMarkdown\(rawText\) \{[\s\S]*?\n\}", html)
             m_cap = re.search(r"const MAX_INLINE_TABLE_ROWS = \d+;", html)

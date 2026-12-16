@@ -29,4 +29,5 @@ workspace/
 results/
 outputs/
 intent-test/
+tests/
 node_modules/

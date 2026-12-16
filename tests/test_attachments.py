@@ -133,7 +133,7 @@ class AttachmentExportTests(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not available")
-        html = (Path(__file__).resolve().parent / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+        html = (Path(__file__).resolve().parent.parent / "core" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
         m_cap = re.search(r"const MAX_INLINE_TABLE_ROWS = \d+;", html)
         m_tbl = re.search(r"function buildHtmlTable\(headers, rows, opts = \{\}\) \{[\s\S]*?\n\}", html)
         self.assertIsNotNone(m_cap)
