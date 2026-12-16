@@ -683,10 +683,12 @@ class BrowserProfileManager:
 
     @staticmethod
     def _extract_dom_snapshot(page: Any, max_elements: int = 45) -> dict[str, Any]:
-        return page.evaluate(
+        snap = page.evaluate(
             """(limit) => {
               const title = document.title || "";
               const url = window.location.href || "";
+              const mainEl = document.querySelector("main, article") || document.body;
+              const bodyHtml = (mainEl ? mainEl.innerHTML : "") || "";
               const bodyText = (document.body ? document.body.innerText : "") || "";
               const selectors = "a[href], button, input, select, textarea, [role='button']";
               const nodes = Array.from(document.querySelectorAll(selectors));
@@ -710,10 +712,22 @@ class BrowserProfileManager:
                   href,
                 });
               }
-              return { title, url, text: bodyText.slice(0, 4500), refs };
+              return { title, url, text: bodyText.slice(0, 4500), html: bodyHtml.slice(0, 60000), refs };
             }""",
             max_elements,
         )
+        raw_html = str((snap or {}).pop("html", "") or "")
+        plain_txt = str((snap or {}).get("text") or "")
+        if raw_html:
+            try:
+                from core.research.fetcher import html_to_markdown
+                md = html_to_markdown(raw_html)
+                if md and len(md) >= min(40, len(plain_txt)):
+                    snap["markdown"] = md[:5000]
+                    snap["text"] = md[:5000]
+            except Exception:
+                pass
+        return snap
 
     @staticmethod
     def _has_captcha_gate(title: str, text: str) -> bool:
@@ -1089,6 +1103,118 @@ class BrowserProfileManager:
                         "url": pages_out[0]["url"] if pages_out else start_url,
                         "title": pages_out[0]["title"] if pages_out else "",
                         "pages": pages_out,
+                    }
+                finally:
+                    browser.close()
+
+    def run_actions(
+        self,
+        url: str,
+        actions: list[dict[str, Any]],
+        *,
+        allow_local_ports: set[int] | None = None,
+        allow_submit: bool = False,
+        timeout_ms: int = 18000,
+    ) -> dict[str, Any]:
+        """Execute bounded, SSRF-checked Playwright steps (click/fill/select/check; submit gated)."""
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if not (host in ("127.0.0.1", "localhost") and allow_local_ports and port in allow_local_ports):
+            url = validate_public_url(url)
+
+        steps = list(actions or [])[:8]
+        with self._lock:
+            self._require_ready_browser()
+            if self._is_profile_locked():
+                raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
+            from playwright.sync_api import sync_playwright
+            from core.trace_store import emit_trace_step
+
+            emit_trace_step(
+                "browser",
+                "core/browser.py:BrowserProfileManager.run_actions",
+                f"Interactive browser session at {url} ({len(steps)} action(s))",
+                why="Executing explicit multi-step browser actions in isolated profile",
+                details={"url": url, "actions_count": len(steps), "allow_submit": allow_submit},
+            )
+            state_before = self._load_storage_state_from_vault()
+            with sync_playwright() as p:
+                browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
+                try:
+                    ctx_kw = {"storage_state": state_before} if state_before else {}
+                    context = browser.new_context(**ctx_kw)
+                    self._attach_ssrf_guard(context, allow_local_ports=allow_local_ports)
+                    page = context.new_page()
+                    page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+                    with suppress(Exception):
+                        page.wait_for_load_state("networkidle", timeout=3500)
+
+                    executed: list[dict[str, Any]] = []
+                    for step in steps:
+                        if not isinstance(step, dict):
+                            continue
+                        act = str(step.get("action") or "").strip().lower()
+                        if act == "goto":
+                            target_u = str(step.get("url") or "").strip()
+                            tp = urlparse(target_u)
+                            th = (tp.hostname or "").lower()
+                            tport = tp.port or (443 if tp.scheme == "https" else 80)
+                            if not (th in ("127.0.0.1", "localhost") and allow_local_ports and tport in allow_local_ports):
+                                target_u = validate_public_url(target_u)
+                            page.goto(target_u, wait_until="domcontentloaded", timeout=timeout_ms)
+                            executed.append({"action": "goto", "url": target_u})
+                        elif act == "fill":
+                            sel = str(step.get("selector") or "").strip()
+                            lbl = str(step.get("label") or step.get("name") or "").strip()
+                            val = str(step.get("value") or "")
+                            if sel:
+                                page.locator(sel).first.fill(val)
+                            elif lbl:
+                                page.get_by_label(lbl, exact=False).first.fill(val)
+                            executed.append({"action": "fill", "target": sel or lbl})
+                        elif act == "select":
+                            sel = str(step.get("selector") or "").strip()
+                            val = str(step.get("value") or "")
+                            if sel:
+                                page.locator(sel).first.select_option(val)
+                            executed.append({"action": "select", "target": sel})
+                        elif act == "check":
+                            sel = str(step.get("selector") or "").strip()
+                            lbl = str(step.get("label") or "").strip()
+                            if sel:
+                                page.locator(sel).first.check()
+                            elif lbl:
+                                page.get_by_label(lbl, exact=False).first.check()
+                            executed.append({"action": "check", "target": sel or lbl})
+                        elif act in ("click", "submit"):
+                            sel = str(step.get("selector") or "").strip()
+                            txt = str(step.get("text") or step.get("label") or "").strip()
+                            is_submit_target = act == "submit" or "submit" in (sel + " " + txt).lower()
+                            if is_submit_target and not allow_submit:
+                                raise PermissionError("Form submission blocked unless allow_submit=True via ToolGate.")
+                            if sel:
+                                page.locator(sel).first.click(timeout=timeout_ms)
+                            elif txt:
+                                page.get_by_text(txt, exact=False).first.click(timeout=timeout_ms)
+                            with suppress(Exception):
+                                page.wait_for_load_state("networkidle", timeout=3000)
+                            executed.append({"action": act, "target": sel or txt})
+
+                    snap = self._extract_dom_snapshot(page, max_elements=50)
+                    captcha = self._has_captcha_gate(snap.get("title", ""), snap.get("text", ""))
+                    if not captcha and self.secret_vault is not None and self.secret_vault.is_unlocked():
+                        with suppress(Exception):
+                            self._save_storage_state_to_vault(context.storage_state())
+                    return {
+                        "ok": not captcha,
+                        "captcha_blocked": captcha,
+                        "url": snap.get("url", url),
+                        "title": snap.get("title", ""),
+                        "text": snap.get("text", ""),
+                        "markdown": snap.get("markdown", snap.get("text", "")),
+                        "refs": snap.get("refs") or [],
+                        "steps_executed": executed,
                     }
                 finally:
                     browser.close()

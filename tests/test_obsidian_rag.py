@@ -94,3 +94,51 @@ def test_baxx_commands_obsidian_and_rag(capsys):
     b.handle("/rag status")
     captured = capsys.readouterr().out
     assert "LOCAL RAG & DATABASE" in captured
+
+
+def test_local_rag_hybrid_fts5_and_upload_extract():
+    import io
+    import zipfile
+    from tools.rag import extract_text_from_upload
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        db_path = Path(tmpdir) / "hybrid_rag.db"
+        rag = LocalRAG(db_path=db_path)
+
+        rag.index_text(
+            "General embedded software architecture guidelines and hardware design notes.",
+            source="general.md",
+            title="General Hardware",
+        )
+        rag.index_text(
+            "Use GPIO14 with SPI_CS_ERR_09 disabled and SQLITE_LIMIT_CTES=64 when configuring ESP32-S3 telemetry.",
+            source="errata.md",
+            title="ESP32-S3 Errata",
+        )
+
+        # Exact identifier & symbol retrieval should rank errata.md #1 via FTS5 + RRF blend
+        hits = rag.query("SPI_CS_ERR_09 GPIO14 SQLITE_LIMIT_CTES", top_k=2)
+        assert hits
+        assert hits[0]["source"] == "errata.md"
+        assert "SQLITE_LIMIT_CTES" in hits[0]["content"]
+
+        # HTML upload extraction converts to clean Markdown
+        html_txt = extract_text_from_upload(
+            "guide.html",
+            b"<html><body><nav>Skip</nav><h1>Board Guide</h1><p>Pin GPIO14 active.</p></body></html>",
+        )
+        assert "# Board Guide" in html_txt
+        assert "Pin GPIO14 active." in html_txt
+        assert "Skip" not in html_txt
+
+        # OOXML .docx upload extraction works with zero third-party deps
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body><w:p><w:r><w:t>Hello from DOCX upload</w:t></w:r></w:p></w:body></w:document>',
+            )
+        docx_txt = extract_text_from_upload("spec.docx", buf.getvalue())
+        assert "Hello from DOCX upload" in docx_txt

@@ -8,6 +8,79 @@ from pathlib import Path
 from typing import Any
 
 
+def extract_json_object(raw: str) -> dict[str, Any] | None:
+    """Extract the first valid JSON dict from raw LLM output (supports markdown fences)."""
+    txt = str(raw or "").strip()
+    if not txt:
+        return None
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", txt, flags=re.IGNORECASE | re.DOTALL)
+    if fence:
+        try:
+            obj = _json.loads(fence.group(1))
+            if isinstance(obj, dict):
+                return obj
+        except _json.JSONDecodeError:
+            pass
+    start = txt.find("{")
+    end = txt.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        obj = _json.loads(txt[start : end + 1])
+        return obj if isinstance(obj, dict) else None
+    except _json.JSONDecodeError:
+        return None
+
+
+def validate_tool_arguments(
+    input_schema: dict[str, Any] | None,
+    arguments: dict[str, Any] | None,
+) -> tuple[bool, dict[str, Any], str]:
+    """Validate and coerce tool call arguments against an MCP JSON schema."""
+    args = {k: v for k, v in (arguments or {}).items() if v is not None and v != ""}
+    schema = input_schema if isinstance(input_schema, dict) else {}
+    props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+    required = [str(r) for r in (schema.get("required") or []) if str(r).strip()]
+
+    for req_key in required:
+        if req_key not in args:
+            return False, {}, f"Missing required argument '{req_key}'."
+
+    if not props:
+        return True, args, ""
+
+    cleaned: dict[str, Any] = {}
+    for k, v in args.items():
+        if k not in props:
+            if schema.get("additionalProperties", True) is False:
+                continue
+            cleaned[k] = v
+            continue
+        pspec = props.get(k) if isinstance(props.get(k), dict) else {}
+        expected = pspec.get("type")
+        if expected == "integer" and isinstance(v, str) and re.fullmatch(r"-?\d+", v.strip()):
+            cleaned[k] = int(v.strip())
+        elif expected == "number" and isinstance(v, str):
+            try:
+                cleaned[k] = float(v.strip())
+            except ValueError:
+                return False, {}, f"Argument '{k}' must be a number."
+        elif expected == "boolean" and isinstance(v, str):
+            low = v.strip().lower()
+            if low in ("true", "1", "yes"):
+                cleaned[k] = True
+            elif low in ("false", "0", "no"):
+                cleaned[k] = False
+            else:
+                return False, {}, f"Argument '{k}' must be a boolean."
+        elif expected == "string" and not isinstance(v, str):
+            cleaned[k] = str(v)
+        else:
+            cleaned[k] = v
+
+    return True, cleaned, ""
+
+
 def try_explicit_mcp(baxx: Any, user_input: str) -> tuple[bool, str, str]:
     """Handle explicit 'use mcp <server> <tool> [json]' or 'call mcp ...' prompts."""
     mgr = getattr(baxx, "mcp_manager", None)
@@ -330,31 +403,65 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
     if not raw or raw.upper().startswith("NONE") or "{" not in raw:
         return False, "", ""
 
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if end <= start:
-        return False, "", ""
-    try:
-        call_obj = _json.loads(raw[start : end + 1])
-    except _json.JSONDecodeError:
+    def _parse_and_validate(text_out: str) -> tuple[str, str, dict[str, Any], str]:
+        call_obj = extract_json_object(text_out)
+        if not isinstance(call_obj, dict):
+            return "", "", {}, "Response did not contain a valid JSON object."
+        s_name = str(call_obj.get("server") or "").strip()
+        t_name = str(call_obj.get("tool") or "").strip()
+        r_args = call_obj.get("arguments")
+        if r_args is None:
+            r_args = {}
+        if not s_name or not t_name or not isinstance(r_args, dict):
+            return "", "", {}, "JSON must contain 'server', 'tool', and object 'arguments'."
+        spec = mgr.resolve_tool(f"{s_name}:{t_name}")
+        if spec is None:
+            return "", "", {}, f"Unknown MCP tool '{s_name}:{t_name}'."
+        v_ok, clean_args, v_err = validate_tool_arguments(getattr(spec, "input_schema", None), r_args)
+        if not v_ok:
+            return "", "", {}, v_err
+        return s_name, t_name, clean_args, ""
+
+    server_name, tool_name, arguments, val_err = _parse_and_validate(raw)
+    if val_err:
+        try:
+            repair_prompt = (
+                f"{selector_prompt}\n\n"
+                f"Previous selection failed JSON schema validation: {val_err}\n"
+                "Reply ONLY with corrected single-line JSON or NONE."
+            )
+            repaired = baxx.llm.generate(
+                repair_prompt,
+                telemetry_request=telemetry_request,
+                max_tokens=160,
+                temperature=0.0,
+            ).strip()
+            if repaired and not repaired.upper().startswith("NONE") and "{" in repaired:
+                server_name, tool_name, arguments, val_err = _parse_and_validate(repaired)
+        except Exception:
+            pass
+
+    if val_err or not server_name or not tool_name:
         return False, "", ""
 
-    if not isinstance(call_obj, dict):
-        return False, "", ""
-    server_name = str(call_obj.get("server") or "").strip()
-    tool_name = str(call_obj.get("tool") or "").strip()
-    raw_args = call_obj.get("arguments") or {}
-    if not server_name or not tool_name or not isinstance(raw_args, dict):
-        return False, "", ""
-    arguments = {k: v for k, v in raw_args.items() if v is not None and v != ""}
     if server_name == "ascii_art" and not re.search(
         r"\b(?:ascii|figlet|banner|text\s+art|word\s+art|ascii\s+art|"
         r"feeling|feelings|mood|emotion|express\s+yourself|vibe|draw)\b",
         lowered_q,
     ):
         return False, "", ""
-    if mgr.resolve_tool(f"{server_name}:{tool_name}") is None:
-        return False, "", ""
+
+    try:
+        from core.trace_store import emit_trace_step
+        emit_trace_step(
+            "mcp_select",
+            "core/mcp/intent_router.py:try_mcp_tool_call",
+            f"Schema-validated MCP tool selection: {server_name}:{tool_name}",
+            why="JSON tool call passed schema & argument validation",
+            details={"server": server_name, "tool": tool_name, "arg_keys": sorted(arguments.keys())},
+        )
+    except Exception:
+        pass
 
     if telemetry_request is not None:
         count = getattr(telemetry_request, "_mcp_calls", 0)

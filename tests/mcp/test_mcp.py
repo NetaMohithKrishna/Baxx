@@ -488,6 +488,26 @@ for line in sys.stdin:
                 github_mcp.tool_get_file_content({"owner": "octocat", "repo": "Hello-World", "path": "../../etc/passwd"}, opener=op)
             self.assertIn("[REDACTED_GITHUB_TOKEN]", github_mcp._redact_token("bad token ghp_secret12345"))
 
+    def test_structured_tool_schema_validation_and_repair_retry(self):
+        from core.mcp.intent_router import extract_json_object, validate_tool_arguments
+
+        obj = extract_json_object('Sure! ```json\n{"server": "demo", "tool": "add_numbers", "arguments": {"a": "3", "b": 4}}\n```')
+        self.assertEqual(obj["tool"], "add_numbers")
+
+        schema = {
+            "type": "object",
+            "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+            "required": ["a", "b"],
+            "additionalProperties": False,
+        }
+        ok_bad, _, err_bad = validate_tool_arguments(schema, {"a": "3"})
+        self.assertFalse(ok_bad)
+        self.assertIn("b", err_bad)
+
+        ok_good, coerced, err_good = validate_tool_arguments(schema, {"a": "3", "b": "4", "extra": 99})
+        self.assertTrue(ok_good, err_good)
+        self.assertEqual(coerced, {"a": 3, "b": 4})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,11 +8,15 @@ Zero external network calls; 100% private.
 from __future__ import annotations
 
 import array
+import io
 import math
 import os
+import re
 import sqlite3
 import threading
 import time
+import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -34,6 +38,45 @@ def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
     if norm_a <= 0.0 or norm_b <= 0.0:
         return 0.0
     return dot / (math.sqrt(norm_a) * math.sqrt(norm_b))
+
+
+def extract_text_from_upload(filename: str, raw_bytes: bytes) -> str:
+    """Extract readable text from uploaded TXT, MD, code, CSV, HTML, DOCX, or PDF bytes."""
+    ext = Path(filename or "upload.txt").suffix.lower()
+    if ext in (".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".py", ".js", ".ts", ".log", ".yaml", ".yml", ".toml", ".ini", ".sh"):
+        return raw_bytes.decode("utf-8", errors="replace")
+    if ext in (".html", ".htm", ".xhtml"):
+        from core.research.fetcher import html_to_markdown
+        return html_to_markdown(raw_bytes.decode("utf-8", errors="replace"))
+    if ext == ".docx":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                xml_bytes = zf.read("word/document.xml")
+            root = ET.fromstring(xml_bytes)
+            paras: list[str] = []
+            for p_el in root.iter():
+                if p_el.tag.endswith("}p"):
+                    runs = [t_el.text for t_el in p_el.iter() if t_el.tag.endswith("}t") and t_el.text]
+                    line = "".join(runs).strip()
+                    if line:
+                        paras.append(line)
+            return "\n".join(paras)
+        except Exception as exc:
+            raise ValueError(f"Could not parse DOCX file: {exc}") from exc
+    if ext == ".pdf":
+        try:
+            import pypdf  # type: ignore
+        except ImportError as exc:
+            raise ValueError("PDF upload requires 'pypdf' in the active Python environment.") from exc
+        try:
+            reader = pypdf.PdfReader(io.BytesIO(raw_bytes))
+            pages = [(pg.extract_text() or "").strip() for pg in reader.pages]
+            return "\n\n".join(p for p in pages if p)
+        except Exception as exc:
+            raise ValueError(f"Could not parse PDF file: {exc}") from exc
+    if b"\x00" in raw_bytes[:4096]:
+        raise ValueError(f"Unsupported binary file type: {ext or 'unknown'}")
+    return raw_bytes.decode("utf-8", errors="replace")
 
 
 class LocalRAG:
@@ -86,6 +129,31 @@ class LocalRAG:
                     FOREIGN KEY(doc_id) REFERENCES documents(id) ON DELETE CASCADE
                 );
             """)
+            self._has_fts5 = False
+            try:
+                conn.execute("""
+                    CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts
+                    USING fts5(chunk_id UNINDEXED, doc_id UNINDEXED, title, content, tokenize='unicode61');
+                """)
+                self._has_fts5 = True
+                # Migrate any pre-existing chunks into chunks_fts automatically
+                missing = conn.execute(
+                    """
+                    SELECT c.id, c.doc_id, COALESCE(d.title, ''), c.content
+                    FROM chunks c
+                    JOIN documents d ON c.doc_id = d.id
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM chunks_fts f WHERE CAST(f.chunk_id AS INTEGER) = c.id
+                    )
+                    """
+                ).fetchall()
+                if missing:
+                    conn.executemany(
+                        "INSERT INTO chunks_fts (chunk_id, doc_id, title, content) VALUES (?, ?, ?, ?)",
+                        missing,
+                    )
+            except sqlite3.OperationalError:
+                self._has_fts5 = False
             conn.commit()
         # Ensure 0600 permissions
         try:
@@ -122,7 +190,11 @@ class LocalRAG:
         embeddings = self._embed(chunks)
 
         with sqlite3.connect(self.db_path) as conn:
-            # Delete old doc if re-indexing
+            # Delete old doc + FTS entries if re-indexing
+            old_ids = [r[0] for r in conn.execute("SELECT id FROM documents WHERE source = ?", (source,)).fetchall()]
+            if old_ids and getattr(self, "_has_fts5", False):
+                for oid in old_ids:
+                    conn.execute("DELETE FROM chunks_fts WHERE CAST(doc_id AS INTEGER) = ?", (oid,))
             conn.execute("DELETE FROM documents WHERE source = ?", (source,))
             cursor = conn.cursor()
             cursor.execute(
@@ -130,6 +202,7 @@ class LocalRAG:
                 (source, title or source, len(clean_text), time.time()),
             )
             doc_id = cursor.lastrowid
+            doc_title = title or source
 
             for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
                 emb_blob = array.array("f", emb).tobytes()
@@ -137,6 +210,12 @@ class LocalRAG:
                     "INSERT INTO chunks (doc_id, chunk_index, content, embedding) VALUES (?, ?, ?, ?)",
                     (doc_id, idx, chunk, emb_blob),
                 )
+                chunk_row_id = cursor.lastrowid
+                if getattr(self, "_has_fts5", False):
+                    cursor.execute(
+                        "INSERT INTO chunks_fts (chunk_id, doc_id, title, content) VALUES (?, ?, ?, ?)",
+                        (chunk_row_id, doc_id, doc_title, chunk),
+                    )
             conn.commit()
         return len(chunks)
 
@@ -182,16 +261,50 @@ class LocalRAG:
         return {"indexed_files": indexed, "total_chunks": total_chunks}
 
     def query(self, query_text: str, top_k: int = 3, source_prefix: str | None = None) -> list[dict]:
-        """Perform semantic vector retrieval over indexed chunks (optionally scoped by source prefix)."""
+        """Perform hybrid (SQLite FTS5 BM25 + semantic MiniLM vector RRF) retrieval over indexed chunks."""
         q = query_text.strip()
         if not q:
             return []
 
         q_emb = self._embed([q])[0]
+        q_tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9_.-]{2,}", q)]
 
-        results = []
+        results: list[dict] = []
+        fts_ranks: dict[int, int] = {}
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
+            if getattr(self, "_has_fts5", False) and q_tokens:
+                fts_terms = [f'"{tok.replace(chr(34), "")}"' for tok in dict.fromkeys(q_tokens[:10])]
+                fts_query = " OR ".join(fts_terms)
+                try:
+                    if source_prefix:
+                        fts_rows = cursor.execute(
+                            """
+                            SELECT CAST(f.chunk_id AS INTEGER)
+                            FROM chunks_fts f
+                            JOIN documents d ON CAST(f.doc_id AS INTEGER) = d.id
+                            WHERE chunks_fts MATCH ? AND d.source LIKE ?
+                            ORDER BY bm25(chunks_fts)
+                            LIMIT ?
+                            """,
+                            (fts_query, f"{source_prefix}%", max(20, top_k * 5)),
+                        ).fetchall()
+                    else:
+                        fts_rows = cursor.execute(
+                            """
+                            SELECT CAST(f.chunk_id AS INTEGER)
+                            FROM chunks_fts f
+                            WHERE chunks_fts MATCH ?
+                            ORDER BY bm25(chunks_fts)
+                            LIMIT ?
+                            """,
+                            (fts_query, max(20, top_k * 5)),
+                        ).fetchall()
+                    for r_idx, (cid,) in enumerate(fts_rows, start=1):
+                        fts_ranks[int(cid)] = r_idx
+                except sqlite3.OperationalError:
+                    fts_ranks = {}
+
             if source_prefix:
                 cursor.execute(
                     """
@@ -210,19 +323,40 @@ class LocalRAG:
                 """)
             rows = cursor.fetchall()
 
+            vec_items: list[tuple[int, str, float, str, str]] = []
             for chunk_id, content, emb_blob, source, title in rows:
                 if not emb_blob:
                     continue
                 emb_arr = array.array("f")
                 emb_arr.frombytes(emb_blob)
-                score = _cosine_similarity(q_emb, emb_arr.tolist())
-                results.append({
-                    "chunk_id": chunk_id,
-                    "content": content,
-                    "score": round(score, 4),
-                    "source": source,
-                    "title": title,
-                })
+                cos_score = max(0.0, _cosine_similarity(q_emb, emb_arr.tolist()))
+                vec_items.append((int(chunk_id), content, cos_score, source, title))
+
+        vec_items.sort(key=lambda x: x[2], reverse=True)
+        vec_ranks = {cid: idx for idx, (cid, _, _, _, _) in enumerate(vec_items, start=1)}
+
+        q_low = q.lower()
+        for cid, content, cos_score, source, title in vec_items:
+            v_rank = vec_ranks.get(cid, 999)
+            f_rank = fts_ranks.get(cid)
+            # Hybrid RRF blend normalized into [0, 1] alongside cosine similarity & exact identifier match
+            rrf_vec = 1.0 / (40.0 + v_rank)
+            rrf_fts = (1.0 / (40.0 + f_rank)) if f_rank is not None else 0.0
+            rrf_norm = (rrf_vec + rrf_fts) / (2.0 / 41.0)
+            hay_low = (str(title or "") + " " + content).lower()
+            exact_hits = sum(1 for tok in set(q_tokens) if len(tok) >= 3 and tok in hay_low)
+            lex_ratio = (exact_hits / max(1, len(set(q_tokens)))) if q_tokens else 0.0
+            exact_phrase_bonus = 0.08 if (len(q_low) >= 4 and q_low in hay_low) else 0.0
+            blended = min(1.0, 0.55 * cos_score + 0.30 * rrf_norm + 0.15 * lex_ratio + exact_phrase_bonus)
+            results.append({
+                "chunk_id": cid,
+                "content": content,
+                "score": round(blended, 4),
+                "semantic_score": round(cos_score, 4),
+                "lexical_rank": f_rank,
+                "source": source,
+                "title": title,
+            })
 
         results.sort(key=lambda x: x["score"], reverse=True)
         return results[:top_k]
@@ -273,6 +407,8 @@ class LocalRAG:
             if not rows:
                 return False
             for (doc_id,) in rows:
+                if getattr(self, "_has_fts5", False):
+                    conn.execute("DELETE FROM chunks_fts WHERE CAST(doc_id AS INTEGER) = ?", (doc_id,))
                 conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
                 conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
             conn.commit()

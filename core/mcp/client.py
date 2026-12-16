@@ -12,6 +12,7 @@ import os
 import queue
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -134,13 +135,30 @@ class _BaseMCPClient:
         return tools
 
     def call_tool(self, tool_name: str, arguments: dict[str, Any] | None = None) -> MCPCallResult:
+        from core.trace_store import emit_trace_step
         self.initialize()
+        arg_keys = sorted(str(k) for k in (arguments or {}).keys())
+        t0 = time.monotonic()
+        emit_trace_step(
+            "mcp",
+            f"core/mcp/client.py:{self.config.name}.{tool_name}",
+            f"Calling MCP tool {self.config.name}:{tool_name}",
+            why="Executing sandboxed MCP tool invocation",
+            details={"server": self.config.name, "tool": tool_name, "arg_keys": arg_keys},
+        )
         try:
             res = self._send_request(
                 "tools/call",
                 {"name": tool_name, "arguments": dict(arguments or {})},
             )
         except MCPError as exc:
+            emit_trace_step(
+                "mcp",
+                f"core/mcp/client.py:{self.config.name}.{tool_name}",
+                f"MCP tool {self.config.name}:{tool_name} failed",
+                why=str(exc)[:180],
+                details={"server": self.config.name, "tool": tool_name, "ms": round((time.monotonic() - t0) * 1000.0, 1)},
+            )
             return MCPCallResult(
                 ok=False,
                 server_name=self.config.name,
@@ -153,6 +171,14 @@ class _BaseMCPClient:
         text, raw_blocks = _extract_text_blocks((res or {}).get("content"))
         if not text and isinstance(res, dict) and "structuredContent" in res:
             text = json.dumps(res["structuredContent"], ensure_ascii=False)
+
+        emit_trace_step(
+            "mcp",
+            f"core/mcp/client.py:{self.config.name}.{tool_name}",
+            f"MCP tool {self.config.name}:{tool_name} {'error' if is_err else 'ok'} ({len(text)} chars)",
+            why="Completed sandboxed MCP call",
+            details={"server": self.config.name, "tool": tool_name, "ok": not is_err, "ms": round((time.monotonic() - t0) * 1000.0, 1)},
+        )
 
         return MCPCallResult(
             ok=not is_err,

@@ -22,6 +22,200 @@ class FetchedPage:
     raw_html: str = ""
 
 
+class _HTMLMarkdownExtractor(HTMLParser):
+    """Stdlib HTML-to-Markdown converter pruning boilerplate tags and preserving structure."""
+
+    SKIP_TAGS = {
+        "script", "style", "noscript", "svg", "canvas", "template",
+        "nav", "footer", "aside",
+    }
+    HEADINGS = {"h1": "#", "h2": "##", "h3": "###", "h4": "####", "h5": "#####", "h6": "######"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = []
+        self.title_parts: list[str] = []
+        self.skip_depth = 0
+        self.in_title = False
+        self.in_pre = False
+        self.in_code = False
+        self.link_href = ""
+        self.link_buf: list[str] = []
+        self.in_link = False
+        self.in_table = False
+        self.table_rows: list[tuple[list[str], bool]] = []
+        self.cur_row: list[str] = []
+        self.cur_row_is_header = False
+        self.in_cell = False
+        self.cell_buf: list[str] = []
+        self.list_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        tag = tag.lower()
+        attr_map = {str(k).lower(): str(v or "") for k, v in (attrs or [])}
+
+        if tag in self.SKIP_TAGS:
+            self.skip_depth += 1
+            return
+        if tag == "title":
+            self.in_title = True
+            return
+        if self.skip_depth > 0:
+            return
+
+        if tag in self.HEADINGS:
+            self.out.append(f"\n\n{self.HEADINGS[tag]} ")
+        elif tag in ("p", "div", "section", "article", "main", "header", "blockquote"):
+            self.out.append("\n\n" if tag in ("p", "blockquote") else "\n")
+            if tag == "blockquote":
+                self.out.append("> ")
+        elif tag == "br":
+            self.out.append("\n")
+        elif tag == "hr":
+            self.out.append("\n\n---\n\n")
+        elif tag in ("ul", "ol"):
+            self.list_depth += 1
+            self.out.append("\n")
+        elif tag == "li":
+            indent = "  " * max(0, self.list_depth - 1)
+            self.out.append(f"\n{indent}- ")
+        elif tag == "pre":
+            self.in_pre = True
+            self.out.append("\n\n```\n")
+        elif tag == "code" and not self.in_pre:
+            self.in_code = True
+            self.out.append("`")
+        elif tag in ("strong", "b"):
+            self.out.append("**")
+        elif tag == "a":
+            href = attr_map.get("href", "").strip()
+            if href and not href.startswith(("javascript:", "#")):
+                self.in_link = True
+                self.link_href = href
+                self.link_buf = []
+        elif tag == "table":
+            self.in_table = True
+            self.table_rows = []
+        elif tag == "tr" and self.in_table:
+            self.cur_row = []
+            self.cur_row_is_header = False
+        elif tag in ("th", "td") and self.in_table:
+            self.in_cell = True
+            self.cell_buf = []
+            if tag == "th":
+                self.cur_row_is_header = True
+
+    def handle_endtag(self, tag):
+        tag = tag.lower()
+        if tag in self.SKIP_TAGS:
+            if self.skip_depth:
+                self.skip_depth -= 1
+            return
+        if tag == "title":
+            self.in_title = False
+            return
+        if self.skip_depth > 0:
+            return
+
+        if tag in self.HEADINGS or tag in ("p", "blockquote"):
+            self.out.append("\n\n")
+        elif tag in ("div", "section", "article", "main", "header", "li"):
+            self.out.append("\n")
+        elif tag in ("ul", "ol"):
+            self.list_depth = max(0, self.list_depth - 1)
+            self.out.append("\n")
+        elif tag == "pre":
+            if self.in_pre:
+                self.out.append("\n```\n\n")
+                self.in_pre = False
+        elif tag == "code" and not self.in_pre:
+            if self.in_code:
+                self.out.append("`")
+                self.in_code = False
+        elif tag in ("strong", "b"):
+            self.out.append("**")
+        elif tag == "a" and self.in_link:
+            lbl = " ".join("".join(self.link_buf).split()).strip()
+            if lbl and self.link_href:
+                snippet = f"[{lbl}]({self.link_href})"
+            else:
+                snippet = lbl
+            self.in_link = False
+            self.link_href = ""
+            self.link_buf = []
+            if self.in_cell:
+                self.cell_buf.append(snippet)
+            else:
+                self.out.append(snippet)
+        elif tag in ("th", "td") and self.in_table and self.in_cell:
+            cell_txt = " ".join("".join(self.cell_buf).split()).replace("|", "\\|").strip()
+            self.cur_row.append(cell_txt)
+            self.in_cell = False
+            self.cell_buf = []
+        elif tag == "tr" and self.in_table:
+            if self.cur_row:
+                self.table_rows.append((self.cur_row, self.cur_row_is_header))
+            self.cur_row = []
+        elif tag == "table" and self.in_table:
+            self.in_table = False
+            if self.table_rows:
+                cols = max(len(r) for r, _ in self.table_rows)
+                lines: list[str] = []
+                for idx, (row, is_hdr) in enumerate(self.table_rows):
+                    padded = row + [""] * (cols - len(row))
+                    lines.append("| " + " | ".join(padded) + " |")
+                    if idx == 0 or is_hdr and idx == 0:
+                        lines.append("| " + " | ".join(["---"] * cols) + " |")
+                self.out.append("\n\n" + "\n".join(lines) + "\n\n")
+            self.table_rows = []
+
+    def handle_data(self, data):
+        if self.in_title:
+            cleaned = data.strip()
+            if cleaned:
+                self.title_parts.append(cleaned)
+            return
+        if self.skip_depth:
+            return
+        txt = data if self.in_pre else re.sub(r"\s+", " ", data)
+        if not txt or (not self.in_pre and not txt.strip()):
+            return
+        if self.in_link:
+            self.link_buf.append(txt)
+        elif self.in_cell:
+            self.cell_buf.append(txt)
+        else:
+            self.out.append(txt)
+
+
+def extract_html_markdown(raw_html: str) -> tuple[str, str]:
+    """Convert raw HTML into (title, clean_markdown)."""
+    if not raw_html or not raw_html.strip():
+        return "", ""
+    parser = _HTMLMarkdownExtractor()
+    parser.feed(raw_html)
+    parser.close()
+    md = "".join(parser.out)
+    md = re.sub(r"[ \t]+\n", "\n", md)
+    md = re.sub(r"\n{3,}", "\n\n", md).strip()
+    title = " ".join(" ".join(parser.title_parts).split()).strip()
+    if not md:
+        # Fallback if entire page sat inside <nav>/<footer> tags
+        fb = _HTMLTextExtractor()
+        fb.feed(raw_html)
+        fb.close()
+        md = PageFetcher._clean_text("\n".join(fb.parts))
+        if not title:
+            title = PageFetcher._clean_text(" ".join(fb.title_parts))
+    return title, md
+
+
+def html_to_markdown(raw_html: str) -> str:
+    """Return structured Markdown extracted from raw HTML."""
+    _, md = extract_html_markdown(raw_html)
+    return md
+
+
 class _HTMLTextExtractor(HTMLParser):
     SKIP_TAGS = {
         "script",
@@ -231,17 +425,7 @@ class PageFetcher:
             )
 
         html = raw_body
-        parser = _HTMLTextExtractor()
-        parser.feed(html)
-        parser.close()
-
-        text = self._clean_text(
-            "\n".join(parser.parts)
-        )
-
-        title = self._clean_text(
-            " ".join(parser.title_parts)
-        )
+        title, text = extract_html_markdown(html)
 
         return FetchedPage(
             url=final_url,
