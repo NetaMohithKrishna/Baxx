@@ -217,6 +217,19 @@ def _default_builtin_apis() -> dict[str, WebAPISpec]:
             kind="search",
             description="Neural web search & page text API (uses SecretVault `exa` or EXA_API_KEY).",
         ),
+        WebAPISpec(
+            name="searxng",
+            display_name="SearXNG Local Meta-Search (Optional)",
+            base_url=(os.environ.get("BAXX_SEARXNG_URL") or "http://127.0.0.1:8888").strip(),
+            allowed_hosts=["127.0.0.1", "localhost"],
+            auth_type="none",
+            rpm=60,
+            rpd=5000,
+            enabled=bool(os.environ.get("BAXX_SEARXNG_URL", "").strip()),
+            free_builtin=False,
+            kind="search",
+            description="Local/self-hosted SearXNG JSON meta-search API (set BAXX_SEARXNG_URL or enable custom endpoint).",
+        ),
     )
     return {p.name: p for p in presets}
 
@@ -705,6 +718,31 @@ class WebAPIManager:
         out: list[dict[str, str]] = []
         out.extend(self._query_finance_if_relevant(q))
 
+        sx_spec = self.get_api("searxng")
+        sx_env_url = os.environ.get("BAXX_SEARXNG_URL", "").strip()
+        if sx_spec is not None and (sx_spec.enabled or sx_env_url):
+            try:
+                sx_base = (sx_env_url or sx_spec.base_url or "http://127.0.0.1:8888").rstrip("/")
+                parsed_sx = urlparse(sx_base)
+                sx_host = (parsed_sx.hostname or "").lower()
+                if parsed_sx.scheme in ("http", "https") and sx_host in ("127.0.0.1", "localhost"):
+                    from urllib.request import urlopen as _urlopen
+                    sx_url = f"{sx_base}/search?q={quote(q)}&format=json"
+                    with _urlopen(Request(sx_url, headers={"User-Agent": "Baxx-SearXNG/4.0"}), timeout=4.0) as resp:
+                        sx_data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    for row in (sx_data.get("results") or []):
+                        if not isinstance(row, dict):
+                            continue
+                        u = str(row.get("url") or "").strip()
+                        t = str(row.get("title") or "").strip()
+                        b = str(row.get("content") or row.get("snippet") or "").strip()
+                        if t and u:
+                            out.append({"title": t, "href": u, "body": b[:600], "source": "searxng_api"})
+                    if len(out) >= max_results:
+                        return out[:max_results]
+            except Exception:
+                pass
+
         for api_name in ("brave_search", "tavily", "serper", "exa"):
             spec = self.get_api(api_name)
             if spec is None or not spec.enabled:
@@ -731,7 +769,7 @@ class WebAPIManager:
                 continue
 
         # Also query any custom user-registered search/research APIs
-        builtin_handled = {"brave_search", "tavily", "serper", "exa", "finnhub", "github", "wikipedia", "duckduckgo", "open_meteo", "arxiv"}
+        builtin_handled = {"brave_search", "tavily", "serper", "exa", "searxng", "finnhub", "github", "wikipedia", "duckduckgo", "open_meteo", "arxiv"}
         for spec in sorted(self._apis.values(), key=lambda x: x.name):
             if spec.name in builtin_handled or spec.free_builtin or not spec.enabled:
                 continue

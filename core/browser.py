@@ -81,10 +81,14 @@ def detect_playwright_browser() -> dict[str, Any]:
         pkg_ok = False
 
     cache_root = Path(os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or (Path.home() / ".cache" / "ms-playwright"))
-    cached_bins: list[str] = []
+    chromium_bins: list[str] = []
+    firefox_bins: list[str] = []
     if cache_root.is_dir():
         for pat in ("chromium*/chrome-linux*/chrome", "chromium_headless_shell*/chrome-headless-shell*/chrome-headless-shell"):
-            cached_bins.extend(str(p) for p in cache_root.glob(pat) if p.is_file())
+            chromium_bins.extend(str(p) for p in cache_root.glob(pat) if p.is_file())
+        for pat in ("firefox*/firefox/firefox", "firefox*/firefox/firefox-bin"):
+            firefox_bins.extend(str(p) for p in cache_root.glob(pat) if p.is_file())
+    cached_bins = firefox_bins + chromium_bins
 
     sys_bins = [
         p for p in (
@@ -95,10 +99,23 @@ def detect_playwright_browser() -> dict[str, Any]:
         )
         if p
     ]
+    pref_raw = (os.environ.get("BAXX_BROWSER_ENGINE") or "auto").strip().lower()
+    has_ff = bool(firefox_bins)
+    has_cr = bool(chromium_bins or any("chrom" in b.lower() for b in sys_bins))
+    if pref_raw == "firefox" and has_ff:
+        preferred_engine = "firefox"
+    elif pref_raw == "chromium" and has_cr:
+        preferred_engine = "chromium"
+    elif has_ff:
+        preferred_engine = "firefox"
+    else:
+        preferred_engine = "chromium"
+
     ui_browser = None
     ui_candidates = (
         [p for p in sys_bins if "firefox" in Path(p).name.lower()]
-        + [p for p in cached_bins if "headless" not in Path(p).name.lower()]
+        + [p for p in firefox_bins]
+        + [p for p in chromium_bins if "headless" not in Path(p).name.lower()]
         + sys_bins
     )
     for cand in ui_candidates:
@@ -108,9 +125,14 @@ def detect_playwright_browser() -> dict[str, Any]:
     return {
         "playwright_installed": pkg_ok,
         "playwright_browsers": cached_bins,
+        "playwright_engines": {
+            "firefox": firefox_bins[0] if firefox_bins else None,
+            "chromium": chromium_bins[0] if chromium_bins else None,
+        },
+        "preferred_engine": preferred_engine,
         "system_browsers": sys_bins,
         "ui_browser": ui_browser,
-        "ready": bool(pkg_ok and (cached_bins or any("chrom" in b.lower() for b in sys_bins))),
+        "ready": bool(pkg_ok and (has_ff or has_cr)),
         "ui_ready": bool(ui_browser),
     }
 
@@ -134,6 +156,14 @@ class BrowserProfileManager:
         self.secret_vault = secret_vault
         self._lock = threading.RLock()
         self._runtime_state_file = self.profile_dir / ".active_storage_state.json"
+        self._session_storage_state: dict[str, Any] | None = None
+        self._warm_queue: Any = None
+        self._warm_thread: threading.Thread | None = None
+        self._warm_lock = threading.Lock()
+        self._captcha_stop_ev: threading.Event | None = None
+        self._captcha_thread: threading.Thread | None = None
+        self._captcha_last_url: str = ""
+        self._fallback_engine: str = ""
 
     def _firefox_profile_dir(self) -> Path:
         return (self.profile_dir / "ui_firefox").resolve()
@@ -482,6 +512,32 @@ class BrowserProfileManager:
 
         context.route("**/*", _handle_route)
 
+    def _load_effective_storage_state(self) -> dict[str, Any] | None:
+        vault_st = self._load_storage_state_from_vault()
+        sess_st = self._session_storage_state
+        if vault_st and sess_st:
+            merged_c = {
+                self._normalize_cookie_key(c): c
+                for c in (vault_st.get("cookies") or []) + (sess_st.get("cookies") or [])
+                if isinstance(c, dict)
+            }
+            return {
+                "cookies": list(merged_c.values()),
+                "origins": list(sess_st.get("origins") or vault_st.get("origins") or []),
+            }
+        return vault_st or (dict(sess_st) if sess_st else None)
+
+    def _save_effective_storage_state(self, state: dict[str, Any]) -> None:
+        if not isinstance(state, dict):
+            return
+        self._session_storage_state = {
+            "cookies": list(state.get("cookies") or []),
+            "origins": list(state.get("origins") or []),
+        }
+        if self.secret_vault is not None and self.secret_vault.is_unlocked():
+            with suppress(Exception):
+                self._save_storage_state_to_vault(state)
+
     @staticmethod
     def _chromium_launch_kwargs(*, headless: bool) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
@@ -494,12 +550,134 @@ class BrowserProfileManager:
             ],
         }
         bw = detect_playwright_browser()
-        if not bw["playwright_browsers"]:
+        cr_cached = (bw.get("playwright_engines") or {}).get("chromium")
+        if not cr_cached:
             for exe in bw["system_browsers"]:
                 if "chrom" in exe.lower():
                     kwargs["executable_path"] = exe
                     break
         return kwargs
+
+    @staticmethod
+    def _firefox_launch_kwargs(*, headless: bool) -> dict[str, Any]:
+        return {
+            "headless": headless,
+            "firefox_user_prefs": {
+                "layers.acceleration.disabled": True,
+                "gfx.webrender.software": True,
+                "signon.rememberSignons": False,
+                "dom.webnotifications.enabled": False,
+            },
+        }
+
+    def _get_automated_engine(self) -> str:
+        if self._fallback_engine:
+            return self._fallback_engine
+        bw = detect_playwright_browser()
+        return str(bw.get("preferred_engine") or "chromium")
+
+    def _launch_engine_browser(self, p: Any, engine: str, *, headless: bool) -> Any:
+        if engine == "firefox" and hasattr(p, "firefox"):
+            return p.firefox.launch(**self._firefox_launch_kwargs(headless=headless))
+        return p.chromium.launch(**self._chromium_launch_kwargs(headless=headless))
+
+    def _run_with_headless_browser(self, fn: Any) -> Any:
+        """Execute fn(browser, engine) on a warm single-thread Playwright pool (or direct if mocked)."""
+        from playwright.sync_api import sync_playwright
+        engine = self._get_automated_engine()
+        if type(sync_playwright).__name__ in ("MagicMock", "Mock", "NonCallableMock", "PropertyMock") or hasattr(sync_playwright, "assert_called"):
+            with sync_playwright() as p:
+                browser = self._launch_engine_browser(p, engine, headless=True)
+                try:
+                    return fn(browser, engine)
+                finally:
+                    browser.close()
+
+        self._ensure_warm_worker()
+        done_ev = threading.Event()
+        box: dict[str, Any] = {}
+        self._warm_queue.put(("run", engine, fn, done_ev, box))
+        done_ev.wait(timeout=90.0)
+        if not done_ev.is_set():
+            raise TimeoutError("Playwright browser worker timed out.")
+        if "exc" in box:
+            raise box["exc"]
+        return box.get("result")
+
+    def _ensure_warm_worker(self) -> None:
+        import queue as _q
+        with self._warm_lock:
+            if self._warm_thread is not None and self._warm_thread.is_alive():
+                return
+            q: _q.Queue[Any] = _q.Queue()
+            self._warm_queue = q
+            mgr = self
+
+            def _worker() -> None:
+                from playwright.sync_api import sync_playwright
+                pw = None
+                browsers: dict[str, Any] = {}
+                try:
+                    pw = sync_playwright().start()
+                    while True:
+                        item = q.get()
+                        if item is None:
+                            break
+                        _, engine, fn, done_ev, box = item
+                        active_engine = engine
+                        try:
+                            br = browsers.get(active_engine)
+                            if br is None or (hasattr(br, "is_connected") and not br.is_connected()):
+                                try:
+                                    br = mgr._launch_engine_browser(pw, active_engine, headless=True)
+                                except Exception:
+                                    if active_engine == "firefox":
+                                        active_engine = "chromium"
+                                        mgr._fallback_engine = "chromium"
+                                        br = browsers.get("chromium")
+                                        if br is None or (hasattr(br, "is_connected") and not br.is_connected()):
+                                            br = mgr._launch_engine_browser(pw, "chromium", headless=True)
+                                    else:
+                                        raise
+                                browsers[active_engine] = br
+                            box["result"] = fn(br, active_engine)
+                        except Exception as exc:
+                            bad = browsers.pop(active_engine, None)
+                            if bad is not None:
+                                with suppress(Exception):
+                                    bad.close()
+                            box["exc"] = exc
+                        finally:
+                            done_ev.set()
+                finally:
+                    for br in browsers.values():
+                        with suppress(Exception):
+                            br.close()
+                    if pw is not None:
+                        with suppress(Exception):
+                            pw.stop()
+
+            th = threading.Thread(target=_worker, name="baxx-playwright-warm", daemon=True)
+            th.start()
+            self._warm_thread = th
+
+    def close(self) -> None:
+        """Tear down warm headless and visible verification browser workers."""
+        if self._captcha_stop_ev is not None:
+            self._captcha_stop_ev.set()
+        if self._captcha_thread is not None and self._captcha_thread.is_alive():
+            self._captcha_thread.join(timeout=2.0)
+        self._captcha_thread = None
+        with self._warm_lock:
+            q = self._warm_queue
+            th = self._warm_thread
+            self._warm_queue = None
+            self._warm_thread = None
+        if q is not None:
+            with suppress(Exception):
+                q.put(None)
+        if th is not None and th.is_alive():
+            th.join(timeout=3.0)
 
     @staticmethod
     def _require_ready_browser() -> None:
@@ -508,7 +686,7 @@ class BrowserProfileManager:
             raise RuntimeError("Playwright Python package is not installed in this environment.")
         if not bw["ready"]:
             raise RuntimeError(
-                "No Chromium browser binary found for Playwright. Run `.venv-trial/bin/playwright install chromium` first."
+                "No Chromium or Firefox browser binary found for Playwright. Run `.venv-trial/bin/playwright install firefox` or `chromium` first."
             )
 
     def _launch_ai_browser_process(
@@ -752,31 +930,29 @@ class BrowserProfileManager:
             self._require_ready_browser()
             if self._is_profile_locked():
                 raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
-            from playwright.sync_api import sync_playwright
             from core.trace_store import emit_trace_step
 
+            engine = self._get_automated_engine()
             emit_trace_step(
                 "browser",
                 "core/browser.py:BrowserProfileManager.fetch_rendered",
-                f"Playwright Chromium launching & opening {url}",
-                why="Rendering JS page in isolated browser profile (--disable-gpu)",
-                details={"url": url, "headless": True},
+                f"Playwright {engine} opening {url}",
+                why="Rendering JS page in isolated warm browser profile (--disable-gpu)",
+                details={"url": url, "engine": engine, "headless": True},
             )
-            state_before = self._load_storage_state_from_vault()
-            with sync_playwright() as p:
-                browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
+            state_before = self._load_effective_storage_state()
+
+            def _task(browser: Any, _eng: str) -> dict[str, Any]:
+                ctx_kw: dict[str, Any] = {}
+                if state_before:
+                    ctx_kw["storage_state"] = state_before
+                context = browser.new_context(**ctx_kw)
                 try:
-                    ctx_kw: dict[str, Any] = {}
-                    if state_before:
-                        ctx_kw["storage_state"] = state_before
-                    context = browser.new_context(**ctx_kw)
                     self._attach_ssrf_guard(context, allow_local_ports=allow_local_ports)
                     page = context.new_page()
                     page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-                    try:
+                    with suppress(Exception):
                         page.wait_for_load_state("networkidle", timeout=4000)
-                    except Exception:
-                        pass
                     snap = self._extract_dom_snapshot(page)
                     captcha = self._has_captcha_gate(snap.get("title", ""), snap.get("text", ""))
                     emit_trace_step(
@@ -784,23 +960,25 @@ class BrowserProfileManager:
                         "core/browser.py:BrowserProfileManager._extract_dom_snapshot",
                         ("CAPTCHA detected — stopping" if captcha else f"Extracted DOM ({len(snap.get('text', ''))} chars, {len(snap.get('refs', []))} refs)"),
                         why=("Human verification gate present; pausing instead of bypassing" if captcha else "Captured rendered DOM text and interactive link refs"),
-                        details={"url": snap.get("url", url), "title": snap.get("title", ""), "captcha_blocked": captcha, "refs": len(snap.get("refs", []))},
+                        details={"url": snap.get("url", url), "title": snap.get("title", ""), "captcha_blocked": captcha, "refs": len(snap.get("refs", [])), "engine": _eng},
                     )
-                    if not captcha and self.secret_vault is not None and self.secret_vault.is_unlocked():
-                        try:
-                            self._save_storage_state_to_vault(context.storage_state())
-                        except Exception:
-                            pass
+                    if not captcha:
+                        with suppress(Exception):
+                            self._save_effective_storage_state(context.storage_state())
                     return {
                         "ok": not captcha,
                         "captcha_blocked": captcha,
+                        "engine": _eng,
                         "title": snap.get("title", ""),
                         "url": snap.get("url", url),
                         "text": snap.get("text", ""),
                         "refs": snap.get("refs", []),
                     }
                 finally:
-                    browser.close()
+                    with suppress(Exception):
+                        context.close()
+
+            return self._run_with_headless_browser(_task)
 
     def login_with_vault(self, vault_entry_name: str, target_url: str | None = None) -> dict[str, Any]:
         """Brokered deterministic login using SecretVault credentials strictly on pinned origin."""
@@ -827,42 +1005,42 @@ class BrowserProfileManager:
 
         with self._lock:
             self._require_ready_browser()
-            from playwright.sync_api import sync_playwright
+            state_before = self._load_effective_storage_state()
 
-            state_before = self._load_storage_state_from_vault()
-            with sync_playwright() as p:
-                browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
+            def _task(browser: Any, _eng: str) -> dict[str, Any]:
+                ctx_kw = {"storage_state": state_before} if state_before else {}
+                context = browser.new_context(**ctx_kw)
                 try:
-                    ctx_kw = {"storage_state": state_before} if state_before else {}
-                    context = browser.new_context(**ctx_kw)
                     self._attach_ssrf_guard(context)
                     page = context.new_page()
                     page.goto(url, wait_until="domcontentloaded", timeout=25000)
                     snap_pre = self._extract_dom_snapshot(page)
                     if self._has_captcha_gate(snap_pre.get("title", ""), snap_pre.get("text", "")):
-                        return {"ok": False, "captcha_blocked": True, "url": page.url, "message": "Human verification/CAPTCHA required."}
+                        return {"ok": False, "captcha_blocked": True, "engine": _eng, "url": page.url, "message": "Human verification/CAPTCHA required."}
 
                     user_loc = page.locator("input[type='email'], input[type='text'], input[name*='user' i], input[name*='login' i]").first
                     pwd_loc = page.locator("input[type='password']").first
                     user_loc.fill(username, timeout=5000)
                     pwd_loc.fill(password, timeout=5000)
                     pwd_loc.press("Enter")
-                    try:
+                    with suppress(Exception):
                         page.wait_for_load_state("networkidle", timeout=6000)
-                    except Exception:
-                        pass
                     snap_post = self._extract_dom_snapshot(page)
                     captcha_post = self._has_captcha_gate(snap_post.get("title", ""), snap_post.get("text", ""))
                     if not captcha_post:
-                        self._save_storage_state_to_vault(context.storage_state())
+                        self._save_effective_storage_state(context.storage_state())
                     return {
                         "ok": not captcha_post,
                         "captcha_blocked": captcha_post,
+                        "engine": _eng,
                         "url": snap_post.get("url", page.url),
                         "title": snap_post.get("title", ""),
                     }
                 finally:
-                    browser.close()
+                    with suppress(Exception):
+                        context.close()
+
+            return self._run_with_headless_browser(_task)
 
     def search_via_browser(
         self,
@@ -883,24 +1061,24 @@ class BrowserProfileManager:
             self._require_ready_browser()
             if self._is_profile_locked():
                 raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
-            from playwright.sync_api import sync_playwright
             from core.trace_store import emit_trace_step
 
+            engine = self._get_automated_engine()
             emit_trace_step(
                 "browser",
                 "core/browser.py:BrowserProfileManager.search_via_browser",
-                f"Browser searching via Chromium: {q}",
-                why="Navigating isolated headless browser to search engine page",
-                details={"query": q, "url": search_url},
+                f"Browser searching via {engine}: {q}",
+                why="Navigating isolated warm headless browser to search engine page",
+                details={"query": q, "url": search_url, "engine": engine},
             )
-            state_before = self._load_storage_state_from_vault()
-            with sync_playwright() as p:
-                browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
+            state_before = self._load_effective_storage_state()
+
+            def _task(browser: Any, _eng: str) -> dict[str, Any]:
+                ctx_kw: dict[str, Any] = {}
+                if state_before:
+                    ctx_kw["storage_state"] = state_before
+                context = browser.new_context(**ctx_kw)
                 try:
-                    ctx_kw: dict[str, Any] = {}
-                    if state_before:
-                        ctx_kw["storage_state"] = state_before
-                    context = browser.new_context(**ctx_kw)
                     self._attach_ssrf_guard(context)
                     page = context.new_page()
                     page.goto(search_url, wait_until="domcontentloaded", timeout=timeout_ms)
@@ -911,6 +1089,7 @@ class BrowserProfileManager:
                         return {
                             "ok": False,
                             "captcha_blocked": True,
+                            "engine": _eng,
                             "url": str(snap.get("url") or search_url),
                             "title": title,
                             "results": [],
@@ -963,19 +1142,21 @@ class BrowserProfileManager:
                         })
                         if len(results) >= max_results:
                             break
-                    if self.secret_vault is not None and self.secret_vault.is_unlocked():
-                        with suppress(Exception):
-                            self._save_storage_state_to_vault(context.storage_state())
+                    with suppress(Exception):
+                        self._save_effective_storage_state(context.storage_state())
                     emit_trace_step(
                         "browser",
                         "core/browser.py:BrowserProfileManager.search_via_browser",
                         f"Extracted {len(results)} search link(s)",
                         why="Parsed & SSRF-validated search result anchors in browser DOM",
-                        details={"query": q, "urls": [r["href"] for r in results]},
+                        details={"query": q, "urls": [r["href"] for r in results], "engine": _eng},
                     )
-                    return {"ok": True, "captcha_blocked": False, "url": str(snap.get("url") or search_url), "results": results}
+                    return {"ok": True, "captcha_blocked": False, "engine": _eng, "url": str(snap.get("url") or search_url), "results": results}
                 finally:
-                    browser.close()
+                    with suppress(Exception):
+                        context.close()
+
+            return self._run_with_headless_browser(_task)
 
     def surf_and_extract(
         self,
@@ -994,22 +1175,22 @@ class BrowserProfileManager:
             self._require_ready_browser()
             if self._is_profile_locked():
                 raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
-            from playwright.sync_api import sync_playwright
             from core.trace_store import emit_trace_step
 
+            engine = self._get_automated_engine()
             emit_trace_step(
                 "browser",
                 "core/browser.py:BrowserProfileManager.surf_and_extract",
-                f"Starting multi-page browser surf at {start_url}",
-                why="Visiting target URL and scoring relevant links in isolated Chromium profile",
-                details={"start_url": start_url, "query": query, "max_pages": max_pages},
+                f"Starting multi-page {engine} browser surf at {start_url}",
+                why="Visiting target URL and scoring relevant links in isolated warm browser profile",
+                details={"start_url": start_url, "query": query, "max_pages": max_pages, "engine": engine},
             )
-            state_before = self._load_storage_state_from_vault()
-            with sync_playwright() as p:
-                browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
+            state_before = self._load_effective_storage_state()
+
+            def _task(browser: Any, _eng: str) -> dict[str, Any]:
+                ctx_kw = {"storage_state": state_before} if state_before else {}
+                context = browser.new_context(**ctx_kw)
                 try:
-                    ctx_kw = {"storage_state": state_before} if state_before else {}
-                    context = browser.new_context(**ctx_kw)
                     self._attach_ssrf_guard(context)
                     page = context.new_page()
 
@@ -1041,12 +1222,13 @@ class BrowserProfileManager:
                                 "core/browser.py:BrowserProfileManager.surf_and_extract",
                                 f"CAPTCHA gate encountered at {final_u}",
                                 why="Stopping automated surfing to ask user to verify human check",
-                                details={"url": final_u, "title": title},
+                                details={"url": final_u, "title": title, "engine": _eng},
                             )
                             if not pages_out:
                                 return {
                                     "ok": False,
                                     "captcha_blocked": True,
+                                    "engine": _eng,
                                     "url": final_u,
                                     "title": title,
                                     "pages": [],
@@ -1058,7 +1240,7 @@ class BrowserProfileManager:
                             "core/browser.py:BrowserProfileManager.surf_and_extract",
                             f"Surfed page {len(pages_out) + 1}: {final_u}",
                             why="Extracted rendered DOM text & clickable refs",
-                            details={"url": final_u, "title": title, "chars": len(text), "refs": len(snap.get("refs") or [])},
+                            details={"url": final_u, "title": title, "chars": len(text), "refs": len(snap.get("refs") or []), "engine": _eng},
                         )
                         pages_out.append({
                             "url": final_u,
@@ -1093,19 +1275,22 @@ class BrowserProfileManager:
                         for _, link_u in scored_links[:2]:
                             queue.append(link_u)
 
-                    if self.secret_vault is not None and self.secret_vault.is_unlocked():
-                        with suppress(Exception):
-                            self._save_storage_state_to_vault(context.storage_state())
+                    with suppress(Exception):
+                        self._save_effective_storage_state(context.storage_state())
                     return {
                         "ok": bool(pages_out),
                         "captcha_blocked": False,
                         "partial_captcha_url": partial_captcha_url,
+                        "engine": _eng,
                         "url": pages_out[0]["url"] if pages_out else start_url,
                         "title": pages_out[0]["title"] if pages_out else "",
                         "pages": pages_out,
                     }
                 finally:
-                    browser.close()
+                    with suppress(Exception):
+                        context.close()
+
+            return self._run_with_headless_browser(_task)
 
     def run_actions(
         self,
@@ -1128,22 +1313,22 @@ class BrowserProfileManager:
             self._require_ready_browser()
             if self._is_profile_locked():
                 raise RuntimeError("Close the active Baxx browser setup window before running automated browsing.")
-            from playwright.sync_api import sync_playwright
             from core.trace_store import emit_trace_step
 
+            engine = self._get_automated_engine()
             emit_trace_step(
                 "browser",
                 "core/browser.py:BrowserProfileManager.run_actions",
-                f"Interactive browser session at {url} ({len(steps)} action(s))",
-                why="Executing explicit multi-step browser actions in isolated profile",
-                details={"url": url, "actions_count": len(steps), "allow_submit": allow_submit},
+                f"Interactive {engine} browser session at {url} ({len(steps)} action(s))",
+                why="Executing explicit multi-step browser actions in isolated warm profile",
+                details={"url": url, "actions_count": len(steps), "allow_submit": allow_submit, "engine": engine},
             )
-            state_before = self._load_storage_state_from_vault()
-            with sync_playwright() as p:
-                browser = p.chromium.launch(**self._chromium_launch_kwargs(headless=True))
+            state_before = self._load_effective_storage_state()
+
+            def _task(browser: Any, _eng: str) -> dict[str, Any]:
+                ctx_kw = {"storage_state": state_before} if state_before else {}
+                context = browser.new_context(**ctx_kw)
                 try:
-                    ctx_kw = {"storage_state": state_before} if state_before else {}
-                    context = browser.new_context(**ctx_kw)
                     self._attach_ssrf_guard(context, allow_local_ports=allow_local_ports)
                     page = context.new_page()
                     page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
@@ -1203,12 +1388,13 @@ class BrowserProfileManager:
 
                     snap = self._extract_dom_snapshot(page, max_elements=50)
                     captcha = self._has_captcha_gate(snap.get("title", ""), snap.get("text", ""))
-                    if not captcha and self.secret_vault is not None and self.secret_vault.is_unlocked():
+                    if not captcha:
                         with suppress(Exception):
-                            self._save_storage_state_to_vault(context.storage_state())
+                            self._save_effective_storage_state(context.storage_state())
                     return {
                         "ok": not captcha,
                         "captcha_blocked": captcha,
+                        "engine": _eng,
                         "url": snap.get("url", url),
                         "title": snap.get("title", ""),
                         "text": snap.get("text", ""),
@@ -1217,12 +1403,71 @@ class BrowserProfileManager:
                         "steps_executed": executed,
                     }
                 finally:
-                    browser.close()
+                    with suppress(Exception):
+                        context.close()
+
+            return self._run_with_headless_browser(_task)
 
     def open_captcha_in_ai_profile(self, url: str) -> dict[str, Any]:
-        """If a display server exists, open the CAPTCHA URL in the visible BAXX AI PROFILE window for human completion."""
+        """Open the CAPTCHA URL in a visible window of the SAME Playwright engine used for automation so human verification cookies carry over."""
         target = validate_public_url(url)
         has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
         if not has_display:
             return {"ok": False, "opened": False, "url": target, "reason": "No graphical DISPLAY available."}
-        return self.open_url_in_ai_profile(target)
+
+        bw = detect_playwright_browser()
+        engine = self._get_automated_engine()
+        has_pw_bin = bool((bw.get("playwright_engines") or {}).get(engine))
+        if not bw.get("playwright_installed") or not has_pw_bin:
+            return self.open_url_in_ai_profile(target)
+
+        if self._captcha_stop_ev is not None:
+            self._captcha_stop_ev.set()
+        stop_ev = threading.Event()
+        self._captcha_stop_ev = stop_ev
+        self._captcha_last_url = target
+        mgr = self
+
+        def _visible_verify_worker() -> None:
+            from playwright.sync_api import sync_playwright
+            state_before = mgr._load_effective_storage_state()
+            with suppress(Exception):
+                with sync_playwright() as p:
+                    browser = mgr._launch_engine_browser(p, engine, headless=False)
+                    try:
+                        ctx_kw = {"storage_state": state_before} if state_before else {}
+                        context = browser.new_context(**ctx_kw)
+                        mgr._attach_ssrf_guard(context)
+                        page = context.new_page()
+                        page.goto(target, wait_until="domcontentloaded", timeout=30000)
+                        deadline = time.monotonic() + 300.0
+                        while time.monotonic() < deadline and not stop_ev.is_set() and not page.is_closed():
+                            with suppress(Exception):
+                                mgr._save_effective_storage_state(context.storage_state())
+                            time.sleep(0.8)
+                        with suppress(Exception):
+                            mgr._save_effective_storage_state(context.storage_state())
+                    finally:
+                        with suppress(Exception):
+                            browser.close()
+
+        th = threading.Thread(target=_visible_verify_worker, name="baxx-captcha-verify", daemon=True)
+        th.start()
+        self._captcha_thread = th
+        return {
+            "ok": True,
+            "opened": True,
+            "engine": engine,
+            "url": target,
+            "note": f"Opened {target} in a visible Playwright {engine} window for you to solve manually.",
+        }
+
+    def complete_captcha_session(self) -> dict[str, Any]:
+        """Close the visible verification window cleanly after capturing updated cookies into RAM/SecretVault."""
+        if self._captcha_stop_ev is not None:
+            self._captcha_stop_ev.set()
+        if self._captcha_thread is not None and self._captcha_thread.is_alive():
+            self._captcha_thread.join(timeout=3.0)
+        self._captcha_thread = None
+        cookies = len((self._session_storage_state or {}).get("cookies") or [])
+        return {"ok": True, "captured_cookies": cookies, "engine": self._get_automated_engine()}

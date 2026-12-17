@@ -156,12 +156,18 @@ def clean_search_query(text: str) -> str:
 
 
 def handle_captcha_challenge(baxx: Any, exc: Any) -> str:
-    """Pause automated browsing and ask the user to solve CAPTCHA manually."""
+    """Pause automated browsing cleanly and surface CAPTCHA verification state for manual completion."""
     url = str(getattr(exc, "url", "") or "").strip()
     title = str(getattr(exc, "title", "") or "").strip()
     bm = getattr(baxx, "browser_manager", None)
+    engine = bm._get_automated_engine() if (bm is not None and hasattr(bm, "_get_automated_engine")) else ""
+    baxx._pending_captcha_challenge = {
+        "url": url,
+        "title": title,
+        "engine": engine,
+    }
     opened_msg = ""
-    if bm is not None and url and callable(getattr(bm, "open_captcha_in_ai_profile", None)):
+    if not getattr(baxx, "_in_web_ui", False) and bm is not None and url and callable(getattr(bm, "open_captcha_in_ai_profile", None)):
         try:
             res = bm.open_captcha_in_ai_profile(url)
             if res.get("ok"):
@@ -170,10 +176,10 @@ def handle_captcha_challenge(baxx: Any, exc: Any) -> str:
             pass
     hdr = f" ({title})" if title else ""
     return (
-        f"Human verification / CAPTCHA required at {url or 'the target website'}{hdr}."
+        f"Human verification required at {url or 'the target website'}{hdr}."
         f"{opened_msg}\n"
         "Please solve the CAPTCHA yourself in the Baxx AI browser profile "
-        "(or run `/browser open " + (url or "<url>") + "`), then ask me again once verified."
+        "(or run `/browser open " + (url or "<url>") + "`), then click Continue / Retry (or ask me again once verified)."
     )
 
 

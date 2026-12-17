@@ -117,6 +117,8 @@ def forget_entry(baxx: Any, query: str) -> str:
 def _init_turn_trace(baxx: Any, user_input: str, is_report_cmd: bool) -> Any:
     prev_trace = getattr(baxx, "_current_trace", None)
     tb = getattr(baxx, "trace_bus", None)
+    baxx._pending_curiosity_popup = None
+    baxx._pending_captcha_challenge = None
     if is_report_cmd:
         return prev_trace
 

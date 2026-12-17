@@ -189,16 +189,37 @@ class _HTMLMarkdownExtractor(HTMLParser):
 
 
 def extract_html_markdown(raw_html: str) -> tuple[str, str]:
-    """Convert raw HTML into (title, clean_markdown)."""
+    """Convert raw HTML into (title, clean_markdown), pruning boilerplate via trafilatura when helpful."""
     if not raw_html or not raw_html.strip():
         return "", ""
+
+    target_html = raw_html
+    if len(raw_html) >= 1200:
+        try:
+            import trafilatura
+            extracted_html = trafilatura.extract(
+                raw_html,
+                output_format="html",
+                include_tables=True,
+                include_links=True,
+                include_formatting=True,
+            )
+            if extracted_html and len(extracted_html.strip()) >= 120:
+                target_html = extracted_html
+        except Exception:
+            pass
+
     parser = _HTMLMarkdownExtractor()
-    parser.feed(raw_html)
+    parser.feed(target_html)
     parser.close()
     md = "".join(parser.out)
     md = re.sub(r"[ \t]+\n", "\n", md)
     md = re.sub(r"\n{3,}", "\n\n", md).strip()
     title = " ".join(" ".join(parser.title_parts).split()).strip()
+    if not title and target_html is not raw_html:
+        m_title = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.IGNORECASE | re.DOTALL)
+        if m_title:
+            title = PageFetcher._clean_text(m_title.group(1))
     if not md:
         # Fallback if entire page sat inside <nav>/<footer> tags
         fb = _HTMLTextExtractor()

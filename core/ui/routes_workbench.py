@@ -67,6 +67,26 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
         handler._send_json(res)
         return True
 
+    if path == "/api/browser/captcha-open":
+        target_url = str(data.get("url") or "").strip()
+        if not target_url:
+            handler._send_json({"error": "url is required."}, 400)
+            return True
+        res = app.browser_manager.open_captcha_in_ai_profile(target_url)
+        from core.trace_store import emit_trace_step
+        emit_trace_step("browser", "core/browser.py:BrowserProfileManager.open_captcha_in_ai_profile", f"Opened {target_url} in visible {res.get('engine', 'browser')} for manual human verification", details={"ok": res.get("ok"), "engine": res.get("engine")})
+        app.notify_change()
+        handler._send_json(res)
+        return True
+
+    if path == "/api/browser/captcha-complete":
+        res = app.browser_manager.complete_captcha_session()
+        from core.trace_store import emit_trace_step
+        emit_trace_step("browser", "core/browser.py:BrowserProfileManager.complete_captcha_session", f"Captured verification session cookies ({res.get('captured_cookies', 0)} cookie(s))", details=res)
+        app.notify_change()
+        handler._send_json(res)
+        return True
+
     if path == "/api/browser/clear":
         cleared = app.browser_manager.clear_session()
         from core.trace_store import emit_trace_step

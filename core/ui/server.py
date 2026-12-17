@@ -1186,6 +1186,9 @@ def make_handler(app: BaxxUIApp):
             pop_curiosity = getattr(app.baxx, "_pending_curiosity_popup", None)
             if pop_curiosity is not None:
                 app.baxx._pending_curiosity_popup = None
+            pop_captcha = getattr(app.baxx, "_pending_captcha_challenge", None)
+            if pop_captcha is not None:
+                app.baxx._pending_captcha_challenge = None
             app.notify_change()
             return {
                 "ok": True,
@@ -1193,6 +1196,7 @@ def make_handler(app: BaxxUIApp):
                 "attachments": exported_attachments,
                 "approval_needed": pending_approval,
                 "curiosity_prompt": pop_curiosity,
+                "captcha_challenge": pop_captcha,
                 "active_account": app._serialize_account(active),
                 "active_chat_id": saved_chat["id"] if saved_chat else app.chats.get_active_chat()["id"],
                 "active_chat_title": saved_chat.get("title", "New Chat") if saved_chat else None,

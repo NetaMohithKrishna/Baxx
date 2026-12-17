@@ -158,6 +158,11 @@ class Baxx:
         from core.resources.manager import ResourceManager
         from core.resources.registry import ResourceRegistry
 
+        if getattr(self, "browser_manager", None) is not None and hasattr(self.browser_manager, "close"):
+            try:
+                self.browser_manager.close()
+            except Exception:
+                pass
         if getattr(self, "secret_vault", None) is not None:
             try:
                 self.secret_vault.lock()
@@ -940,6 +945,11 @@ class Baxx:
                     self.browser_manager.sync_ui_cookies_to_vault()
                 except Exception:
                     pass
+        if getattr(self, "browser_manager", None) is not None and hasattr(self.browser_manager, "close"):
+            try:
+                self.browser_manager.close()
+            except Exception:
+                pass
         if getattr(self, "secret_vault", None) is not None:
             try:
                 self.secret_vault.lock()

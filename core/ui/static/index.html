@@ -557,6 +557,7 @@
             </div>
 
             <div id="chat-approval" class="approval-box" style="display:none;"></div>
+            <div id="chat-captcha-banner" class="approval-box" style="display:none;"></div>
 
             <form id="chat-form" class="composer-box">
               <textarea id="chat-input" rows="1" placeholder="Message Baxx… (Enter to send, Shift+Enter for new line)"></textarea>
@@ -2278,6 +2279,53 @@ function renderChatWelcome() {
   log.appendChild(div);
 }
 
+function showCaptchaBanner(cap) {
+  const box = document.getElementById("chat-captcha-banner");
+  if (!box || !cap || !cap.url) return;
+  box.innerHTML = "";
+  const txt = document.createElement("div");
+  const eng = cap.engine ? (" (" + cap.engine + " profile)") : "";
+  txt.textContent = "Human verification required at " + cap.url + eng + (cap.title ? (" — " + cap.title) : "") + ".";
+  const row = document.createElement("div");
+  row.className = "row"; row.style.marginTop = "8px";
+  const openBtn = document.createElement("button");
+  openBtn.type = "button"; openBtn.className = "btn primary"; openBtn.textContent = "Open in Baxx Browser";
+  openBtn.onclick = async () => {
+    try {
+      openBtn.disabled = true;
+      const res = await apiPost("/api/browser/captcha-open", { url: cap.url });
+      if (res.ok) toast(res.note || "Opened page in Baxx browser. Solve the check, then click Continue / Retry.");
+      else toast(res.reason || res.error || "Could not open browser window.", "err");
+    } catch (err) {
+      toast(err.message, "err");
+    } finally {
+      openBtn.disabled = false;
+    }
+  };
+  const retryBtn = document.createElement("button");
+  retryBtn.type = "button"; retryBtn.className = "btn good"; retryBtn.textContent = "Continue / Retry";
+  retryBtn.onclick = async () => {
+    try {
+      retryBtn.disabled = true;
+      await apiPost("/api/browser/captcha-complete", {});
+      box.style.display = "none";
+      if (lastPromptMessage) await sendChat(lastPromptMessage);
+    } catch (err) {
+      toast(err.message, "err");
+      retryBtn.disabled = false;
+    }
+  };
+  const dismissBtn = document.createElement("button");
+  dismissBtn.type = "button"; dismissBtn.className = "btn"; dismissBtn.textContent = "Dismiss";
+  dismissBtn.onclick = async () => {
+    box.style.display = "none";
+    try { await apiPost("/api/browser/captcha-complete", {}); } catch (e) {}
+  };
+  row.appendChild(openBtn); row.appendChild(retryBtn); row.appendChild(dismissBtn);
+  box.appendChild(txt); box.appendChild(row);
+  box.style.display = "block";
+}
+
 function showApprovalPrompt(ap) {
   const approvalBox = document.getElementById("chat-approval");
   approvalBox.innerHTML = "";
@@ -2308,6 +2356,8 @@ function showApprovalPrompt(ap) {
 async function sendChat(msg, approvedTools = []) {
   const approvalBox = document.getElementById("chat-approval");
   approvalBox.style.display = "none";
+  const captchaBox = document.getElementById("chat-captcha-banner");
+  if (captchaBox) captchaBox.style.display = "none";
   lastPromptMessage = msg;
 
   const statusBar = document.getElementById("chat-live-status");
@@ -2414,6 +2464,9 @@ async function sendChat(msg, approvedTools = []) {
 
     const ap = (finalDone && finalDone.approval_needed) || approvalEvt;
     if (ap) showApprovalPrompt(ap);
+    if (finalDone && finalDone.captcha_challenge && finalDone.captcha_challenge.url) {
+      showCaptchaBanner(finalDone.captcha_challenge);
+    }
     if (finalDone && finalDone.curiosity_prompt && finalDone.curiosity_prompt.question) {
       showCuriosityDialog(finalDone.curiosity_prompt);
     }
@@ -3732,8 +3785,9 @@ function renderVaultWorkspace() {
       bBadge.title = _vaultState.browserError;
       bBadge.className = "pill bad";
     } else {
+      const autoEng = bSt.preferred_engine === "firefox" ? "Firefox" : "Chromium";
       const engineLabel = bSt.ready
-        ? ("Chromium + " + (bSt.ui_engine === "firefox" ? "Firefox" : "UI") + " Ready")
+        ? (autoEng + (bSt.ui_engine === "firefox" && autoEng !== "Firefox" ? " + Firefox" : "") + " Ready")
         : (bSt.ui_ready ? ((bSt.ui_engine === "firefox" ? "Firefox" : "Browser") + " Profile Ready") : "Unavailable");
       const vCookies = bSt.cookie_count || 0;
       const fCookies = bSt.firefox_cookie_count || 0;

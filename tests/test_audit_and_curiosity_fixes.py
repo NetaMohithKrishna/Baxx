@@ -356,6 +356,160 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                 self.assertEqual(len(hits), 1)
                 self.assertIn("20°C (68°F)", hits[0]["body"])
 
+    def test_trafilatura_markdown_firefox_engine_captcha_retry_ui_and_searxng(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+        from baxx import Baxx
+        from core.apis import WebAPIManager
+        from core.browser import CaptchaChallengeError, detect_playwright_browser
+        from core.research.fetcher import html_to_markdown
+        from core.ui.server import BaxxUIApp, make_handler
+
+        # 1. Clean trafilatura boilerplate removal on full-sized article HTML
+        noisy_html = (
+            "<html><body>"
+            "<div class='cookie-banner'>Accept all cookies spam banner</div>"
+            "<div class='sidebar'>Sponsored ads click here</div>"
+            "<article><h1>Baxx Browser Architecture</h1>"
+            "<p>Read the <a href='https://example.com/spec'>spec</a> carefully. "
+            + ("Structured evidence improves grounded 7B synthesis significantly. " * 22)
+            + "</p></article></body></html>"
+        )
+        md = html_to_markdown(noisy_html)
+        self.assertIn("# Baxx Browser Architecture", md)
+        self.assertIn("[spec](https://example.com/spec)", md)
+        self.assertNotIn("Sponsored ads click here", md)
+
+        # 2. Playwright engine detection & warm Firefox render on localhost
+        bw = detect_playwright_browser()
+        self.assertIn("preferred_engine", bw)
+        self.assertIn("playwright_engines", bw)
+        if (bw.get("playwright_engines") or {}).get("firefox"):
+            self.assertEqual(bw["preferred_engine"], "firefox")
+            class _JsPage(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    body = (
+                        b"<html><head><title>Warm Firefox Check</title></head>"
+                        b"<body><main><h1>JS Rendered</h1><p id='target'>Initial</p>"
+                        b"<script>document.getElementById('target').textContent='Hydrated Firefox OK';</script>"
+                        b"</main></body></html>"
+                    )
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                def log_message(self, *args):
+                    return
+            page_srv = HTTPServer(("127.0.0.1", 0), _JsPage)
+            pth = threading.Thread(target=page_srv.serve_forever, daemon=True)
+            pth.start()
+            b_tmp = Baxx()
+            try:
+                res1 = b_tmp.browser_manager.fetch_rendered(
+                    f"http://127.0.0.1:{page_srv.server_port}/",
+                    allow_local_ports={page_srv.server_port},
+                )
+                self.assertTrue(res1["ok"])
+                self.assertIn(res1["engine"], ("firefox", "chromium"))
+                self.assertIn("Hydrated Firefox OK", res1["text"])
+            finally:
+                b_tmp.shutdown()
+                page_srv.shutdown()
+                page_srv.server_close()
+
+        # 3. Local SearXNG JSON integration ahead of DDGS
+        class _FakeSearx(BaseHTTPRequestHandler):
+            def do_GET(self):
+                payload = json.dumps({
+                    "results": [
+                        {"title": "SearXNG Live Hit", "url": "https://example.org/searx", "content": "Fast meta-search result"}
+                    ]
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            def log_message(self, *args):
+                return
+
+        sx_srv = HTTPServer(("127.0.0.1", 0), _FakeSearx)
+        sx_th = threading.Thread(target=sx_srv.serve_forever, daemon=True)
+        sx_th.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                with mock.patch.dict(os.environ, {"BAXX_SEARXNG_URL": f"http://127.0.0.1:{sx_srv.server_port}"}):
+                    mgr = WebAPIManager(path=Path(tmp) / "apis.json")
+                    hits = mgr.search_via_keyed_apis("local ai search", max_results=3)
+                    self.assertEqual(len(hits), 1)
+                    self.assertEqual(hits[0]["source"], "searxng_api")
+                    self.assertEqual(hits[0]["title"], "SearXNG Live Hit")
+        finally:
+            sx_srv.shutdown()
+            sx_srv.server_close()
+
+        # 4. Web UI CAPTCHA banner payload & captcha-open / captcha-complete routes
+        b = Baxx()
+        try:
+            app = BaxxUIApp(baxx=b)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            base = f"http://127.0.0.1:{srv.server_port}"
+            try:
+                with mock.patch.object(
+                    b._get_research_manager(),
+                    "research",
+                    side_effect=CaptchaChallengeError("https://verify.example/gate", "Turnstile Gate"),
+                ):
+                    req = urllib.request.Request(
+                        base + "/api/chat",
+                        data=json.dumps({"message": "search the web for example topic"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                        method="POST",
+                    )
+                    res = json.loads(urllib.request.urlopen(req, timeout=25).read().decode("utf-8"))
+                self.assertTrue(res["ok"])
+                self.assertIsNotNone(res.get("captcha_challenge"))
+                self.assertEqual(res["captcha_challenge"]["url"], "https://verify.example/gate")
+
+                with mock.patch.object(
+                    app.browser_manager,
+                    "open_captcha_in_ai_profile",
+                    return_value={"ok": True, "opened": True, "engine": "firefox", "url": "https://verify.example/gate"},
+                ) as m_open:
+                    op_req = urllib.request.Request(
+                        base + "/api/browser/captcha-open",
+                        data=json.dumps({"url": "https://verify.example/gate"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                        method="POST",
+                    )
+                    op_res = json.loads(urllib.request.urlopen(op_req, timeout=10).read().decode("utf-8"))
+                    self.assertTrue(op_res["ok"])
+                    self.assertTrue(m_open.called)
+
+                comp_req = urllib.request.Request(
+                    base + "/api/browser/captcha-complete",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                    method="POST",
+                )
+                comp_res = json.loads(urllib.request.urlopen(comp_req, timeout=10).read().decode("utf-8"))
+                self.assertTrue(comp_res["ok"])
+
+                html = urllib.request.urlopen(base + "/", timeout=10).read().decode("utf-8")
+                self.assertIn("chat-captcha-banner", html)
+                self.assertIn("showCaptchaBanner", html)
+                self.assertIn("Continue / Retry", html)
+            finally:
+                app._closed.set()
+                with app._event_cond:
+                    app._event_cond.notify_all()
+                srv.shutdown()
+                srv.server_close()
+        finally:
+            b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()
