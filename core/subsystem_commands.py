@@ -1506,7 +1506,7 @@ def _cmd_vault(baxx, rest: str):
 
 
 def _cmd_api(baxx, rest: str):
-    """Manage brokered Web/Data APIs (/api [list|add|enable|disable|test|call])."""
+    """Manage brokered Web/Data APIs (/api [list|add|enable|disable|test|call|directory|install])."""
     import shlex
 
     mgr = getattr(baxx, "web_api_manager", None)
@@ -1565,8 +1565,22 @@ def _cmd_api(baxx, rest: str):
             ep = args[1] if len(args) >= 2 else ""
             res = mgr.call(args[0], ep)
             print(" ", json.dumps(res["data"], indent=2, ensure_ascii=False)[:2500])
+    elif action == "directory":
+        q = " ".join(args).strip()
+        items = mgr.search_directory(query=q)
+        for it in items[:25]:
+            st = "INSTALLED" if it.get("installed") else "AVAILABLE"
+            print(f"  [{st}] {it['name']:<22} ({it['category']:<9}) {it['display_name']} — {it['base_url']}")
+        if len(items) > 25:
+            print(f"  ... showing 25 of {len(items)} matches (narrow with `/api directory <keyword>`).")
+    elif action == "install":
+        if not args:
+            print("Usage: /api install <directory_preset_name>")
+        else:
+            out = mgr.install_from_directory(args[0])
+            print(f"  Installed & enabled {out['name']!r} -> {out['base_url']}")
     else:
-        print("Usage: /api [list|add|enable|disable|test|call]")
+        print("Usage: /api [list|add|enable|disable|test|call|directory|install]")
     print()
 
 

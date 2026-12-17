@@ -845,6 +845,19 @@
           <div id="web-apis-list" style="display:grid; gap:8px; margin-bottom:10px;"></div>
           <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:8px;">
             <button class="btn" id="btn-api-toggle-add" type="button">+ Register Custom Web API</button>
+            <button class="btn" id="btn-api-toggle-dir" type="button">Browse Free API Directory (60 Presets)</button>
+          </div>
+          <div id="api-directory-panel" class="cap-item" style="display:none; flex-direction:column; gap:8px; margin-bottom:10px;">
+            <div class="row" style="gap:8px; flex-wrap:wrap; justify-content:space-between;">
+              <strong>On-Demand Free Zero-Key Public API Directory</strong>
+              <div class="row" style="gap:6px; flex-wrap:wrap;">
+                <input id="api-dir-search" type="search" placeholder="Search free APIs (e.g. cve, space, books, sec, anime)…" style="width:230px;">
+                <select id="api-dir-cat" style="width:auto;">
+                  <option value="">All Categories</option>
+                </select>
+              </div>
+            </div>
+            <div id="api-dir-list" style="display:grid; gap:6px; max-height:280px; overflow-y:auto;"></div>
           </div>
           <form id="api-register-form" class="cap-item" style="display:none; gap:8px; flex-wrap:wrap; align-items:center;">
             <input id="ar-name" type="text" placeholder="API name (e.g. weather_api)" style="max-width:160px;" required>
@@ -4355,6 +4368,83 @@ if (btnApiToggleAdd && apiRegForm) {
       await refreshVaultAndApis();
     } catch (err) { toast(err.message, "err"); }
   });
+}
+
+async function refreshApiDirectory() {
+  const listEl = document.getElementById("api-dir-list");
+  const catEl = document.getElementById("api-dir-cat");
+  const qEl = document.getElementById("api-dir-search");
+  if (!listEl) return;
+  try {
+    const q = qEl ? qEl.value.trim() : "";
+    const cat = catEl ? catEl.value : "";
+    const res = await apiGet("/api/web-apis/directory?q=" + encodeURIComponent(q) + "&category=" + encodeURIComponent(cat));
+    if (catEl && catEl.options.length <= 1 && Array.isArray(res.categories)) {
+      res.categories.forEach(c => {
+        const opt = document.createElement("option");
+        opt.value = c;
+        opt.textContent = c.charAt(0).toUpperCase() + c.slice(1);
+        catEl.appendChild(opt);
+      });
+    }
+    const items = res.items || [];
+    listEl.innerHTML = "";
+    if (!items.length) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.textContent = "No directory APIs matched.";
+      listEl.appendChild(empty);
+      return;
+    }
+    items.forEach(item => {
+      const row = document.createElement("div");
+      row.className = "cap-item";
+      row.style.cssText = "display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px;";
+      const info = document.createElement("div");
+      info.style.flex = "1";
+      const title = document.createElement("strong");
+      title.textContent = item.display_name + " [" + item.category + "]";
+      const desc = document.createElement("div");
+      desc.className = "muted";
+      desc.style.fontSize = "0.78rem";
+      desc.textContent = item.description + " · " + item.base_url;
+      info.appendChild(title);
+      info.appendChild(desc);
+      const act = document.createElement("button");
+      act.type = "button";
+      act.className = item.installed ? "btn" : "btn good";
+      act.disabled = Boolean(item.installed);
+      act.textContent = item.installed ? (item.enabled ? "Enabled" : "Installed") : "Enable";
+      act.onclick = async () => {
+        try {
+          act.disabled = true;
+          await apiPost("/api/web-apis/directory/install", { name: item.name });
+          toast("Enabled free API: " + item.name);
+          await Promise.allSettled([refreshVaultAndApis(), refreshApiDirectory()]);
+        } catch (err) {
+          toast(err.message, "err");
+          act.disabled = false;
+        }
+      };
+      row.appendChild(info);
+      row.appendChild(act);
+      listEl.appendChild(row);
+    });
+  } catch (err) { toast(err.message, "err"); }
+}
+
+const btnApiToggleDir = document.getElementById("btn-api-toggle-dir");
+const apiDirPanel = document.getElementById("api-directory-panel");
+if (btnApiToggleDir && apiDirPanel) {
+  btnApiToggleDir.addEventListener("click", () => {
+    const open = apiDirPanel.style.display === "none";
+    apiDirPanel.style.display = open ? "flex" : "none";
+    if (open) refreshApiDirectory();
+  });
+  const dirSearch = document.getElementById("api-dir-search");
+  const dirCat = document.getElementById("api-dir-cat");
+  if (dirSearch) dirSearch.addEventListener("input", refreshApiDirectory);
+  if (dirCat) dirCat.addEventListener("change", refreshApiDirectory);
 }
 async function refreshTraining() {
   try {

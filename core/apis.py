@@ -387,6 +387,123 @@ def _default_builtin_apis() -> dict[str, WebAPISpec]:
             kind="science",
             description="Live global USGS seismic activity and earthquake feeds (GeoJSON).",
         ),
+        WebAPISpec(
+            name="crates_io",
+            display_name="crates.io Rust Registry API",
+            base_url="https://crates.io/api/v1",
+            allowed_hosts=["crates.io"],
+            auth_type="none",
+            rpm=30,
+            rpd=1000,
+            enabled=True,
+            free_builtin=True,
+            kind="dev",
+            description="Rust crate versions, downloads, repository links, and descriptions.",
+        ),
+        WebAPISpec(
+            name="osv_cve",
+            display_name="OSV.dev Open-Source Vulnerabilities API",
+            base_url="https://api.osv.dev/v1",
+            allowed_hosts=["api.osv.dev"],
+            auth_type="none",
+            rpm=30,
+            rpd=1000,
+            enabled=True,
+            free_builtin=True,
+            kind="security",
+            description="Open-source security advisories & CVEs for PyPI, npm, crates.io, Go, and GitHub.",
+        ),
+        WebAPISpec(
+            name="crossref",
+            display_name="Crossref DOI & Works API",
+            base_url="https://api.crossref.org",
+            allowed_hosts=["api.crossref.org"],
+            auth_type="none",
+            rpm=30,
+            rpd=1000,
+            enabled=True,
+            free_builtin=True,
+            kind="research",
+            description="Scholarly DOIs, journal articles, citations, and publisher metadata.",
+        ),
+        WebAPISpec(
+            name="semantic_scholar",
+            display_name="Semantic Scholar Graph API",
+            base_url="https://api.semanticscholar.org/graph/v1",
+            allowed_hosts=["api.semanticscholar.org"],
+            auth_type="none",
+            rpm=20,
+            rpd=500,
+            enabled=True,
+            free_builtin=True,
+            kind="research",
+            description="Academic papers, citation counts, years, and paper graph URLs.",
+        ),
+        WebAPISpec(
+            name="wayback_machine",
+            display_name="Wayback Machine Availability API",
+            base_url="https://archive.org/wayback",
+            allowed_hosts=["archive.org"],
+            auth_type="none",
+            rpm=30,
+            rpd=1000,
+            enabled=True,
+            free_builtin=True,
+            kind="research",
+            description="Check archived snapshots of websites or dead URLs on archive.org.",
+        ),
+        WebAPISpec(
+            name="reddit_json",
+            display_name="Reddit Public JSON Search",
+            base_url="https://www.reddit.com",
+            allowed_hosts=["www.reddit.com"],
+            auth_type="none",
+            rpm=20,
+            rpd=500,
+            enabled=True,
+            free_builtin=True,
+            kind="search",
+            description="Public Reddit threads and subreddit discussions via JSON search.",
+        ),
+        WebAPISpec(
+            name="coingecko",
+            display_name="CoinGecko Crypto Price API",
+            base_url="https://api.coingecko.com/api/v3",
+            allowed_hosts=["api.coingecko.com"],
+            auth_type="none",
+            rpm=20,
+            rpd=500,
+            enabled=True,
+            free_builtin=True,
+            kind="finance",
+            description="Live cryptocurrency prices (BTC, ETH, SOL, etc.) in USD/INR/EUR.",
+        ),
+        WebAPISpec(
+            name="nominatim_osm",
+            display_name="OpenStreetMap Nominatim Geocoding",
+            base_url="https://nominatim.openstreetmap.org",
+            allowed_hosts=["nominatim.openstreetmap.org"],
+            auth_type="none",
+            rpm=20,
+            rpd=500,
+            enabled=True,
+            free_builtin=True,
+            kind="geo",
+            description="OpenStreetMap address/place search and lat/lon coordinates.",
+        ),
+        WebAPISpec(
+            name="spaceflight_news",
+            display_name="Spaceflight News API v4",
+            base_url="https://api.spaceflightnewsapi.net/v4",
+            allowed_hosts=["api.spaceflightnewsapi.net"],
+            auth_type="none",
+            rpm=30,
+            rpd=1000,
+            enabled=True,
+            free_builtin=True,
+            kind="science",
+            description="Live aerospace, rocket launch, and space mission news articles.",
+        ),
     )
     return {p.name: p for p in presets}
 
@@ -796,6 +913,15 @@ class WebAPIManager:
             "rest_countries": "/name/japan?fields=name,capital",
             "open_library": "/search.json?q=python&limit=1",
             "usgs_earthquakes": "/significant_week.geojson",
+            "crates_io": "/crates?q=serde&per_page=1",
+            "osv_cve": "/vulns/GHSA-jfh8-c2jp-5v3q",
+            "crossref": "/works?query=transformer&rows=1",
+            "semantic_scholar": "/paper/search?query=transformer&limit=1&fields=title,year",
+            "wayback_machine": "/available?url=https://example.com",
+            "reddit_json": "/search.json?q=python&limit=1",
+            "coingecko": "/simple/price?ids=bitcoin&vs_currencies=usd",
+            "nominatim_osm": "/search?q=Tokyo&format=json&limit=1",
+            "spaceflight_news": "/articles/?limit=1",
         }.get(spec.name, "")
         try:
             if spec.name == "tavily":
@@ -948,7 +1074,9 @@ class WebAPIManager:
             "github", "wikipedia", "duckduckgo", "open_meteo", "arxiv",
             "pypi", "npm", "huggingface_hub", "hacker_news", "stackexchange",
             "openalex", "pubmed", "frankfurter", "dictionary", "rest_countries",
-            "open_library", "usgs_earthquakes",
+            "open_library", "usgs_earthquakes", "crates_io", "osv_cve", "crossref",
+            "semantic_scholar", "wayback_machine", "reddit_json", "coingecko",
+            "nominatim_osm", "spaceflight_news",
         }
         for spec in sorted(self._apis.values(), key=lambda x: x.name):
             if spec.name in builtin_handled or spec.free_builtin or not spec.enabled:
@@ -1211,6 +1339,15 @@ class WebAPIManager:
                 self._query_rest_countries_if_relevant,
                 self._query_open_library_if_relevant,
                 self._query_usgs_earthquakes_if_relevant,
+                self._query_crates_io_if_relevant,
+                self._query_osv_cve_if_relevant,
+                self._query_crossref_if_relevant,
+                self._query_semantic_scholar_if_relevant,
+                self._query_wayback_if_relevant,
+                self._query_reddit_if_relevant,
+                self._query_coingecko_if_relevant,
+                self._query_nominatim_if_relevant,
+                self._query_spaceflight_news_if_relevant,
             ):
                 hits = helper(q, max_results)
                 if hits:
@@ -1564,3 +1701,281 @@ class WebAPIManager:
             return out
         except Exception:
             return []
+
+    def _query_crates_io_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:crates\.io|rust\s+crate|crate\s+[A-Za-z0-9_-]{2,})\b", low):
+            return []
+        if not self._is_builtin_enabled("crates_io"):
+            return []
+        cleaned = re.sub(r"\b(?:search|check|find|latest|version|on|of|for|crates\.io|rust|crate)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if not cleaned:
+            return []
+        try:
+            res = self.call("crates_io", "/crates", params={"q": cleaned, "per_page": min(max_results, 4)})
+            rows = (res.get("data") or {}).get("crates") or []
+            out: list[dict[str, str]] = []
+            for c in rows[:max_results]:
+                cid = str(c.get("id") or "").strip()
+                if cid:
+                    out.append({
+                        "title": f"crates.io: {cid} v{c.get('max_version') or '?'}",
+                        "href": f"https://crates.io/crates/{cid}",
+                        "body": f"{str(c.get('description') or '')[:280]}. Downloads: {c.get('downloads', 0)}.",
+                        "source": "crates_io_api",
+                    })
+            return out
+        except Exception:
+            return []
+
+    def _query_osv_cve_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        m_cve = re.search(r"\b((?:CVE|GHSA)-[A-Za-z0-9-]+)\b", q, re.I)
+        if not m_cve and not re.search(r"\b(?:osv|vulnerabilit(?:y|ies)|security\s+advisories?)\b", low):
+            return []
+        if not self._is_builtin_enabled("osv_cve"):
+            return []
+        try:
+            if m_cve:
+                vid = m_cve.group(1).upper()
+                res = self.call("osv_cve", f"/vulns/{vid}")
+                d = res.get("data") if isinstance(res.get("data"), dict) else {}
+                if not d.get("id"):
+                    return []
+                return [{
+                    "title": f"{d['id']}: {str(d.get('summary') or 'Security Advisory')[:100]}",
+                    "href": f"https://osv.dev/vulnerability/{d['id']}",
+                    "body": str(d.get("details") or d.get("summary") or "")[:400],
+                    "source": "osv_cve_api",
+                }]
+            m_pkg = re.search(r"\b(?:vulnerabilit(?:y|ies)|osv)\s+(?:in|for|of)\s+(?:(?:pypi|npm|rust|go)\s+)?([A-Za-z0-9_.-]{2,60})\b", q, re.I)
+            if not m_pkg:
+                return []
+            pkg = m_pkg.group(1).strip()
+            eco = "npm" if "npm" in low else ("crates.io" if "rust" in low or "crate" in low else "PyPI")
+            res = self.call("osv_cve", "/query", method="POST", json_body={"package": {"name": pkg, "ecosystem": eco}})
+            vulns = (res.get("data") or {}).get("vulns") or []
+            return [{
+                "title": f"{v.get('id')} ({eco}: {pkg})",
+                "href": f"https://osv.dev/vulnerability/{v.get('id')}",
+                "body": str(v.get("summary") or v.get("details") or "")[:360],
+                "source": "osv_cve_api",
+            } for v in vulns[:max_results] if isinstance(v, dict) and v.get("id")]
+        except Exception:
+            return []
+
+    def _query_crossref_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:crossref|doi\s+for|find\s+doi)\b", low):
+            return []
+        if not self._is_builtin_enabled("crossref"):
+            return []
+        cleaned = re.sub(r"\b(?:search|find|lookup|on|crossref|doi|for|about)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if not cleaned:
+            return []
+        try:
+            res = self.call("crossref", "/works", params={"query": cleaned, "rows": min(max_results, 4)})
+            items = ((res.get("data") or {}).get("message") or {}).get("items") or []
+            out: list[dict[str, str]] = []
+            for it in items[:max_results]:
+                titles = it.get("title") or []
+                title = str(titles[0] if titles else "").strip()
+                doi = str(it.get("DOI") or "").strip()
+                url = str(it.get("URL") or (f"https://doi.org/{doi}" if doi else "")).strip()
+                if title and url:
+                    out.append({
+                        "title": f"{title} (Crossref DOI)",
+                        "href": url,
+                        "body": f"DOI: {doi}. Type: {it.get('type') or '-'}. Publisher: {it.get('publisher') or '-'}.",
+                        "source": "crossref_api",
+                    })
+            return out
+        except Exception:
+            return []
+
+    def _query_semantic_scholar_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:semantic\s+scholar|semanticscholar)\b", low):
+            return []
+        if not self._is_builtin_enabled("semantic_scholar"):
+            return []
+        cleaned = re.sub(r"\b(?:search|find|on|semantic\s+scholar|semanticscholar|papers?|about|for)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip() or q
+        try:
+            res = self.call("semantic_scholar", "/paper/search", params={"query": cleaned, "limit": min(max_results, 4), "fields": "title,year,citationCount,url"})
+            rows = (res.get("data") or {}).get("data") or []
+            return [{
+                "title": f"{p.get('title')} ({p.get('year') or 'n.d.'}, {p.get('citationCount', 0)} cites)",
+                "href": str(p.get("url") or "https://www.semanticscholar.org/"),
+                "body": f"Year: {p.get('year') or 'n.d.'}, Citations: {p.get('citationCount', 0)}.",
+                "source": "semantic_scholar_api",
+            } for p in rows[:max_results] if isinstance(p, dict) and p.get("title")]
+        except Exception:
+            return []
+
+    def _query_wayback_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        m_u = re.search(r"https?://[^\s<>'\"\)\]\},]+", q, re.I)
+        if not m_u or not re.search(r"\b(?:wayback|archive\.org|archived\s+(?:snapshot|copy|version))\b", low):
+            return []
+        if not self._is_builtin_enabled("wayback_machine"):
+            return []
+        target = m_u.group(0).rstrip(".,;:!?")
+        try:
+            res = self.call("wayback_machine", "/available", params={"url": target})
+            snap = (((res.get("data") or {}).get("archived_snapshots") or {}).get("closest")) or {}
+            if not snap.get("available"):
+                return [{
+                    "title": f"Wayback Machine: no snapshot for {target}",
+                    "href": f"https://web.archive.org/web/*/{target}",
+                    "body": f"Wayback Machine has no archived snapshot for {target}.",
+                    "source": "wayback_machine_api",
+                }]
+            return [{
+                "title": f"Wayback Snapshot ({snap.get('timestamp')}) for {target}",
+                "href": str(snap.get("url") or f"https://web.archive.org/web/*/{target}"),
+                "body": f"Available: True, Timestamp: {snap.get('timestamp')}, Status: {snap.get('status')}.",
+                "source": "wayback_machine_api",
+            }]
+        except Exception:
+            return []
+
+    def _query_reddit_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:reddit|subreddit|r/[A-Za-z0-9_]{2,})\b", low):
+            return []
+        if not self._is_builtin_enabled("reddit_json"):
+            return []
+        cleaned = re.sub(r"\b(?:search|find|on|reddit|discussions?|threads?|posts?|about)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip() or "local llm"
+        try:
+            res = self.call("reddit_json", "/search.json", params={"q": cleaned, "limit": min(max_results, 5), "sort": "relevance"})
+            children = (((res.get("data") or {}).get("data") or {}).get("children")) or []
+            out: list[dict[str, str]] = []
+            for ch in children[:max_results]:
+                d = (ch or {}).get("data") or {}
+                title = str(d.get("title") or "").strip()
+                perm = str(d.get("permalink") or "").strip()
+                if title and perm:
+                    out.append({
+                        "title": f"{title} ({d.get('subreddit_name_prefixed') or 'reddit'})",
+                        "href": f"https://www.reddit.com{perm}",
+                        "body": f"Score: {d.get('score', 0)}, Comments: {d.get('num_comments', 0)}. {str(d.get('selftext') or '')[:220]}".strip(),
+                        "source": "reddit_json_api",
+                    })
+            return out
+        except Exception:
+            return []
+
+    def _query_coingecko_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        coin_map = {
+            "bitcoin": "bitcoin", "btc": "bitcoin", "ethereum": "ethereum", "eth": "ethereum",
+            "solana": "solana", "sol": "solana", "dogecoin": "dogecoin", "doge": "dogecoin",
+            "cardano": "cardano", "ada": "cardano", "ripple": "ripple", "xrp": "ripple",
+        }
+        matched = sorted({cid for k, cid in coin_map.items() if re.search(rf"\b{k}\b", low)})
+        if not matched or not re.search(r"\b(?:price|cost|worth|rate|value|usd|inr|eur|crypto|bitcoin|ethereum|solana|btc|eth)\b", low):
+            return []
+        if not self._is_builtin_enabled("coingecko"):
+            return []
+        try:
+            ids = ",".join(matched[:4])
+            res = self.call("coingecko", "/simple/price", params={"ids": ids, "vs_currencies": "usd,inr,eur"})
+            d = res.get("data") if isinstance(res.get("data"), dict) else {}
+            out: list[dict[str, str]] = []
+            for cid in matched[:4]:
+                prices = d.get(cid)
+                if isinstance(prices, dict) and prices:
+                    p_str = ", ".join(f"{k.upper()}: {v}" for k, v in prices.items())
+                    out.append({
+                        "title": f"{cid.capitalize()} Live Crypto Price (CoinGecko)",
+                        "href": f"https://www.coingecko.com/en/coins/{cid}",
+                        "body": f"Current {cid} spot prices -> {p_str}.",
+                        "source": "coingecko_api",
+                    })
+            return out
+        except Exception:
+            return []
+
+    def _query_nominatim_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:coordinates?|lat\s*lon|latitude|longitude|geocode|openstreetmap|nominatim)\b", low):
+            return []
+        if not self._is_builtin_enabled("nominatim_osm"):
+            return []
+        cleaned = re.sub(r"\b(?:coordinates?|lat\s*lon|latitude|longitude|geocode|openstreetmap|nominatim|find|what\s+are|the|of|for)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if not cleaned:
+            return []
+        try:
+            res = self.call("nominatim_osm", "/search", params={"q": cleaned, "format": "json", "limit": min(max_results, 3)})
+            rows = res.get("data") if isinstance(res.get("data"), list) else []
+            return [{
+                "title": f"{r.get('display_name')} (OSM)",
+                "href": f"https://www.openstreetmap.org/?mlat={r.get('lat')}&mlon={r.get('lon')}",
+                "body": f"Latitude: {r.get('lat')}, Longitude: {r.get('lon')}, Type: {r.get('type') or '-'}.",
+                "source": "nominatim_osm_api",
+            } for r in rows[:max_results] if isinstance(r, dict) and r.get("lat")]
+        except Exception:
+            return []
+
+    def _query_spaceflight_news_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:spaceflight|rocket\s+launch(?:es)?|spacex\s+news|nasa\s+launch|isro\s+launch)\b", low):
+            return []
+        if not self._is_builtin_enabled("spaceflight_news"):
+            return []
+        cleaned = re.sub(r"\b(?:latest|recent|spaceflight|news|about|on|articles?)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        try:
+            params: dict[str, Any] = {"limit": min(max_results, 4)}
+            if cleaned:
+                params["search"] = cleaned
+            res = self.call("spaceflight_news", "/articles/", params=params)
+            rows = (res.get("data") or {}).get("results") or []
+            return [{
+                "title": f"{a.get('title')} ({a.get('news_site') or 'Spaceflight'})",
+                "href": str(a.get("url") or "https://www.spaceflightnewsapi.net/"),
+                "body": f"Published: {str(a.get('published_at') or '')[:10]}. {str(a.get('summary') or '')[:260]}",
+                "source": "spaceflight_news_api",
+            } for a in rows[:max_results] if isinstance(a, dict) and a.get("title")]
+        except Exception:
+            return []
+
+    def search_directory(self, query: str = "", category: str = "") -> list[dict[str, Any]]:
+        """Search the 60-entry on-demand Free API Directory with installed status per entry."""
+        from core.api_directory import search_free_api_directory
+
+        items = search_free_api_directory(query=query, category=category)
+        with self._lock:
+            installed = set(self._apis.keys())
+        for item in items:
+            item["installed"] = item["name"] in installed
+            spec = self.get_api(item["name"])
+            item["enabled"] = bool(spec and spec.enabled)
+        return items
+
+    def get_directory_categories(self) -> list[str]:
+        from core.api_directory import get_directory_categories
+        return get_directory_categories()
+
+    def install_from_directory(self, name: str) -> dict[str, Any]:
+        """Install and enable a curated zero-key API preset from FREE_API_DIRECTORY."""
+        from core.api_directory import get_directory_preset
+
+        preset = get_directory_preset(name)
+        if preset is None:
+            raise KeyError(f"Unknown directory API preset: {name!r}")
+        return self.register_api(
+            preset["name"],
+            preset["base_url"],
+            display_name=preset.get("display_name") or preset["name"],
+            allowed_hosts=list(preset.get("allowed_hosts") or []),
+            auth_type="none",
+            kind=preset.get("kind") or "rest",
+            description=preset.get("description") or "",
+            enabled=True,
+        )

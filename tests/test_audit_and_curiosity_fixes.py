@@ -851,6 +851,93 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                     gz_res = mgr.call("stackexchange", "/questions")
                     self.assertEqual(gz_res["data"]["items"][0]["title"], "Gzipped JSON OK")
 
+    def test_additional_nine_active_apis_and_free_api_directory_ui(self):
+        from http.server import ThreadingHTTPServer
+        from baxx import Baxx
+        from core.api_directory import FREE_API_DIRECTORY
+        from core.apis import WebAPIManager, _default_builtin_apis
+        from core.ui.server import BaxxUIApp, make_handler
+
+        # 1. Integrity of 60-entry Free API Directory
+        self.assertGreaterEqual(len(FREE_API_DIRECTORY), 60)
+        builtin_names = set(_default_builtin_apis().keys())
+        dir_names = [d["name"] for d in FREE_API_DIRECTORY]
+        self.assertEqual(len(dir_names), len(set(dir_names)))
+        self.assertFalse(builtin_names.intersection(dir_names))
+
+        # 2. Additional 9 active zero-key APIs dispatch
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = WebAPIManager(path=Path(tmp) / "apis.json")
+
+            def _fake_call(api_name: str, endpoint: str = "", **_kw):
+                payloads = {
+                    "crates_io": {"crates": [{"id": "serde", "max_version": "1.0.215", "description": "Serialization framework", "downloads": 400000000}]},
+                    "osv_cve": {"id": "CVE-2026-5241", "summary": "LightGlue loading bypass", "details": "Policy fix in 5.5.0"},
+                    "crossref": {"message": {"items": [{"title": ["Deep Residual Learning"], "DOI": "10.1109/CVPR.2016.90", "type": "journal-article", "publisher": "IEEE"}]}},
+                    "semantic_scholar": {"data": [{"title": "LoRA: Low-Rank Adaptation", "year": 2021, "citationCount": 15000, "url": "https://semanticscholar.org/paper/1"}]},
+                    "wayback_machine": {"archived_snapshots": {"closest": {"available": True, "timestamp": "20260101120000", "status": "200", "url": "https://web.archive.org/web/20260101/https://example.com"}}},
+                    "reddit_json": {"data": {"children": [{"data": {"title": "Running 7B locally", "subreddit_name_prefixed": "r/LocalLLaMA", "permalink": "/r/LocalLLaMA/comments/1/test/", "score": 320, "num_comments": 45, "selftext": "Fits nicely"}}]}},
+                    "coingecko": {"bitcoin": {"usd": 98000, "inr": 8200000, "eur": 91000}},
+                    "nominatim_osm": [{"display_name": "Tokyo, Japan", "lat": "35.6768", "lon": "139.7638", "type": "city"}],
+                    "spaceflight_news": {"results": [{"title": "Rocket Launch Succeeds", "news_site": "SpaceNews", "published_at": "2026-12-17T01:00:00Z", "summary": "Orbital deployment OK", "url": "https://spacenews.example/launch"}]},
+                }
+                return {"ok": True, "api": api_name, "status": 200, "data": payloads[api_name]}
+
+            with mock.patch.object(mgr, "call", side_effect=_fake_call):
+                cases = [
+                    ("latest rust crate serde on crates.io", "crates_io_api", "v1.0.215"),
+                    ("lookup CVE-2026-5241 details", "osv_cve_api", "LightGlue"),
+                    ("find crossref doi for deep residual learning", "crossref_api", "10.1109/CVPR.2016.90"),
+                    ("search semantic scholar papers on lora", "semantic_scholar_api", "Low-Rank Adaptation"),
+                    ("check wayback archived snapshot for https://example.com", "wayback_machine_api", "20260101120000"),
+                    ("search reddit local llama", "reddit_json_api", "r/LocalLLaMA"),
+                    ("current bitcoin price in usd", "coingecko_api", "98000"),
+                    ("find coordinates of Tokyo using nominatim", "nominatim_osm_api", "35.6768"),
+                    ("latest spaceflight rocket launch news", "spaceflight_news_api", "Rocket Launch Succeeds"),
+                ]
+                for prompt, exp_src, exp_txt in cases:
+                    hits = mgr.query_builtin_free_apis(prompt)
+                    self.assertTrue(hits, f"Expected hit for: {prompt}")
+                    self.assertEqual(hits[0]["source"], exp_src)
+                    self.assertIn(exp_txt, hits[0]["title"] + " " + hits[0]["body"])
+
+        # 3. Directory search + 1-click install via Web UI endpoints
+        b = Baxx()
+        try:
+            app = BaxxUIApp(baxx=b)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            base = f"http://127.0.0.1:{srv.server_port}"
+            try:
+                d_res = json.loads(urllib.request.urlopen(base + "/api/web-apis/directory?q=cve", timeout=10).read().decode("utf-8"))
+                self.assertTrue(d_res["ok"])
+                d_names = {it["name"] for it in d_res["items"]}
+                self.assertIn("nvd_cve", d_names)
+
+                inst_req = urllib.request.Request(
+                    base + "/api/web-apis/directory/install",
+                    data=json.dumps({"name": "nvd_cve"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                    method="POST",
+                )
+                inst_res = json.loads(urllib.request.urlopen(inst_req, timeout=10).read().decode("utf-8"))
+                self.assertTrue(inst_res["ok"])
+                self.assertEqual(inst_res["api"]["name"], "nvd_cve")
+                self.assertTrue(inst_res["api"]["enabled"])
+
+                ui_html = urllib.request.urlopen(base + "/", timeout=10).read().decode("utf-8")
+                self.assertIn("btn-api-toggle-dir", ui_html)
+                self.assertIn("api-directory-panel", ui_html)
+            finally:
+                app._closed.set()
+                with app._event_cond:
+                    app._event_cond.notify_all()
+                srv.shutdown()
+                srv.server_close()
+        finally:
+            b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,12 +5,24 @@ from __future__ import annotations
 import os
 from http import HTTPStatus
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 
 def handle_workbench_get(handler: Any, app: Any, path: str) -> bool:
     """Handle workbench GET routes; returns True if the request was handled."""
     if path == "/api/web-apis":
         handler._send_json({"ok": True, "apis": app.web_api_manager.list_apis()})
+        return True
+
+    if path == "/api/web-apis/directory":
+        qs = parse_qs(urlparse(getattr(handler, "path", "") or "").query)
+        q = str((qs.get("q") or [""])[0] or "")
+        cat = str((qs.get("category") or [""])[0] or "")
+        handler._send_json({
+            "ok": True,
+            "items": app.web_api_manager.search_directory(query=q, category=cat),
+            "categories": app.web_api_manager.get_directory_categories(),
+        })
         return True
 
     if path == "/api/browser/status":
@@ -113,6 +125,22 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
         removed = app.trace_store.clear_documents()
         app.notify_change()
         handler._send_json({"ok": True, "removed": removed})
+        return True
+
+    if path == "/api/web-apis/directory/install":
+        name = str(data.get("name") or "").strip()
+        if not name:
+            handler._send_json({"error": "name is required."}, 400)
+            return True
+        try:
+            api = app.web_api_manager.install_from_directory(name)
+        except KeyError as exc:
+            handler._send_json({"error": str(exc)}, 404)
+            return True
+        from core.trace_store import emit_trace_step
+        emit_trace_step("web_api", "core/apis.py:WebAPIManager.install_from_directory", f"Enabled free API preset '{api['name']}'", details={"name": api["name"], "base_url": api.get("base_url")})
+        app.notify_change()
+        handler._send_json({"ok": True, "api": api, "apis": app.web_api_manager.list_apis()})
         return True
 
     if path == "/api/chat/feedback":
