@@ -69,6 +69,33 @@ def build_llm_prompt(
 
     persona_mgr = getattr(baxx, "persona", None)
     _intent_low = (intent or "").lower()
+    if _intent_low == "coding" or re.search(
+        r"\b(?:code|script|function|class|python|javascript|typescript|rust|verilog|c\+\+|snippet)\b",
+        user_input or "",
+        re.IGNORECASE,
+    ):
+        parts.append(
+            "Coding Guidance: If the user asks for code directly in chat, provide complete, working code—do not claim you cannot write code, and never pretend you modified files on disk unless a gated coding tool ran."
+        )
+
+    if _intent_low in ("calculation", "math") or re.search(
+        r"(?:\d\s*[+\-*/^=]\s*\d|\b(?:calculate|equation|quadratic|solve|integral|derivative|matrix|float(?:ing)?|ieee)\b)",
+        user_input or "",
+        re.IGNORECASE,
+    ):
+        parts.append(
+            "Math Formatting Rule: Write math in plain readable notation (², ³, √(...), ±, ×, ÷, ≈). NEVER use raw LaTeX commands (\\frac, \\sqrt, \\[, \\(, $$) or wrap equations in code blocks."
+        )
+
+    if re.search(
+        r"\b(?:esp32|stm32|lora|uart|gpio|pwm|spi|i2c|adc|mcu|hardware|board|pinout|microcontroller)\b",
+        user_input or "",
+        re.IGNORECASE,
+    ):
+        parts.append(
+            "Hardware Grounding Rule: Do not assume specific clock speeds, RAM, flash, or pinouts for hardware families unless the exact variant is known; state general facts when uncertain."
+        )
+
     if persona_mgr is not None and _intent_low not in ("coding", "explanation", "comparison"):
         persona_ctx = persona_mgr.build_persona_context()
         if persona_ctx:
@@ -107,6 +134,10 @@ def build_llm_prompt(
     git_ctx = baxx._gather_self_git_history(user_input)
     if git_ctx:
         parts.append(git_ctx)
+    if git_ctx or re.search(r"\b(?:git|commit|repo|repository|version\s+history|created\s+date)\b", user_input or "", re.IGNORECASE):
+        parts.append(
+            "Git Grounding Rule: Only state repository creation dates, commit dates, or version histories verified by git/URL evidence supplied above."
+        )
 
     url_ctx, url_list = baxx._gather_url_context(user_input)
     if url_ctx:

@@ -819,12 +819,21 @@ class WebAPIManager:
                         fdata = fc.get("data") if isinstance(fc.get("data"), dict) else {}
                         cur = fdata.get("current") or {}
                         units = fdata.get("current_units") or {}
+                        temp_c = cur.get("temperature_2m")
+                        temp_str = f"{temp_c}{units.get('temperature_2m', '°C')}"
+                        if temp_c is not None and re.search(r"\b(?:fahrenheit|°f|deg\s*f|c\s*(?:to|->)\s*f)\b", low):
+                            try:
+                                from tools.calculator import calculate, format_result
+                                temp_f = format_result(calculate(f"({float(temp_c)} * 9 / 5) + 32"))
+                                temp_str = f"{temp_str} ({temp_f}°F)"
+                            except Exception:
+                                pass
                         out.append({
                             "title": f"Live Weather for {pname} (Open-Meteo)",
                             "href": f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,wind_speed_10m,precipitation&timezone=auto",
                             "body": (
                                 f"Location: {pname} (lat={lat}, lon={lon}, timezone={fdata.get('timezone')}, local_time={cur.get('time')}). "
-                                f"Current temperature: {cur.get('temperature_2m')}{units.get('temperature_2m', '°C')}, "
+                                f"Current temperature: {temp_str}, "
                                 f"Wind speed: {cur.get('wind_speed_10m')} {units.get('wind_speed_10m', 'km/h')}, "
                                 f"Precipitation: {cur.get('precipitation')} {units.get('precipitation', 'mm')}, "
                                 f"Humidity: {cur.get('relative_humidity_2m')}%."

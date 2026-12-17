@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 import re
 
 from .todo import TodoItem, TodoKind, TodoList
@@ -192,7 +193,46 @@ class TaskDecomposer:
         if not items:
             return self._fallback(task)
 
+        items = self._ensure_mentioned_files(task, items)
         return TodoList(source_prompt=task, items=items)
+
+    @staticmethod
+    def _ensure_mentioned_files(task: str, items: list[TodoItem]) -> list[TodoItem]:
+        """Ensure explicitly mentioned multi-file targets (e.g. formatter.py + stats_cli.py) are covered."""
+        mentioned: list[str] = []
+        seen: set[str] = set()
+        for m in re.finditer(
+            r"\b([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|java|c|cpp|h|sh|html|css))\b",
+            task or "",
+        ):
+            fn = m.group(1).strip()
+            low = fn.lower()
+            if low not in seen:
+                seen.add(low)
+                mentioned.append(fn)
+        if len(mentioned) < 2 or len(items) >= MAX_ITEMS:
+            return items
+
+        covered_text = "\n".join(
+            f"{it.description} {' '.join(it.files or [])}".lower()
+            for it in items
+        )
+        missing = [fn for fn in mentioned if fn.lower() not in covered_text and Path(fn).name.lower() not in covered_text]
+        out = list(items)
+        for fn in missing:
+            if len(out) >= MAX_ITEMS:
+                break
+            prev_id = out[-1].id if out else None
+            out.append(
+                TodoItem(
+                    id=len(out) + 1,
+                    description=f"Update and integrate {fn} as requested in task",
+                    kind=TodoKind.CODE,
+                    depends_on=[prev_id] if prev_id else [],
+                    files=[fn],
+                )
+            )
+        return out
 
     # ------------------------------------------------------------------
 

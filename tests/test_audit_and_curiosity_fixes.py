@@ -306,6 +306,56 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
         finally:
             b.shutdown()
 
+    def test_prompt_slim_contextual_ddgs_order_multifile_and_weather_fahrenheit(self):
+        from baxx import Baxx
+        from core.agents.decomposer import TaskDecomposer
+        from core.agents.todo import TodoItem, TodoKind
+        from core.apis import WebAPIManager
+        from core.research.web import WebSearchProvider
+
+        # 1. Yahoo precedes Brave in DDGS backends
+        bks = WebSearchProvider.BACKENDS
+        self.assertLess(bks.index("yahoo"), bks.index("brave"))
+
+        # 2. Slimmed system prompt + contextual rules only when relevant
+        b = Baxx()
+        try:
+            self.assertLess(len(b.system_prompt), 2000)
+            p_chat = b._build_llm_prompt("Hello there, how is your day?")
+            p_math = b._build_llm_prompt("Solve x^2 - 5*x + 6 = 0", intent="calculation")
+            p_hw = b._build_llm_prompt("How do I choose an MCU board and pinout for my project?")
+            self.assertNotIn("Math Formatting Rule", p_chat)
+            self.assertIn("Math Formatting Rule", p_math)
+            self.assertNotIn("Hardware Grounding Rule", p_chat)
+            self.assertIn("Hardware Grounding Rule", p_hw)
+        finally:
+            b.shutdown()
+
+        # 3. Multi-file coding plan ensures all mentioned files are covered
+        dec = TaskDecomposer()
+        partial = [TodoItem(id=1, description="Create formatter.py helper", kind=TodoKind.CODE, files=["formatter.py"])]
+        ensured = dec._ensure_mentioned_files(
+            'Create helper "formatter.py" and wire "stats_cli.py" to import and call format_summary.',
+            partial,
+        )
+        self.assertEqual(len(ensured), 2)
+        self.assertIn("stats_cli.py", ensured[1].files)
+
+        # 4. OpenMeteo Fahrenheit calculation via deterministic calculator
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = WebAPIManager(path=Path(tmp) / "web_apis.json")
+            with mock.patch.object(
+                mgr,
+                "call",
+                side_effect=[
+                    {"ok": True, "data": {"results": [{"name": "Tokyo", "admin1": "Tokyo", "country": "Japan", "latitude": 35.68, "longitude": 139.69}]}},
+                    {"ok": True, "data": {"timezone": "Asia/Tokyo", "current": {"temperature_2m": 20, "wind_speed_10m": 5, "precipitation": 0, "relative_humidity_2m": 50, "time": "2026-12-17T21:00"}, "current_units": {"temperature_2m": "°C", "wind_speed_10m": "km/h", "precipitation": "mm"}}},
+                ],
+            ):
+                hits = mgr.query_builtin_free_apis("Check weather in Tokyo using OpenMeteo and convert Celsius to Fahrenheit")
+                self.assertEqual(len(hits), 1)
+                self.assertIn("20°C (68°F)", hits[0]["body"])
+
 
 if __name__ == "__main__":
     unittest.main()

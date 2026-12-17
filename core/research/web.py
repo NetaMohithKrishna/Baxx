@@ -78,12 +78,12 @@ class WebSearchProvider:
     # Valid general text engines supported by ddgs (excludes 'grokipedia' spam mirror)
     BACKENDS = (
         "duckduckgo",
-        "brave",
-        "google",
-        "startpage",
         "yahoo",
+        "startpage",
+        "google",
         "mojeek",
         "wikipedia",
+        "brave",
     )
 
     _USER_AGENT = (
