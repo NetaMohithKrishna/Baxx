@@ -799,6 +799,10 @@ class WebAPIManager:
             "User-Agent": "Baxx-WebAPI/4.0 (https://github.com/NetaMohithKrishna/Baxx)",
             "Accept": "application/json, text/plain;q=0.9, */*;q=0.5",
         }
+        if host == "cloudflare-dns.com":
+            headers["Accept"] = "application/dns-json"
+        elif host == "data.sec.gov":
+            headers["User-Agent"] = "BaxxWebAPI contact@baxx.local"
         if key:
             if spec.auth_type in ("bearer", "none"):
                 headers["Authorization"] = f"Bearer {key}"

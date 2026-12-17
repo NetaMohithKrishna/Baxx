@@ -508,6 +508,47 @@ for line in sys.stdin:
         self.assertTrue(ok_good, err_good)
         self.assertEqual(coerced, {"a": 3, "b": 4})
 
+    def test_stdio_client_npx_prefer_offline_and_clean_close(self):
+        from core.mcp.client import MCPStdioClient
+        from core.mcp.models import MCPServerConfig
+
+        seen: dict[str, object] = {}
+
+        class _DummyPipe:
+            def close(self):
+                pass
+            def __iter__(self):
+                return iter(())
+
+        class _DummyProc:
+            stdin = _DummyPipe()
+            stdout = _DummyPipe()
+            stderr = _DummyPipe()
+            def poll(self):
+                return None
+            def terminate(self):
+                seen["terminated_before_close"] = True
+            def wait(self, timeout=None):
+                return 0
+
+        cfg = MCPServerConfig(name="npx_test", transport="stdio", command=["/usr/bin/npx", "-y", "demo-pkg"])
+        client = MCPStdioClient(cfg)
+
+        def _fake_popen(cmd, **kwargs):
+            seen["cmd"] = cmd
+            seen["env"] = kwargs.get("env")
+            return _DummyProc()
+
+        with mock.patch("core.mcp.client.wrap_sandbox_command", side_effect=lambda c, **_k: (list(c), False)):
+            with mock.patch("core.mcp.client.subprocess.Popen", side_effect=_fake_popen):
+                client._ensure_started()
+                client.close()
+
+        self.assertEqual(seen["cmd"][:3], ["/usr/bin/npx", "--prefer-offline", "-y"])
+        self.assertEqual(seen["env"].get("npm_config_prefer_offline"), "true")
+        self.assertEqual(seen["env"].get("npm_config_update_notifier"), "false")
+        self.assertTrue(seen.get("terminated_before_close"))
+
 
 if __name__ == "__main__":
     unittest.main()

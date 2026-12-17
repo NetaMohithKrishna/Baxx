@@ -213,6 +213,12 @@ class MCPStdioClient(_BaseMCPClient):
             return
 
         env = build_safe_child_env(self.config.env)
+        launch_src = list(self.config.command)
+        if launch_src and Path(launch_src[0]).name == "npx":
+            env.setdefault("npm_config_prefer_offline", "true")
+            env.setdefault("npm_config_update_notifier", "false")
+            if "--prefer-offline" not in launch_src and "--offline" not in launch_src:
+                launch_src = [launch_src[0], "--prefer-offline", *launch_src[1:]]
 
         # Confine cwd and collect read-only / read-write mounts for sandboxed MCP server
         child_cwd: str | None = None
@@ -241,7 +247,7 @@ class MCPStdioClient(_BaseMCPClient):
                 extra_rw_dirs.append(rw_dir)
 
         launch_cmd, sandboxed = wrap_sandbox_command(
-            list(self.config.command),
+            launch_src,
             env_var="BAXX_MCP_SANDBOX",
             allow_network=self.config.allow_network,
             extra_ro_dirs=extra_ro_dirs,
@@ -269,21 +275,31 @@ class MCPStdioClient(_BaseMCPClient):
         self._stderr_tail = []
 
         def _read_stdout() -> None:
-            assert self._proc and self._proc.stdout
+            proc = self._proc
+            stdout = proc.stdout if proc else None
             try:
-                for line in self._proc.stdout:
-                    self._lines.put(line)
+                if stdout is not None:
+                    for line in stdout:
+                        self._lines.put(line)
+            except (ValueError, OSError):
+                pass
             finally:
                 self._lines.put(None)
 
         def _read_stderr() -> None:
-            assert self._proc and self._proc.stderr
-            for line in self._proc.stderr:
-                clean = line.rstrip()
-                if clean:
-                    self._stderr_tail.append(clean)
-                    if len(self._stderr_tail) > 20:
-                        self._stderr_tail.pop(0)
+            proc = self._proc
+            stderr = proc.stderr if proc else None
+            if stderr is None:
+                return
+            try:
+                for line in stderr:
+                    clean = line.rstrip()
+                    if clean:
+                        self._stderr_tail.append(clean)
+                        if len(self._stderr_tail) > 20:
+                            self._stderr_tail.pop(0)
+            except (ValueError, OSError):
+                pass
 
         self._reader_thread = threading.Thread(target=_read_stdout, daemon=True)
         self._reader_thread.start()
@@ -362,22 +378,28 @@ class MCPStdioClient(_BaseMCPClient):
 
     def close(self) -> None:
         super().close()
-        if self._proc is None:
+        proc = self._proc
+        self._proc = None
+        if proc is None:
             return
-        for stream in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+        if proc.stdin is not None:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2.0)
+        for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 try:
                     stream.close()
                 except OSError:
                     pass
-        if self._proc.poll() is None:
-            self._proc.terminate()
-            try:
-                self._proc.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
-                self._proc.kill()
-                self._proc.wait(timeout=2.0)
-        self._proc = None
 
 
 class MCPHttpClient(_BaseMCPClient):
