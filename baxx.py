@@ -431,10 +431,21 @@ class Baxx:
             bw = detect_playwright_browser()
         except Exception:
             bw = {}
+        bm = getattr(self, "browser_manager", None)
+        watch_mode = str(getattr(bm, "_watch_mode", "auto") or "auto") if bm is not None else "auto"
+        eff_headless = True
+        if bm is not None and callable(getattr(bm, "should_use_headless_browser", None)):
+            try:
+                eff_headless, _ = bm.should_use_headless_browser()
+            except Exception:
+                pass
         return {
             "privacy_level": os.environ.get("BAXX_PRIVACY_LEVEL", "local_only"),
             "persona": persona_dict,
             "browser_ready": bool(bw.get("ready")),
+            "preferred_engine": str(getattr(bm, "_fallback_engine", "") or bw.get("preferred_engine") or "chromium") if bm is not None else str(bw.get("preferred_engine") or "chromium"),
+            "watch_mode": watch_mode,
+            "effective_headless": bool(eff_headless),
             "ui_browser": bw.get("ui_browser") or "",
             "mcp_count": mcp_count,
             "enabled_apis_count": enabled_apis,

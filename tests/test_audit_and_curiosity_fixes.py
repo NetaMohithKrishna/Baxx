@@ -724,6 +724,26 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                 ui_html = urllib.request.urlopen(base_ui + "/", timeout=10).read().decode("utf-8")
                 self.assertIn("btn-watch-toggle", ui_html)
                 self.assertIn("browser-watch-select", ui_html)
+
+                insp_html = urllib.request.urlopen(base_ui + "/inspector", timeout=10).read().decode("utf-8")
+                self.assertIn("Browser Engine", insp_html)
+                self.assertIn("browser_agent", insp_html)
+
+                from core.trace_store import render_trace_markdown
+                prof = b._build_trace_profile_snapshot()
+                self.assertIn("preferred_engine", prof)
+                self.assertEqual(prof["watch_mode"], "headless")
+                self.assertTrue(prof["effective_headless"])
+                md_doc = render_trace_markdown({
+                    "trace_id": "t_test",
+                    "profile": prof,
+                    "steps": [],
+                    "context_breakdown": {"system": 100},
+                    "tool_calls": [{"tool": "browser"}],
+                })
+                self.assertIn("| Browser Profile |", md_doc)
+                self.assertIn("## Context Breakdown", md_doc)
+                self.assertIn("## Tool & MCP Calls", md_doc)
             finally:
                 app._closed.set()
                 with app._event_cond:

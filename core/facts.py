@@ -33,7 +33,7 @@ BAXX_CAPABILITIES_INFO = (
     "• Hardware Facts: trusted reference definitions for ESP32, LoRa, and STM32\n"
     "• Hybrid Local RAG: SQLite FTS5 BM25 + MiniLM vector search with PDF/DOCX/MD/code upload (/rag)\n"
     "• Obsidian Notes: per-account markdown notes & daily journal (/obsidian)\n"
-    "• Live Web & Deep Research: multi-source search, Web APIs, & isolated Playwright AI Browser Profile (/research, /browser)\n"
+    "• Live Web & Deep Research: multi-source search (SearXNG/APIs/DDGS), trafilatura Markdown extraction, & Playwright Firefox/Chromium Comet-Lite Browser (/research, /browser)\n"
     "• Autonomous Coding Agent: multi-worker planning, code edits, tests, & guardrails (/agents)\n"
     "• MCP & Repo Installer: stdio/HTTP MCP servers & sandboxed GitHub/archive tool imports (/mcp, /integration)\n"
     "• Encrypted SecretVault & Web APIs: AES-256-GCM credential store & managed API connectors (/vault, /api)\n"
@@ -198,7 +198,7 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
         f"• MCP Servers ({len(mcp_summary)}): {', '.join(mcp_summary) if mcp_summary else 'none'}",
         f"• Enabled Web APIs ({len(api_names)}): {', '.join(api_names) if api_names else 'none'}",
         f"• Knowledge: RAG {rag_docs} doc(s) / {rag_chunks} chunk(s) (FTS5+MiniLM + PDF/DOCX upload) | Obsidian notes: {notes_count}",
-        f"• Security & Browser: SecretVault={vault_state} | Isolated Playwright AI Browser Profile + CAPTCHA handoff | ToolGate + bwrap",
+        f"• Security & Browser: SecretVault={vault_state} | Comet-Lite Playwright Firefox/Chromium (DOM-ref batching, local 1.5B/7B split, CAPTCHA & submit gates) | ToolGate + bwrap",
         f"• Adaptation: {skills_count} SKILL.md workflow(s) | {pairs_count} curated feedback pair(s) | Curiosity={'on' if curiosity_on else 'off'}",
     ]
     if compact:

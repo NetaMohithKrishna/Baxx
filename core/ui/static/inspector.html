@@ -284,7 +284,7 @@ function escHtml(s) {
 
 function stageMatches(stage) {
   if (activeFilter === "all") return true;
-  if (activeFilter === "browser") return stage === "browser" || stage === "captcha";
+  if (activeFilter === "browser") return stage === "browser" || stage === "browser_agent" || stage === "captcha";
   if (activeFilter === "api_search") return ["web_api", "web_search", "http_fetch", "auto_research", "research", "url_grounding"].includes(stage);
   if (activeFilter === "nlu_dispatch") return ["intake", "safety", "nlu", "dispatcher", "mcp", "coding", "command", "provenance", "vault"].includes(stage);
   if (activeFilter === "llm") return stage === "llm" || stage === "auto_research";
@@ -373,12 +373,14 @@ function renderTurn() {
   const prof = turn.profile || {};
   const tel = turn.telemetry || {};
 
+  const brStr = (prof.preferred_engine || (prof.browser_ready ? "ready" : "off")) + " · " + (prof.watch_mode || "auto") + "/" + (prof.effective_headless ? "Headless" : "Visible");
   metaEl.innerHTML = [
     ["Chat Name", (turn.chat_title || "New Chat") + (turn.chat_id ? " (" + turn.chat_id + ")" : "")],
     ["Timestamp", turn.timestamp_local || turn.timestamp_utc || "-"],
     ["Version", (ver.app_name || "Baxx") + " " + (ver.app_version || "") + " (" + (ver.git_commit || "-") + ")"],
     ["Profile / Account", (acct.name || "Account 1") + " [" + (acct.id || "account_1") + "] · " + (prof.privacy_level || "local_only")],
     ["Route / Intent", (turn.route || "pending") + " / " + (turn.intent || "-")],
+    ["Browser Engine", brStr],
     ["AI / Tokens", (tel.ai_mode || "-") + (tel.total_tokens ? " · " + tel.total_tokens + " tok" : "")],
   ].map(([k, v]) => (
     '<div class="meta-box"><div class="meta-k">' + escHtml(k) + '</div><div class="meta-v">' + escHtml(v) + '</div></div>'

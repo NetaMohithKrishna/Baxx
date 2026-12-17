@@ -337,7 +337,7 @@ def render_trace_markdown(turn: dict[str, Any]) -> str:
         f"| Account | `{acct.get('name', 'Account 1')} ({acct.get('id', 'account_1')})` (general_only={acct.get('general_only', False)}) |",
         f"| Privacy Level | `{prof.get('privacy_level', 'local_only')}` |",
         f"| User Persona Profile | `{json.dumps(prof.get('persona') or {}, ensure_ascii=False)}` |",
-        f"| Browser Profile Ready | `headless={prof.get('browser_ready', False)}, ui={prof.get('ui_browser', '-')}` |",
+        f"| Browser Profile | `ready={prof.get('browser_ready', False)}, engine={prof.get('preferred_engine', '-')}, watch={prof.get('watch_mode', 'auto')} (headless={prof.get('effective_headless', True)}), ui={prof.get('ui_browser', '-')}` |",
         f"| Active MCP / Web APIs | `{prof.get('mcp_count', 0)} MCP pack(s)` / `{prof.get('enabled_apis_count', 0)} enabled API(s)` |",
         f"| Route / Intent | `{turn.get('route') or '-'}` / `{turn.get('intent') or '-'}` |",
         f"| Duration / Status | `{turn.get('duration_ms', 0)} ms` / `{turn.get('status', 'done')}` |",
@@ -383,6 +383,24 @@ def render_trace_markdown(turn: dict[str, Any]) -> str:
             "## Telemetry",
             "```json",
             json.dumps(tel, indent=2, ensure_ascii=False),
+            "```",
+            "",
+        ])
+
+    if turn.get("context_breakdown"):
+        lines.extend([
+            "## Context Breakdown",
+            "```json",
+            json.dumps(turn.get("context_breakdown"), indent=2, ensure_ascii=False),
+            "```",
+            "",
+        ])
+
+    if turn.get("tool_calls"):
+        lines.extend([
+            "## Tool & MCP Calls",
+            "```json",
+            json.dumps(turn.get("tool_calls"), indent=2, ensure_ascii=False),
             "```",
             "",
         ])
