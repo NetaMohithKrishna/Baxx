@@ -1072,10 +1072,13 @@ def make_handler(app: BaxxUIApp):
                         "Break the user's request into a small JSON todo list",
                         "OUTPUT SCHEMA",
                         "Return ONLY valid JSON",
+                        "You are Baxx's local browser navigation planner.",
                     )
                     if emit is not None and any(m in prompt for m in internal_json_markers):
                         if "Available MCP tools:\n" in prompt:
                             _emit("status", {"phase": "mcp_select", "message": "Selecting matching MCP tool…"})
+                        elif "You are Baxx's local browser navigation planner." in prompt:
+                            _emit("status", {"phase": "browser_plan", "message": "Planning next browser action…"})
                         assert prev_llm_gen is not None
                         return prev_llm_gen(prompt, *a, **kw)
                     gen_stream = getattr(llm_obj, "generate_stream", None)
@@ -1107,6 +1110,7 @@ def make_handler(app: BaxxUIApp):
                     app.baxx.quiet_telemetry = True
                     app.baxx._in_web_ui = True
                     app.baxx._suppress_chat_store = True
+                    app.baxx._approved_tools_once = set(approved_once)
                     try:
                         _ac_meta = app.chats.get_active_chat()
                         app.baxx._web_chat_meta = {
@@ -1132,6 +1136,7 @@ def make_handler(app: BaxxUIApp):
                     app.baxx.quiet_telemetry = prev_quiet
                     app.baxx._in_web_ui = prev_web_ui
                     app.baxx._suppress_chat_store = prev_suppress_chat
+                    app.baxx._approved_tools_once = None
                     if pol is not None and prev_confirm is not None:
                         pol.confirm_interactive = prev_confirm
                     if rt is not None and prev_rt_start is not None:
@@ -1171,6 +1176,11 @@ def make_handler(app: BaxxUIApp):
                     )
                 except Exception:
                     saved_chat = None
+            pop_browser_ap = getattr(app.baxx, "_pending_browser_approval", None)
+            if pop_browser_ap is not None:
+                app.baxx._pending_browser_approval = None
+                if pending_approval is None and isinstance(pop_browser_ap, dict):
+                    pending_approval = pop_browser_ap
             saved_trace_id = None
             fin_turn = getattr(app.baxx, "_last_finished_trace", None)
             if isinstance(fin_turn, dict):

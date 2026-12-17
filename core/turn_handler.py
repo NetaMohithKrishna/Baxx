@@ -119,6 +119,7 @@ def _init_turn_trace(baxx: Any, user_input: str, is_report_cmd: bool) -> Any:
     tb = getattr(baxx, "trace_bus", None)
     baxx._pending_curiosity_popup = None
     baxx._pending_captcha_challenge = None
+    baxx._pending_browser_approval = None
     if is_report_cmd:
         return prev_trace
 
@@ -358,6 +359,36 @@ def _resolve_route_and_prechecks(
     return False, route, data, intent
 
 
+def _try_comet_lite_route(baxx: Any, user_input: str, request: Any) -> tuple[bool, str]:
+    """Run Tier-1 Comet-Lite interactive browser loop if prompt has URL + interactive intent.
+    Returns (handled, output_text)."""
+    url_matches = re.findall(r"https?://[^\s<>'\"\)\]\},]+", user_input or "", flags=re.IGNORECASE)
+    if not url_matches:
+        return False, ""
+    from core.browser_agent import is_interactive_browser_goal, run_comet_lite_browse
+
+    if not is_interactive_browser_goal(user_input):
+        return False, ""
+    bm = getattr(baxx, "browser_manager", None)
+    if bm is None or not callable(getattr(bm, "run_interactive_session", None)):
+        return False, ""
+
+    target_u = url_matches[0].rstrip(".,;:!?")
+    request.route = "browser_agent"
+    ares = run_comet_lite_browse(
+        baxx,
+        target_u,
+        user_input,
+        max_steps=5,
+        approved_tools=list(getattr(baxx, "_approved_tools_once", None) or []),
+    )
+    result = str(ares.get("answer") or "")
+    visited = [str(p.get("url") or "") for p in (ares.get("clean_pages") or []) if p.get("url")]
+    if isinstance(getattr(baxx, "_current_trace", None), dict) and visited:
+        baxx._current_trace["fetched_urls"].extend(visited[:8])
+    return bool(result), result
+
+
 def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
     if re.match(
         r"^(?:search\s+(?:the\s+|repo\s+)?code|grep\s+(?:the\s+)?code|find\s+in\s+(?:the\s+)?code)\b",
@@ -374,27 +405,34 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
     from core.browser import CaptchaChallengeError
 
     try:
+        handled_agent, agent_out = _try_comet_lite_route(baxx, user_input, request)
+        if handled_agent:
+            print(f"Baxx: {agent_out}")
+            baxx._record_turn(user_input, agent_out)
+            return
+
         url_matches = re.findall(r"https?://[^\s<>'\"\)\]\},]+", user_input or "", flags=re.IGNORECASE)
-        if url_matches and re.search(r"\b(?:browse|surf|open)\b", user_input or "", re.IGNORECASE):
+        if url_matches:
             bm = getattr(baxx, "browser_manager", None)
             target_u = url_matches[0].rstrip(".,;:!?")
-            if bm is not None and callable(getattr(bm, "surf_and_extract", None)):
-                request.route = "browser_surf"
-                sres = bm.surf_and_extract(target_u, query=user_input, max_pages=3)
-                if sres.get("captcha_blocked"):
-                    raise CaptchaChallengeError(str(sres.get("url") or target_u), str(sres.get("title") or ""))
-                pages = [
-                    p for p in (sres.get("pages") or [])
-                    if len(str(p.get("text") or "").strip()) >= 60
-                ]
-                if pages:
-                    result = baxx._synthesize_browser_pages(user_input, pages)
-                    visited = [str(p.get("url") or "") for p in pages if p.get("url")]
-                    if isinstance(getattr(baxx, "_current_trace", None), dict) and visited:
-                        baxx._current_trace["fetched_urls"].extend(visited[:8])
-                    print(f"Baxx: {result}")
-                    baxx._record_turn(user_input, result)
-                    return
+            if re.search(r"\b(?:browse|surf|open)\b", user_input or "", re.IGNORECASE):
+                if bm is not None and callable(getattr(bm, "surf_and_extract", None)):
+                    request.route = "browser_surf"
+                    sres = bm.surf_and_extract(target_u, query=user_input, max_pages=3)
+                    if sres.get("captcha_blocked"):
+                        raise CaptchaChallengeError(str(sres.get("url") or target_u), str(sres.get("title") or ""))
+                    pages = [
+                        p for p in (sres.get("pages") or [])
+                        if len(str(p.get("text") or "").strip()) >= 60
+                    ]
+                    if pages:
+                        result = baxx._synthesize_browser_pages(user_input, pages)
+                        visited = [str(p.get("url") or "") for p in pages if p.get("url")]
+                        if isinstance(getattr(baxx, "_current_trace", None), dict) and visited:
+                            baxx._current_trace["fetched_urls"].extend(visited[:8])
+                        print(f"Baxx: {result}")
+                        baxx._record_turn(user_input, result)
+                        return
 
         normalized = baxx._normalize_self_research_query(user_input)
         research_query = normalized if normalized != user_input else baxx._clean_search_query(user_input)
@@ -468,6 +506,11 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
     from core.browser import CaptchaChallengeError
 
     try:
+        handled_agent, agent_out = _try_comet_lite_route(baxx, user_input, request)
+        if handled_agent:
+            print(f"Baxx: {agent_out}")
+            baxx._record_turn(user_input, agent_out)
+            return
         result = baxx._ask_llm(user_input, request, intent=intent)
     except CaptchaChallengeError as exc:
         request.route = "captcha_challenge"

@@ -510,6 +510,231 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
         finally:
             b.shutdown()
 
+    def test_comet_lite_stateful_browser_agent_watch_mode_and_privacy_gate(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+        from baxx import Baxx
+        from core.browser_agent import (
+            is_interactive_browser_goal,
+            plan_browser_step_local,
+            run_comet_lite_browse,
+            sanitize_pages_for_post_scrape,
+        )
+        from core.ui.server import BaxxUIApp, make_handler
+
+        # 1. Interactive goal detection
+        self.assertTrue(is_interactive_browser_goal("open https://example.com and search for rust tools"))
+        self.assertFalse(is_interactive_browser_goal("browse https://example.com"))
+
+        # 2. Live stateful Playwright page with secret masking, batched DOM-ref click+fill, and submit gate
+        class _InteractiveApp(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = (
+                    b"<!doctype html><html><head><title>Comet-Lite Test Site</title></head><body>"
+                    b"<main><h1>Package Finder</h1>"
+                    b"<input id='pw' type='password' name='api_secret' value='supersecret123' placeholder='Secret Token'>"
+                    b"<input id='q' type='text' placeholder='Search packages'>"
+                    b"<button id='go' type='button' onclick=\"document.getElementById('out').textContent='Matches for: ' + document.getElementById('q').value;\">Filter</button>"
+                    b"<button id='noop' type='button'>Noop</button>"
+                    b"<button id='sub' type='submit'>Submit Order</button>"
+                    b"<div id='out'>Ready</div>"
+                    b"</main></body></html>"
+                )
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                return
+
+        srv_site = HTTPServer(("127.0.0.1", 0), _InteractiveApp)
+        th_site = threading.Thread(target=srv_site.serve_forever, daemon=True)
+        th_site.start()
+        b = Baxx()
+        try:
+            bm = b.browser_manager
+            # Visibility policy: visible by default with DISPLAY & healthy RAM, headless under CPU/low-RAM
+            with mock.patch.dict(os.environ, {"DISPLAY": ":0", "BAXX_ACCELERATOR": "auto", "BAXX_LOW_RESOURCE": "0"}):
+                with mock.patch("core.browser._read_mem_available_mb", return_value=8000):
+                    hl, reason = bm.should_use_headless_browser()
+                    self.assertFalse(hl)
+                    self.assertEqual(reason, "visible_default")
+                with mock.patch("core.browser._read_mem_available_mb", return_value=1200):
+                    hl_low, reason_low = bm.should_use_headless_browser()
+                    self.assertTrue(hl_low)
+                    self.assertIn("low_ram", reason_low)
+            with mock.patch.dict(os.environ, {"DISPLAY": ":0", "BAXX_ACCELERATOR": "cpu"}):
+                hl_cpu, reason_cpu = bm.should_use_headless_browser()
+                self.assertTrue(hl_cpu)
+                self.assertEqual(reason_cpu, "cpu_low_resource_mode")
+
+            # Check stateful session with password masking + batched DOM-ref fill+click (headless for CI)
+            observed_snaps: list[dict] = []
+
+            def _batch_planner(step_idx: int, snap: dict, _slog: list) -> dict:
+                observed_snaps.append(snap)
+                refs = {r.get("label"): r.get("ref") for r in (snap.get("refs") or [])}
+                if step_idx == 1:
+                    q_ref = next((r["ref"] for r in snap["refs"] if "Search packages" in (r.get("label") or "")), "e2")
+                    go_ref = refs.get("Filter") or "e3"
+                    return {
+                        "done": False,
+                        "reason": "fill query and click filter",
+                        "actions": [
+                            {"action": "fill", "ref": q_ref, "value": "playwright"},
+                            {"action": "click", "ref": go_ref},
+                        ],
+                    }
+                return {"done": True, "reason": "results visible"}
+
+            # Allow localhost site cleanly via run_interactive_session directly
+            res_live = bm.run_interactive_session(
+                f"http://127.0.0.1:{srv_site.server_port}/",
+                _batch_planner,
+                max_steps=4,
+                allow_local_ports={srv_site.server_port},
+                headless=True,
+            )
+            self.assertTrue(res_live["ok"])
+            self.assertEqual(len(observed_snaps), 2)
+            # Password value MUST be masked in DOM refs
+            pw_refs = [r for r in observed_snaps[0]["refs"] if r.get("type") == "password"]
+            self.assertTrue(pw_refs)
+            self.assertEqual(pw_refs[0]["value_preview"], "[REDACTED]")
+            self.assertNotIn("supersecret123", json.dumps(observed_snaps[0]))
+            # JS state change persisted cleanly inside the same browser tab!
+            self.assertIn("Matches for: playwright", observed_snaps[1]["text"])
+
+            # 3. Stall detection after 2 identical non-changing steps
+            def _stall_planner(step_idx: int, snap: dict, _slog: list) -> dict:
+                noop_ref = next((r["ref"] for r in snap["refs"] if r.get("label") == "Noop"), "e4")
+                return {"done": False, "actions": [{"action": "click", "ref": noop_ref}], "reason": "retry noop"}
+
+            res_stall = bm.run_interactive_session(
+                f"http://127.0.0.1:{srv_site.server_port}/",
+                _stall_planner,
+                max_steps=5,
+                allow_local_ports={srv_site.server_port},
+                headless=True,
+            )
+            self.assertEqual(res_stall["stopped_reason"], "stall_detected")
+            self.assertEqual(len(res_stall["steps_log"]), 2)
+
+            # 4. 2-tier 1.5B swap policy + strict local-only planner (chain stripped) + submit gate
+            fake_llm = mock.MagicMock()
+            fake_llm.chain = "cloud-openai"
+
+            def _fake_gen(prompt: str, **_kw):
+                # Enforce: planner NEVER sees an active cloud chain
+                self.assertIsNone(fake_llm.chain)
+                return '{"done": false, "reason": "click submit", "actions": [{"action": "click", "ref": "e5"}]}'
+
+            fake_llm.generate.side_effect = _fake_gen
+            b.llm = fake_llm
+            b._ensure_llm = lambda: None
+
+            plan_res = plan_browser_step_local(b, "click submit", 1, observed_snaps[0], [])
+            self.assertFalse(plan_res["done"])
+            self.assertEqual(plan_res["actions"][0]["action"], "click")
+            self.assertEqual(fake_llm.chain, "cloud-openai")
+
+            b.runtime = mock.MagicMock()
+            b.runtime.is_using_worker_model.return_value = False
+            b.runtime.switch_to_browser_worker.return_value = True
+
+            with mock.patch.object(
+                bm,
+                "run_interactive_session",
+                return_value={
+                    "ok": False,
+                    "captcha_blocked": False,
+                    "approval_needed": True,
+                    "approval_detail": "click:Submit Order",
+                    "approval_url": "https://shop.example/checkout",
+                    "authenticated_session": True,
+                    "pages": [{"url": "https://shop.example/checkout?tok=abc", "title": "Checkout", "text": "Order summary"}],
+                    "steps_log": [],
+                    "stopped_reason": "approval_needed",
+                },
+            ):
+                # < 3 steps -> does NOT swap to 1.5B
+                run_comet_lite_browse(b, "https://shop.example/checkout", "click submit", max_steps=2, headless=True)
+                self.assertEqual(b.runtime.switch_to_browser_worker.call_count, 0)
+
+                # >= 3 steps -> swaps to 1.5B and restores 7B afterwards when not in gaming/CPU mode
+                with mock.patch.dict(os.environ, {"BAXX_ACCELERATOR": "auto", "BAXX_LOW_RESOURCE": "0"}):
+                    with mock.patch("core.browser._read_mem_available_mb", return_value=8000):
+                        ares = run_comet_lite_browse(
+                            b, "https://shop.example/checkout", "submit order", max_steps=5, headless=True
+                        )
+                self.assertTrue(ares["approval_needed"])
+                self.assertEqual(b.runtime.switch_to_browser_worker.call_count, 1)
+                self.assertEqual(b.runtime.restore_primary_model.call_count, 1)
+                self.assertIsNotNone(b._pending_browser_approval)
+                self.assertEqual(b._pending_browser_approval["tool"], "browser_submit")
+
+                # When CPU/gaming mode is active -> swaps to 1.5B and stays there (does NOT restore 7B)
+                b.runtime.reset_mock()
+                b.runtime.is_using_worker_model.return_value = False
+                b.runtime.switch_to_browser_worker.return_value = True
+                with mock.patch.dict(os.environ, {"BAXX_ACCELERATOR": "cpu"}):
+                    run_comet_lite_browse(b, "https://shop.example/checkout", "submit order", max_steps=4, headless=True)
+                self.assertEqual(b.runtime.switch_to_browser_worker.call_count, 1)
+                self.assertEqual(b.runtime.restore_primary_model.call_count, 0)
+
+            # 5. Privacy post-scrape guard
+            clean_auth, meta_auth = sanitize_pages_for_post_scrape(
+                [{"url": "https://mail.example/inbox?session=xyz", "title": "Mail", "text": "Hello"}],
+                authenticated_session=True,
+            )
+            self.assertFalse(meta_auth["post_scrape_cloud_eligible"])
+            self.assertEqual(clean_auth[0]["url"], "https://mail.example/inbox")
+
+            with mock.patch.dict(os.environ, {"BAXX_PRIVACY_LEVEL": "no_training", "BAXX_CLOUD_POST_SCRAPE": "1"}):
+                clean_pub, meta_pub = sanitize_pages_for_post_scrape(
+                    [{"url": "https://docs.example/guide", "title": "Docs", "text": "Public guide info"}],
+                    authenticated_session=False,
+                )
+                self.assertTrue(meta_pub["post_scrape_cloud_eligible"])
+                _, meta_sec = sanitize_pages_for_post_scrape(
+                    [{"url": "https://docs.example/key", "title": "Key", "text": "OPENAI_API_KEY=sk-1234567890abcdef1234"}],
+                    authenticated_session=False,
+                )
+                self.assertFalse(meta_sec["post_scrape_cloud_eligible"])
+
+            # 6. Web UI /api/browser/watch-mode route + HTML controls
+            app = BaxxUIApp(baxx=b)
+            ui_srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+            ui_th = threading.Thread(target=ui_srv.serve_forever, daemon=True)
+            ui_th.start()
+            base_ui = f"http://127.0.0.1:{ui_srv.server_port}"
+            try:
+                wreq = urllib.request.Request(
+                    base_ui + "/api/browser/watch-mode",
+                    data=json.dumps({"mode": "headless"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                    method="POST",
+                )
+                wres = json.loads(urllib.request.urlopen(wreq, timeout=10).read().decode("utf-8"))
+                self.assertTrue(wres["ok"])
+                self.assertEqual(wres["watch_mode"], "headless")
+                self.assertTrue(wres["effective_headless"])
+
+                ui_html = urllib.request.urlopen(base_ui + "/", timeout=10).read().decode("utf-8")
+                self.assertIn("btn-watch-toggle", ui_html)
+                self.assertIn("browser-watch-select", ui_html)
+            finally:
+                app._closed.set()
+                with app._event_cond:
+                    app._event_cond.notify_all()
+                ui_srv.shutdown()
+                ui_srv.server_close()
+        finally:
+            b.shutdown()
+            srv_site.shutdown()
+            srv_site.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

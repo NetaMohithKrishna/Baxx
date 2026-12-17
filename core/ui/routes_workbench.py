@@ -87,6 +87,19 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
         handler._send_json(res)
         return True
 
+    if path == "/api/browser/watch-mode":
+        mode = str(data.get("mode") or "auto").strip().lower()
+        try:
+            res = app.browser_manager.set_watch_mode(mode)
+        except ValueError as exc:
+            handler._send_json({"error": str(exc)}, 400)
+            return True
+        from core.trace_store import emit_trace_step
+        emit_trace_step("browser", "core/browser.py:BrowserProfileManager.set_watch_mode", f"Set interactive browser watch_mode={mode}", details=res)
+        app.notify_change()
+        handler._send_json({"ok": True, **res, "status": app.browser_manager.status()})
+        return True
+
     if path == "/api/browser/clear":
         cleared = app.browser_manager.clear_session()
         from core.trace_store import emit_trace_step

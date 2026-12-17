@@ -538,6 +538,7 @@
               <div class="muted" id="chat-account-desc" style="font-size:0.8rem;">Isolated account with independent memory, tools, and permissions.</div>
             </div>
             <div class="row">
+              <button class="btn" id="btn-watch-toggle" type="button" title="Browser visibility for interactive tasks (Auto: visible unless RAM/CPU is tight)">Browser: Auto</button>
               <button class="btn" id="btn-end-chat" type="button">End Chat &amp; Summarize</button>
               <button class="btn" id="btn-new-chat" type="button">+ New Chat</button>
             </div>
@@ -828,6 +829,11 @@
           <div id="vault-cookies-bar" class="cap-item" style="display:none; margin-bottom:10px; gap:8px; flex-wrap:wrap; align-items:center; justify-content:space-between;">
             <span class="muted" style="font-size:0.82rem;">Baxx AI Browser Profile isolates cookies &amp; sessions from your regular browser.</span>
             <div class="row" style="gap:6px; flex-wrap:wrap;">
+              <select id="browser-watch-select" style="width:auto;" title="Interactive browser display policy">
+                <option value="auto">Watch: Auto (Visible unless low RAM/CPU)</option>
+                <option value="visible">Watch: Always Visible</option>
+                <option value="headless">Watch: Always Headless</option>
+              </select>
               <input id="browser-open-url" type="url" placeholder="https://github.com" style="width:200px;">
               <button class="btn" id="btn-browser-open" type="button">Open in Baxx Profile</button>
               <button class="btn good" id="btn-browser-sync" type="button">Sync Cookies</button>
@@ -3792,9 +3798,18 @@ function renderVaultWorkspace() {
       const vCookies = bSt.cookie_count || 0;
       const fCookies = bSt.firefox_cookie_count || 0;
       const cookiePart = (vCookies || fCookies) ? (" • " + (vCookies || fCookies) + " cookies") : "";
-      bBadge.textContent = "AI Profile: " + engineLabel + cookiePart;
-      bBadge.title = "";
+      const visMode = bSt.watch_mode || "auto";
+      const effLabel = bSt.effective_headless ? "Headless" : "Visible";
+      bBadge.textContent = "AI Profile: " + engineLabel + " (" + effLabel + ")" + cookiePart;
+      bBadge.title = bSt.visibility_reason ? ("Mode: " + visMode + " (" + bSt.visibility_reason + ")") : "";
       bBadge.className = (bSt.ready || bSt.ui_ready) ? "pill ok" : "pill warn";
+      const wSel = document.getElementById("browser-watch-select");
+      if (wSel) wSel.value = visMode;
+      const wBtn = document.getElementById("btn-watch-toggle");
+      if (wBtn) {
+        wBtn.textContent = "Browser: " + (visMode === "auto" ? ("Auto/" + effLabel) : effLabel);
+        wBtn.dataset.mode = visMode;
+      }
     }
   }
 
@@ -4257,6 +4272,26 @@ document.getElementById("btn-browser-open").addEventListener("click", async () =
     }
     await refreshVaultAndApis();
   } catch (err) { toast(err.message, "err"); }
+});
+
+async function updateBrowserWatchMode(mode) {
+  try {
+    const res = await apiPost("/api/browser/watch-mode", { mode });
+    if (res.status) {
+      _vaultState.browserStatus = res.status;
+      renderVaultWorkspace();
+    }
+    const eff = res.effective_headless ? "Headless" : "Visible";
+    toast("Browser mode: " + res.watch_mode + " (" + eff + ")");
+  } catch (err) { toast(err.message, "err"); }
+}
+document.getElementById("browser-watch-select").addEventListener("change", (e) => {
+  updateBrowserWatchMode(e.target.value || "auto");
+});
+document.getElementById("btn-watch-toggle").addEventListener("click", () => {
+  const cur = (document.getElementById("btn-watch-toggle").dataset.mode || "auto");
+  const next = cur === "auto" ? "headless" : (cur === "headless" ? "visible" : "auto");
+  updateBrowserWatchMode(next);
 });
 
 let _curiosityEnabled = true;

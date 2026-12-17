@@ -1634,6 +1634,33 @@ def _cmd_browser(baxx, rest: str):
                     print(f"  Title: {pages[0].get('title')} | URL: {pages[0].get('url')}")
                     print()
                     print((pages[0].get("text") or "")[:2000])
+    elif action == "agent":
+        if len(args) < 2:
+            print("Usage: /browser agent <url> <goal>")
+        else:
+            from core.browser import CaptchaChallengeError
+            from core.browser_agent import run_comet_lite_browse
+
+            target_u = args[0]
+            goal = " ".join(args[1:]).strip()
+            try:
+                ares = run_comet_lite_browse(baxx, target_u, goal, max_steps=5)
+                print(f"  [engine={ares.get('engine')} headless={ares.get('headless')} ({ares.get('visibility_reason')})]")
+                print()
+                print(ares.get("answer") or "(done)")
+            except CaptchaChallengeError as exc:
+                print(baxx._handle_captcha_challenge(exc) if hasattr(baxx, "_handle_captcha_challenge") else str(exc))
+    elif action == "watch":
+        mode = args[0].lower() if args else "status"
+        if mode == "status" or not args:
+            st = bm.status()
+            print(f"  watch_mode={st.get('watch_mode')} | effective_headless={st.get('effective_headless')} ({st.get('visibility_reason')})")
+        else:
+            try:
+                res = bm.set_watch_mode(mode)
+                print(" ", res)
+            except Exception as exc:
+                print(f"  Error: {exc}")
     elif action == "vault-login":
         if not args:
             print("Usage: /browser vault-login <vault_entry_name> [url]")
@@ -1644,7 +1671,7 @@ def _cmd_browser(baxx, rest: str):
         ok = bm.clear_session()
         print(f"  Cleared encrypted & local AI profile cookies/session: {ok}")
     else:
-        print("Usage: /browser [status|open|login|sync|fetch|vault-login|clear]")
+        print("Usage: /browser [status|open|login|sync|fetch|surf|agent|watch|vault-login|clear]")
     print()
 
 

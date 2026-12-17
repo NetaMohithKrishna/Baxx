@@ -385,6 +385,15 @@ class LLMRuntime:
             return False
         return self.switch_model(worker, slots=slots, alias="baxx-local-qwen2.5-1.5b-worker")
 
+    def switch_to_browser_worker(self, *, slots: int = 1) -> bool:
+        """Swap to lightweight Qwen2.5-1.5B-Instruct (single-slot low-VRAM) for multi-step browser navigation."""
+        if os.environ.get("BAXX_BROWSER_WORKER_1_5B", "1").strip().lower() in ("0", "false", "off", "no"):
+            return False
+        worker = self.find_worker_instruct_model()
+        if worker is None:
+            return False
+        return self.switch_model(worker, slots=max(1, int(slots)), alias="baxx-local-qwen2.5-1.5b-browser")
+
     def set_lora_adapters(self, adapters: list[str | Path] | None, *, restart_if_running: bool = True) -> list[str]:
         """Configure GGUF LoRA adapters for llama-server --lora (restarts managed server if active)."""
         valid = [Path(p) for p in (adapters or []) if str(p).strip() and Path(p).is_file()]
