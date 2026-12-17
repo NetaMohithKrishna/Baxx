@@ -841,7 +841,7 @@ class WebAPIManager:
                 import xml.etree.ElementTree as ET
                 m_exact = re.search(r'["“]([^"”]{4,140})["”]', q)
                 search_q = m_exact.group(1).strip() if m_exact else re.sub(
-                    r"^(?:find|search|look\s*up|get|fetch)\s+(?:\d+\s+)?(?:recent|latest|exact)?\s*(?:arxiv\s+)?(?:papers?|preprints?)\s*(?:titled|about|on|for)?\s*",
+                    r"^(?:(?:find|search|look\s*up|get|fetch)\s+)?(?:\d+\s+)?(?:recent|latest|exact)?\s*(?:arxiv\s+)?(?:papers?|preprints?)\s*(?:titled|about|on|for)?\s*",
                     "",
                     q,
                     flags=re.IGNORECASE,
