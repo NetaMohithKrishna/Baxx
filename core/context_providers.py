@@ -434,11 +434,13 @@ def llm_indicates_missing_knowledge(reply: str) -> bool:
     markers = (
         r"\bi don'?t have (?:verified|real[- ]?time|live|current|up-to-date|recent|access to)\b",
         r"\bi do not have (?:verified|real[- ]?time|live|current|up-to-date|recent|access to)\b",
-        r"\bdon'?t have live web\b",
-        r"\bno live search results\b",
-        r"\bas of my knowledge cutoff\b",
-        r"\bcannot (?:verify|access real[- ]?time|access live)\b",
-        r"\bcan'?t (?:verify|access real[- ]?time|access live)\b",
+        r"\bdon'?t have (?:live web|internet access)\b",
+        r"\b(?:no|lack|without)\s+(?:live\s+search\s+results|internet\s+access|real[- ]?time\s+web)\b",
+        r"\b(?:as of|before)\s+my\s+knowledge(?:\s+cutoff)?\b",
+        r"\bmy\s+(?:training\s+data|knowledge\s+cutoff)\b",
+        r"\bcannot (?:verify|access real[- ]?time|access live|browse)\b",
+        r"\bcan'?t (?:verify|access real[- ]?time|access live|browse)\b",
+        r"\bunable to (?:access the internet|verify current|fetch live)\b",
         r"\bi (?:do not|don'?t) know\b",
         r"\bhypothetical (?:example|scenario)\b",
         r"\bhasn'?t occurred yet\b",
@@ -465,6 +467,9 @@ def maybe_auto_browser_research(
     if len(words) < 3:
         return False, "", ""
     if Router._is_provenance_followup((user_input or "").lower()):
+        return False, "", ""
+    from core.facts import is_capabilities_query, is_self_analysis_query
+    if is_self_analysis_query(user_input) or is_capabilities_query(user_input):
         return False, "", ""
     # Do not escalate local missing-file/attachment prompts to web search
     if re.search(

@@ -914,11 +914,12 @@ def _hard_intent(
             s,
         ) or (
             re.search(
-                r"\b(?:current\s+(?:stable\s+version|free[- ]?tier|pricing|rate\s+limits?)|"
-                r"latest\s+(?:stable\s+)?(?:version|release)|newest\s+\w+\s+release)\b",
+                r"\b(?:current\s+(?:stable\s+version|free[- ]?tier|pricing|rate\s+limits?|price|stock|ceo|president|prime\s+minister|weather|news)|"
+                r"latest\s+(?:stable\s+)?(?:version|release|news|update|price)|newest\s+\w+\s+release|"
+                r"breaking\s+news|who\s+won\s+(?:the\s+)?202[5-9])\b",
                 s,
             )
-            and not re.search(r"\b(?:baxx|this\s+repo|local\s+model)\b", s)
+            and not re.search(r"\b(?:baxx|this\s+repo|local\s+model|yourself|urself)\b", s)
         )
     ):
         return IntentResult("search_request", "hard", 0.99)

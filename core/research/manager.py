@@ -91,9 +91,14 @@ class ResearchManager:
         if use_cache:
             low_q = query.lower()
             is_realtime = any(
-                k in low_q for k in ("news", "latest", "today", "weather", "current", "price", "score")
+                k in low_q
+                for k in (
+                    "news", "latest", "today", "weather", "current", "price", "score",
+                    "recent", "right now", "stock", "release", "version", "update",
+                    "live", "breaking", "2025", "2026", "2027",
+                )
             )
-            ttl = 900.0 if is_realtime else 86400.0
+            ttl = 120.0 if is_realtime else 21600.0
             cached = self.cache.get(
                 query,
                 limit=max_results * 3,

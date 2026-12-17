@@ -470,7 +470,9 @@ class CapabilityDispatcher:
                 return get_time()
 
         if capability == "factual_question":
-            from core.facts import get_direct_answer
+            from core.facts import build_live_capabilities_summary, get_direct_answer, is_capabilities_query
+            if is_capabilities_query(user_input):
+                return build_live_capabilities_summary(self.baxx, compact=False)
             direct = data.get("text") or get_direct_answer(user_input)
             if direct:
                 return direct

@@ -615,7 +615,10 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             return
 
         if route == "respond":
-            if data.get("text"):
+            from core.facts import build_live_capabilities_summary, is_capabilities_query
+            if is_capabilities_query(user_input):
+                result = build_live_capabilities_summary(baxx, compact=False)
+            elif data.get("text"):
                 result = data["text"]
             elif intent == "general_chat":
                 result = baxx._ask_llm(user_input, request, intent=intent)

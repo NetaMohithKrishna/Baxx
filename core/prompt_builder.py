@@ -6,7 +6,12 @@ from datetime import datetime as _dt
 import re
 from typing import Any
 
-from core.facts import get_reference
+from core.facts import (
+    build_live_capabilities_summary,
+    get_reference,
+    is_capabilities_query,
+    is_self_analysis_query,
+)
 
 _FOLLOWUP_MARKERS = (
     "tell me more", "explain more", "more details", "continue", "what about",
@@ -84,6 +89,18 @@ def build_llm_prompt(
                 parts.append(adp_ctx)
         except Exception:
             pass
+
+    has_self_manifest = False
+    if is_self_analysis_query(user_input) or is_capabilities_query(user_input):
+        has_self_manifest = True
+        manifest = build_live_capabilities_summary(baxx, compact=True)
+        parts.append(
+            manifest
+            + "\n[Self-Analysis Grounding Rule: Base any self-analysis strictly on this verified live runtime manifest. "
+            "Hardware Facts ONLY covers ESP32/LoRa/STM32 (never claim general PC CPU/RAM specs). "
+            "Do NOT say you lack user customization, external data storage, MCP tools, SecretVault, Web APIs, "
+            "AI Browser Profile, or LoRA training — they are listed above.]"
+        )
 
     git_ctx = baxx._gather_self_git_history(user_input)
     if git_ctx:
@@ -194,6 +211,7 @@ def build_llm_prompt(
         details={
             "intent": intent,
             "has_reference": bool(reference),
+            "has_self_manifest": bool(has_self_manifest),
             "has_memory": bool(memory_context),
             "has_git_history": bool(git_ctx),
             "has_url_context": bool(url_ctx),

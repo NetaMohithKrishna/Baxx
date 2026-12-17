@@ -1,4 +1,8 @@
-"""Small trusted factual references for common hardware."""
+"""Small trusted factual references and live capability manifest."""
+
+from __future__ import annotations
+
+from typing import Any
 
 
 FACTS = {
@@ -23,19 +27,188 @@ FACTS = {
 
 BAXX_CAPABILITIES_INFO = (
     "I have the following built-in capabilities and tools:\n"
-    "• Calculator: math calculations and expressions\n"
-    "• Date & Time: current time and calendar date\n"
-    "• Memory: remember, recall, and forget information\n"
-    "• Hardware Facts: knowledge on ESP32, LoRa, STM32\n"
-    "• Planner: multi-step compound intent planning (/plan)\n"
-    "• Agents: autonomous coding & file-editing agent (automatic on coding tasks, or /agents)\n"
-    "• Research: iterative local web & deep research (/research)\n"
-    "• Obsidian: personal markdown notes & daily journal (/obsidian)\n"
-    "• Local RAG: local SQLite vector database & document search (/rag)\n"
-    "• MCP: external Model Context Protocol servers & tools (/mcp)\n"
-    "• Web UI Installer: inspect .zip/.tar.gz Git repos & grant permissions (/ui)\n"
-    "Use /tools to view registered capabilities, /help for commands, and /status for system state."
+    "• Calculator & Math Solver: arithmetic fast-path plus symbolic SymPy algebra (/mcp math_solver)\n"
+    "• Date & Time: current local time and calendar date\n"
+    "• Persistent Memory & Persona: remember/recall/forget facts plus user tone/name/location preferences\n"
+    "• Hardware Facts: trusted reference definitions for ESP32, LoRa, and STM32\n"
+    "• Hybrid Local RAG: SQLite FTS5 BM25 + MiniLM vector search with PDF/DOCX/MD/code upload (/rag)\n"
+    "• Obsidian Notes: per-account markdown notes & daily journal (/obsidian)\n"
+    "• Live Web & Deep Research: multi-source search, Web APIs, & isolated Playwright AI Browser Profile (/research, /browser)\n"
+    "• Autonomous Coding Agent: multi-worker planning, code edits, tests, & guardrails (/agents)\n"
+    "• MCP & Repo Installer: stdio/HTTP MCP servers & sandboxed GitHub/archive tool imports (/mcp, /integration)\n"
+    "• Encrypted SecretVault & Web APIs: AES-256-GCM credential store & managed API connectors (/vault, /api)\n"
+    "• Adaptive Learning & LoRA Training: episodic Context.md continuity, SKILL.md workflows, gated curiosity, feedback curation, Eval Gate, & --lora adapters (/curiosity, /skill, /eval, /train)\n"
+    "• Web Workbench & Live Trace Inspector: multi-account 5-tab UI & real-time execution traces (/ui, /inspector)\n"
+    "Use /tools to view registered capabilities, /status for live system state, and /help for commands."
 )
+
+
+def is_self_analysis_query(text: str) -> bool:
+    """Return True when the user asks Baxx to evaluate, describe, or audit its own features/limits."""
+    import re as _re
+
+    lower = " ".join((text or "").lower().strip().split())
+    if not lower:
+        return False
+    lower = _re.sub(r"\bu\b", "you", lower)
+    lower = _re.sub(r"\bur\b", "your", lower)
+    lower = _re.sub(r"\burself\b", "yourself", lower)
+    # Do not hijack web search queries about Baxx online ("search the web about yourself")
+    if _re.search(r"\b(?:search|google|look\s*up|lookup|browse|surf)\b.{0,30}\b(?:web|internet|online|yourself)\b", lower):
+        return False
+    patterns = (
+        r"\b(?:self[- ]?analysis|analyze\s+yourself|analyse\s+yourself|describe\s+yourself|about\s+yourself)\b",
+        r"\byour\s+(?:current\s+|latest\s+)?(?:capabilities|features|tools|limitations|weaknesses|strengths|enhancements|upgrades|architecture|status)\b",
+        r"\b(?:missing|lacking)\s+in\s+any\b",
+        r"\bwhat\s+(?:can|could)\s+(?:you|baxx)\s+(?:improve|upgrade|add|not\s+do|do\s+right\s+now)\b",
+        r"\bwhat\s+(?:features|tools|capabilities|integrations)\s+(?:do\s+you\s+have|are\s+(?:active|installed|enabled|built))\b",
+        r"\bare\s+you\s+(?:updated|up\s+to\s+date)\b",
+    )
+    return any(_re.search(pat, lower) for pat in patterns)
+
+
+def _safe_count_dir_md(vault_dir: Any) -> int:
+    from pathlib import Path
+
+    if not vault_dir:
+        return 0
+    try:
+        p = Path(vault_dir)
+        if not p.is_dir():
+            return 0
+        return sum(
+            1 for f in p.rglob("*.md")
+            if not f.is_symlink() and "Credentials" not in f.relative_to(p).parts
+        )
+    except Exception:
+        return 0
+
+
+def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) -> str:
+    """Introspect live Baxx runtime state (tools, MCP, Web APIs, RAG, adaptive, models) cleanly."""
+    if baxx is None:
+        return BAXX_CAPABILITIES_INFO
+
+    from core.config import APP_NAME, APP_VERSION
+
+    acct = None
+    try:
+        am = getattr(baxx, "account_manager", None)
+        acct = am.get_active() if am is not None else None
+    except Exception:
+        acct = None
+    acct_str = f"{acct.name} ({acct.id})" if acct is not None else "Account 1"
+
+    # Compute + installed models + LoRA
+    accel_str = "auto"
+    model_names: list[str] = []
+    active_lora = ""
+    try:
+        from core.compute import ComputeManager, ComputeRequest, TaskKind
+        plan = ComputeManager().plan(ComputeRequest(kind=TaskKind.LLM, preferred_accelerator="auto"))
+        accel_str = f"{plan.accelerator.value}" + (f" ({','.join(plan.device_ids)})" if plan.device_ids else "")
+    except Exception:
+        pass
+    try:
+        from core.setup_wizard import setup_status
+        st = setup_status(runtime=getattr(baxx, "runtime", None))
+        model_names = [str(m.get("name") or "") for m in (st.get("models_installed") or []) if m.get("name")]
+    except Exception:
+        pass
+    try:
+        lm = getattr(baxx, "lora_manager", None)
+        if lm is not None:
+            active_lora = lm.get_active_adapter() or ""
+    except Exception:
+        pass
+
+    # Integrated tools & policies
+    permitted_tools: list[str] = []
+    blocked_tools: list[str] = []
+    try:
+        pol = getattr(baxx, "permission_policy", None)
+        mgmt = getattr(baxx, "management", None)
+        recs = mgmt.integration.registry.all() if mgmt is not None else []
+        for rec in recs:
+            p = pol.resolve(rec.name) if pol is not None else "allow"
+            (blocked_tools if p == "deny" else permitted_tools).append(f"{rec.name}({p})")
+    except Exception:
+        pass
+
+    # MCP servers
+    mcp_summary: list[str] = []
+    try:
+        mcp = getattr(baxx, "mcp_manager", None)
+        if mcp is not None:
+            for srv in mcp.list_servers():
+                state = "connected" if mcp.is_connected(srv.name) else ("enabled" if srv.enabled else "disabled")
+                mcp_summary.append(f"{srv.name}[{state}]")
+    except Exception:
+        pass
+
+    # Web APIs & SecretVault & Browser
+    api_names: list[str] = []
+    try:
+        wam = getattr(baxx, "web_api_manager", None)
+        if wam is not None:
+            api_names = [str(a.get("name") or "") for a in wam.list_apis() if a.get("enabled", True) and a.get("name")]
+    except Exception:
+        pass
+
+    vault_state = "unknown"
+    try:
+        sv = getattr(baxx, "secret_vault", None)
+        if sv is not None:
+            vst = sv.status()
+            vault_state = "unlocked" if vst.get("unlocked") else ("locked" if vst.get("initialized") else "uninitialized")
+    except Exception:
+        pass
+
+    # RAG + Obsidian
+    rag_docs, rag_chunks = 0, 0
+    try:
+        ap = getattr(baxx, "account_paths", None)
+        if ap is not None and ap.rag_db:
+            from tools.rag import LocalRAG
+            rst = LocalRAG(db_path=ap.rag_db).status()
+            rag_docs = int(rst.get("documents", 0))
+            rag_chunks = int(rst.get("chunks", 0))
+    except Exception:
+        pass
+    notes_count = _safe_count_dir_md(getattr(getattr(baxx, "account_paths", None), "vault_dir", None))
+
+    # Adaptive + Training
+    skills_count, pairs_count, curiosity_on = 0, 0, True
+    try:
+        adp = getattr(baxx, "adaptive", None)
+        if adp is not None:
+            astat = adp.status()
+            skills_count = len(astat.get("skills") or [])
+            pairs_count = int((astat.get("dataset") or {}).get("training_pairs") or 0)
+            curiosity_on = bool((astat.get("curiosity") or {}).get("enabled", True))
+    except Exception:
+        pass
+
+    lora_label = active_lora.rsplit("/", 1)[-1] if active_lora else "none"
+    live_lines = [
+        f"• Runtime: {APP_NAME} v{APP_VERSION} | Account: {acct_str} | Compute: {accel_str}",
+        f"• Local Models: {', '.join(model_names) if model_names else 'none'} | Active LoRA: {lora_label}",
+        f"• Active Tools ({len(permitted_tools)}): {', '.join(permitted_tools) if permitted_tools else 'defaults'}",
+        f"• Blocked Tools ({len(blocked_tools)}): {', '.join(blocked_tools) if blocked_tools else 'none'}",
+        f"• MCP Servers ({len(mcp_summary)}): {', '.join(mcp_summary) if mcp_summary else 'none'}",
+        f"• Enabled Web APIs ({len(api_names)}): {', '.join(api_names) if api_names else 'none'}",
+        f"• Knowledge: RAG {rag_docs} doc(s) / {rag_chunks} chunk(s) (FTS5+MiniLM + PDF/DOCX upload) | Obsidian notes: {notes_count}",
+        f"• Security & Browser: SecretVault={vault_state} | Isolated Playwright AI Browser Profile + CAPTCHA handoff | ToolGate + bwrap",
+        f"• Adaptation: {skills_count} SKILL.md workflow(s) | {pairs_count} curated feedback pair(s) | Curiosity={'on' if curiosity_on else 'off'}",
+    ]
+    if compact:
+        return (
+            "[Live Baxx Self-Manifest — Verified Runtime State]\n"
+            + "\n".join(live_lines)
+            + "\nCore Built-ins: Calculator, Date/Time, Persistent Memory, Persona, Hardware Facts (ESP32/LoRa/STM32 only), "
+            "Autonomous Coding Agent, Web/Deep Research, Web UI (/ui) & Live Trace Inspector (/inspector), Offline Eval Gate & 1.5B QLoRA (--lora)."
+        )
+    return BAXX_CAPABILITIES_INFO + "\n\nLive System State:\n" + "\n".join(live_lines)
 
 
 def is_capabilities_query(text: str) -> bool:

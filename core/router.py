@@ -221,11 +221,13 @@ class Router:
             any(re.search(pattern, lower) for pattern in research_patterns)
             or (
                 re.search(
-                    r"\b(?:current\s+(?:stable\s+version|free[- ]?tier|pricing|rate\s+limits?)|"
-                    r"latest\s+(?:stable\s+)?(?:version|release))\b",
+                    r"\b(?:current\s+(?:stable\s+version|free[- ]?tier|pricing|rate\s+limits?|price|stock|ceo|president|prime\s+minister|weather|news)|"
+                    r"latest\s+(?:stable\s+)?(?:version|release|news|update|price)|"
+                    r"breaking\s+news|right\s+now\s+(?:news|weather|price)|"
+                    r"who\s+won\s+(?:the\s+)?202[5-9])\b",
                     lower,
                 )
-                and not re.search(r"\b(?:baxx|this\s+repo|local\s+model)\b", lower)
+                and not re.search(r"\b(?:baxx|this\s+repo|local\s+model|yourself|urself)\b", lower)
             )
         ):
             return "llm", {

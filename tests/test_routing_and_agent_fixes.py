@@ -641,6 +641,75 @@ class CanonicalNLUAllScenariosTests(unittest.TestCase):
             )
         )
 
+    def test_live_self_manifest_realtime_routing_and_fresh_cache(self):
+        from baxx import Baxx
+        from core.context_providers import llm_indicates_missing_knowledge, maybe_auto_browser_research
+        from core.facts import (
+            build_live_capabilities_summary,
+            is_capabilities_query,
+            is_self_analysis_query,
+        )
+        from core.prompt_builder import build_llm_prompt
+        from core.research.manager import ResearchManager
+
+        # 1. Self-analysis detection & live manifest injection
+        self.assertTrue(is_self_analysis_query("Let's do a quick self-analysis of your current capabilities and enhancements"))
+        self.assertTrue(is_self_analysis_query("What are your current capabilities, limitations, and tools?"))
+        self.assertFalse(is_self_analysis_query("Search the web about yourself"))
+        self.assertTrue(is_capabilities_query("what can u do?"))
+
+        b = Baxx()
+        try:
+            b.adaptive.skills.save_skill(
+                "Test Skill Self",
+                triggers="selfcheck",
+                instructions="Always report accurate runtime manifest.",
+            )
+            manifest_full = build_live_capabilities_summary(b, compact=False)
+            self.assertIn("Hybrid Local RAG", manifest_full)
+            self.assertIn("SecretVault", manifest_full)
+            self.assertIn("Eval Gate", manifest_full)
+            self.assertIn("1 SKILL.md", manifest_full)
+
+            prompt = build_llm_prompt(b, "Do a quick self-analysis of your current capabilities and limitations")
+            self.assertIn("[Live Baxx Self-Manifest — Verified Runtime State]", prompt)
+            self.assertIn("Hardware Facts ONLY covers ESP32/LoRa/STM32", prompt)
+
+            # Never hijack self-analysis into auto browser search even on missing-knowledge wording
+            esc_ok, _, _ = maybe_auto_browser_research(
+                b,
+                "Analyze your current capabilities and limitations",
+                "I do not know.",
+            )
+            self.assertFalse(esc_ok)
+        finally:
+            b.shutdown()
+
+        # 2. Time-sensitive prompts route directly to live search_request
+        from core.nlu.canonicalizer import Canonicalizer
+
+        c = Canonicalizer()
+        for q in (
+            "What was the closing stock price of NVIDIA yesterday and latest news?",
+            "Who won the 2026 Nobel Prize in Literature?",
+            "Tell me the breaking news right now",
+        ):
+            self.assertEqual(c.parse(q).intent, "search_request", q)
+
+        # 3. Real-time query detection uses short cache TTL (120s)
+        calls = []
+        rm = ResearchManager()
+        orig_get = rm.cache.get
+        rm.cache.get = lambda query, limit=5, max_age_seconds=None: (calls.append((query, max_age_seconds)) or [])
+        rm.web.search = lambda *a, **k: []
+        rm.search("latest NVIDIA stock price today")
+        self.assertTrue(calls and calls[0][1] == 120.0, calls)
+        rm.cache.get = orig_get
+
+        # 4. Extended missing-knowledge cutoff detection triggers auto-search
+        self.assertTrue(llm_indicates_missing_knowledge("Before my knowledge cutoff I had no access."))
+        self.assertTrue(llm_indicates_missing_knowledge("I am unable to fetch live stock quotes without internet access."))
+
 
 if __name__ == "__main__":
     unittest.main()
