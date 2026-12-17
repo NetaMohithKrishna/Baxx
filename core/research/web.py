@@ -64,6 +64,10 @@ def _installed_text_engines() -> set[str] | None:
     return None
 
 
+class DirectAPIError(RuntimeError):
+    """Explicit authoritative error from a targeted Web API (e.g., 404 or missing location)."""
+
+
 class WebSearchProvider:
     """
     Thin abstraction around DDGS with Wikipedia / Instant / GitHub fallbacks.
@@ -179,12 +183,22 @@ class WebSearchProvider:
                 for item in outcome:
                     if not isinstance(item, dict):
                         continue
+                    title = str(item.get("title") or "").strip()
                     url = str(item.get("href") or item.get("url") or "").strip()
-                    key = url.lower().rstrip("/")
+                    if not title or not url:
+                        continue
+                    try:
+                        safe_url = validate_public_url(url)
+                    except PermissionError:
+                        continue
+                    key = safe_url.lower().rstrip("/")
                     if not key or key in seen_urls or "grokipedia.com" in key:
                         continue
                     seen_urls.add(key)
-                    merged.append(item)
+                    clean_item = dict(item)
+                    clean_item["title"] = title
+                    clean_item["href"] = safe_url
+                    merged.append(clean_item)
                     added += 1
                     if added >= per_backend_cap:
                         break
@@ -428,6 +442,14 @@ class WebSearchProvider:
         query: str,
         max_results: int,
     ) -> list[dict]:
+        # Never substitute Wikipedia encyclopedia articles for live weather/finance/GitHub/ArXiv queries
+        if re.search(
+            r"\b(?:open[- ]?meteo|weather|forecast|temperature|stock\s+price|ticker|arxiv|github)\b|"
+            r"\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\b",
+            query,
+            re.IGNORECASE,
+        ):
+            return []
         candidates = self._wikipedia_query_candidates(query)
         if not candidates:
             logger.debug(
@@ -484,7 +506,27 @@ class WebSearchProvider:
         )
         raw_results: list[dict] = []
 
-        if self.web_api_manager is not None and callable(getattr(self.web_api_manager, "search_via_keyed_apis", None)):
+        if self.web_api_manager is not None and callable(getattr(self.web_api_manager, "query_builtin_free_apis", None)):
+            try:
+                api_hits = list(self.web_api_manager.query_builtin_free_apis(query, max_results=max_results) or [])
+                if api_hits:
+                    direct_err = next((str(h.get("direct_error") or "") for h in api_hits if h.get("direct_error")), "")
+                    if direct_err:
+                        raise DirectAPIError(direct_err)
+                    raw_results = api_hits
+                    emit_trace_step(
+                        "web_search",
+                        "core/apis.py:WebAPIManager.query_builtin_free_apis",
+                        f"Built-in Web API returned {len(raw_results)} hit(s)",
+                        why="Query matched enabled OpenMeteo/ArXiv/GitHub API directly",
+                        details={"query": query, "hits": len(raw_results), "sources": [h.get("source") for h in raw_results]},
+                    )
+            except DirectAPIError:
+                raise
+            except Exception as exc:
+                logger.debug("Built-in Web API lookup skipped: %s", exc)
+
+        if not raw_results and self.web_api_manager is not None and callable(getattr(self.web_api_manager, "search_via_keyed_apis", None)):
             try:
                 raw_results = list(self.web_api_manager.search_via_keyed_apis(query, max_results=max_results) or [])
                 if raw_results:

@@ -16,16 +16,17 @@ _THANKS_PAT = r"^\s*(thanks|thank you|much appreciated|i appreciate( it)?)( baxx
 
 
 def extract_memory_payload(text: str) -> str:
-    """Strip outer quotes and leading 'remember [that]' wrapper from a memory statement."""
+    """Strip outer quotes and leading 'remember [that]' / 'update memory:' wrapper."""
     text = text.strip().strip('"“”').strip()
     if len(text) >= 2 and text[0] in ("'", "‘") and text[-1] in ("'", "’"):
         text = text[1:-1].strip()
-    return re.sub(
-        r"^\s*remember(?:\s+that)?\s*",
+    cleaned = re.sub(
+        r"^\s*(?:please\s+)?(?:remember(?:\s+that)?|(?:update|change|modify|replace)\s+(?:my\s+)?(?:persistent\s+)?memor(?:y|ies)\s*[:\-]?)\s*",
         "",
         text,
         flags=re.IGNORECASE,
     ).strip()
+    return cleaned
 
 
 def extract_forget_query(
@@ -44,19 +45,32 @@ def extract_forget_query(
     if lowered in anaphoric and previous_intent == "memory_write" and previous_user:
         return extract_memory_payload(previous_user)
 
-    return re.sub(
+    # Prefer quoted target if user wrote e.g. Forget my main project name ("PulseTrace") from persistent memory...
+    m_quoted = re.search(r'["“\']([^"”\']{2,80})["”\']', text.strip())
+    if m_quoted:
+        return m_quoted.group(1).strip()
+
+    cleaned = re.sub(
         r"^\s*(?:forget|delete|remove|erase)"
         r"(?:\s+(?:about|that|this))?"
-        r"(?:\s+(?:memory|memories|fact|facts|information|note|notes))?"
+        r"(?:\s+(?:my|the))?"
+        r"(?:\s+(?:memory|memories|fact|facts|information|note|notes|main\s+project\s+name|project\s+name))?"
         r"\s*",
         "",
         text.strip(),
         flags=re.IGNORECASE,
     ).strip()
+    cleaned = re.split(
+        r"\s+(?:from\s+(?:persistent\s+)?memor(?:y|ies)|while\s+keeping|and\s+confirm|confirm\s+what)\b",
+        cleaned,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0].strip().strip("()\"'., ")
+    return cleaned
 
 
 def remember_entry(baxx: Any, text: str) -> str:
-    """Store an explicit memory entry and print the CLI response."""
+    """Store or update an explicit memory entry and print the CLI response."""
     payload = baxx._extract_memory_payload(text)
     if not payload:
         result = "Nothing to remember."
@@ -64,6 +78,12 @@ def remember_entry(baxx: Any, text: str) -> str:
         return result
 
     try:
+        if re.search(r"\b(?:change|update|modify|replace|switch)\b.+\bfrom\b.+\bto\b", payload, re.IGNORECASE) and hasattr(baxx.memory, "apply_update"):
+            stored, was_update = baxx.memory.apply_update(payload, category="general")
+            baxx.last_memory_write = payload
+            result = "Updated memory." if (stored and was_update) else ("Remembered." if stored else "Already remembered.")
+            print(f"Baxx: {result}")
+            return result
         stored = baxx.memory.remember(payload, category="general")
     except PermissionError as exc:
         result = f"Refused to store sensitive information: {exc}"
@@ -464,8 +484,10 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
         result = auto_res
 
     adp = getattr(baxx, "adaptive", None)
+    baxx._pending_curiosity_popup = None
     if adp is not None and (request.route or "llm") not in ("captcha_challenge", "safety_guard"):
         try:
+            in_web_ui = bool(getattr(baxx, "_in_web_ui", False))
             curiosity_q = adp.after_reply(
                 user_input,
                 result,
@@ -473,9 +495,15 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
                 intent=str(intent or ""),
                 persona=getattr(baxx, "persona", None),
                 memory=getattr(baxx, "memory", None),
+                auto_capture=not in_web_ui,
             )
             if curiosity_q:
-                result = f"{result.rstrip()}\n\n{curiosity_q}"
+                if in_web_ui:
+                    pq = dict(getattr(adp.curiosity, "pending_question", None) or {})
+                    pq.setdefault("question", curiosity_q)
+                    baxx._pending_curiosity_popup = pq
+                else:
+                    result = f"{result.rstrip()}\n\n{curiosity_q}"
         except Exception:
             pass
 
@@ -488,7 +516,17 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
     telemetry.finish_request()
     if not is_report_cmd and isinstance(getattr(baxx, "_current_trace", None), dict):
         baxx._current_trace["route"] = baxx._current_trace.get("route") or request.route
-        baxx._current_trace["telemetry"] = request.summary()
+        tel_summary = dict(request.summary() or {})
+        rt = getattr(baxx, "runtime", None)
+        if rt is not None:
+            tel_summary["runtime_config"] = {
+                "n_threads": getattr(rt, "threads", None),
+                "n_gpu_layers": getattr(rt, "gpu_layers", None),
+                "n_ctx": getattr(rt, "context_size", None),
+                "kv_cache_quant": getattr(rt, "kv_cache_quant", None),
+                "slots": getattr(rt, "slots", None),
+            }
+        baxx._current_trace["telemetry"] = tel_summary
         baxx._last_turn_trace = dict(baxx._current_trace)
         if tb is not None:
             chat_id_fin, chat_title_fin = None, None
@@ -500,6 +538,7 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
                     chat_title_fin = str(ac_fin.get("title") or "New Chat")
                 except Exception:
                     pass
+            tool_calls_fin = list(baxx._current_trace.get("mcp_calls") or [])
             fin_turn = tb.finish_turn(
                 route=baxx._current_trace["route"],
                 intent=baxx._current_trace.get("intent"),
@@ -508,6 +547,8 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
                 telemetry=baxx._current_trace.get("telemetry"),
                 chat_id=chat_id_fin,
                 chat_title=chat_title_fin,
+                context_breakdown=baxx._current_trace.get("context_breakdown"),
+                tool_calls=tool_calls_fin,
             )
             if fin_turn is not None:
                 baxx._last_finished_trace = fin_turn
@@ -628,25 +669,33 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             baxx._record_turn(user_input, result)
             return
 
-        if route == "time":
+        if route in ("time", "date"):
+            from tools.date_time import compute_date_math
             lower = (user_input or "").lower()
-            wants_both = (("date" in lower) or ("day" in lower)) and ("time" in lower)
-            wants_date = (
-                ("date" in lower) or ("day" in lower) or ("today" in lower)
-                or ("year" in lower) or ("month" in lower)
-            ) and not wants_both
-            if wants_both:
-                result = f"{get_date()} {get_time()}"
-            elif wants_date:
+            date_math = compute_date_math(user_input)
+            if date_math and (
+                "days from" in lower
+                or "days before" in lower
+                or "days after" in lower
+                or "days ago" in lower
+                or "days left" in lower
+                or "day of the week" in lower
+            ):
+                result = date_math
+            elif route == "date":
                 result = get_date()
             else:
-                result = get_time()
-            print(f"Baxx: {result}")
-            baxx._record_turn(user_input, result)
-            return
-
-        if route == "date":
-            result = get_date()
+                wants_both = (("date" in lower) or ("day" in lower)) and ("time" in lower)
+                wants_date = (
+                    ("date" in lower) or ("day" in lower) or ("today" in lower)
+                    or ("year" in lower) or ("month" in lower)
+                ) and not wants_both
+                if wants_both:
+                    result = f"{get_date()} {get_time()}"
+                elif wants_date:
+                    result = get_date()
+                else:
+                    result = get_time()
             print(f"Baxx: {result}")
             baxx._record_turn(user_input, result)
             return

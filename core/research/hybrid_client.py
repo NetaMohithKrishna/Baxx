@@ -177,10 +177,25 @@ class HybridResearchClient:
         self.last_captcha_block = None
         captcha_hits: list[dict[str, str]] = []
 
+        def _is_direct_api_source(src: dict) -> bool:
+            s_tag = str(src.get("source") or "").lower()
+            u_low = str(src.get("url") or "").lower()
+            snip = str(src.get("snippet") or "").strip()
+            if len(snip) < 30:
+                return False
+            return s_tag.endswith("_api") or any(
+                h in u_low for h in ("api.open-meteo.com", "export.arxiv.org", "finnhub.io/api")
+            )
+
         valid_sources = [
             (idx, source)
             for idx, source in enumerate(sources)
-            if source.get("url")
+            if source.get("url") and not _is_direct_api_source(source)
+        ]
+        direct_api_rows = [
+            (idx, source, None)
+            for idx, source in enumerate(sources)
+            if _is_direct_api_source(source)
         ]
 
         def _fetch_one(pair: tuple[int, dict]):
@@ -254,14 +269,17 @@ class HybridResearchClient:
                 upgraded_rows.append((idx, source, page))
             fetched_rows = upgraded_rows
 
-        for idx, source, page in fetched_rows:
+        all_rows = list(fetched_rows) + list(direct_api_rows)
+        all_rows.sort(key=lambda r: r[0])
+
+        for idx, source, page in all_rows:
             url = source.get("url", "")
             source_rank = source.get("source_rank", idx + 1)
             domain = source.get("domain", "") or urlparse(url).netloc.lower()
             evidence_level = source.get("evidence_level", "secondary")
             authority_score = source.get("relevance_score")
 
-            text = (page.text or "") if page is not None else ""
+            text = (page.text or "") if page is not None else str(source.get("snippet") or "")
             title = (page.title if page is not None else "") or source.get("title", "")
             if page is not None:
                 from core.browser import BrowserProfileManager

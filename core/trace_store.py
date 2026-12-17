@@ -114,6 +114,7 @@ class TraceLiveBus:
         self._lock = threading.RLock()
         self.cond = threading.Condition(self._lock)
         self.seq = 0
+        self.step_seq = 0
         self.active_turn: dict[str, Any] | None = None
         self.recent_turns: deque[dict[str, Any]] = deque(maxlen=max_turns)
         self.standalone_steps: deque[dict[str, Any]] = deque(maxlen=40)
@@ -146,6 +147,7 @@ class TraceLiveBus:
         tid = f"trace_{now_utc.strftime('%Y%m%dT%H%M%S')}_{secrets.token_hex(3)}"
         acct = dict(account or {})
         with self._lock:
+            self.step_seq = 0
             self.active_account_id = str(acct.get("id") or "")
             self.active_turn = {
                 "trace_id": tid,
@@ -189,8 +191,9 @@ class TraceLiveBus:
             else:
                 t0 = float(self.active_turn.get("_t0") or time.monotonic())
                 elapsed = round((time.monotonic() - t0) * 1000.0, 2)
+            self.step_seq += 1
             step = {
-                "seq": self.seq + 1,
+                "seq": self.step_seq,
                 "time_local": now_local,
                 "elapsed_ms": elapsed,
                 "stage": str(stage or "step"),
@@ -245,6 +248,8 @@ class TraceLiveBus:
         telemetry: dict[str, Any] | None = None,
         chat_id: str | None = None,
         chat_title: str | None = None,
+        context_breakdown: dict[str, Any] | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         with self._lock:
             if self.active_turn is None:
@@ -264,6 +269,10 @@ class TraceLiveBus:
             turn["output"] = redact_secrets(str(output or ""))
             turn["error"] = redact_secrets(str(error)) if error else None
             turn["telemetry"] = _redact(telemetry) if telemetry else None
+            if context_breakdown:
+                turn["context_breakdown"] = _redact(context_breakdown)
+            if tool_calls is not None:
+                turn["tool_calls"] = _redact(tool_calls)
             turn["steps"] = list(turn.get("steps") or [])
             self.recent_turns.appendleft(turn)
             self.active_turn = None

@@ -113,7 +113,16 @@ def clean_search_query(text: str) -> str:
         flags=re.IGNORECASE,
     ).strip()
     cleaned = re.sub(
-        r"^(?:search(?:\s+(?:the\s+(?:web|internet)|online))?|research|look\s+up|lookup|google|browse(?:\s+the\s+web)?|surf(?:\s+the\s+web)?|open\s+browser\s+(?:and\s+)?(?:search|browse|look\s+up)?|find(?:\s+out|\s+me)?)\s+",
+        r"^(?:search(?:\s+(?:the\s+(?:web|internet)|online))?|research|"
+        r"(?:conduct|perform|run|do)\s+(?:a\s+)?(?:deep\s+)?(?:web\s+research|web\s+search|internet\s+research)|"
+        r"look\s+up|lookup|google|browse(?:\s+the\s+web)?|surf(?:\s+the\s+web)?|"
+        r"open\s+browser\s+(?:and\s+)?(?:search|browse|look\s+up)?|find(?:\s+out|\s+me)?)\s+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+    cleaned = re.sub(
+        r"^(?:use\s+(?:the\s+)?(?:duckduckgo|ddg)\s+(?:tool\s+)?to\s+(?:search\s+(?:for\s+)?)?)",
         "",
         cleaned,
         flags=re.IGNORECASE,

@@ -31,7 +31,10 @@ def looks_like_coding_task(text: str) -> bool:
         "fetch ", "open ", "go to ", "navigate to ",
         "browse ", "surf ", "search ", "look up ", "lookup ",
         "summarize ", "read ",
-    )):
+    )) or re.search(
+        r"\b(?:persistent\s+memor(?:y|ies)|(?:from|to|in)\s+(?:your|ur|my|the)?\s*memor(?:y|ies))\b",
+        lower,
+    ):
         return False
 
     if re.search(
@@ -56,27 +59,13 @@ def looks_like_coding_task(text: str) -> bool:
     ) or re.search(r"\brm\s+-rf\b|\bin\s+/\s*$", lower):
         return False
 
-    is_fix_request = any(w in lower for w in (
-        "fix ", "repair ", "correct ", "debug ", "broken", " bug", "bug ",
-        "not working", "doesn't work", "does not work",
-        "failing test", "test fails",
-    ))
-    if is_fix_request:
-        cloud_ready = bool(
-            os.environ.get("GROQ_API_KEY")
-            or os.environ.get("CEREBRAS_API_KEY")
-        )
-        if not cloud_ready:
-            return False
-
     has_verb = bool(
         re.search(
-            r"\b(add|create|write|implement|build|generate|program|develop|produce)\b",
+            r"\b(add|create|write|implement|build|generate|program|develop|produce|fix|repair|debug|correct|inspect|update|edit|modify|refactor|wire)\b",
             lower,
         )
         or re.match(r"^code\s+(?:a|an|the|this|my)\b", lower)
         or re.search(r"\bmake\s+(?:a|an)\b", lower)
-        or re.match(r"^(fix|repair|debug|correct)\b", lower)
     )
     if not has_verb:
         return False

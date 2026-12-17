@@ -752,3 +752,221 @@ class WebAPIManager:
                 continue
 
         return out[:max_results]
+
+    def query_builtin_free_apis(self, query: str, max_results: int = 5) -> list[dict[str, str]]:
+        """Query enabled zero-key built-in APIs (OpenMeteo, ArXiv, GitHub) when prompt targets them."""
+        q = (query or "").strip()
+        if not q:
+            return []
+        low = q.lower()
+        out: list[dict[str, str]] = []
+
+        # 1. OpenMeteo Weather & Geocoding API
+        if re.search(r"\b(?:open[- ]?meteo|weather|temperature|forecast|wind\s+speed|precipitation)\b", low):
+            spec = self.get_api("open_meteo")
+            if spec is not None and spec.enabled:
+                loc = ""
+                m_loc = re.search(
+                    r"(?:\b(?:in|for|at|of)\s+)([A-Za-z][A-Za-z\s,.'-]{1,60}?)(?=\s*(?:[?.!]|,|using|via|with|and\s+(?:convert|tell|multiply|check)|$))",
+                    q,
+                    re.IGNORECASE,
+                )
+                if m_loc:
+                    loc = m_loc.group(1).strip(" ,.\"'")
+                    loc = re.sub(r"^(?:the\s+)?(?:current\s+)?(?:weather|temperature|forecast)\s+(?:in|for|at)\s+", "", loc, flags=re.IGNORECASE).strip()
+                if not loc:
+                    m_q = re.search(r'["“]([^"”]{2,60})["”]', q)
+                    if m_q:
+                        loc = m_q.group(1).strip()
+                if loc:
+                    try:
+                        geo = self.call(
+                            "open_meteo",
+                            "https://geocoding-api.open-meteo.com/v1/search",
+                            params={"name": loc, "count": 1, "language": "en", "format": "json"},
+                        )
+                        gdata = geo.get("data") if isinstance(geo.get("data"), dict) else {}
+                        gresults = list(gdata.get("results") or [])
+                        if not gresults and "," in loc:
+                            city_only = loc.split(",", 1)[0].strip()
+                            geo2 = self.call(
+                                "open_meteo",
+                                "https://geocoding-api.open-meteo.com/v1/search",
+                                params={"name": city_only, "count": 1, "language": "en", "format": "json"},
+                            )
+                            gresults = list((geo2.get("data") or {}).get("results") or []) if isinstance(geo2.get("data"), dict) else []
+                        if not gresults:
+                            return [{
+                                "title": f"Location '{loc}' not found",
+                                "href": "https://open-meteo.com/",
+                                "body": f"Location '{loc}' not found in OpenMeteo geocoding. Do not guess weather data.",
+                                "source": "api_error",
+                                "direct_error": f"Location '{loc}' not found.",
+                            }]
+                        place = gresults[0]
+                        lat, lon = place.get("latitude"), place.get("longitude")
+                        pname = ", ".join(str(x) for x in (place.get("name"), place.get("admin1"), place.get("country")) if x)
+                        fc = self.call(
+                            "open_meteo",
+                            "/forecast",
+                            params={
+                                "latitude": lat,
+                                "longitude": lon,
+                                "current": "temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m",
+                                "timezone": "auto",
+                            },
+                        )
+                        fdata = fc.get("data") if isinstance(fc.get("data"), dict) else {}
+                        cur = fdata.get("current") or {}
+                        units = fdata.get("current_units") or {}
+                        out.append({
+                            "title": f"Live Weather for {pname} (Open-Meteo)",
+                            "href": f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,wind_speed_10m,precipitation&timezone=auto",
+                            "body": (
+                                f"Location: {pname} (lat={lat}, lon={lon}, timezone={fdata.get('timezone')}, local_time={cur.get('time')}). "
+                                f"Current temperature: {cur.get('temperature_2m')}{units.get('temperature_2m', '°C')}, "
+                                f"Wind speed: {cur.get('wind_speed_10m')} {units.get('wind_speed_10m', 'km/h')}, "
+                                f"Precipitation: {cur.get('precipitation')} {units.get('precipitation', 'mm')}, "
+                                f"Humidity: {cur.get('relative_humidity_2m')}%."
+                            ),
+                            "source": "open_meteo_api",
+                        })
+                    except Exception:
+                        pass
+
+        # 2. ArXiv Research Papers API
+        if re.search(r"\b(?:arxiv|preprints?)\b", low) or re.search(r"\bfind\s+(?:\d+\s+)?(?:recent\s+)?papers\b", low):
+            spec = self.get_api("arxiv")
+            if spec is not None and spec.enabled:
+                import xml.etree.ElementTree as ET
+                m_exact = re.search(r'["“]([^"”]{4,140})["”]', q)
+                search_q = m_exact.group(1).strip() if m_exact else re.sub(
+                    r"^(?:find|search|look\s*up|get|fetch)\s+(?:\d+\s+)?(?:recent|latest|exact)?\s*(?:arxiv\s+)?(?:papers?|preprints?)\s*(?:titled|about|on|for)?\s*",
+                    "",
+                    q,
+                    flags=re.IGNORECASE,
+                ).strip()
+                search_q = re.split(r"\s+(?:and\s+(?:summarize|list)|if\s+you\s+cannot)\b", search_q, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+                if search_q:
+                    try:
+                        res = self.call(
+                            "arxiv",
+                            "",
+                            params={
+                                "search_query": f"all:{search_q}",
+                                "start": 0,
+                                "max_results": max(3, min(max_results, 8)),
+                                "sortBy": "submittedDate" if not m_exact else "relevance",
+                                "sortOrder": "descending",
+                            },
+                        )
+                        xml_txt = str(res.get("data") or "")
+                        root_xml = ET.fromstring(xml_txt)
+                        ns = {"a": "http://www.w3.org/2005/Atom"}
+                        entries = root_xml.findall("a:entry", ns)
+                        arxiv_hits: list[dict[str, str]] = []
+                        for ent in entries[:max_results]:
+                            title = " ".join((ent.findtext("a:title", default="", namespaces=ns) or "").split())
+                            eid = (ent.findtext("a:id", default="", namespaces=ns) or "").strip()
+                            pub = (ent.findtext("a:published", default="", namespaces=ns) or "")[:10]
+                            summ = " ".join((ent.findtext("a:summary", default="", namespaces=ns) or "").split())[:420]
+                            authors = [
+                                " ".join((a.findtext("a:name", default="", namespaces=ns) or "").split())
+                                for a in ent.findall("a:author", ns)
+                            ]
+                            auth_str = ", ".join(a for a in authors[:5] if a) or "Unknown"
+                            if title and eid:
+                                arxiv_hits.append({
+                                    "title": f"{title} (arXiv, {pub})",
+                                    "href": eid,
+                                    "body": f"Authors: {auth_str}. Published: {pub}. URL: {eid}. Abstract: {summ}",
+                                    "source": "arxiv_api",
+                                })
+                        if m_exact:
+                            target_low = m_exact.group(1).strip().lower()
+                            exact_matches = [h for h in arxiv_hits if target_low in h["title"].lower()]
+                            if not exact_matches:
+                                return [{
+                                    "title": f"arXiv paper '{m_exact.group(1)}' not found",
+                                    "href": "https://arxiv.org/",
+                                    "body": f"Exact arXiv paper titled '{m_exact.group(1)}' was not found via export.arxiv.org API.",
+                                    "source": "api_error",
+                                    "direct_error": f"arXiv paper '{m_exact.group(1)}' was not found.",
+                                }]
+                            arxiv_hits = exact_matches
+                        out.extend(arxiv_hits[:max_results])
+                    except Exception:
+                        pass
+
+        # 3. GitHub Public REST API (direct owner/repo OR repo + open issues/PRs search)
+        if re.search(r"\bgithub\b", low) or re.search(r"\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\b", q):
+            spec = self.get_api("github")
+            if spec is not None and spec.enabled:
+                m_repo = re.search(r"\b([A-Za-z0-9_.-]{1,40})/([A-Za-z0-9_.-]{1,80})\b", q)
+                repo_pair = None
+                if m_repo:
+                    o, r = m_repo.group(1), m_repo.group(2)
+                    if o.lower() not in {"tcp", "http", "https", "km", "c", "o", "and", "or", "with"} and not (o.isdigit() or r.isdigit()):
+                        if "-" in (o + r) or "_" in (o + r) or len(r) >= 4:
+                            repo_pair = f"{o}/{r}"
+                if repo_pair and ("github" in low or "repo" in low or "issue" in low or "pull" in low or "pr" in low):
+                    try:
+                        repo_res = self.call("github", f"/repos/{repo_pair}")
+                        rdata = repo_res.get("data") if isinstance(repo_res.get("data"), dict) else {}
+                        desc = str(rdata.get("description") or "").strip()
+                        stars = rdata.get("stargazers_count", 0)
+                        issues_res = self.call("github", f"/repos/{repo_pair}/issues", params={"state": "open", "per_page": 5})
+                        idata = issues_res.get("data") if isinstance(issues_res.get("data"), list) else []
+                        issue_lines = [
+                            f"#{it.get('number')} ({'PR' if it.get('pull_request') else 'Issue'}): {it.get('title')} ({it.get('html_url')})"
+                            for it in idata[:5] if isinstance(it, dict)
+                        ]
+                        out.append({
+                            "title": f"{repo_pair} on GitHub (Stars: {stars})",
+                            "href": str(rdata.get("html_url") or f"https://github.com/{repo_pair}"),
+                            "body": (f"Repository: {repo_pair}. {desc}. " + ("Recent open issues/PRs: " + "; ".join(issue_lines) if issue_lines else "No open issues/PRs found.")),
+                            "source": "github_api",
+                        })
+                    except Exception as exc:
+                        if "HTTP 404" in str(exc):
+                            return [{
+                                "title": f"GitHub repository '{repo_pair}' not found (404)",
+                                "href": f"https://github.com/{repo_pair}",
+                                "body": f"GitHub API returned 404: repository '{repo_pair}' does not exist.",
+                                "source": "api_error",
+                                "direct_error": f"Repository '{repo_pair}' not found on GitHub (404).",
+                            }]
+                elif "github" in low and not repo_pair:
+                    gh_q = re.sub(r"\b(?:look\s*up|check|search|find|on|github|repository|repo|popular|and|summarize|its|most|recent|open|issues|pull|requests|prs)\b", " ", q, flags=re.IGNORECASE)
+                    gh_q = re.sub(r"\s+", " ", gh_q).strip() or "AI agent"
+                    try:
+                        sres = self.call("github", "/search/repositories", params={"q": gh_q, "sort": "stars", "order": "desc", "per_page": 3})
+                        items = list((sres.get("data") or {}).get("items") or []) if isinstance(sres.get("data"), dict) else []
+                        for idx, repo in enumerate(items[:3]):
+                            full = str(repo.get("full_name") or "").strip()
+                            hurl = str(repo.get("html_url") or "").strip()
+                            stars = repo.get("stargazers_count", 0)
+                            desc = str(repo.get("description") or "").strip()
+                            extra = ""
+                            if idx == 0 and full and re.search(r"\b(?:issue|issues|pull\s*request|prs?)\b", low):
+                                try:
+                                    iss = self.call("github", f"/repos/{full}/issues", params={"state": "open", "per_page": 5})
+                                    ilines = [
+                                        f"#{it.get('number')} ({'PR' if it.get('pull_request') else 'Issue'}): {it.get('title')}"
+                                        for it in (iss.get("data") or [])[:5] if isinstance(it, dict)
+                                    ]
+                                    if ilines:
+                                        extra = " Open issues/PRs: " + "; ".join(ilines)
+                                except Exception:
+                                    pass
+                            if full and hurl:
+                                out.append({
+                                    "title": f"{full} (GitHub, {stars}★)",
+                                    "href": hurl,
+                                    "body": f"{desc}.{extra}".strip(),
+                                    "source": "github_api",
+                                })
+                    except Exception:
+                        pass
+
+        return out[:max_results]

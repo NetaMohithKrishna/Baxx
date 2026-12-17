@@ -63,6 +63,25 @@ _FALLBACK_TOPICS: tuple[tuple[str, str], ...] = (
         "detail_preference",
         "Quick preference check—when we chat, do you usually want quick direct answers or deeper step-by-step context?",
     ),
+    (
+        "workflow_habits",
+        "Random curiosity—which tasks on your computer eat up the most time that you wish an assistant could automate for you?",
+    ),
+    (
+        "output_format",
+        "Out of curiosity, when you're skimming answers or code, do you prefer compact bullet summaries, tables, or inline explanations?",
+    ),
+    (
+        "off_topic_interests",
+        "Side curiosity (feel free to skip)—outside of coding or work, what topics or hobbies do you enjoy exploring most?",
+    ),
+)
+
+_UNLIKELY_ANSWER_RE = re.compile(
+    r"^(?:what|how|why|when|where|who|which|do|did|does|is|are|can|could|would|should|will|"
+    r"have|has|show|tell|find|search|use|look|create|update|inspect|build|calculate|ignore|"
+    r"run|pull|check|list|forget|remember|conduct|explain|summarize|write|open|browse)\b",
+    re.IGNORECASE,
 )
 
 
@@ -160,21 +179,25 @@ class CuriosityEngine:
         route: str = "",
         persona: Any = None,
         memory: Any = None,
+        auto_capture: bool = True,
     ) -> list[str]:
-        """Capture user answer to a prior curiosity question and queue new domain gaps."""
+        """Capture user answer (if CLI auto-capture is enabled) and queue new curiosity topics."""
         text = (user_input or "").strip()
         if not text or text.startswith("/"):
             return []
         captured: list[str] = []
 
-        # 1. If the previous turn asked a curiosity question and user responded naturally, store it
-        if self.awaiting_answer and self.pending_question is not None:
+        # 1. Auto-capture ONLY when explicitly enabled (CLI); Web UI answers use the dedicated dialog endpoint.
+        if auto_capture and self.awaiting_answer and self.pending_question is not None:
             pq = self.pending_question
             self.awaiting_answer = False
             self.pending_question = None
             is_short_dismiss = bool(re.fullmatch(r"(?:skip|no|nope|later|never mind|stop|ignore)[.!]?", text.lower()))
-            # Treat new explicit commands/math/questions as moving on rather than answering
-            looks_like_unrelated_tool = route in _SKIP_ROUTES or text.endswith("?")
+            looks_like_unrelated_tool = (
+                route in _SKIP_ROUTES
+                or "?" in text
+                or bool(_UNLIKELY_ANSWER_RE.match(text))
+            )
             if not is_short_dismiss and not looks_like_unrelated_tool:
                 bad, _ = contains_secret_or_unsafe(text)
                 if not bad and len(text.split()) >= 2:
@@ -207,14 +230,69 @@ class CuriosityEngine:
                 if self.enqueue(topic, q_text, reason=f"User mentioned {topic}"):
                     enqueued_any = True
 
-        # 3. Gentle general curiosity fallback on natural non-command chats when queue is empty
-        if not enqueued_any and not self.queue and not self.awaiting_answer and len(text.split()) >= 4:
+        # 3. General or unrelated curiosity discovery when queue is empty
+        if not enqueued_any and not self.queue and len(text.split()) >= 3:
             if self.turns_since_last + 1 >= self.cooldown_turns:
                 for topic, q_text in _FALLBACK_TOPICS:
-                    if self.enqueue(topic, q_text, reason="General context discovery"):
+                    if self.enqueue(topic, q_text, reason="General curiosity discovery"):
                         break
 
         return captured
+
+    def submit_dialog_answer(
+        self,
+        answer: str,
+        *,
+        topic: str = "",
+        persona: Any = None,
+        memory: Any = None,
+    ) -> dict[str, Any]:
+        """Record an explicit answer submitted from the Web UI Curiosity Pop-up Dialog."""
+        text = (answer or "").strip()
+        pq = dict(self.pending_question or {})
+        use_topic = str(topic or pq.get("topic") or "curiosity").strip()[:48] or "curiosity"
+        q_text = str(pq.get("question") or "").strip()
+        self.awaiting_answer = False
+        self.pending_question = None
+
+        if not text:
+            self._save()
+            return {"ok": True, "saved": False, "curiosity": self.status()}
+
+        bad, reason = contains_secret_or_unsafe(text)
+        if bad:
+            self._save()
+            raise PermissionError(f"Refused to save unsafe/secret curiosity answer: {reason}")
+
+        summary = redact_secrets(" ".join(text.split()))[:200]
+        self.answered = [a for a in self.answered if a.get("topic") != use_topic]
+        self.answered.append({
+            "topic": use_topic,
+            "question": q_text,
+            "answer": summary,
+            "answered_at": time.time(),
+        })
+        if memory is not None and hasattr(memory, "remember"):
+            try:
+                if hasattr(memory, "forget"):
+                    memory.forget(f"[{use_topic}]")
+                memory.remember(f"[{use_topic}] {summary}", category="curiosity")
+            except Exception:
+                pass
+        if persona is not None and hasattr(persona, "add_learned_preference"):
+            try:
+                persona.add_learned_preference(f"{use_topic}: {summary[:100]}")
+            except Exception:
+                pass
+        self._save()
+        return {"ok": True, "saved": True, "topic": use_topic, "summary": summary, "curiosity": self.status()}
+
+    def dismiss_dialog(self) -> dict[str, Any]:
+        """Dismiss the active curiosity pop-up without recording anything."""
+        self.awaiting_answer = False
+        self.pending_question = None
+        self._save()
+        return self.status()
 
     def maybe_next_question(
         self,

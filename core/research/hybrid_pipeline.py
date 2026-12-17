@@ -188,7 +188,8 @@ class HybridResearchPipeline:
             )
         except Exception as exc:
             from core.browser import CaptchaChallengeError
-            if isinstance(exc, CaptchaChallengeError):
+            from core.research.web import DirectAPIError
+            if isinstance(exc, (CaptchaChallengeError, DirectAPIError)):
                 raise
             # Normal web search is best-effort. Continue to targeted
             # official-source discovery even when every DDGS backend fails.
@@ -426,6 +427,8 @@ class HybridResearchPipeline:
                             "evidence_level",
                             "secondary",
                         ),
+
+                    "source": getattr(result, "source", ""),
 
                     # Preserve Baxx's source ranking.
                     "source_rank":

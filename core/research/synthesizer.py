@@ -450,6 +450,30 @@ Hard rules:
             repaired
         ).strip()
 
+        # Sanitize any [S#] citation IDs that don't exist in `evidence` (e.g. model wrote [S1] when evidence starts at [S3])
+        valid_ids = sorted({
+            int(
+                getattr(item, "source_rank", None)
+                or getattr(item, "source_index", None)
+                or getattr(item, "rank", None)
+                or idx
+            )
+            for idx, item in enumerate(evidence, start=1)
+        })
+        if valid_ids:
+            valid_set = set(valid_ids)
+            def _remap_cite(m):
+                cid = int(m.group(1))
+                if cid in valid_set:
+                    return m.group(0)
+                if 1 <= cid <= len(valid_ids):
+                    return f"[S{valid_ids[cid - 1]}]"
+                return ""
+            repaired_answer = re.sub(r"\[S(\d+)\]", _remap_cite, repaired_answer)
+            repaired_answer = re.sub(r"[ \t]{2,}", " ", repaired_answer).strip()
+            if not re.search(r"\[S\d+\]", repaired_answer):
+                repaired_answer = f"{repaired_answer} [S{valid_ids[0]}]"
+
         return repaired_answer
 
     def _append_sources_section(

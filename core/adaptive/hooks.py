@@ -54,13 +54,15 @@ class AdaptiveHookPipeline:
         intent: str = "",
         persona: Any = None,
         memory: Any = None,
+        auto_capture: bool = True,
     ) -> str:
-        """Capture curiosity answers/topics and optionally append 1 gated curiosity question."""
+        """Capture curiosity answers/topics and return 1 gated curiosity question if eligible."""
         self.curiosity.observe_turn(
             user_input,
             route=route,
             persona=persona,
             memory=memory,
+            auto_capture=auto_capture,
         )
         question = self.curiosity.maybe_next_question(
             user_input,

@@ -1080,12 +1080,19 @@ def make_handler(app: BaxxUIApp):
                         return prev_llm_gen(prompt, *a, **kw)
                     gen_stream = getattr(llm_obj, "generate_stream", None)
                     if emit is not None and callable(gen_stream):
+                        from core.persona import _ANY_EMOJI_RE
+                        allow_stream_emojis = bool(
+                            getattr(getattr(app, "persona", None), "state", None)
+                            and getattr(app.persona.state, "use_emojis", True)
+                        )
                         _emit("status", {"phase": "streaming", "message": "Generating response…"})
                         chunks: list[str] = []
                         for piece in gen_stream(prompt, *a, **kw):
                             chunks.append(piece)
-                            streamed_parts.append(piece)
-                            _emit("delta", {"text": piece})
+                            emit_piece = piece if allow_stream_emojis else _ANY_EMOJI_RE.sub("", piece)
+                            if emit_piece:
+                                streamed_parts.append(emit_piece)
+                                _emit("delta", {"text": emit_piece})
                         return "".join(chunks).strip()
                     assert prev_llm_gen is not None
                     return prev_llm_gen(prompt, *a, **kw)
@@ -1176,12 +1183,16 @@ def make_handler(app: BaxxUIApp):
                     app.trace_bus.notify_saved(saved_trace_id)
                 except Exception:
                     saved_trace_id = None
+            pop_curiosity = getattr(app.baxx, "_pending_curiosity_popup", None)
+            if pop_curiosity is not None:
+                app.baxx._pending_curiosity_popup = None
             app.notify_change()
             return {
                 "ok": True,
                 "reply": raw_reply or "(done)",
                 "attachments": exported_attachments,
                 "approval_needed": pending_approval,
+                "curiosity_prompt": pop_curiosity,
                 "active_account": app._serialize_account(active),
                 "active_chat_id": saved_chat["id"] if saved_chat else app.chats.get_active_chat()["id"],
                 "active_chat_title": saved_chat.get("title", "New Chat") if saved_chat else None,

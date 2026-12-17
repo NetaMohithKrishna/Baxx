@@ -126,15 +126,24 @@ class Memory:
             raise PermissionError(f"Refused to store sensitive/unsafe memory: {reason}")
 
         normalized = self._normalize(text)
+        attr_prefix = ""
+        m_attr = re.match(r"^(my\s+[a-z][a-z\s]{1,40}?\s+(?:is|are|called|named))\s+(.+)$", text, re.IGNORECASE)
+        if m_attr:
+            attr_prefix = self._normalize(m_attr.group(1))
 
+        new_long: list[dict] = []
+        updated_existing = False
         for item in self.long:
-
-            existing = self._normalize(
-                item.get("text", "")
-            )
-
+            existing = self._normalize(item.get("text", ""))
             if existing == normalized:
                 return False
+            if attr_prefix and existing.startswith(attr_prefix + " "):
+                updated_existing = True
+                continue
+            new_long.append(item)
+
+        if updated_existing:
+            self.long = new_long
 
         self.long.append(
             {
@@ -147,6 +156,37 @@ class Memory:
 
         return True
 
+    def apply_update(self, raw_text: str, category: str = "general") -> tuple[bool, bool]:
+        """Update existing facts (e.g. 'change X from A to B') or fall back to remember().
+
+        Returns (changed_or_saved, was_update).
+        """
+        clean = str(raw_text or "").strip()
+        if not clean:
+            return False, False
+        m_swap = re.search(
+            r"(?:change|update|modify|replace|switch)\s+(?:my\s+)?(.+?)\s+from\s+(.+?)\s+to\s+([A-Za-z0-9_.\-+\" ]+?)(?:[.,;]|(?:\s+(?:and|while)\s+(?:keep|leave|confirm)\b)|$)",
+            clean,
+            re.IGNORECASE,
+        )
+        if m_swap:
+            subj = re.sub(r"\s+", " ", m_swap.group(1)).strip()
+            old_val = m_swap.group(2).strip().strip("\"'“”")
+            new_val = m_swap.group(3).strip().strip("\"'“”")
+            if old_val and new_val:
+                old_pat = re.compile(re.escape(old_val), re.IGNORECASE)
+                replaced_any = False
+                for item in self.long:
+                    t = str(item.get("text") or "")
+                    if old_pat.search(t):
+                        item["text"] = old_pat.sub(new_val, t)
+                        replaced_any = True
+                if replaced_any:
+                    self._save_long()
+                    return True, True
+                return self.remember(f"my {subj} is {new_val}", category=category), True
+        return self.remember(clean, category=category), False
+
     def forget(self, query):
 
         query = str(query).strip().lower()
@@ -154,23 +194,26 @@ class Memory:
         if not query:
             return False
 
-        original_length = len(
-            self.long
-        )
+        changed = False
+        remaining: list[dict] = []
+        for item in self.long:
+            raw_t = str(item.get("text", ""))
+            low_t = raw_t.lower()
+            if query not in low_t:
+                remaining.append(item)
+                continue
+            changed = True
+            # If the entry is a compound sentence joined by ' and ', remove only the clause matching query
+            clauses = re.split(r"\s+\band\b\s+", raw_t, flags=re.IGNORECASE)
+            if len(clauses) > 1:
+                kept = [c.strip().rstrip(".") for c in clauses if query not in c.lower() and c.strip()]
+                if kept:
+                    new_text = " and ".join(kept) + ("." if raw_t.rstrip().endswith(".") else "")
+                    item = dict(item)
+                    item["text"] = new_text
+                    remaining.append(item)
 
-        self.long = [
-            item
-            for item in self.long
-            if query not in item.get(
-                "text",
-                "",
-            ).lower()
-        ]
-
-        changed = (
-            len(self.long)
-            != original_length
-        )
+        self.long = remaining
 
         if changed:
             self._save_long()

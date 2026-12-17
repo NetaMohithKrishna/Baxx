@@ -454,7 +454,15 @@
     .split-2 { grid-template-columns: 1fr; }
     .chat-card { height: calc(100dvh - 76px); min-height: 440px; }
     .msg.user { max-width: 90%; }
+    .curiosity-dialog { right: 12px; left: 12px; bottom: 12px; width: auto; }
   }
+  .curiosity-dialog {
+    position: fixed; right: 20px; bottom: 20px; width: min(410px, calc(100vw - 32px));
+    background: var(--bg-elev); border: 1px solid rgba(138, 180, 248, 0.55);
+    border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow);
+    z-index: 65; display: none; flex-direction: column; gap: 10px;
+  }
+  .curiosity-dialog.show { display: flex; }
 </style>
 </head>
 <body>
@@ -2406,6 +2414,9 @@ async function sendChat(msg, approvedTools = []) {
 
     const ap = (finalDone && finalDone.approval_needed) || approvalEvt;
     if (ap) showApprovalPrompt(ap);
+    if (finalDone && finalDone.curiosity_prompt && finalDone.curiosity_prompt.question) {
+      showCuriosityDialog(finalDone.curiosity_prompt);
+    }
     if (finalDone && finalDone.chats_view) {
       renderChatsView(finalDone.chats_view, { loadMessages: false });
     } else {
@@ -4420,6 +4431,50 @@ if (cToggleBtn) {
     } catch (err) { toast(err.message, "err"); }
   });
 }
+
+let _activeCuriosityTopic = "";
+function showCuriosityDialog(item) {
+  const dlg = document.getElementById("curiosity-popup-modal");
+  const qEl = document.getElementById("curiosity-popup-question");
+  const tEl = document.getElementById("curiosity-popup-topic");
+  const inp = document.getElementById("curiosity-popup-input");
+  if (!dlg || !qEl || !inp || !item || !item.question) return;
+  _activeCuriosityTopic = String(item.topic || "curiosity");
+  if (tEl) tEl.textContent = _activeCuriosityTopic.replace(/_/g, " ");
+  qEl.textContent = item.question;
+  inp.value = "";
+  dlg.classList.add("show");
+  setTimeout(() => inp.focus(), 40);
+}
+function hideCuriosityDialog() {
+  const dlg = document.getElementById("curiosity-popup-modal");
+  if (dlg) dlg.classList.remove("show");
+  _activeCuriosityTopic = "";
+}
+const cForm = document.getElementById("curiosity-popup-form");
+if (cForm) {
+  cForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const inp = document.getElementById("curiosity-popup-input");
+    const ans = (inp ? inp.value : "").trim();
+    if (!ans) return;
+    try {
+      await apiPost("/api/adaptive/curiosity", { action: "answer", topic: _activeCuriosityTopic, answer: ans });
+      hideCuriosityDialog();
+      toast("Saved your preference for Baxx.");
+      refreshAdaptive().catch(() => {});
+      refreshPersona().catch(() => {});
+    } catch (err) { toast(err.message, "err"); }
+  });
+}
+const cDismiss = document.getElementById("curiosity-popup-skip");
+if (cDismiss) {
+  cDismiss.addEventListener("click", async () => {
+    hideCuriosityDialog();
+    try { await apiPost("/api/adaptive/curiosity", { action: "dismiss" }); } catch (e) {}
+    refreshAdaptive().catch(() => {});
+  });
+}
 const skAddForm = document.getElementById("skill-add-form");
 if (skAddForm) {
   skAddForm.addEventListener("submit", async (e) => {
@@ -4458,5 +4513,19 @@ if (skAddForm) {
   ]);
 })();
 </script>
+<div id="curiosity-popup-modal" class="curiosity-dialog" role="dialog" aria-labelledby="curiosity-popup-title">
+  <div class="row" style="justify-content:space-between; align-items:center;">
+    <strong id="curiosity-popup-title" style="color:var(--accent); font-size:0.9rem;">Baxx is Curious</strong>
+    <span id="curiosity-popup-topic" class="pill net" style="font-size:0.72rem;">curiosity</span>
+  </div>
+  <div id="curiosity-popup-question" style="font-size:0.88rem; line-height:1.45;"></div>
+  <form id="curiosity-popup-form" style="display:flex; flex-direction:column; gap:8px;">
+    <input id="curiosity-popup-input" type="text" placeholder="Reply here (kept separate from chat)…" autocomplete="off">
+    <div class="row" style="justify-content:flex-end; gap:8px;">
+      <button type="button" id="curiosity-popup-skip" class="btn">Skip</button>
+      <button type="submit" class="btn primary">Save Answer</button>
+    </div>
+  </form>
+</div>
 </body>
 </html>

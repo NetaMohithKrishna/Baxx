@@ -37,10 +37,10 @@ INTENT_CAPABILITY_MAP: dict[str, str] = {
 
 _STOPWORDS = {
     "what", "did", "you", "save", "saved", "about", "tell", "remember",
-    "memory", "memories", "have", "has", "from", "that", "this", "with", "your",
-    "mine", "my", "the", "for", "does", "and", "are",
+    "memory", "memories", "persistent", "have", "has", "from", "that", "this", "with", "your",
+    "mine", "my", "the", "for", "does", "and", "are", "is",
     "information", "info", "all", "everything", "stored", "data",
-    "details", "currently", "present", "whats", "into",
+    "details", "currently", "present", "whats", "into", "list", "show", "clearly", "longer", "say",
 }
 
 
@@ -53,12 +53,15 @@ def recall_memory_entries(baxx: Any, user_input: str) -> str:
         or data.get("long_term")
         or []
     )
-    query_words = {
-        word.lower()
-        for word in re.findall(r"[A-Za-z0-9]+", user_input)
-        if len(word) >= 3
-    }
-    query_words -= _STOPWORDS
+    if re.search(r"^\s*(?:list|show|print|display)\s+(?:all|everything)\b", user_input or "", re.IGNORECASE):
+        query_words = set()
+    else:
+        query_words = {
+            word.lower()
+            for word in re.findall(r"[A-Za-z0-9]+", user_input)
+            if len(word) >= 3
+        }
+        query_words -= _STOPWORDS
 
     if not query_words:
         lines: list[str] = []
@@ -324,6 +327,10 @@ class CapabilityDispatcher:
 
     def dispatch_compound(self, user_input: str) -> tuple[bool, str | None]:
         """Decompose and execute compound multi-capability queries."""
+        # If the prompt asks for reasoning/explanation alongside a tool, hand off to LLM with verified tool context
+        if re.search(r"\b(?:explain|why|nuance|representation)\b", user_input or "", re.IGNORECASE):
+            return False, None
+
         parts = re.split(r"\b(?:and|then|also)\b", user_input, maxsplit=1, flags=re.IGNORECASE)
         if len(parts) != 2:
             return False, None
@@ -350,7 +357,7 @@ class CapabilityDispatcher:
         int2, r2, d2 = self._route_part(part2)
         ok2, res2 = self.dispatch(intent=int2, route=r2, data=d2, user_input=part2)
         if not ok2:
-            return True, f"{res1}"
+            return False, None
 
         if res2 == "Remembered.":
             return True, f"{res1}"
@@ -458,8 +465,18 @@ class CapabilityDispatcher:
                 return f"Calculator error: {exc}"
 
         if capability == "date_time":
-            from tools.date_time import get_date, get_time
+            from tools.date_time import compute_date_math, get_date, get_time
             lower = (user_input or "").lower()
+            date_math = compute_date_math(user_input)
+            if date_math and (
+                "days from" in lower
+                or "days before" in lower
+                or "days after" in lower
+                or "days ago" in lower
+                or "days left" in lower
+                or "day of the week" in lower
+            ):
+                return date_math
             wants_both = (("date" in lower) or ("day" in lower)) and ("time" in lower)
             wants_date = (("date" in lower) or ("day" in lower) or ("today" in lower) or ("year" in lower) or ("month" in lower)) and not wants_both
             if wants_both:

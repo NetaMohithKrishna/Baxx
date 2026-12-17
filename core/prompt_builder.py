@@ -52,8 +52,10 @@ def build_llm_prompt(
         "Answer accurately and concisely in English unless the user clearly writes in another natural language "
         "(never switch languages on gibberish, symbols, or emojis). "
         "Use supplied facts and memory when relevant. "
-        "Do not invent hardware specifications, missing attachment/file contents, webpage quotes, "
-        "product prices/UPCs, or simulated HTTP/form responses you did not actually run."
+        "If the user's request is ambiguous, missing required details (target file, city, repo, time range, or pronoun reference), "
+        "or cannot be verified cleanly, ask a concise clarifying question directly in your reply BEFORE guessing or giving any unverified details. "
+        "Do NOT invent hardware specifications, missing attachment/file contents, nonexistent/hypothetical GitHub issues, "
+        "placeholder paper titles/authors, webpage quotes, product prices/UPCs, or simulated HTTP/form responses you did not actually run."
     )
     today_str = _dt.now().strftime("%A, %d %B %Y")
     am = getattr(baxx, "account_manager", None)
@@ -192,6 +194,22 @@ def build_llm_prompt(
                     lines.append(f"{label}: {content}")
                 parts.append("Recent conversation:\n" + "\n".join(lines))
 
+    # Clarify first on ultra-short / ambiguous prompts without forcing guesses
+    _norm_q = re.sub(r"[!.?,]+$", "", (user_input or "").strip().lower())
+    if _norm_q in ("show", "show it", "show me", "do it", "do that", "fix it", "fix that", "teach me", "bad", "help"):
+        parts.append(
+            "[Clarification Rule: This prompt is brief or ambiguous. If the intended target is not unmistakably clear from the immediately preceding message, ask 1 crisp clarifying question in this reply instead of guessing.]"
+        )
+
+    # Inject deterministic date-math context when compound reasoning prompts fall back to LLM
+    try:
+        from tools.date_time import compute_date_math
+        dm_ctx = compute_date_math(user_input)
+        if dm_ctx:
+            parts.append("Verified Date Calculations:\n" + dm_ctx)
+    except Exception:
+        pass
+
     safe_user_line = re.sub(
         r"(?im)^(\s*)(user|assistant|system)\s*:",
         r"\1[\2]:",
@@ -203,6 +221,14 @@ def build_llm_prompt(
     built = "\n\n".join(parts)
     if isinstance(getattr(baxx, "_current_trace", None), dict):
         baxx._current_trace["llm_prompt"] = built
+        baxx._current_trace["context_breakdown"] = {
+            "system_chars": len(system),
+            "memory_chars": len(memory_context or ""),
+            "url_chars": len(url_ctx or ""),
+            "git_chars": len(git_ctx or ""),
+            "history_included": bool(needs_history),
+            "total_chars": len(built),
+        }
     baxx._trace_step(
         "llm",
         "baxx.py:Baxx._build_llm_prompt -> core/llm.py:LLM.generate",

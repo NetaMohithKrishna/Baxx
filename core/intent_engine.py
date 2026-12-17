@@ -796,9 +796,11 @@ def _hard_intent(
         or "which controller did i" in s
         or "which hardware did i" in s
         or re.match(
-            r"^(?:show|list|print|get|display)?\s*(?:all|everything|what\s+is|what's)\s+"
-            r"(?:the\s+)?(?:information|data|details|facts|memories|stored)?\s*(?:in|inside)?\s+"
-            r"(?:your|ur|my|the)?\s*memor(?:y|ies)\b",
+            r"^(?:show|list|print|get|display)?\s*(?:all|everything|what\s+is|what's)\b.*\b(?:persistent\s+memor(?:y|ies)|your\s+memor(?:y|ies)|in\s+(?:your|ur|my|the)?\s*memor(?:y|ies))\b",
+            s,
+        )
+        or re.match(
+            r"^what\s+(?:is|are)\s+my\b.*\baccording\s+to\s+(?:your|ur|the)\s+(?:persistent\s+)?memor(?:y|ies)\b",
             s,
         )
         or re.match(
@@ -864,6 +866,10 @@ def _hard_intent(
     if (
         re.search(r"^\s*(?:please\s+)?remember\s+.+", s)
         or re.search(
+            r"^\s*(?:please\s+)?(?:update|change|modify|replace|overwrite)\s+(?:my\s+)?(?:persistent\s+)?memor(?:y|ies)\b",
+            s,
+        )
+        or re.search(
             r"^\s*(?:please\s+)?(?:keep\s+in\s+memory|store\s+the\s+fact|make\s+a\s+note)\s+that\b",
             s,
         )
@@ -908,9 +914,15 @@ def _hard_intent(
             r"\b(search|look up|lookup|browse|surf|google)\b",
             s,
         ) or re.search(
-            r"\bfind\s+(?:me\s+)?(?:the\s+)?(?:recent|latest|official|info|information|details|"
-            r"docs|documentation|datasheet|articles?|papers?|tutorials?|repos?|repositories|"
+            r"\b(?:conduct|perform|run|do)\s+(?:a\s+)?(?:deep\s+)?(?:web\s+research|web\s+search|internet\s+research)\b",
+            s,
+        ) or re.search(
+            r"\bfind\s+(?:me\s+)?(?:\d+\s+)?(?:the\s+)?(?:recent|latest|official|info|information|details|"
+            r"docs|documentation|datasheet|articles?|arxiv|papers?|tutorials?|repos?|repositories|"
             r"benchmarks?|examples?|out\b|online|best\b|top\b)",
+            s,
+        ) or re.search(
+            r"\buse\s+(?:the\s+)?(?:openmeteo|open[- ]meteo|arxiv|wikipedia|github(?:\s+tool)?|duckduckgo|brave|tavily|serper|exa|finnhub)\b",
             s,
         ) or (
             re.search(
@@ -1485,7 +1497,7 @@ class IntentEngine:
                     # like "today is my birthday" never misfire into date/time tools.
                     candidates = tuple(
                         k for k in ROUTE_SEEDS.keys()
-                        if k not in ("date_time", "calculation", "device_action")
+                        if k not in ("date_time", "calculation", "device_action", "memory_write", "memory_delete")
                     )
                 else:
                     candidates = self._reranker_candidates(

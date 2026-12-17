@@ -184,8 +184,14 @@ class ResearchManager:
             return answer
         except Exception as exc:
             from core.browser import CaptchaChallengeError
+            from core.research.web import DirectAPIError
             if isinstance(exc, CaptchaChallengeError):
                 raise
+            if isinstance(exc, DirectAPIError):
+                return ResearchAnswer(
+                    answer=str(exc),
+                    evidence=tuple(),
+                )
             _msg = str(exc)
             if "LLM server unavailable" in _msg or "Connection refused" in _msg:
                 logger.warning(

@@ -100,8 +100,29 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
         act = str(data.get("action") or "toggle").strip().lower()
         if act == "clear":
             st = app.adaptive.curiosity.clear()
-        else:
-            st = app.adaptive.curiosity.set_enabled(bool(data.get("enabled", True)))
+            app.notify_change()
+            handler._send_json({"ok": True, "curiosity": st})
+            return True
+        if act == "answer":
+            try:
+                res = app.adaptive.curiosity.submit_dialog_answer(
+                    str(data.get("answer") or ""),
+                    topic=str(data.get("topic") or ""),
+                    persona=app.persona,
+                    memory=getattr(app.baxx, "memory", None),
+                )
+            except PermissionError as exc:
+                handler._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+                return True
+            app.notify_change()
+            handler._send_json(res)
+            return True
+        if act == "dismiss":
+            st = app.adaptive.curiosity.dismiss_dialog()
+            app.notify_change()
+            handler._send_json({"ok": True, "curiosity": st})
+            return True
+        st = app.adaptive.curiosity.set_enabled(bool(data.get("enabled", True)))
         app.notify_change()
         handler._send_json({"ok": True, "curiosity": st})
         return True
