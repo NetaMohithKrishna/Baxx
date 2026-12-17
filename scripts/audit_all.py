@@ -228,6 +228,7 @@ os.environ["BAXX_ACCOUNTS_ROOT"] = str(_AUDIT_ISO_DIR / "accounts")
 os.environ["BAXX_ACCOUNTS_ISOLATE_PRIMARY"] = "1"
 os.environ["BAXX_CHATS_DIR"] = str(_AUDIT_ISO_DIR / "chats")
 os.environ["BAXX_TRACES_DIR"] = str(_AUDIT_ISO_DIR / "traces")
+os.environ["BAXX_ADAPTIVE_DIR"] = str(_AUDIT_ISO_DIR / "adaptive")
 os.environ["BAXX_CODING_LESSONS_FILE"] = str(_AUDIT_ISO_DIR / "coding_lessons.jsonl")
 os.environ["BAXX_MEMORY_FILE"] = str(_AUDIT_ISO_DIR / "memory.json")
 
