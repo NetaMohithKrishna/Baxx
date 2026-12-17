@@ -9,6 +9,7 @@ either an environment variable (`api_key_env`) or an authenticated
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import re
@@ -229,6 +230,162 @@ def _default_builtin_apis() -> dict[str, WebAPISpec]:
             free_builtin=False,
             kind="search",
             description="Local/self-hosted SearXNG JSON meta-search API (set BAXX_SEARXNG_URL or enable custom endpoint).",
+        ),
+        WebAPISpec(
+            name="pypi",
+            display_name="PyPI Package Index API",
+            base_url="https://pypi.org/pypi",
+            allowed_hosts=["pypi.org"],
+            auth_type="none",
+            rpm=60,
+            rpd=2000,
+            enabled=True,
+            free_builtin=True,
+            kind="dev",
+            description="Python package versions, metadata, licenses, and release details without API keys.",
+        ),
+        WebAPISpec(
+            name="npm",
+            display_name="npm Registry API",
+            base_url="https://registry.npmjs.org",
+            allowed_hosts=["registry.npmjs.org"],
+            auth_type="none",
+            rpm=60,
+            rpd=2000,
+            enabled=True,
+            free_builtin=True,
+            kind="dev",
+            description="JavaScript/Node package versions, descriptions, and repository metadata.",
+        ),
+        WebAPISpec(
+            name="huggingface_hub",
+            display_name="Hugging Face Hub Public API",
+            base_url="https://huggingface.co/api",
+            allowed_hosts=["huggingface.co"],
+            auth_type="none",
+            rpm=30,
+            rpd=1000,
+            enabled=True,
+            free_builtin=True,
+            kind="research",
+            description="Open-source AI models, GGUF repos, and datasets metadata without keys.",
+        ),
+        WebAPISpec(
+            name="hacker_news",
+            display_name="Hacker News Algolia Search API",
+            base_url="https://hn.algolia.com/api/v1",
+            allowed_hosts=["hn.algolia.com"],
+            auth_type="none",
+            rpm=60,
+            rpd=2000,
+            enabled=True,
+            free_builtin=True,
+            kind="search",
+            description="Tech news, engineering posts, and Hacker News discussions.",
+        ),
+        WebAPISpec(
+            name="stackexchange",
+            display_name="Stack Exchange / Stack Overflow API",
+            base_url="https://api.stackexchange.com/2.3",
+            allowed_hosts=["api.stackexchange.com"],
+            auth_type="none",
+            rpm=30,
+            rpd=300,
+            enabled=True,
+            free_builtin=True,
+            kind="dev",
+            description="Search Stack Overflow coding Q&A threads without authentication.",
+        ),
+        WebAPISpec(
+            name="openalex",
+            display_name="OpenAlex Scholarly Works API",
+            base_url="https://api.openalex.org",
+            allowed_hosts=["api.openalex.org"],
+            auth_type="none",
+            rpm=60,
+            rpd=2000,
+            enabled=True,
+            free_builtin=True,
+            kind="research",
+            description="Open academic catalog for papers, citations, and DOIs across all fields.",
+        ),
+        WebAPISpec(
+            name="pubmed",
+            display_name="PubMed NCBI Biomedical API",
+            base_url="https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+            allowed_hosts=["eutils.ncbi.nlm.nih.gov"],
+            auth_type="none",
+            rpm=15,
+            rpd=500,
+            enabled=True,
+            free_builtin=True,
+            kind="research",
+            description="Biomedical & clinical research citations via NCBI E-utilities.",
+        ),
+        WebAPISpec(
+            name="frankfurter",
+            display_name="Frankfurter Currency Exchange API",
+            base_url="https://api.frankfurter.dev/v2",
+            allowed_hosts=["api.frankfurter.dev"],
+            auth_type="none",
+            rpm=60,
+            rpd=2000,
+            enabled=True,
+            free_builtin=True,
+            kind="finance",
+            description="Central-bank foreign exchange rates and currency conversion without keys.",
+        ),
+        WebAPISpec(
+            name="dictionary",
+            display_name="Free Dictionary API",
+            base_url="https://api.dictionaryapi.dev/api/v2/entries/en",
+            allowed_hosts=["api.dictionaryapi.dev"],
+            auth_type="none",
+            rpm=60,
+            rpd=2000,
+            enabled=True,
+            free_builtin=True,
+            kind="reference",
+            description="English word definitions, phonetics, parts of speech, and examples.",
+        ),
+        WebAPISpec(
+            name="rest_countries",
+            display_name="REST Countries API",
+            base_url="https://restcountries.com/v3.1",
+            allowed_hosts=["restcountries.com"],
+            auth_type="none",
+            rpm=60,
+            rpd=2000,
+            enabled=True,
+            free_builtin=True,
+            kind="reference",
+            description="Country capitals, populations, regions, currencies, and languages.",
+        ),
+        WebAPISpec(
+            name="open_library",
+            display_name="Open Library Books API",
+            base_url="https://openlibrary.org",
+            allowed_hosts=["openlibrary.org"],
+            auth_type="none",
+            rpm=60,
+            rpd=2000,
+            enabled=True,
+            free_builtin=True,
+            kind="research",
+            description="Internet Archive book catalog, authors, publication years, and ISBN lookups.",
+        ),
+        WebAPISpec(
+            name="usgs_earthquakes",
+            display_name="USGS Earthquake Hazards API",
+            base_url="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary",
+            allowed_hosts=["earthquake.usgs.gov"],
+            auth_type="none",
+            rpm=30,
+            rpd=1000,
+            enabled=True,
+            free_builtin=True,
+            kind="science",
+            description="Live global USGS seismic activity and earthquake feeds (GeoJSON).",
         ),
     )
     return {p.name: p for p in presets}
@@ -562,6 +719,11 @@ class WebAPIManager:
                     raise RuntimeError(f"API response exceeds {_MAX_RESPONSE_BYTES} byte safety limit.")
                 status = resp.status
                 ctype = (resp.headers.get("Content-Type") or "").lower()
+                cenc = (resp.headers.get("Content-Encoding") or "").lower()
+                if "gzip" in cenc or raw_data[:2] == b"\x1f\x8b":
+                    raw_data = gzip.decompress(raw_data)[: _MAX_RESPONSE_BYTES + 1]
+                    if len(raw_data) > _MAX_RESPONSE_BYTES:
+                        raise RuntimeError(f"Decompressed API response exceeds {_MAX_RESPONSE_BYTES} byte safety limit.")
         except HTTPError as exc:
             emit_trace_step(
                 "web_api",
@@ -622,6 +784,18 @@ class WebAPIManager:
             "serper": "/search",
             "exa": "/search",
             "finnhub": "/quote?symbol=NVDA",
+            "pypi": "/requests/json",
+            "npm": "/express/latest",
+            "huggingface_hub": "/models?search=qwen&limit=1",
+            "hacker_news": "/search?query=python&hitsPerPage=1",
+            "stackexchange": "/questions?order=desc&sort=activity&site=stackoverflow&pagesize=1",
+            "openalex": "/works?search=transformer&per_page=1",
+            "pubmed": "/esearch.fcgi?db=pubmed&term=crispr&retmax=1&retmode=json",
+            "frankfurter": "/rate/USD/EUR",
+            "dictionary": "/hello",
+            "rest_countries": "/name/japan?fields=name,capital",
+            "open_library": "/search.json?q=python&limit=1",
+            "usgs_earthquakes": "/significant_week.geojson",
         }.get(spec.name, "")
         try:
             if spec.name == "tavily":
@@ -769,7 +943,13 @@ class WebAPIManager:
                 continue
 
         # Also query any custom user-registered search/research APIs
-        builtin_handled = {"brave_search", "tavily", "serper", "exa", "searxng", "finnhub", "github", "wikipedia", "duckduckgo", "open_meteo", "arxiv"}
+        builtin_handled = {
+            "brave_search", "tavily", "serper", "exa", "searxng", "finnhub",
+            "github", "wikipedia", "duckduckgo", "open_meteo", "arxiv",
+            "pypi", "npm", "huggingface_hub", "hacker_news", "stackexchange",
+            "openalex", "pubmed", "frankfurter", "dictionary", "rest_countries",
+            "open_library", "usgs_earthquakes",
+        }
         for spec in sorted(self._apis.values(), key=lambda x: x.name):
             if spec.name in builtin_handled or spec.free_builtin or not spec.enabled:
                 continue
@@ -1016,4 +1196,371 @@ class WebAPIManager:
                     except Exception:
                         pass
 
+        # 4+. Additional zero-key built-in APIs (dev, scholarly, currency, reference, science)
+        if not out:
+            for helper in (
+                self._query_pypi_if_relevant,
+                self._query_npm_if_relevant,
+                self._query_huggingface_if_relevant,
+                self._query_hacker_news_if_relevant,
+                self._query_stackexchange_if_relevant,
+                self._query_openalex_if_relevant,
+                self._query_pubmed_if_relevant,
+                self._query_frankfurter_if_relevant,
+                self._query_dictionary_if_relevant,
+                self._query_rest_countries_if_relevant,
+                self._query_open_library_if_relevant,
+                self._query_usgs_earthquakes_if_relevant,
+            ):
+                hits = helper(q, max_results)
+                if hits:
+                    out.extend(hits)
+                    if len(out) >= max_results:
+                        break
+
         return out[:max_results]
+
+    def _is_builtin_enabled(self, name: str) -> bool:
+        spec = self.get_api(name)
+        return spec is not None and bool(spec.enabled)
+
+    def _query_pypi_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:pypi|pip\s+package|python\s+package)\b", low):
+            return []
+        if not self._is_builtin_enabled("pypi"):
+            return []
+        m = re.search(r"\b(?:(?:pypi|python|pip)\s+package|pypi|package)\s+(?:for\s+|of\s+|named\s+)?([A-Za-z0-9_.-]{2,60})\b", q, re.I)
+        if not m:
+            m = re.search(r"\b([A-Za-z0-9_.-]{2,60})\s+(?:on\s+)?pypi\b", q, re.I)
+        if not m:
+            return []
+        pkg = m.group(1).strip(" .,:;'\"")
+        if pkg.lower() in {"package", "version", "latest", "on", "for", "python", "pip"}:
+            return []
+        try:
+            res = self.call("pypi", f"/{quote(pkg)}/json")
+            info = (res.get("data") or {}).get("info") or {}
+            ver = info.get("version") or "?"
+            summ = str(info.get("summary") or "").strip()[:300]
+            lic = str(info.get("license") or "").strip()[:60] or "unspecified"
+            req_py = str(info.get("requires_python") or "").strip() or "any"
+            return [{
+                "title": f"PyPI: {info.get('name') or pkg} v{ver}",
+                "href": f"https://pypi.org/project/{quote(pkg)}/",
+                "body": f"{summ}. License: {lic}. Requires Python: {req_py}.",
+                "source": "pypi_api",
+            }]
+        except Exception:
+            return []
+
+    def _query_npm_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:npm|node\s+package|javascript\s+package)\b", low):
+            return []
+        if not self._is_builtin_enabled("npm"):
+            return []
+        m = re.search(r"\b(?:(?:npm|node|javascript)\s+package|npm|package)\s+(?:for\s+|of\s+|named\s+)?(@?[A-Za-z0-9_./-]{2,80})\b", q, re.I)
+        if not m:
+            m = re.search(r"\b(@?[A-Za-z0-9_./-]{2,80})\s+(?:on\s+)?npm\b", q, re.I)
+        if not m:
+            return []
+        pkg = m.group(1).strip(" .,:;'\"")
+        if pkg.lower() in {"package", "version", "latest", "on", "for", "node", "npm"}:
+            return []
+        try:
+            res = self.call("npm", f"/{quote(pkg, safe='@/')}/latest")
+            d = res.get("data") if isinstance(res.get("data"), dict) else {}
+            if not d.get("version"):
+                return []
+            return [{
+                "title": f"npm: {d.get('name') or pkg} v{d.get('version')}",
+                "href": f"https://www.npmjs.com/package/{quote(pkg, safe='@/')}",
+                "body": f"{str(d.get('description') or '')[:300]}. License: {d.get('license') or 'unspecified'}.",
+                "source": "npm_api",
+            }]
+        except Exception:
+            return []
+
+    def _query_huggingface_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:hugging\s*face|hf\s+models?|gguf\s+models?)\b", low):
+            return []
+        if not self._is_builtin_enabled("huggingface_hub"):
+            return []
+        cleaned = re.sub(r"\b(?:search|find|on|hugging\s*face|hf|models?|hub|top|popular)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip() or "qwen"
+        try:
+            res = self.call("huggingface_hub", "/models", params={"search": cleaned, "sort": "downloads", "direction": -1, "limit": min(max_results, 5)})
+            rows = res.get("data") if isinstance(res.get("data"), list) else []
+            out: list[dict[str, str]] = []
+            for row in rows[:max_results]:
+                mid = str(row.get("id") or "").strip()
+                if not mid:
+                    continue
+                dl = row.get("downloads", 0)
+                likes = row.get("likes", 0)
+                tag = str(row.get("pipeline_tag") or "").strip()
+                out.append({
+                    "title": f"{mid} (Hugging Face)",
+                    "href": f"https://huggingface.co/{mid}",
+                    "body": f"Downloads: {dl}, Likes: {likes}" + (f", Task: {tag}" if tag else "") + ".",
+                    "source": "huggingface_hub_api",
+                })
+            return out
+        except Exception:
+            return []
+
+    def _query_hacker_news_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:hacker\s*news|hackernews|hn\s+(?:posts?|threads?|discussions?))\b", low):
+            return []
+        if not self._is_builtin_enabled("hacker_news"):
+            return []
+        cleaned = re.sub(r"\b(?:search|find|on|hacker\s*news|hackernews|hn|posts?|discussions?|latest|about)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip() or "AI"
+        try:
+            res = self.call("hacker_news", "/search", params={"query": cleaned, "hitsPerPage": min(max_results, 5), "tags": "story"})
+            hits = (res.get("data") or {}).get("hits") or []
+            out: list[dict[str, str]] = []
+            for h in hits[:max_results]:
+                title = str(h.get("title") or "").strip()
+                oid = str(h.get("objectID") or "").strip()
+                url = str(h.get("url") or (f"https://news.ycombinator.com/item?id={oid}" if oid else "")).strip()
+                if title and url:
+                    out.append({
+                        "title": f"{title} (HN: {h.get('points', 0)} pts)",
+                        "href": url,
+                        "body": f"Author: {h.get('author') or '?'}, Points: {h.get('points', 0)}, Comments: {h.get('num_comments', 0)}.",
+                        "source": "hacker_news_api",
+                    })
+            return out
+        except Exception:
+            return []
+
+    def _query_stackexchange_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:stack\s*overflow|stackoverflow|stack\s*exchange|stackexchange)\b", low):
+            return []
+        if not self._is_builtin_enabled("stackexchange"):
+            return []
+        cleaned = re.sub(r"\b(?:search|find|on|stack\s*overflow|stackoverflow|stack\s*exchange|stackexchange|questions?|answers?)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip() or "python"
+        try:
+            res = self.call("stackexchange", "/search/advanced", params={"order": "desc", "sort": "relevance", "site": "stackoverflow", "q": cleaned, "pagesize": min(max_results, 5)})
+            items = (res.get("data") or {}).get("items") or []
+            out: list[dict[str, str]] = []
+            for it in items[:max_results]:
+                title = str(it.get("title") or "").strip()
+                link = str(it.get("link") or "").strip()
+                if title and link:
+                    out.append({
+                        "title": f"{title} (Stack Overflow)",
+                        "href": link,
+                        "body": f"Score: {it.get('score', 0)}, Answers: {it.get('answer_count', 0)}, Answered: {bool(it.get('is_answered'))}.",
+                        "source": "stackexchange_api",
+                    })
+            return out
+        except Exception:
+            return []
+
+    def _query_openalex_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:openalex|scholarly\s+works?|academic\s+papers?|citation\s+count)\b", low):
+            return []
+        if not self._is_builtin_enabled("openalex"):
+            return []
+        cleaned = re.sub(r"\b(?:search|find|on|openalex|scholarly\s+works?|academic\s+papers?|citation\s+count|for|about)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip() or q
+        try:
+            res = self.call("openalex", "/works", params={"search": cleaned, "per_page": min(max_results, 5)})
+            works = (res.get("data") or {}).get("results") or []
+            out: list[dict[str, str]] = []
+            for w in works[:max_results]:
+                title = str(w.get("title") or "").strip()
+                link = str(w.get("doi") or w.get("id") or "").strip()
+                if title and link:
+                    out.append({
+                        "title": f"{title} ({w.get('publication_year') or 'n.d.'})",
+                        "href": link,
+                        "body": f"Cited by: {w.get('cited_by_count', 0)}. Type: {w.get('type') or 'article'}. URL: {link}",
+                        "source": "openalex_api",
+                    })
+            return out
+        except Exception:
+            return []
+
+    def _query_pubmed_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:pubmed|ncbi|biomedical\s+(?:paper|study|research)|clinical\s+(?:study|trial))\b", low):
+            return []
+        if not self._is_builtin_enabled("pubmed"):
+            return []
+        cleaned = re.sub(r"\b(?:search|find|on|pubmed|ncbi|biomedical|clinical|papers?|stud(?:y|ies)|research|about|for)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip() or q
+        try:
+            sr = self.call("pubmed", "/esearch.fcgi", params={"db": "pubmed", "term": cleaned, "retmax": min(max_results, 5), "retmode": "json", "sort": "pub+date"})
+            id_list = ((sr.get("data") or {}).get("esearchresult") or {}).get("idlist") or []
+            if not id_list:
+                return []
+            sm = self.call("pubmed", "/esummary.fcgi", params={"db": "pubmed", "id": ",".join(str(x) for x in id_list), "retmode": "json"})
+            res_map = (sm.get("data") or {}).get("result") or {}
+            out: list[dict[str, str]] = []
+            for pmid in id_list[:max_results]:
+                rec = res_map.get(str(pmid))
+                if not isinstance(rec, dict):
+                    continue
+                title = str(rec.get("title") or "").strip()
+                if title:
+                    out.append({
+                        "title": f"{title} (PubMed {pmid})",
+                        "href": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+                        "body": f"Source: {rec.get('source') or '-'}, Published: {rec.get('pubdate') or '-'}.",
+                        "source": "pubmed_api",
+                    })
+            return out
+        except Exception:
+            return []
+
+    def _query_frankfurter_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:currency|exchange\s+rate|fx\s+rate|convert)\b", low) and not re.search(r"\b[A-Z]{3}\s+(?:to|in|->)\s+[A-Z]{3}\b", q):
+            return []
+        if not self._is_builtin_enabled("frankfurter"):
+            return []
+        m_pair = re.search(r"(?:(\d+(?:\.\d+)?)\s*)?\b([A-Za-z]{3})\s+(?:to|in|into|->)\s+([A-Za-z]{3})\b", q, re.I)
+        if not m_pair:
+            return []
+        amt_str, base_c, quote_c = m_pair.group(1), m_pair.group(2).upper(), m_pair.group(3).upper()
+        if base_c in {"THE", "AND", "FOR", "HOW"} or quote_c in {"THE", "AND", "FOR", "HOW"}:
+            return []
+        try:
+            res = self.call("frankfurter", f"/rate/{base_c}/{quote_c}")
+            d = res.get("data") if isinstance(res.get("data"), dict) else {}
+            rate = d.get("rate")
+            if rate is None:
+                return []
+            conv_note = ""
+            if amt_str:
+                from tools.calculator import calculate, format_result
+                val = format_result(calculate(f"{float(amt_str)} * {float(rate)}"))
+                conv_note = f" | {amt_str} {base_c} = {val} {quote_c}"
+            return [{
+                "title": f"FX Rate: 1 {base_c} = {rate} {quote_c} (Frankfurter)",
+                "href": f"https://api.frankfurter.dev/v2/rate/{base_c}/{quote_c}",
+                "body": f"Date: {d.get('date') or 'latest'}. Rate: 1 {base_c} = {rate} {quote_c}{conv_note}.",
+                "source": "frankfurter_api",
+            }]
+        except Exception:
+            return []
+
+    def _query_dictionary_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        if not self._is_builtin_enabled("dictionary"):
+            return []
+        m = re.match(r"^\s*(?:define|definition\s+of|dictionary(?:\s+for)?|meaning\s+of\s+(?:the\s+)?word)\s+([A-Za-z-]{2,32})\s*[?.!]*$", q, re.I)
+        if not m:
+            return []
+        word = m.group(1).lower()
+        try:
+            res = self.call("dictionary", f"/{quote(word)}")
+            rows = res.get("data") if isinstance(res.get("data"), list) else []
+            if not rows or not isinstance(rows[0], dict):
+                return []
+            entry = rows[0]
+            defs: list[str] = []
+            for mn in (entry.get("meanings") or [])[:3]:
+                pos = mn.get("partOfSpeech") or ""
+                for df in (mn.get("definitions") or [])[:2]:
+                    if df.get("definition"):
+                        defs.append(f"({pos}) {df['definition']}")
+            if not defs:
+                return []
+            return [{
+                "title": f"Definition of '{entry.get('word') or word}'",
+                "href": f"https://api.dictionaryapi.dev/api/v2/entries/en/{quote(word)}",
+                "body": f"Phonetic: {entry.get('phonetic') or '-'}. " + " | ".join(defs[:4]),
+                "source": "dictionary_api",
+            }]
+        except Exception:
+            return []
+
+    def _query_rest_countries_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        if not self._is_builtin_enabled("rest_countries"):
+            return []
+        m = re.search(r"\b(?:capital|population|currency|currencies|languages?|country\s+info)\s+(?:of|for)\s+([A-Za-z][A-Za-z\s-]{1,40})\b", q, re.I)
+        if not m:
+            return []
+        country = m.group(1).strip(" .?!\"'")
+        try:
+            res = self.call("rest_countries", f"/name/{quote(country)}", params={"fields": "name,capital,population,region,currencies,languages"})
+            rows = res.get("data") if isinstance(res.get("data"), list) else []
+            if not rows or not isinstance(rows[0], dict):
+                return []
+            c = rows[0]
+            cname = (c.get("name") or {}).get("common") or country
+            caps = ", ".join(c.get("capital") or []) or "-"
+            currs = ", ".join(f"{k} ({v.get('name', k)})" for k, v in (c.get("currencies") or {}).items() if isinstance(v, dict)) or "-"
+            langs = ", ".join((c.get("languages") or {}).values()) or "-"
+            return [{
+                "title": f"Country Info: {cname} (REST Countries)",
+                "href": f"https://restcountries.com/v3.1/name/{quote(country)}",
+                "body": f"Capital: {caps}. Region: {c.get('region') or '-'}. Population: {c.get('population', '-')}. Currencies: {currs}. Languages: {langs}.",
+                "source": "rest_countries_api",
+            }]
+        except Exception:
+            return []
+
+    def _query_open_library_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:open\s*library|isbn|who\s+wrote|book\s+(?:titled|called|about|by))\b", low):
+            return []
+        if not self._is_builtin_enabled("open_library"):
+            return []
+        cleaned = re.sub(r"\b(?:open\s*library|search|find|who\s+wrote|book|titled|called|about|isbn)\b", " ", q, flags=re.I)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if not cleaned:
+            return []
+        try:
+            res = self.call("open_library", "/search.json", params={"q": cleaned, "limit": min(max_results, 5)})
+            docs = (res.get("data") or {}).get("docs") or []
+            out: list[dict[str, str]] = []
+            for d in docs[:max_results]:
+                title = str(d.get("title") or "").strip()
+                key = str(d.get("key") or "").strip()
+                if title and key:
+                    auths = ", ".join((d.get("author_name") or [])[:3]) or "Unknown"
+                    out.append({
+                        "title": f"{title} ({d.get('first_publish_year') or 'n.d.'})",
+                        "href": f"https://openlibrary.org{key}",
+                        "body": f"Author(s): {auths}. Editions: {d.get('edition_count', '-')}.",
+                        "source": "open_library_api",
+                    })
+            return out
+        except Exception:
+            return []
+
+    def _query_usgs_earthquakes_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
+        low = q.lower()
+        if not re.search(r"\b(?:earthquakes?|seismic|tremors?|usgs)\b", low):
+            return []
+        if not self._is_builtin_enabled("usgs_earthquakes"):
+            return []
+        feed = "/all_hour.geojson" if re.search(r"\b(?:last\s+hour|past\s+hour|recent)\b", low) else "/significant_week.geojson"
+        try:
+            res = self.call("usgs_earthquakes", feed)
+            feats = (res.get("data") or {}).get("features") or []
+            out: list[dict[str, str]] = []
+            for f in feats[:max_results]:
+                props = f.get("properties") or {}
+                title = str(props.get("title") or "").strip()
+                url = str(props.get("url") or "https://earthquake.usgs.gov/").strip()
+                if title:
+                    out.append({
+                        "title": f"{title} (USGS)",
+                        "href": url,
+                        "body": f"Magnitude: {props.get('mag')}, Place: {props.get('place')}, Tsunami alert: {bool(props.get('tsunami'))}.",
+                        "source": "usgs_earthquakes_api",
+                    })
+            return out
+        except Exception:
+            return []

@@ -769,6 +769,88 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
             srv_site.shutdown()
             srv_site.server_close()
 
+    def test_expanded_zero_key_public_apis_and_gzip_support(self):
+        import gzip
+        from core.apis import WebAPIManager
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mgr = WebAPIManager(path=Path(tmp) / "apis.json")
+            names = {a["name"] for a in mgr.list_apis()}
+            expected = {
+                "github", "wikipedia", "duckduckgo", "open_meteo", "arxiv",
+                "pypi", "npm", "huggingface_hub", "hacker_news", "stackexchange",
+                "openalex", "pubmed", "frankfurter", "dictionary", "rest_countries",
+                "open_library", "usgs_earthquakes",
+            }
+            self.assertTrue(expected.issubset(names))
+
+            def _fake_call(api_name: str, endpoint: str = "", **_kw):
+                payloads = {
+                    "pypi": {"info": {"name": "fastapi", "version": "0.115.0", "summary": "FastAPI framework", "license": "MIT", "requires_python": ">=3.8"}},
+                    "npm": {"name": "vite", "version": "6.0.0", "description": "Next generation frontend tooling", "license": "MIT"},
+                    "huggingface_hub": [{"id": "Qwen/Qwen2.5-7B-Instruct", "downloads": 123456, "likes": 999, "pipeline_tag": "text-generation"}],
+                    "hacker_news": {"hits": [{"title": "Local AI Runtime", "objectID": "42", "url": "https://news.example/42", "points": 250, "num_comments": 40, "author": "ada"}]},
+                    "stackexchange": {"items": [{"title": "How to isolate subprocess env in Python", "link": "https://stackoverflow.com/q/1", "score": 18, "answer_count": 3, "is_answered": True}]},
+                    "openalex": {"results": [{"title": "Attention Is All You Need", "publication_year": 2017, "cited_by_count": 90000, "doi": "https://doi.org/10.5555/1", "type": "article"}]},
+                    "pubmed": (
+                        {"esearchresult": {"idlist": ["12345678"]}}
+                        if "esearch" in endpoint
+                        else {"result": {"12345678": {"title": "CRISPR Gene Editing Review", "source": "Nature", "pubdate": "2025"}}}
+                    ),
+                    "frankfurter": {"rate": 84.5, "date": "2026-12-17"},
+                    "dictionary": [{"word": "serendipity", "phonetic": "/ˌsɛrənˈdɪpɪti/", "meanings": [{"partOfSpeech": "noun", "definitions": [{"definition": "Finding good things by chance"}]}]}],
+                    "rest_countries": [{"name": {"common": "Japan"}, "capital": ["Tokyo"], "population": 125000000, "region": "Asia", "currencies": {"JPY": {"name": "Japanese yen"}}, "languages": {"jpn": "Japanese"}}],
+                    "open_library": {"docs": [{"title": "Dune", "author_name": ["Frank Herbert"], "first_publish_year": 1965, "key": "/works/OL893415W", "edition_count": 120}]},
+                    "usgs_earthquakes": {"features": [{"properties": {"title": "M 5.4 - Pacific Ocean", "mag": 5.4, "place": "Pacific Ocean", "tsunami": 0, "url": "https://earthquake.usgs.gov/earthquakes/eventpage/1"}}]},
+                }
+                return {"ok": True, "api": api_name, "status": 200, "data": payloads[api_name]}
+
+            with mock.patch.object(mgr, "call", side_effect=_fake_call):
+                cases = [
+                    ("latest version of fastapi on pypi", "pypi_api", "v0.115.0"),
+                    ("check npm package vite", "npm_api", "v6.0.0"),
+                    ("search huggingface models for qwen", "huggingface_hub_api", "Qwen2.5-7B-Instruct"),
+                    ("search hacker news about local AI", "hacker_news_api", "Local AI Runtime"),
+                    ("search stackoverflow for subprocess env", "stackexchange_api", "Stack Overflow"),
+                    ("search openalex academic papers on transformers", "openalex_api", "Attention Is All You Need"),
+                    ("find pubmed biomedical study on crispr", "pubmed_api", "CRISPR Gene Editing Review"),
+                    ("convert 100 USD to INR", "frankfurter_api", "100 USD = 8450 INR"),
+                    ("define serendipity", "dictionary_api", "Finding good things by chance"),
+                    ("capital of Japan", "rest_countries_api", "Tokyo"),
+                    ("who wrote book Dune", "open_library_api", "Frank Herbert"),
+                    ("latest significant earthquakes", "usgs_earthquakes_api", "M 5.4"),
+                ]
+                for prompt, exp_src, exp_txt in cases:
+                    hits = mgr.query_builtin_free_apis(prompt)
+                    self.assertTrue(hits, f"Expected hit for: {prompt}")
+                    self.assertEqual(hits[0]["source"], exp_src)
+                    self.assertIn(exp_txt, hits[0]["title"] + " " + hits[0]["body"])
+
+                # Normal unrelated query must not false-trigger any specialized free API
+                self.assertEqual(mgr.query_builtin_free_apis("hello how are you doing today"), [])
+
+            # Verify WebAPIManager.call transparently decompresses gzipped JSON (e.g., Stack Exchange)
+            gz_bytes = gzip.compress(b'{"items": [{"title": "Gzipped JSON OK"}]}')
+
+            class _FakeResp:
+                status = 200
+                headers = {"Content-Type": "application/json", "Content-Encoding": "gzip"}
+                def read(self, _n=-1):
+                    return gz_bytes
+                def __enter__(self):
+                    return self
+                def __exit__(self, *a):
+                    return False
+
+            class _FakeOpener:
+                def open(self, *_a, **_kw):
+                    return _FakeResp()
+
+            with mock.patch("core.apis.validate_public_url", side_effect=lambda u: u):
+                with mock.patch("core.apis.build_opener", return_value=_FakeOpener()):
+                    gz_res = mgr.call("stackexchange", "/questions")
+                    self.assertEqual(gz_res["data"]["items"][0]["title"], "Gzipped JSON OK")
+
 
 if __name__ == "__main__":
     unittest.main()
