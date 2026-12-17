@@ -7,6 +7,7 @@ patched public/internal APIs only; they do not modify production modules.
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -57,12 +58,27 @@ class RuntimePathResolutionTests(unittest.TestCase):
     def test_finds_server_from_project_build_folder(self):
         from core.runtime import LLMRuntime
 
-        with mock.patch("core.runtime.shutil.which", return_value=None):
-            rt = LLMRuntime()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_base = root / "Baxx"
+            fake_base.mkdir()
+            fake_server = root / "llama.cpp" / "build" / "bin" / "llama-server"
+            fake_server.parent.mkdir(parents=True)
+            fake_server.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_server.chmod(0o755)
 
-        server = Path(rt.server_path)
-        self.assertTrue(server.is_file(), f"not a file: {server}")
-        self.assertEqual(server.name, "llama-server")
+            with (
+                mock.patch("core.runtime.shutil.which", return_value=None),
+                mock.patch("core.runtime.BASE_DIR", fake_base),
+                mock.patch("core.runtime.Path.home", return_value=root / "nohome"),
+            ):
+                rt = LLMRuntime()
+
+            self.assertIsNotNone(rt.server_path)
+            server = Path(rt.server_path)
+            self.assertEqual(server, fake_server)
+            self.assertTrue(server.is_file(), f"not a file: {server}")
+            self.assertEqual(server.name, "llama-server")
 
 
 class CpuFallbackPlanTests(unittest.TestCase):

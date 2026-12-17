@@ -1402,6 +1402,7 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                         activation_manager=am,
                         permission_policy=gate.policy,
                         auto_approve=True,
+                        data_root=ws / "data",
                     )
                 mcp.add_server(MCPServerConfig(name="ascii_art", transport="stdio", command=["/bin/true"], enabled=True))
                 mcp._tools_cache["ascii_art"] = [
@@ -1423,11 +1424,24 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                 self.assertIn("AccountManager", out_gs)
                 self.assertIn("branch", out_gs)
 
-                # 2. Compound DB starter chip runs list_databases (+ list_tables)
+                # 2. Compound DB starter chip runs list_databases (+ list_tables) cleanly even before workspace.db exists
                 ok_db, out_db, rt_db = b._try_mcp_tool_call("List databases and tables in workspace.db", None)
                 self.assertTrue(ok_db, out_db)
                 self.assertEqual(rt_db, "mcp:sqlite_db")
                 self.assertIn("database_dir", out_db)
+                self.assertIn("tables", out_db)
+                self.assertIn(str((ws / "data" / "databases").resolve()), out_db)
+
+                # And when workspace.db exists, both database_dir and its tables are returned
+                import sqlite3
+                db_file = ws / "data" / "databases" / "workspace.db"
+                with sqlite3.connect(db_file) as conn:
+                    conn.execute("CREATE TABLE demo (id INTEGER PRIMARY KEY, name TEXT)")
+                ok_db2, out_db2, rt_db2 = b._try_mcp_tool_call("List databases and tables in workspace.db", None)
+                self.assertTrue(ok_db2, out_db2)
+                self.assertEqual(rt_db2, "mcp:sqlite_db")
+                self.assertIn("database_dir", out_db2)
+                self.assertIn("demo", out_db2)
 
                 # 3. Expressive tools (ascii_art) remain available anytime for personality/feelings,
                 #    while domain-specific queries prioritize their matching domain tools

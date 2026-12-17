@@ -261,7 +261,10 @@ def match_builtin_mcp_intent(
         db_cand = Path(raw_target).name if raw_target.lower().endswith(".db") else "workspace.db"
         actions_db: list[tuple] = [("sqlite_db", "list_databases", {})]
         if _can("sqlite_db", "list_tables"):
-            if raw_target.lower().endswith(".db") or (Path("data/databases") / db_cand).is_file():
+            sql_cfg = mgr.get_server("sqlite_db") if hasattr(mgr, "get_server") else None
+            db_dir_cfg = ((getattr(sql_cfg, "env", None) or {}).get("BAXX_DB_DIR") or "").strip()
+            db_root = Path(db_dir_cfg) if db_dir_cfg else Path("data/databases")
+            if raw_target.lower().endswith(".db") or (db_root / db_cand).is_file():
                 actions_db.append(("sqlite_db", "list_tables", {"db_name": db_cand}))
         return actions_db if len(actions_db) > 1 else actions_db[0]
 
@@ -340,6 +343,17 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
                     "error": res.error,
                 })
             if not res.ok:
+                if outputs and len(steps) > 1:
+                    if tool_name == "list_tables" and "does not exist" in (res.error or "").lower():
+                        outputs.append(_json.dumps({"tables": [], "note": res.error}, ensure_ascii=False))
+                        continue
+                    outputs.append(
+                        _json.dumps(
+                            {"partial_error": res.error, "failed_tool": f"{server_name}:{tool_name}"},
+                            ensure_ascii=False,
+                        )
+                    )
+                    break
                 return True, f"MCP tool error: {res.error}", f"mcp:{server_name}"
             if res.text:
                 outputs.append(res.text)
