@@ -119,6 +119,29 @@ class TestAdaptivePhase1(unittest.TestCase):
             self.assertIn("Adaptive Continuity", cmd_out)
             self.assertIn("Curiosity disabled", cmd_out)
             self.assertIn("Saved SKILL.md 'Quick Lint'", cmd_out)
+
+            # 6. Expanded domain & general curiosity fallback discover context outside hardware/rag
+            adp.curiosity.set_enabled(True)
+            adp.curiosity.clear()
+            adp.curiosity.cooldown_turns = 1
+            adp.curiosity.turns_since_last = 1
+            q_style = adp.after_reply(
+                "Can you explain why modularity helps maintainability?",
+                "Modularity keeps responsibilities separated.",
+                route="llm",
+                intent="general_chat",
+            )
+            self.assertIn("walkthroughs", q_style)
+
+            adp.curiosity.clear()
+            adp.curiosity.turns_since_last = 1
+            q_gen = adp.after_reply(
+                "Tell me what makes solar panels degrade over time.",
+                "Thermal cycling and UV exposure degrade cells gradually.",
+                route="llm",
+                intent="general_chat",
+            )
+            self.assertIn("project or goal", q_gen)
         finally:
             b.shutdown()
 

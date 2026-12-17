@@ -37,6 +37,32 @@ _DOMAIN_PROMPTS: tuple[tuple[tuple[str, ...], str, str], ...] = (
         "web_research_style",
         "Quick curiosity—when I research the web for you, do you usually prefer a tight summary or full sourced tables?",
     ),
+    (
+        ("python", "javascript", "typescript", "react", "api", "backend", "frontend", "project", "app", "repo", "bug"),
+        "dev_stack",
+        "Quick question—what primary tech stack or project are you focusing on this week so I can tailor code examples to it?",
+    ),
+    (
+        ("study", "exam", "learn", "course", "college", "assignment", "paper", "thesis"),
+        "learning_goals",
+        "By the way, are you studying or preparing for anything specific right now where step-by-step breakdowns would help more?",
+    ),
+    (
+        ("tone", "stiff", "verbose", "long", "short", "format", "bullet", "concise", "explain"),
+        "response_style",
+        "Just checking—do you prefer crisp bullet takeaways, casual conversation, or deeper walkthroughs when I explain something?",
+    ),
+)
+
+_FALLBACK_TOPICS: tuple[tuple[str, str], ...] = (
+    (
+        "active_goals",
+        "By the way, what main project or goal are you working on these days so I can keep my suggestions relevant?",
+    ),
+    (
+        "detail_preference",
+        "Quick preference check—when we chat, do you usually want quick direct answers or deeper step-by-step context?",
+    ),
 )
 
 
@@ -173,11 +199,20 @@ class CuriosityEngine:
                             pass
             self._save()
 
-        # 2. Observe recurring technical themes to ask about later
+        # 2. Observe recurring themes to ask about later
         low = text.lower()
+        enqueued_any = False
         for keywords, topic, q_text in _DOMAIN_PROMPTS:
             if any(re.search(rf"\b{re.escape(kw)}\b", low) for kw in keywords):
-                self.enqueue(topic, q_text, reason=f"User mentioned {topic}")
+                if self.enqueue(topic, q_text, reason=f"User mentioned {topic}"):
+                    enqueued_any = True
+
+        # 3. Gentle general curiosity fallback on natural non-command chats when queue is empty
+        if not enqueued_any and not self.queue and not self.awaiting_answer and len(text.split()) >= 4:
+            if self.turns_since_last + 1 >= self.cooldown_turns:
+                for topic, q_text in _FALLBACK_TOPICS:
+                    if self.enqueue(topic, q_text, reason="General context discovery"):
+                        break
 
         return captured
 

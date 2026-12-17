@@ -285,6 +285,34 @@ class PersonaAndMultiTurnTests(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_anti_emote_spam_cleaner_and_persona_emoji_toggle(self):
+        from core.persona import clean_reply_style
+
+        # 1. Multi-emoji spam clusters are stripped even when emojis are allowed
+        self.assertEqual(
+            clean_reply_style("Use pull-up resistors on I2C lines. 📝💡🔍✅", allow_emojis=True),
+            "Use pull-up resistors on I2C lines.",
+        )
+        # 2. Repeating the exact same trailing emoji across consecutive replies is stripped
+        self.assertEqual(
+            clean_reply_style("Check your baud rate next. 🚀", allow_emojis=True, previous_reply="Hello there 🚀"),
+            "Check your baud rate next.",
+        )
+        # 3. Turning off emojis strips emotes cleanly while preserving punctuation
+        self.assertEqual(
+            clean_reply_style("Great idea! Let's test SPI today 😊.", allow_emojis=False),
+            "Great idea! Let's test SPI today.",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pm = PersonaManager(path=Path(tmp) / "persona.json")
+            pm.set_use_emojis(False)
+            self.assertFalse(pm.state.use_emojis)
+            ctx = pm.build_persona_context()
+            self.assertIn("Plain text only", ctx)
+            pm.set_use_emojis(True)
+            self.assertIn("do NOT add trailing emojis", pm.build_persona_context())
+
 
 if __name__ == "__main__":
     unittest.main()

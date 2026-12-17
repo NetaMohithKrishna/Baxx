@@ -862,6 +862,9 @@
               <option value="medium">Expressiveness: medium</option>
               <option value="low">Expressiveness: low</option>
             </select>
+            <label style="display:inline-flex; align-items:center; gap:5px; font-size:0.84rem; color:var(--muted);">
+              <input id="ps-emojis" type="checkbox"> Allow Emojis
+            </label>
             <button class="btn primary" type="submit">Save Persona</button>
           </form>
         </div>
@@ -4200,10 +4203,12 @@ async function refreshPersona() {
     const loc = document.getElementById("ps-location");
     const tn = document.getElementById("ps-tone");
     const ex = document.getElementById("ps-expr");
+    const em = document.getElementById("ps-emojis");
     if (nm) nm.value = p.user_name || "";
     if (loc) loc.value = p.location || "";
     if (tn && p.tone) tn.value = p.tone;
     if (ex && p.expressiveness) ex.value = p.expressiveness;
+    if (em) em.checked = p.use_emojis === true;
   } catch (e) {}
 }
 
@@ -4217,6 +4222,7 @@ if (personaForm) {
         location: document.getElementById("ps-location").value.trim(),
         tone: document.getElementById("ps-tone").value,
         expressiveness: document.getElementById("ps-expr").value,
+        use_emojis: Boolean(document.getElementById("ps-emojis") && document.getElementById("ps-emojis").checked),
       });
       toast("Saved Persona & Style preferences.");
       await Promise.allSettled([refreshPersona(), refreshAccounts()]);

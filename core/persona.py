@@ -39,6 +39,48 @@ _INJECTION_RE = re.compile(
 )
 
 
+_TONE_GUIDES = {
+    "warm": "friendly, natural, and relaxed—sound like a helpful human teammate, never stiff or templated",
+    "playful": "lighthearted and conversational without forcing jokes or catchphrases",
+    "concise": "natural, crisp, and direct—clear without sounding curt or robotic",
+    "formal": "polite, clear, and well-structured without sounding stiff",
+    "balanced": "natural, clear, and conversational",
+}
+
+_TRAILING_EMOJI_RE = re.compile(
+    r"([\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+)\s*$"
+)
+_ANY_EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D]+")
+
+
+def clean_reply_style(
+    reply: str,
+    *,
+    allow_emojis: bool = True,
+    previous_reply: str = "",
+) -> str:
+    """Trim robotic trailing emoji clusters or repeated end-of-reply emotes."""
+    text = (reply or "").strip()
+    if not text:
+        return ""
+    if not allow_emojis:
+        cleaned = _ANY_EMOJI_RE.sub("", text)
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+        cleaned = re.sub(r"\s+([.,!?;:])", r"\1", cleaned)
+        return cleaned.strip()
+
+    m = _TRAILING_EMOJI_RE.search(text)
+    if not m:
+        return text
+    trail = m.group(1).replace("\uFE0F", "").replace("\u200D", "")
+    prev_m = _TRAILING_EMOJI_RE.search((previous_reply or "").strip())
+    prev_trail = prev_m.group(1).replace("\uFE0F", "").replace("\u200D", "") if prev_m else ""
+    # Strip multi-emoji spam endings (>=2 distinct symbols) or repeated identical emote
+    if len(trail) >= 2 or (prev_trail and trail in prev_trail):
+        return text[: m.start()].rstrip()
+    return text
+
+
 @dataclass
 class PersonaState:
     user_name: str = ""
@@ -141,6 +183,13 @@ class PersonaManager:
         self.state.expressiveness = lvl
         self.state.use_emojis = lvl != "low"
         self.state.use_ascii_art = lvl == "high"
+        self._save()
+        return self.state
+
+    def set_use_emojis(self, enabled: bool) -> PersonaState:
+        self.state.use_emojis = bool(enabled)
+        if not self.state.use_emojis:
+            self.state.use_ascii_art = False
         self._save()
         return self.state
 
@@ -303,23 +352,27 @@ class PersonaManager:
         return learned
 
     def build_persona_context(self) -> str:
-        """Format compact personalization & expressive mood guidance for LLM prompts."""
+        """Format natural personalization & tone guidance for LLM prompts without forcing emotes."""
         s = self.state
+        tone_guide = _TONE_GUIDES.get(s.tone, _TONE_GUIDES["balanced"])
         parts = [
-            f"Persona tone: {s.tone} | Current Baxx mood: {s.mood} | Expressiveness: {s.expressiveness}"
+            f"Voice & tone ({s.tone}, {s.expressiveness} expressiveness): {tone_guide}.",
+            f"Current mood context: {s.mood}.",
         ]
         if s.user_name:
             parts.append(f"User's name: {s.user_name}")
         if s.location:
             parts.append(f"User's location: {s.location}")
-        expr_notes: list[str] = []
-        if s.use_emojis:
-            expr_notes.append("emojis/kaomoji welcome")
+        if not s.use_emojis:
+            parts.append("Style: Plain text only — do not use emojis, kaomoji, or ASCII decorations.")
         else:
-            expr_notes.append("avoid emojis")
-        if s.use_ascii_art:
-            expr_notes.append("brief ASCII art allowed for feelings")
-        parts.append("Style: " + ", ".join(expr_notes))
+            style_msg = (
+                "Style: Write natural plain text by default; do NOT add trailing emojis or the same emote "
+                "at the end of every reply (skip emojis on technical/factual answers and use at most 1 rarely in warm chat)."
+            )
+            if s.tone == "playful" and s.use_ascii_art:
+                style_msg += " Playful ASCII art is fine only when explicitly fitting."
+            parts.append(style_msg)
         if s.learned_preferences:
             parts.append("Learned user preferences: " + "; ".join(s.learned_preferences[-5:]))
         return "\n".join(parts)

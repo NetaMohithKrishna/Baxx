@@ -1067,11 +1067,21 @@ def _cmd_persona(baxx, rest):
             print(f"  Updated location to: {s.location or '(cleared)'}")
         except ValueError as exc:
             print(f"  {exc}")
+    elif action in ("emoji", "emojis"):
+        low_arg = arg.lower()
+        if low_arg in ("on", "true", "yes", "enable"):
+            s = pm.set_use_emojis(True)
+            print("  Updated emojis: on (rare/natural only, never repeated every reply)")
+        elif low_arg in ("off", "false", "no", "disable"):
+            s = pm.set_use_emojis(False)
+            print("  Updated emojis: off (plain text only)")
+        else:
+            print("Usage: /persona emojis <on|off>")
     elif action == "reset":
         pm.reset()
         print("  Reset persona state to defaults.")
     else:
-        print("Usage: /persona [show|tone <val>|express <high|medium|low>|name <val>|city <val>|reset]")
+        print("Usage: /persona [show|tone <val>|express <high|medium|low>|emojis <on|off>|name <val>|city <val>|reset]")
     print()
 
 
