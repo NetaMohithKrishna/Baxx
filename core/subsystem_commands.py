@@ -1571,7 +1571,7 @@ def _cmd_api(baxx, rest: str):
 
 
 def _cmd_browser(baxx, rest: str):
-    """Manage dedicated per-account Baxx Browser Profile (/browser [status|login|fetch|vault-login|clear])."""
+    """Manage dedicated per-account Baxx Browser Profile (/browser [status|open|login|sync|fetch|surf|agent|watch|vault-login|clear])."""
     import shlex
 
     bm = getattr(baxx, "browser_manager", None)

@@ -53,7 +53,8 @@ flowchart TD
 * **Active Activation Subsystem & Tool Leases**: Tools and packages acquire runtime leases through [`ActivationManager`](core/activation/manager.py) and [`ResourceManager`](core/resources/manager.py).
 * **Zero-Trust Security & Isolation**: `BAXX_TOOL_GATE=enforce` and `default_policy=deny` gate all tools, MCP servers, and coding agents; SSRF/path/secret filters protect files and memory; external MCP and test runner subprocesses receive a stripped environment with no API keys or `.env` secrets.
 * **MCP & Safe Tool Store / GitHub Installer (`/mcp`, `/ui`, `--ui`)**: Browse curated tools, paste any public GitHub repository URL (`https://github.com/owner/repo`), or upload `.zip`/`.tar.gz` archives through the local `127.0.0.1` Web Workbench (`http://127.0.0.1:8765`). Supports isolated per-tool `.venv` provisioning, automatic sandboxed smoke tests, and Trust Tiers (`Offline & Read-Only`, `Needs Workspace Access`, `Needs Internet Access`).
-* **Encrypted SecretVault, Web APIs & Isolated AI Browser Profile (`/vault`, `/api`, `/browser`)**: Per-account AES-256-GCM vault (`secrets.vault.enc`), pinned external APIs (`serper`, `tavily`, `brave_search`, `exa`, `finnhub`, custom APIs), and isolated Playwright/Firefox AI browser profile with automatic CAPTCHA handoff to the user.
+* **Encrypted SecretVault, Web APIs & Comet-Lite AI Browser (`/vault`, `/api`, `/browser`)**: Per-account AES-256-GCM vault (`secrets.vault.enc`), pinned external APIs (`searxng` local meta-search, `serper`, `tavily`, `brave_search`, `exa`, `finnhub`, custom APIs), `trafilatura` HTML-to-Markdown extraction, Playwright Firefox/Chromium dual-engine warm profile with visible-by-default / auto-headless resource scaling, a local `1.5B`/`7B` DOM-ref interactive agent (`/browser agent`), ToolGate `allow_submit` approval gates, and same-engine CAPTCHA retry banner.
+* **Adaptive Learning & Offline LoRA Pipeline (`/adaptive`, `/curiosity`, `/skill`, `/eval`, `/train`)**: Episodic `Context.md` session continuity, reusable `SKILL.md` recipes, gated curiosity prompts, redacted feedback dataset curation, offline eval regression gating, and QLoRA / `--lora` adapter loading.
 * **Multi-Account Isolation, Persistent Chats & Live Debug Inspector (`/account`, `/chats`, `/inspector`)**: Strictly partitioned account directories (`AccountPaths`), compressed multi-chat sessions, and a dedicated `/inspector` browser tab streaming live NLU/API/search/browser/LLM traces while archiving Markdown + JSON trace documents.
 * **Zero-Config Hardware-Matched Setup**: Detects system RAM and GPU VRAM to recommend and download a matching GGUF model and `llama-server` directly inside the Workbench UI (**Engine & Setup** tab).
 * **5-State Integration FSM & Telemetry**: Every tool execution feeds live metrics (`total_uses`, `successful_uses`, `capability_usage`, `workflow_usage`) into [`IntegrationManager`](core/integration/manager.py).
@@ -80,15 +81,20 @@ Baxx/
 │   ├── research/           # In-process hybrid research, SSRF-guarded fetcher & synthesizer
 │   ├── resources/          # CapabilityRegistry, ResourceManager & adapters
 │   ├── ui/                 # Local-only (127.0.0.1) CSRF-protected Web UI (/ui & /inspector)
-│   ├── apis.py             # SecretVault-pinned Web/Search/Finance API manager
-│   ├── browser.py          # Isolated Playwright/Firefox AI browser profile
+│   ├── adaptive/           # Episodic Context.md continuity, SKILL.md, gated curiosity & dataset curation
+│   ├── training/           # Offline eval regression gate & QLoRA / GGUF --lora pipeline
+│   ├── apis.py             # SecretVault-pinned Web/Search/Finance/SearXNG API manager
+│   ├── browser.py          # Dual-engine Playwright Firefox/Chromium profile, DOM refs & CAPTCHA UI
+│   ├── browser_agent.py    # Tier-1 Comet-Lite local browser loop (1.5B/7B split & privacy guard)
 │   ├── config.py           # Configuration settings
 │   ├── context_providers.py# Safety guard, URL/Git context, auto-research escalation
 │   ├── dispatcher.py       # Dynamic CapabilityDispatcher & composite router
 │   ├── memory.py           # Persistent memory storage (with secret filtering)
+│   ├── prompt_builder.py   # Prompt assembly & live context budgeting
 │   ├── repl.py             # CLI REPL, TTY readline & startup chat selector
 │   ├── router.py           # Intent router & rule engine
-│   ├── runtime.py          # Local llama.cpp process manager
+│   ├── runtime.py          # Local llama.cpp process manager & 1.5B/7B model switching
+│   ├── turn_handler.py     # Turn lifecycle, tool/agent/browser dispatch & telemetry
 │   └── trace_store.py      # Live SSE trace bus & per-account Markdown/JSON archive
 ├── tests/                  # Pytest unit, integration, security & isolation suites
 ├── data/                   # Runtime state directory (per-account isolated data)
@@ -183,6 +189,13 @@ cp .env.example .env
 | `BAXX_AGENT_SANDBOX` | `auto` | Coding agent & test runner Linux `bwrap` sandbox: `auto` (default), `enforce`, or `off` |
 | `BAXX_MEMORY_FILE` | `memory.json` | Override path to persistent memory file (used in read-only containers) |
 | `BAXX_ACCELERATOR` | `auto` | Compute: `auto` / `cuda` / `cpu` |
+| `BAXX_BROWSER_ENGINE` | `auto` | Playwright engine (`auto` prefers Firefox when cached, or `firefox` / `chromium`) |
+| `BAXX_BROWSER_HEADLESS` | _(auto)_ | Unset = visible when display & resources allow; `1` = headless; `0` = visible |
+| `BAXX_BROWSER_WORKER_1_5B` | `1` | Swap to `Qwen2.5-1.5B` automatically on multi-step (`3+`) Comet-Lite browser tasks |
+| `BAXX_LOW_RESOURCE` | `0` | Force headless browser & avoid reloading `7B` (e.g. while gaming) |
+| `BAXX_PRIVACY_LEVEL` | `local_only` | Cloud policy: `local_only`, `no_training`, `any_free`, or `any` |
+| `BAXX_CLOUD_POST_SCRAPE` | `0` | `1` allows clean redacted public facts post-scrape if `BAXX_PRIVACY_LEVEL != local_only` |
+| `BAXX_SEARXNG_URL` | `http://127.0.0.1:8888/search` | Loopback local SearXNG meta-search endpoint |
 | `BAXX_OBSIDIAN_VAULT` | `data/vault` | Path to Obsidian notes directory |
 | `BAXX_AGENT_WORKSPACE` | `agent-sandbox` | Sandbox for autonomous coding agent |
 | `HF_HUB_OFFLINE` | `1` | Keep embeddings offline (no HuggingFace network calls) |
@@ -222,7 +235,11 @@ Baxx provides built-in commands to control the assistant and inspect the microke
 * `/account [list|use|create|rename|delete]` — Manage strictly isolated user accounts.
 * `/vault [status|init|unlock|lock|list|add-api|add-login|delete|sync-obsidian]` — Manage AES-256-GCM credentials and redacted Obsidian index.
 * `/api [list|add|enable|disable|test|call]` — Manage free and vault-keyed external Web/Search/Finance APIs.
-* `/browser [status|open|login|sync|fetch|surf|vault-login|clear]` — Dedicated isolated Baxx AI browser profile with CAPTCHA handoff.
+* `/browser [status|open|login|sync|fetch|surf|agent|watch|vault-login|clear]` — Isolated Playwright Firefox/Chromium browser profile (`agent` runs Comet-Lite local DOM-ref loop; `watch` sets `auto`/`visible`/`headless`).
+* `/curiosity [on|off|status|clear]` — Manage Baxx's gated curiosity question queue.
+* `/skill [list|save|delete]` — Manage learned `SKILL.md` workflow recipes.
+* `/adaptive`, `/eval [--live]`, `/train [status|collect|run|adapters|activate|rollback]` — Adaptive continuity, offline eval regression gate, and local LoRA pipeline.
+* `/privacy [local_only|no_training|any_free|any]`, `/persona`, `/chats`, `/report`, `/pack` — Privacy control, persona preferences, multi-chat sessions, debug reports, and AST context packing.
 * `/mcp [list|add|add-http|import|connect|approve|deny|tools|call|remove]` — Manage and authorize external MCP servers.
 * `/ui [port|keep|remote|stop]` — Launch/stop the local `127.0.0.1` Web Workbench (`/` chat + `/inspector` live execution trace tab).
 

@@ -362,7 +362,7 @@ Knowledge & Notes:
   /rag [status|index|query]                 Local vector RAG & document database
   /vault [status|init|unlock|lock|list|add-api|add-login|delete|sync-obsidian]  AES-GCM credential vault
   /api [list|add|enable|disable|test|call]  Managed external Web APIs (free + vault-backed keys)
-  /browser [status|open|login|sync|fetch|surf|vault-login|clear]       Isolated Baxx browser profile (vault-encrypted cookies)
+  /browser [status|open|login|sync|fetch|surf|agent|watch|vault-login|clear]  Isolated Baxx AI browser (Comet-Lite + vault cookies)
 
 Integrations & Management:
   /mcp [list|add|add-http|import|connect|approve|deny|tools|call|remove]  External MCP tools

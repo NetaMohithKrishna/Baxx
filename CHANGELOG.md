@@ -2,7 +2,13 @@
 
 All notable changes to Baxx are documented in this file.
 
-## [4.0.0] - 2026-12-01
+## [4.0.0] - 2026-12-17
+
+### Live Trace Inspector, Comet-Lite Browser & Adaptive Learning
+- **Tier-1 Comet-Lite Local Browser Agent (`core/browser_agent.py`, `core/browser.py`):** Added stateful Playwright Firefox/Chromium interactive sessions (`run_interactive_session`) with direct `data-baxx-ref="eN"` DOM tagging, secret/password masking, batched local actions, 2-try `dom_hash` stall detection, visible-by-default windowing with automatic headless fallback under high CPU/RAM cost (`/browser watch`), a 3+ step `Qwen2.5-1.5B` worker split (`switch_to_browser_worker`), strict local-only planning (`llm.chain` cleared), `browser_submit` ToolGate confirmation banners, and post-scrape privacy sanitization.
+- **Browser Extraction, Dual-Engine & Search Reliability (`core/research/fetcher.py`, `core/apis.py`, `core/browser.py`):** Added `trafilatura` HTML-to-Markdown boilerplate pruning, Playwright Firefox + Chromium warm worker reuse with sandbox fallback, a loopback `searxng` API preset, and an interactive `"Open in Baxx Browser"` → `"Continue / Retry"` CAPTCHA UI banner.
+- **Live Execution Trace Inspector (`/inspector`, `core/trace_store.py`):** Added real-time SSE trace streaming (`/api/trace/stream`), per-account Markdown & JSON archival (`data/traces/`), `runtime_config` / `browser` engine & watch-mode telemetry, and downloadable trace exports.
+- **Adaptive Continuity & Eval-Gated LoRA Pipeline (`core/adaptive/`, `core/training/`):** Added `Context.md` continuity, `SKILL.md` recipes, gated curiosity prompts, redacted feedback curation, offline eval regression gate, and `--lora` GGUF adapter loading.
 
 ### Security & Isolation
 - **Zero-trust `ToolGate` (`enforce`) + `PermissionPolicy` (`default_policy=deny`):** Every built-in tool, MCP tool, and coding agent invocation is gated, audited in `data/audit.jsonl`, and protected with interactive `[y/N]` prompts for `ask` policies.
