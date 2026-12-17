@@ -938,6 +938,114 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
         finally:
             b.shutdown()
 
+    def test_mcp_packs_indexed_directory_public_apis_and_search_drop_feedback(self):
+        from baxx import Baxx
+        from core.api_directory import (
+            FREE_API_DIRECTORY,
+            parse_public_apis_markdown,
+            search_free_api_directory,
+        )
+        from core.apis import WebAPIManager
+        from core.installer.catalog import _build_pack_config, get_mcp_pack
+
+        # 1. Lazy MCP packs from awesome-mcp-servers (no path arg leakage)
+        for pid in ("mcp_memory_npx", "mcp_sequential_npx", "mcp_slack_npx"):
+            pk = get_mcp_pack(pid)
+            self.assertIsNotNone(pk)
+        with mock.patch("core.installer.catalog.shutil.which", return_value="/usr/bin/npx"):
+            cfg = _build_pack_config(get_mcp_pack("mcp_slack_npx"), Path.cwd(), enabled=False)
+            self.assertEqual(cfg.command, ["/usr/bin/npx", "-y", "@modelcontextprotocol/server-slack"])
+            self.assertEqual(cfg.vault_env.get("SLACK_BOT_TOKEN"), "vault://slack")
+
+        # 2. Expanded Free API Directory (78+ presets across ai_llms/communication) + public-apis parser + index
+        self.assertGreaterEqual(len(FREE_API_DIRECTORY), 78)
+        llm_hits = search_free_api_directory(query="groq", category="ai_llms")
+        self.assertTrue(any(it["name"] == "groq_openai" for it in llm_hits))
+        comm_hits = search_free_api_directory(query="slack", category="communication")
+        self.assertTrue(any(it["name"] == "slack_web_api" for it in comm_hits))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            wm = WebAPIManager(path=ws / "web_apis.json")
+            installed = wm.install_from_directory("groq_openai")
+            self.assertEqual(installed["auth_type"], "bearer")
+            self.assertEqual(wm.get_api("groq_openai").vault_entry, "groq")
+
+            sample_md = (
+                "### Weather\n"
+                "| API | Description | Auth | HTTPS | CORS |\n"
+                "|---|---|---|---|---|\n"
+                "| [7Timer!](https://www.7timer.info/bin/api.pl) | Weather forecasts | No | Yes | Unknown |\n"
+                "| [HTTPOnly](http://insecure.example) | Skip non-HTTPS | No | No | Unknown |\n"
+            )
+            parsed = parse_public_apis_markdown(sample_md)
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0]["category"], "weather")
+            self.assertEqual(parsed[0]["base_url"], "https://www.7timer.info/bin/api.pl")
+
+            cache_file = ws / "public_cache.json"
+            cache_file.write_text(json.dumps({"entries": parsed}), encoding="utf-8")
+            cached_hits = search_free_api_directory("7timer", cache_path=cache_file)
+            self.assertEqual(len(cached_hits), 1)
+            self.assertEqual(cached_hits[0]["name"], "pub_7timer")
+
+        # 3. Search/API failure recovery: asks user -> refuses raw secret in chat -> drops with feedback on "not possible"
+        b = Baxx()
+        b.quiet_telemetry = True
+        try:
+            with mock.patch.object(
+                b._get_research_manager(),
+                "research",
+                side_effect=RuntimeError("API 'finnhub' requires authentication (FINNHUB_API_KEY)."),
+            ):
+                buf1 = io.StringIO()
+                with contextlib.redirect_stdout(buf1):
+                    b.handle("search the web for NVDA stock quote")
+            out1 = buf1.getvalue()
+            self.assertIn("Please provide", out1)
+            self.assertIn("not possible", out1)
+            self.assertIsNotNone(b._pending_blocked_task)
+
+            # Raw secret pasted in chat must NOT be stored or used as a query
+            buf_sec = io.StringIO()
+            with contextlib.redirect_stdout(buf_sec):
+                b.handle("sk-1234567890abcdefghijklmnop")
+            self.assertIn("SecretVault", buf_sec.getvalue())
+            self.assertIsNotNone(b._pending_blocked_task)
+
+            # User says "not possible" -> task is dropped cleanly and feedback is recorded & returned
+            buf2 = io.StringIO()
+            with contextlib.redirect_stdout(buf2):
+                b.handle("not possible")
+            out2 = buf2.getvalue()
+            self.assertIn("Task dropped", out2)
+            self.assertIn("Feedback recorded", out2)
+            self.assertIsNone(b._pending_blocked_task)
+            self.assertGreaterEqual((b.adaptive.feedback.stats().get("feedback_counts") or {}).get("down", 0), 1)
+            fb_lines = b.adaptive.feedback.feedback_path.read_text(encoding="utf-8").splitlines()
+            fb_rows = [json.loads(ln) for ln in fb_lines if ln.strip()]
+            self.assertTrue(any(r.get("rating") == "down" and "dropped" in (r.get("note") or "").lower() for r in fb_rows))
+
+            # Verify user CAN also supply missing detail/retry to complete the search
+            fake_ans = mock.MagicMock()
+            fake_ans.answer = "Recovered live search summary [S1]"
+            fake_ans.sources = []
+            with mock.patch.object(b._get_research_manager(), "research", side_effect=RuntimeError("no search results")):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    b.handle("search latest quantum widget")
+            self.assertIsNotNone(b._pending_blocked_task)
+
+            with mock.patch.object(b._get_research_manager(), "research", return_value=fake_ans) as m_res:
+                buf3 = io.StringIO()
+                with contextlib.redirect_stdout(buf3):
+                    b.handle("quantum mechanics")
+            self.assertTrue(m_res.called)
+            self.assertIn("quantum widget", m_res.call_args[0][0].lower())
+            self.assertIn("Recovered live search summary", buf3.getvalue())
+            self.assertIsNone(b._pending_blocked_task)
+        finally:
+            b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

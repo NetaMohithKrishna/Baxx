@@ -2,7 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+from core.config import BASE_DIR
+from core.integration.security import validate_public_url
+
+DEFAULT_PUBLIC_APIS_CACHE = BASE_DIR / "data" / "public_apis_cache.json"
+PUBLIC_APIS_README_URL = "https://raw.githubusercontent.com/public-apis/public-apis/master/README.md"
 
 # Curated, verified zero-key HTTPS public APIs kept out of default active routing
 # until the user installs/enables specific entries in 1 click.
@@ -194,40 +205,257 @@ FREE_API_DIRECTORY: tuple[dict[str, Any], ...] = (
     {"name": "timeapi_io", "display_name": "TimeAPI.io World Timezone API", "category": "reference", "kind": "reference",
      "base_url": "https://timeapi.io/api/time/current", "allowed_hosts": ["timeapi.io"],
      "sample_endpoint": "/zone?timeZone=Asia/Kolkata", "description": "Exact current local time and DST details by IANA zone."},
+    # --- Additional Security & Dev Utilities ---
+    {"name": "urlhaus_abusech", "display_name": "URLhaus Malware URLs (abuse.ch)", "category": "security", "kind": "security",
+     "base_url": "https://urlhaus-api.abuse.ch/v1", "allowed_hosts": ["urlhaus-api.abuse.ch"],
+     "sample_endpoint": "/urls/recent/limit/5/", "description": "Live feed and lookup of malicious URLs from abuse.ch."},
+    {"name": "ipify", "display_name": "ipify Public IP API", "category": "security", "kind": "network",
+     "base_url": "https://api.ipify.org", "allowed_hosts": ["api.ipify.org"],
+     "sample_endpoint": "/?format=json", "description": "Lightweight public IPv4/IPv6 JSON endpoint."},
+    {"name": "httpbin_org", "display_name": "httpbin.org HTTP Inspector", "category": "dev", "kind": "network",
+     "base_url": "https://httpbin.org", "allowed_hosts": ["httpbin.org"],
+     "sample_endpoint": "/get", "description": "Echo/test HTTP request headers, JSON, and status codes."},
+    {"name": "carbon_intensity_uk", "display_name": "UK Grid Carbon Intensity API", "category": "science", "kind": "science",
+     "base_url": "https://api.carbonintensity.org.uk", "allowed_hosts": ["api.carbonintensity.org.uk"],
+     "sample_endpoint": "/intensity", "description": "Real-time and forecast UK electricity grid carbon intensity."},
+    # --- Free-Tier LLM APIs (free-ai-agent-stack) ---
+    {"name": "groq_openai", "display_name": "Groq Fast Inference API (Free Tier)", "category": "ai_llms", "kind": "llm",
+     "base_url": "https://api.groq.com/openai/v1", "allowed_hosts": ["api.groq.com"],
+     "auth_type": "bearer", "api_key_env": "GROQ_API_KEY", "vault_entry": "groq",
+     "sample_endpoint": "/models", "description": "OpenAI-compatible fast LPU inference with generous free rate limits."},
+    {"name": "cerebras_llm", "display_name": "Cerebras Inference API (Free Tier)", "category": "ai_llms", "kind": "llm",
+     "base_url": "https://api.cerebras.ai/v1", "allowed_hosts": ["api.cerebras.ai"],
+     "auth_type": "bearer", "api_key_env": "CEREBRAS_API_KEY", "vault_entry": "cerebras",
+     "sample_endpoint": "/models", "description": "Ultra-fast wafer-scale OpenAI-compatible inference free tier."},
+    {"name": "openrouter_free", "display_name": "OpenRouter Free Models API", "category": "ai_llms", "kind": "llm",
+     "base_url": "https://openrouter.ai/api/v1", "allowed_hosts": ["openrouter.ai"],
+     "auth_type": "bearer", "api_key_env": "OPENROUTER_API_KEY", "vault_entry": "openrouter",
+     "sample_endpoint": "/models", "description": "Unified OpenAI-compatible gateway with :free model endpoints."},
+    {"name": "google_gemini_openai", "display_name": "Google Gemini OpenAI-Compat (Free Tier)", "category": "ai_llms", "kind": "llm",
+     "base_url": "https://generativelanguage.googleapis.com/v1beta/openai", "allowed_hosts": ["generativelanguage.googleapis.com"],
+     "auth_type": "bearer", "api_key_env": "GEMINI_API_KEY", "vault_entry": "gemini",
+     "sample_endpoint": "/models", "description": "Google AI Studio free-tier Gemini OpenAI-compatible API."},
+    {"name": "nvidia_nim", "display_name": "NVIDIA NIM API (Free Credits)", "category": "ai_llms", "kind": "llm",
+     "base_url": "https://integrate.api.nvidia.com/v1", "allowed_hosts": ["integrate.api.nvidia.com"],
+     "auth_type": "bearer", "api_key_env": "NVIDIA_API_KEY", "vault_entry": "nvidia_nim",
+     "sample_endpoint": "/models", "description": "Hosted open-weights models via NVIDIA NIM OpenAI API."},
+    {"name": "mistral_api", "display_name": "Mistral La Plateforme API (Free Tier)", "category": "ai_llms", "kind": "llm",
+     "base_url": "https://api.mistral.ai/v1", "allowed_hosts": ["api.mistral.ai"],
+     "auth_type": "bearer", "api_key_env": "MISTRAL_API_KEY", "vault_entry": "mistral",
+     "sample_endpoint": "/models", "description": "Mistral free experimental tier OpenAI-compatible endpoint."},
+    {"name": "hf_inference", "display_name": "Hugging Face Serverless Inference", "category": "ai_llms", "kind": "llm",
+     "base_url": "https://router.huggingface.co/v1", "allowed_hosts": ["router.huggingface.co"],
+     "auth_type": "bearer", "api_key_env": "HF_TOKEN", "vault_entry": "huggingface",
+     "sample_endpoint": "/models", "description": "Hugging Face Hub token-backed inference router."},
+    # --- Communication & Messaging (Vault-Token / Free Self-Hosted) ---
+    {"name": "ntfy_sh", "display_name": "ntfy.sh Push Notifications (Zero-Key)", "category": "communication", "kind": "communication",
+     "base_url": "https://ntfy.sh", "allowed_hosts": ["ntfy.sh"], "auth_type": "none",
+     "sample_endpoint": "/baxx_demo/json?poll=1", "description": "Zero-key HTTP pub-sub push notifications to phone/desktop."},
+    {"name": "telegram_bot_api", "display_name": "Telegram Bot API (Free + Vault Token)", "category": "communication", "kind": "communication",
+     "base_url": "https://api.telegram.org", "allowed_hosts": ["api.telegram.org"],
+     "auth_type": "none", "vault_entry": "telegram_bot",
+     "sample_endpoint": "/bot<TOKEN>/getMe", "description": "Send/read Telegram messages using your own bot token in SecretVault."},
+    {"name": "discord_api", "display_name": "Discord REST / Webhook API", "category": "communication", "kind": "communication",
+     "base_url": "https://discord.com/api/v10", "allowed_hosts": ["discord.com"],
+     "auth_type": "header", "auth_param": "Authorization", "api_key_env": "DISCORD_BOT_TOKEN", "vault_entry": "discord",
+     "sample_endpoint": "/users/@me", "description": "Discord channel messaging/webhooks via your SecretVault token."},
+    {"name": "slack_web_api", "display_name": "Slack Web API (Vault Bot Token)", "category": "communication", "kind": "communication",
+     "base_url": "https://slack.com/api", "allowed_hosts": ["slack.com"],
+     "auth_type": "bearer", "api_key_env": "SLACK_BOT_TOKEN", "vault_entry": "slack",
+     "sample_endpoint": "/api.test", "description": "Slack workspace channels & messages via SecretVault 'slack' token."},
+    {"name": "bluesky_atproto", "display_name": "Bluesky AT Protocol Public API", "category": "communication", "kind": "communication",
+     "base_url": "https://public.api.bsky.app/xrpc", "allowed_hosts": ["public.api.bsky.app"],
+     "sample_endpoint": "/app.bsky.feed.searchPosts?q=python&limit=3", "description": "Zero-key Bluesky public post search & profiles."},
+    {"name": "mastodon_api", "display_name": "Mastodon Public REST API", "category": "communication", "kind": "communication",
+     "base_url": "https://mastodon.social/api/v1", "allowed_hosts": ["mastodon.social"],
+     "auth_type": "bearer", "vault_entry": "mastodon",
+     "sample_endpoint": "/timelines/public?limit=3", "description": "Public timelines (no key) or posting (with Vault token)."},
+    {"name": "resend_email", "display_name": "Resend Email API (Free Tier)", "category": "communication", "kind": "communication",
+     "base_url": "https://api.resend.com", "allowed_hosts": ["api.resend.com"],
+     "auth_type": "bearer", "api_key_env": "RESEND_API_KEY", "vault_entry": "resend",
+     "sample_endpoint": "/domains", "description": "Developer transactional email API (free tier via Vault token)."},
 )
 
 
-def get_directory_categories() -> list[str]:
-    """Return sorted distinct category names in the curated Free API Directory."""
-    return sorted({str(item.get("category") or "general") for item in FREE_API_DIRECTORY})
+_DIR_INDEX_CACHE: dict[str, Any] = {"sig": None, "entries": [], "tokens": {}}
 
 
-def search_free_api_directory(query: str = "", category: str = "") -> list[dict[str, Any]]:
-    """Filter FREE_API_DIRECTORY entries by search query and optional category."""
-    q = " ".join((query or "").lower().split())
-    cat = (category or "").strip().lower()
-    out: list[dict[str, Any]] = []
-    for item in FREE_API_DIRECTORY:
-        if cat and str(item.get("category") or "").lower() != cat:
+def _load_cached_remote_entries(cache_path: Path | None = None) -> list[dict[str, Any]]:
+    cp = cache_path or DEFAULT_PUBLIC_APIS_CACHE
+    if not cp.is_file():
+        return []
+    try:
+        raw = json.loads(cp.read_text(encoding="utf-8"))
+        return [r for r in (raw.get("entries") or []) if isinstance(r, dict) and r.get("name") and r.get("base_url")]
+    except Exception:
+        return []
+
+
+def _ensure_index(cache_path: Path | None = None) -> tuple[list[dict[str, Any]], dict[str, set[int]]]:
+    """Build or reuse a lazy inverted keyword index over curated + cached directory entries."""
+    cp = cache_path or DEFAULT_PUBLIC_APIS_CACHE
+    mtime = cp.stat().st_mtime if cp.is_file() else 0.0
+    sig = (str(cp), mtime, len(FREE_API_DIRECTORY))
+    if _DIR_INDEX_CACHE.get("sig") == sig:
+        return _DIR_INDEX_CACHE["entries"], _DIR_INDEX_CACHE["tokens"]
+
+    merged: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    for src_item in list(FREE_API_DIRECTORY) + _load_cached_remote_entries(cp):
+        nm = str(src_item.get("name") or "").strip().lower()
+        if not nm or nm in seen_names:
             continue
-        if q:
-            hay = " ".join([
-                str(item.get("name") or ""),
-                str(item.get("display_name") or ""),
-                str(item.get("category") or ""),
-                str(item.get("description") or ""),
-                str(item.get("base_url") or ""),
-            ]).lower()
-            if q not in hay:
-                continue
-        out.append(dict(item))
+        seen_names.add(nm)
+        merged.append(dict(src_item))
+
+    tok_map: dict[str, set[int]] = {}
+    for idx, item in enumerate(merged):
+        hay = " ".join([
+            str(item.get("name") or ""),
+            str(item.get("display_name") or ""),
+            str(item.get("category") or ""),
+            str(item.get("description") or ""),
+            str(item.get("base_url") or ""),
+        ]).lower()
+        for tok in set(re.findall(r"[a-z0-9]{2,}", hay)):
+            tok_map.setdefault(tok, set()).add(idx)
+
+    _DIR_INDEX_CACHE["sig"] = sig
+    _DIR_INDEX_CACHE["entries"] = merged
+    _DIR_INDEX_CACHE["tokens"] = tok_map
+    return merged, tok_map
+
+
+def parse_public_apis_markdown(md_text: str, *, max_entries: int = 1200) -> list[dict[str, Any]]:
+    """Parse public-apis README.md markdown tables into normalized zero/free HTTPS directory presets."""
+    out: list[dict[str, Any]] = []
+    cur_cat = "general"
+    seen: set[str] = set()
+    for line in (md_text or "").splitlines():
+        s = line.strip()
+        if s.startswith("### "):
+            raw_c = s[4:].strip().lower()
+            cur_cat = re.sub(r"[^a-z0-9]+", "_", raw_c).strip("_") or "general"
+            continue
+        if not s.startswith("|") or "|---" in s:
+            continue
+        cols = [c.strip() for c in s.strip("|").split("|")]
+        if len(cols) < 4:
+            continue
+        m_link = re.match(r"\[([^\]]+)\]\((https://[^)\s]+)\)", cols[0])
+        if not m_link:
+            continue
+        title, url = m_link.group(1).strip(), m_link.group(2).strip().rstrip("/")
+        desc = cols[1].strip()
+        auth_col = cols[2].strip().lower().strip("`")
+        https_col = cols[3].strip().lower()
+        if https_col not in ("yes", "true", "✓"):
+            continue
+        if auth_col not in ("no", "apikey"):
+            continue
+        host = (urlparse(url).hostname or "").lower()
+        if not host:
+            continue
+        slug = re.sub(r"[^a-z0-9]+", "_", title.lower()).strip("_")[:36]
+        if not slug or slug in seen:
+            continue
+        seen.add(slug)
+        out.append({
+            "name": f"pub_{slug}",
+            "display_name": title,
+            "category": cur_cat,
+            "kind": "research" if auth_col == "no" else "rest",
+            "base_url": url,
+            "allowed_hosts": [host],
+            "auth_type": "none" if auth_col == "no" else "header",
+            "sample_endpoint": "",
+            "description": f"[{cols[2].strip() or 'No'} auth] {desc[:180]}",
+        })
+        if len(out) >= max_entries:
+            break
     return out
 
 
-def get_directory_preset(name: str) -> dict[str, Any] | None:
+def sync_public_apis_cache(
+    cache_path: Path | None = None,
+    *,
+    source_url: str = PUBLIC_APIS_README_URL,
+) -> dict[str, Any]:
+    """Fetch public-apis README.md via SSRF check and write deduplicated JSON index atomically (0600)."""
+    safe_u = validate_public_url(source_url)
+    req = Request(safe_u, headers={"User-Agent": "Baxx-WebAPI-Sync/4.0"})
+    with urlopen(req, timeout=15.0) as resp:
+        raw = resp.read(2_500_000).decode("utf-8", errors="replace")
+    entries = parse_public_apis_markdown(raw)
+    cp = cache_path or DEFAULT_PUBLIC_APIS_CACHE
+    cp.parent.mkdir(parents=True, exist_ok=True)
+    tmp = cp.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps({"source": safe_u, "count": len(entries), "entries": entries}, indent=2), encoding="utf-8")
+    try:
+        tmp.chmod(0o600)
+    except OSError:
+        pass
+    tmp.replace(cp)
+    _DIR_INDEX_CACHE["sig"] = None
+    return {"ok": True, "synced_count": len(entries), "cache_path": str(cp)}
+
+
+def get_directory_categories(cache_path: Path | None = None) -> list[str]:
+    """Return sorted distinct category names in the curated + synced Free API Directory."""
+    entries, _ = _ensure_index(cache_path=cache_path)
+    return sorted({str(item.get("category") or "general") for item in entries})
+
+
+def search_free_api_directory(
+    query: str = "",
+    category: str = "",
+    *,
+    cache_path: Path | None = None,
+    limit: int = 120,
+) -> list[dict[str, Any]]:
+    """Fast O(k) indexed search across curated + optional synced public-apis entries."""
+    entries, tok_map = _ensure_index(cache_path=cache_path)
+    q = " ".join((query or "").lower().split())
+    cat = (category or "").strip().lower()
+
+    if q:
+        q_tokens = re.findall(r"[a-z0-9]{2,}", q)
+        if q_tokens:
+            cand_sets = [tok_map.get(t, set()) for t in q_tokens]
+            cand_indices = sorted(set.intersection(*cand_sets)) if cand_sets else []
+            # Fall back to partial substring match over union if exact token wasn't split
+            if not cand_indices:
+                cand_indices = [
+                    i for i, item in enumerate(entries)
+                    if q in " ".join([
+                        str(item.get("name") or ""),
+                        str(item.get("display_name") or ""),
+                        str(item.get("category") or ""),
+                        str(item.get("description") or ""),
+                        str(item.get("base_url") or ""),
+                    ]).lower()
+                ]
+        else:
+            cand_indices = list(range(len(entries)))
+    else:
+        cand_indices = list(range(len(entries)))
+
+    out: list[dict[str, Any]] = []
+    for idx in cand_indices:
+        item = entries[idx]
+        if cat and str(item.get("category") or "").lower() != cat:
+            continue
+        out.append(dict(item))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def get_directory_preset(name: str, *, cache_path: Path | None = None) -> dict[str, Any] | None:
     """Return a copy of the directory preset matching name (case-insensitive)."""
+    entries, _ = _ensure_index(cache_path=cache_path)
     key = (name or "").strip().lower()
-    for item in FREE_API_DIRECTORY:
+    for item in entries:
         if str(item.get("name") or "").lower() == key:
             return dict(item)
     return None

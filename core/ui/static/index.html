@@ -845,16 +845,17 @@
           <div id="web-apis-list" style="display:grid; gap:8px; margin-bottom:10px;"></div>
           <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:8px;">
             <button class="btn" id="btn-api-toggle-add" type="button">+ Register Custom Web API</button>
-            <button class="btn" id="btn-api-toggle-dir" type="button">Browse Free API Directory (60 Presets)</button>
+            <button class="btn" id="btn-api-toggle-dir" type="button">Browse Free API Directory (78+ Presets)</button>
           </div>
           <div id="api-directory-panel" class="cap-item" style="display:none; flex-direction:column; gap:8px; margin-bottom:10px;">
             <div class="row" style="gap:8px; flex-wrap:wrap; justify-content:space-between;">
-              <strong>On-Demand Free Zero-Key Public API Directory</strong>
+              <strong>On-Demand Free API &amp; LLM Directory</strong>
               <div class="row" style="gap:6px; flex-wrap:wrap;">
-                <input id="api-dir-search" type="search" placeholder="Search free APIs (e.g. cve, space, books, sec, anime)…" style="width:230px;">
+                <input id="api-dir-search" type="search" placeholder="Search free APIs (e.g. groq, slack, cve, space)…" style="width:220px;">
                 <select id="api-dir-cat" style="width:auto;">
                   <option value="">All Categories</option>
                 </select>
+                <button class="btn" id="btn-api-sync-public" type="button" title="Download &amp; index community public-apis list locally">Sync public-apis</button>
               </div>
             </div>
             <div id="api-dir-list" style="display:grid; gap:6px; max-height:280px; overflow-y:auto;"></div>
@@ -4443,8 +4444,28 @@ if (btnApiToggleDir && apiDirPanel) {
   });
   const dirSearch = document.getElementById("api-dir-search");
   const dirCat = document.getElementById("api-dir-cat");
+  const dirSyncBtn = document.getElementById("btn-api-sync-public");
   if (dirSearch) dirSearch.addEventListener("input", refreshApiDirectory);
   if (dirCat) dirCat.addEventListener("change", refreshApiDirectory);
+  if (dirSyncBtn) {
+    dirSyncBtn.addEventListener("click", async () => {
+      try {
+        dirSyncBtn.disabled = true;
+        dirSyncBtn.textContent = "Syncing…";
+        const res = await apiPost("/api/web-apis/directory/sync", {});
+        toast("Indexed " + (res.synced_count || 0) + " public-apis entries locally.");
+        if (dirCat) {
+          while (dirCat.options.length > 1) dirCat.remove(1);
+        }
+        await refreshApiDirectory();
+      } catch (err) {
+        toast(err.message, "err");
+      } finally {
+        dirSyncBtn.disabled = false;
+        dirSyncBtn.textContent = "Sync public-apis";
+      }
+    });
+  }
 }
 async function refreshTraining() {
   try {

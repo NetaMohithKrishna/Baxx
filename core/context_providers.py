@@ -508,12 +508,16 @@ def maybe_auto_browser_research(
         ans = baxx._get_research_manager().research(query)
     except CaptchaChallengeError as exc:
         return True, "captcha_challenge", handle_captcha_challenge(baxx, exc)
-    except Exception:
-        return False, "", ""
+    except Exception as exc:
+        from core.turn_handler import build_blocked_search_prompt
+        ask = build_blocked_search_prompt(baxx, user_input, str(exc), route="auto_research")
+        return True, "search_needs_input", ask
 
     txt = str(getattr(ans, "answer", "") or "").strip()
     if not txt:
-        return False, "", ""
+        from core.turn_handler import build_blocked_search_prompt
+        ask = build_blocked_search_prompt(baxx, user_input, "No verified search results returned", route="auto_research")
+        return True, "search_needs_input", ask
     src_urls = [
         str(getattr(s, "url", "") or "")
         for s in (getattr(ans, "sources", None) or ())

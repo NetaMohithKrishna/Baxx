@@ -361,7 +361,7 @@ Knowledge & Notes:
   /obsidian [list|read|write|daily|search]  Obsidian markdown vault manager
   /rag [status|index|query]                 Local vector RAG & document database
   /vault [status|init|unlock|lock|list|add-api|add-login|delete|sync-obsidian]  AES-GCM credential vault
-  /api [list|add|enable|disable|test|call|directory|install]  Web APIs & 60-entry free API directory
+  /api [list|add|enable|disable|test|call|directory|install|sync-catalog]  Web APIs & indexed free API directory
   /browser [status|open|login|sync|fetch|surf|agent|watch|vault-login|clear]  Isolated Baxx AI browser (Comet-Lite + vault cookies)
 
 Integrations & Management:

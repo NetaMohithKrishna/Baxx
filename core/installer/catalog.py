@@ -226,6 +226,55 @@ MCP_SERVER_PACKS: tuple[dict[str, Any], ...] = (
         "tags": ["mcp", "npx", "sqlite", "sql", "database"],
         "tools_preview": ["read_query", "write_query", "create_table", "list_tables"],
     },
+    {
+        "id": "mcp_memory_npx",
+        "name": "mcp_memory_npx",
+        "title": "Knowledge Graph Memory MCP (Official npx)",
+        "category": "data",
+        "kind": "npx",
+        "package": "@modelcontextprotocol/server-memory",
+        "omit_path_arg": True,
+        "repo_url": "https://github.com/modelcontextprotocol/servers",
+        "description": "Official local entity-relation knowledge graph MCP server (runs lazily on demand).",
+        "trust_tier": "network",
+        "trust_label": "Needs Internet Access (npx)",
+        "allow_network": True,
+        "tags": ["mcp", "npx", "memory", "graph", "knowledge", "official"],
+        "tools_preview": ["create_entities", "create_relations", "search_nodes", "read_graph"],
+    },
+    {
+        "id": "mcp_sequential_npx",
+        "name": "mcp_sequential_npx",
+        "title": "Sequential Thinking MCP (Official npx)",
+        "category": "dev",
+        "kind": "npx",
+        "package": "@modelcontextprotocol/server-sequential-thinking",
+        "omit_path_arg": True,
+        "repo_url": "https://github.com/modelcontextprotocol/servers",
+        "description": "Structured step-by-step problem decomposition and revision MCP server.",
+        "trust_tier": "network",
+        "trust_label": "Needs Internet Access (npx)",
+        "allow_network": True,
+        "tags": ["mcp", "npx", "reasoning", "thinking", "planner", "official"],
+        "tools_preview": ["sequentialthinking"],
+    },
+    {
+        "id": "mcp_slack_npx",
+        "name": "mcp_slack_npx",
+        "title": "Slack Workspace MCP (npx + Vault Token)",
+        "category": "dev",
+        "kind": "npx",
+        "package": "@modelcontextprotocol/server-slack",
+        "omit_path_arg": True,
+        "repo_url": "https://github.com/modelcontextprotocol/servers-archived",
+        "description": "Read/post Slack channels & threads via encrypted SecretVault 'slack' bot token (ToolGate ask-gated).",
+        "trust_tier": "network",
+        "trust_label": "Needs Internet + Vault Token",
+        "allow_network": True,
+        "vault_env": {"SLACK_BOT_TOKEN": "vault://slack"},
+        "tags": ["mcp", "npx", "slack", "communication", "chat", "messaging"],
+        "tools_preview": ["slack_list_channels", "slack_post_message", "slack_get_channel_history"],
+    },
 )
 
 
@@ -337,7 +386,9 @@ def _build_pack_config(
             target_arg = str((root / str(pack.get("ro_subpath") or ".")).resolve())
         pkg = str(pack["package"])
         bin_name = str(pack.get("bin_name") or "").strip()
-        if bin_name:
+        if pack.get("omit_path_arg"):
+            command = [npx_bin, "-y", "--package", pkg, bin_name] if bin_name else [npx_bin, "-y", pkg]
+        elif bin_name:
             command = [npx_bin, "-y", "--package", pkg, bin_name, target_arg]
         else:
             command = [npx_bin, "-y", pkg, target_arg]

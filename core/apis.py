@@ -1963,7 +1963,7 @@ class WebAPIManager:
         return get_directory_categories()
 
     def install_from_directory(self, name: str) -> dict[str, Any]:
-        """Install and enable a curated zero-key API preset from FREE_API_DIRECTORY."""
+        """Install and enable a curated zero-key or vault-keyed API preset from the directory."""
         from core.api_directory import get_directory_preset
 
         preset = get_directory_preset(name)
@@ -1974,8 +1974,16 @@ class WebAPIManager:
             preset["base_url"],
             display_name=preset.get("display_name") or preset["name"],
             allowed_hosts=list(preset.get("allowed_hosts") or []),
-            auth_type="none",
+            auth_type=str(preset.get("auth_type") or "none"),
+            auth_param=str(preset.get("auth_param") or ""),
+            api_key_env=str(preset.get("api_key_env") or ""),
+            vault_entry=str(preset.get("vault_entry") or preset["name"]),
             kind=preset.get("kind") or "rest",
             description=preset.get("description") or "",
             enabled=True,
         )
+
+    def sync_public_apis(self) -> dict[str, Any]:
+        """Download and index the community public-apis catalog into a local 0600 cache."""
+        from core.api_directory import sync_public_apis_cache
+        return sync_public_apis_cache()

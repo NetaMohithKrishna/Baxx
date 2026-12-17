@@ -1506,7 +1506,7 @@ def _cmd_vault(baxx, rest: str):
 
 
 def _cmd_api(baxx, rest: str):
-    """Manage brokered Web/Data APIs (/api [list|add|enable|disable|test|call|directory|install])."""
+    """Manage brokered Web/Data APIs (/api [list|add|enable|disable|test|call|directory|install|sync-catalog])."""
     import shlex
 
     mgr = getattr(baxx, "web_api_manager", None)
@@ -1579,8 +1579,11 @@ def _cmd_api(baxx, rest: str):
         else:
             out = mgr.install_from_directory(args[0])
             print(f"  Installed & enabled {out['name']!r} -> {out['base_url']}")
+    elif action == "sync-catalog":
+        res = mgr.sync_public_apis()
+        print(f"  Synced {res.get('synced_count', 0)} public-apis entries into {res.get('cache_path')}.")
     else:
-        print("Usage: /api [list|add|enable|disable|test|call|directory|install]")
+        print("Usage: /api [list|add|enable|disable|test|call|directory|install|sync-catalog]")
     print()
 
 

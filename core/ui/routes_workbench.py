@@ -143,6 +143,17 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
         handler._send_json({"ok": True, "api": api, "apis": app.web_api_manager.list_apis()})
         return True
 
+    if path == "/api/web-apis/directory/sync":
+        try:
+            sync_res = app.web_api_manager.sync_public_apis()
+        except Exception as exc:
+            handler._send_json({"error": str(exc)}, 502)
+            return True
+        from core.trace_store import emit_trace_step
+        emit_trace_step("web_api", "core/api_directory.py:sync_public_apis_cache", f"Synced {sync_res.get('synced_count', 0)} public-apis entries", details=sync_res)
+        handler._send_json(sync_res)
+        return True
+
     if path == "/api/chat/feedback":
         res = app.adaptive.feedback.record_feedback(
             rating=str(data.get("rating") or ""),

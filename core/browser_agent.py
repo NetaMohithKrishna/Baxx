@@ -384,6 +384,22 @@ def run_comet_lite_browse(
             "privacy_meta": privacy_meta,
         }
 
+    if not clean_pages:
+        from core.turn_handler import build_blocked_search_prompt
+        ask = build_blocked_search_prompt(
+            baxx,
+            goal,
+            str(res.get("stopped_reason") or "Could not extract readable page content"),
+            route="browser_agent",
+        )
+        return {
+            **res,
+            "ok": False,
+            "answer": ask,
+            "clean_pages": clean_pages,
+            "privacy_meta": privacy_meta,
+        }
+
     answer = _synthesize_clean_result(baxx, goal, clean_pages, privacy_meta)
     return {
         **res,

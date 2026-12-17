@@ -108,6 +108,7 @@ class Baxx:
         self.running = False
         self._research_manager = None
         self._deep_research_manager = None
+        self._pending_blocked_task = None
 
         self.management = ManagementManager(
             name=APP_NAME,
@@ -124,6 +125,7 @@ class Baxx:
         self._current_trace = None
         self._last_turn_trace = None
         self._last_finished_trace = None
+        self._pending_blocked_task = None
         self.auto_report_errors = True
         from core.trace_store import TraceLiveBus
         self.trace_bus = TraceLiveBus()
@@ -170,6 +172,7 @@ class Baxx:
                 pass
         self._research_manager = None
         self._deep_research_manager = None
+        self._pending_blocked_task = None
         if getattr(self, "mcp_manager", None) is not None:
             try:
                 self.mcp_manager.close_all()

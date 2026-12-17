@@ -389,6 +389,147 @@ def _try_comet_lite_route(baxx: Any, user_input: str, request: Any) -> tuple[boo
     return bool(result), result
 
 
+_DROP_TASK_RE = re.compile(
+    r"^\s*(?:it\s+is\s+|that(?:'s|\s+is)\s+)?(?:not\s+possible|impossible|cannot|can'?t|no\s+key|don'?t\s+have(?:\s+it)?|not\s+available|unavailable|skip(?:\s+it)?|drop(?:\s+it)?|cancel(?:\s+it)?|abort|never\s*mind|leave\s+it)\b",
+    re.IGNORECASE,
+)
+
+_RETRY_TASK_RE = re.compile(
+    r"^\s*(?:retry|try\s+again|re-?run|go\s+ahead|done|ready|unlocked|enabled)\s*[!.]*$",
+    re.IGNORECASE,
+)
+
+
+def build_blocked_search_prompt(
+    baxx: Any,
+    user_input: str,
+    err_msg: str,
+    *,
+    route: str = "search",
+) -> str:
+    """Pause a failed search/API/browser task cleanly and ask the user what is needed (or allow drop)."""
+    err_clean = str(err_msg or "search unavailable").strip()
+    low_err = err_clean.lower()
+    if any(m in low_err for m in ("requires authentication", "401", "403", "api_key", "vault", "credential")):
+        needed = "an API key / token stored in encrypted SecretVault (Vault tab or `/vault add-api`) or an alternative free source"
+    elif any(m in low_err for m in ("429", "rate limit", "too many requests")):
+        needed = "either a short wait (`retry`), a keyed search API (`Tavily`/`Brave`/`Serper`), a local `SearXNG` URL, or a direct `https://...` URL"
+    elif "stall_detected" in low_err or "empty" in low_err or "could not extract" in low_err:
+        needed = "a direct working `https://...` URL, login cookies in the Baxx AI Browser, or clearer target instructions"
+    else:
+        needed = "a direct `https://...` URL, an enabled Web API / local `SearXNG` URL, or narrower search keywords"
+
+    baxx._pending_blocked_task = {
+        "original_prompt": str(user_input or "").strip(),
+        "reason": err_clean[:240],
+        "needed": needed,
+        "route": str(route or "search"),
+    }
+    if callable(getattr(baxx, "_trace_step", None)):
+        baxx._trace_step(
+            "search_recovery",
+            "core/turn_handler.py:build_blocked_search_prompt",
+            "Search/API task needs user input or missing prerequisite",
+            why=err_clean[:180],
+            details=dict(baxx._pending_blocked_task),
+        )
+    return (
+        f"I couldn't complete that search/API task yet ({err_clean}).\n"
+        f"Please provide {needed} (or reply `retry` after configuring it in Vault/APIs), "
+        "or reply `not possible` / `drop` to drop this task."
+    )
+
+
+def _handle_pending_blocked_task(baxx: Any, user_input: str, request: Any) -> bool:
+    """Resolve user's follow-up to a blocked search/API task (provide input, drop with feedback, or move on)."""
+    pending = getattr(baxx, "_pending_blocked_task", None)
+    if not isinstance(pending, dict) or not pending.get("original_prompt"):
+        return False
+
+    raw = (user_input or "").strip()
+    if not raw:
+        return False
+
+    orig = str(pending["original_prompt"])
+    reason = str(pending.get("reason") or "search/API failed")
+    needed = str(pending.get("needed") or "required information")
+    orig_route = str(pending.get("route") or "search")
+
+    if _DROP_TASK_RE.search(raw):
+        baxx._pending_blocked_task = None
+        request.route = "task_dropped"
+        adp = getattr(baxx, "adaptive", None)
+        fb_recorded = False
+        if adp is not None and getattr(adp, "feedback", None) is not None:
+            try:
+                adp.feedback.record_feedback(
+                    rating="down",
+                    prompt=orig,
+                    output=reason,
+                    note=f"Task dropped by user ({raw}); missing: {needed}",
+                    route=orig_route,
+                    persona=None,
+                )
+                fb_recorded = True
+            except Exception:
+                fb_recorded = False
+        if callable(getattr(baxx, "_trace_step", None)):
+            baxx._trace_step(
+                "search_recovery",
+                "core/turn_handler.py:_handle_pending_blocked_task",
+                f"Dropped task cleanly: {orig[:80]}",
+                why=f"User indicated requirement is not possible ({raw})",
+                details={"feedback_recorded": fb_recorded, "needed": needed},
+            )
+        fb_tail = " Feedback recorded for future runs." if fb_recorded else ""
+        msg = (
+            f"Task dropped: \"{orig}\"\n"
+            f"Reason: {needed} could not be provided ({reason}).{fb_tail}"
+        )
+        print(f"Baxx: {msg}")
+        baxx._record_turn(user_input, msg)
+        return True
+
+    from core.integration.security import contains_secret_or_unsafe
+    if contains_secret_or_unsafe(raw)[0]:
+        request.route = "safety_guard"
+        warn = (
+            "For security, do not paste raw API keys or secrets directly into chat. "
+            "Store keys inside encrypted SecretVault (Vault tab or `/vault add-api`), then reply `retry` — "
+            "or say `not possible` to drop the task."
+        )
+        print(f"Baxx: {warn}")
+        return True
+
+    # If user typed a greeting, math, or explicit new unrelated command, drop stale state and let normal NLU run.
+    if (
+        re.fullmatch(_GREET_PAT, raw, re.IGNORECASE)
+        or re.fullmatch(_THANKS_PAT, raw, re.IGNORECASE)
+        or re.match(r"^\s*(?:remember|forget|calculate|what\s+time|what\s+date)\b", raw, re.IGNORECASE)
+        or re.fullmatch(r"[0-9+\-*/().%\s]+", raw)
+    ):
+        baxx._pending_blocked_task = None
+        return False
+
+    baxx._pending_blocked_task = None
+    if _RETRY_TASK_RE.match(raw):
+        resumed = orig
+    elif re.search(r"https?://", raw, re.IGNORECASE):
+        resumed = f"{orig} {raw}"
+    else:
+        resumed = f"{orig} ({raw})"
+
+    if callable(getattr(baxx, "_trace_step", None)):
+        baxx._trace_step(
+            "search_recovery",
+            "core/turn_handler.py:_handle_pending_blocked_task",
+            f"Retrying blocked task with user input: {resumed[:90]}",
+            why="User provided missing context/URL/API/retry directive",
+        )
+    _handle_search_intent(baxx, resumed, request)
+    return True
+
+
 def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
     if re.match(
         r"^(?:search\s+(?:the\s+|repo\s+)?code|grep\s+(?:the\s+)?code|find\s+in\s+(?:the\s+)?code)\b",
@@ -470,7 +611,9 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
         request.route = "captcha_challenge"
         result = baxx._handle_captcha_challenge(exc)
     except Exception as exc:
-        result = f"Research could not be completed right now. {exc}"
+        prev_rt = request.route or "research"
+        request.route = "search_needs_input"
+        result = build_blocked_search_prompt(baxx, user_input, str(exc), route=prev_rt)
 
     print(f"Baxx: {result}")
     baxx._record_turn(user_input, result)
@@ -625,6 +768,9 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             baxx._close_ui_server(quiet=False)
 
         if _handle_builtin_slash_command(baxx, user_input, request):
+            return
+
+        if _handle_pending_blocked_task(baxx, user_input, request):
             return
 
         if getattr(baxx, "persona", None):

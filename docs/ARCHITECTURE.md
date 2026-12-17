@@ -214,7 +214,7 @@ Baxx uses `llama.cpp` (`llama-server`) with local GGUF models:
 | `/account [cmd]` | Accounts | Strictly partitioned per-account runtime isolation |
 | `/chats [cmd]` | Chats | Multi-chat sessions, takeaways & archival |
 | `/vault [cmd]` | Vault | AES-256-GCM credential, API key & encrypted cookie store |
-| `/api [cmd]` | Web APIs | 26 active free zero-key APIs + 60-entry on-demand Free API Directory + SearXNG/keyed APIs |
+| `/api [cmd]` | Web APIs | 26 active free zero-key APIs + 78+ indexed on-demand Free API Directory (`ai_llms`, `communication`, `sync-catalog`) + SearXNG/keyed APIs |
 | `/browser [cmd]` | Browser | Playwright Firefox/Chromium profile, `agent` (Comet-Lite), `watch` visibility & CAPTCHA handoff |
 | `/adaptive`, `/curiosity`, `/skill` | Adaptive | Continuity context, gated curiosity questions & `SKILL.md` workflows |
 | `/eval`, `/train` | Training | Offline eval regression gate & QLoRA / `--lora` pipeline |
