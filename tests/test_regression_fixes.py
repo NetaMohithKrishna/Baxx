@@ -7,6 +7,7 @@ patched public/internal APIs only; they do not modify production modules.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -101,13 +102,28 @@ class AgentToolResolutionTests(unittest.TestCase):
         from core.agents.aider_backend import AiderBackend
 
         backend = AiderBackend()
-        with mock.patch(
-            "core.agents.aider_backend.shutil.which", return_value=None
-        ):
-            resolved = backend._resolve_command()
+        venv_aider = Path(sys.executable).resolve().parent / "aider"
+        if venv_aider.is_file():
+            with mock.patch(
+                "core.agents.aider_backend.shutil.which", return_value=None
+            ):
+                resolved = backend._resolve_command()
+            self.assertIsNotNone(resolved, "aider not resolved from venv")
+            self.assertTrue(Path(resolved).is_file(), f"missing: {resolved}")
+            return
 
-        self.assertIsNotNone(resolved, "aider not resolved from venv")
-        self.assertTrue(Path(resolved).is_file(), f"missing: {resolved}")
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_bin = Path(tmp) / "bin"
+            fake_bin.mkdir()
+            fake_py = fake_bin / "python"
+            fake_py.write_text("#!/bin/sh\n", encoding="utf-8")
+            fake_aider = fake_bin / "aider"
+            fake_aider.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            fake_aider.chmod(0o755)
+            with mock.patch("core.agents.aider_backend.shutil.which", return_value=None):
+                with mock.patch.object(sys, "executable", str(fake_py)):
+                    resolved = backend._resolve_command()
+            self.assertEqual(resolved, str(fake_aider))
 
     def test_miniswe_returns_none_when_missing(self):
         from core.agents.miniswe_backend import MiniSWEBackend

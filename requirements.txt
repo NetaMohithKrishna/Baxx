@@ -14,6 +14,7 @@ requests>=2.31.0
 ddgs>=7.0.0
 beautifulsoup4>=4.12.0
 lxml>=5.0.0
+trafilatura>=1.12.0
 
 # Encrypted SecretVault & Browser Automation
 cryptography>=42.0.0
@@ -26,5 +27,6 @@ pypdf>=5.0.0
 pydantic>=2.0.0
 jsonschema>=4.20.0
 
-# Autonomous Coding Feedback Loop
-aider-chat>=0.80.0
+# Optional legacy external coding CLI (BAXX_CODING_BACKEND=aider; default backend is DirectCodeBackend)
+# Install separately or with `--no-deps` if needed so strict transitive pins do not conflict:
+# aider-chat>=0.80.0
