@@ -865,9 +865,11 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
         self.assertEqual(len(dir_names), len(set(dir_names)))
         self.assertFalse(builtin_names.intersection(dir_names))
 
-        # 2. Additional 9 active zero-key APIs dispatch
+        # 2. Additional 9 active/opt-in zero-key APIs dispatch (enable opt-in APIs under mock test)
         with tempfile.TemporaryDirectory() as tmp:
             mgr = WebAPIManager(path=Path(tmp) / "apis.json")
+            mgr.set_enabled("semantic_scholar", True)
+            mgr.set_enabled("reddit_json", True)
 
             def _fake_call(api_name: str, endpoint: str = "", **_kw):
                 payloads = {
@@ -878,7 +880,7 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                     "wayback_machine": {"archived_snapshots": {"closest": {"available": True, "timestamp": "20260101120000", "status": "200", "url": "https://web.archive.org/web/20260101/https://example.com"}}},
                     "reddit_json": {"data": {"children": [{"data": {"title": "Running 7B locally", "subreddit_name_prefixed": "r/LocalLLaMA", "permalink": "/r/LocalLLaMA/comments/1/test/", "score": 320, "num_comments": 45, "selftext": "Fits nicely"}}]}},
                     "coingecko": {"bitcoin": {"usd": 98000, "inr": 8200000, "eur": 91000}},
-                    "nominatim_osm": [{"display_name": "Tokyo, Japan", "lat": "35.6768", "lon": "139.7638", "type": "city"}],
+                    "nominatim_osm": {"features": [{"geometry": {"coordinates": [139.7638, 35.6768]}, "properties": {"name": "Tokyo", "country": "Japan", "osm_value": "city"}}]},
                     "spaceflight_news": {"results": [{"title": "Rocket Launch Succeeds", "news_site": "SpaceNews", "published_at": "2026-12-17T01:00:00Z", "summary": "Orbital deployment OK", "url": "https://spacenews.example/launch"}]},
                 }
                 return {"ok": True, "api": api_name, "status": 200, "data": payloads[api_name]}
@@ -900,6 +902,30 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                     self.assertTrue(hits, f"Expected hit for: {prompt}")
                     self.assertEqual(hits[0]["source"], exp_src)
                     self.assertIn(exp_txt, hits[0]["title"] + " " + hits[0]["body"])
+
+            # Verify ArXiv query URL joining does not insert a slash before '?'
+            seen_urls: list[str] = []
+
+            class _ArxivResp:
+                status = 200
+                headers = {"Content-Type": "application/xml"}
+                def read(self, _n=-1):
+                    return b"<feed></feed>"
+                def __enter__(self):
+                    return self
+                def __exit__(self, *a):
+                    return False
+
+            class _ArxivOpener:
+                def open(self, req, *_a, **_kw):
+                    seen_urls.append(req.full_url)
+                    return _ArxivResp()
+
+            with mock.patch("core.apis.validate_public_url", side_effect=lambda u: u):
+                with mock.patch("core.apis.build_opener", return_value=_ArxivOpener()):
+                    arx = mgr.call("arxiv", "?search_query=all:transformer&max_results=1")
+                    self.assertTrue(arx["ok"])
+            self.assertEqual(seen_urls[0], "https://export.arxiv.org/api/query?search_query=all:transformer&max_results=1")
 
         # 3. Directory search + 1-click install via Web UI endpoints
         b = Baxx()

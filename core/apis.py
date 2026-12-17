@@ -324,16 +324,16 @@ def _default_builtin_apis() -> dict[str, WebAPISpec]:
         ),
         WebAPISpec(
             name="frankfurter",
-            display_name="Frankfurter Currency Exchange API",
-            base_url="https://api.frankfurter.dev/v2",
-            allowed_hosts=["api.frankfurter.dev"],
+            display_name="ExchangeRate Open / Frankfurter FX API",
+            base_url="https://open.er-api.com/v6",
+            allowed_hosts=["open.er-api.com", "api.frankfurter.dev"],
             auth_type="none",
             rpm=60,
             rpd=2000,
             enabled=True,
             free_builtin=True,
             kind="finance",
-            description="Central-bank foreign exchange rates and currency conversion without keys.",
+            description="Live foreign exchange rates and currency conversion without API keys.",
         ),
         WebAPISpec(
             name="dictionary",
@@ -434,10 +434,10 @@ def _default_builtin_apis() -> dict[str, WebAPISpec]:
             auth_type="none",
             rpm=20,
             rpd=500,
-            enabled=True,
+            enabled=False,
             free_builtin=True,
             kind="research",
-            description="Academic papers, citation counts, years, and paper graph URLs.",
+            description="Academic papers, citation counts, years, and paper graph URLs (opt-in; rate-limited unauthenticated — use openalex/crossref by default or `/api enable semantic_scholar`).",
         ),
         WebAPISpec(
             name="wayback_machine",
@@ -460,10 +460,10 @@ def _default_builtin_apis() -> dict[str, WebAPISpec]:
             auth_type="none",
             rpm=20,
             rpd=500,
-            enabled=True,
+            enabled=False,
             free_builtin=True,
             kind="search",
-            description="Public Reddit threads and subreddit discussions via JSON search.",
+            description="Public Reddit threads via JSON search (opt-in; unauthenticated server requests may return HTTP 403 — enable via `/api enable reddit_json`).",
         ),
         WebAPISpec(
             name="coingecko",
@@ -480,16 +480,16 @@ def _default_builtin_apis() -> dict[str, WebAPISpec]:
         ),
         WebAPISpec(
             name="nominatim_osm",
-            display_name="OpenStreetMap Nominatim Geocoding",
-            base_url="https://nominatim.openstreetmap.org",
-            allowed_hosts=["nominatim.openstreetmap.org"],
+            display_name="OpenStreetMap Photon Geocoding",
+            base_url="https://photon.komoot.io/api",
+            allowed_hosts=["photon.komoot.io", "nominatim.openstreetmap.org"],
             auth_type="none",
             rpm=20,
             rpd=500,
             enabled=True,
             free_builtin=True,
             kind="geo",
-            description="OpenStreetMap address/place search and lat/lon coordinates.",
+            description="OpenStreetMap address/place search and lat/lon coordinates (Photon OSM).",
         ),
         WebAPISpec(
             name="spaceflight_news",
@@ -766,6 +766,8 @@ class WebAPIManager:
             raw_url = ep
         elif ep.startswith("/"):
             raw_url = spec.base_url.rstrip("/") + ep
+        elif ep.startswith("?"):
+            raw_url = spec.base_url.rstrip("/") + ("&" + ep[1:] if "?" in spec.base_url else ep)
         elif ep:
             sep = "&" if "?" in spec.base_url else "?"
             if "=" in ep or spec.base_url.endswith("/v1") or spec.base_url.endswith("api.github.com"):
@@ -908,7 +910,7 @@ class WebAPIManager:
             "stackexchange": "/questions?order=desc&sort=activity&site=stackoverflow&pagesize=1",
             "openalex": "/works?search=transformer&per_page=1",
             "pubmed": "/esearch.fcgi?db=pubmed&term=crispr&retmax=1&retmode=json",
-            "frankfurter": "/rate/USD/EUR",
+            "frankfurter": "/latest/USD",
             "dictionary": "/hello",
             "rest_countries": "/name/japan?fields=name,capital",
             "open_library": "/search.json?q=python&limit=1",
@@ -920,7 +922,7 @@ class WebAPIManager:
             "wayback_machine": "/available?url=https://example.com",
             "reddit_json": "/search.json?q=python&limit=1",
             "coingecko": "/simple/price?ids=bitcoin&vs_currencies=usd",
-            "nominatim_osm": "/search?q=Tokyo&format=json&limit=1",
+            "nominatim_osm": "/?q=Tokyo&limit=1",
             "spaceflight_news": "/articles/?limit=1",
         }.get(spec.name, "")
         try:
@@ -1572,9 +1574,14 @@ class WebAPIManager:
         if base_c in {"THE", "AND", "FOR", "HOW"} or quote_c in {"THE", "AND", "FOR", "HOW"}:
             return []
         try:
-            res = self.call("frankfurter", f"/rate/{base_c}/{quote_c}")
+            spec = self.get_api("frankfurter")
+            is_er_api = bool(spec and "open.er-api.com" in (spec.base_url or ""))
+            ep = f"/latest/{base_c}" if is_er_api else f"/rate/{base_c}/{quote_c}"
+            res = self.call("frankfurter", ep)
             d = res.get("data") if isinstance(res.get("data"), dict) else {}
             rate = d.get("rate")
+            if rate is None and isinstance(d.get("rates"), dict):
+                rate = d["rates"].get(quote_c)
             if rate is None:
                 return []
             conv_note = ""
@@ -1582,10 +1589,16 @@ class WebAPIManager:
                 from tools.calculator import calculate, format_result
                 val = format_result(calculate(f"{float(amt_str)} * {float(rate)}"))
                 conv_note = f" | {amt_str} {base_c} = {val} {quote_c}"
+            ref_url = (
+                f"https://open.er-api.com/v6/latest/{base_c}"
+                if is_er_api
+                else f"https://api.frankfurter.dev/v2/rate/{base_c}/{quote_c}"
+            )
+            date_label = d.get("date") or d.get("time_last_update_utc") or "latest"
             return [{
-                "title": f"FX Rate: 1 {base_c} = {rate} {quote_c} (Frankfurter)",
-                "href": f"https://api.frankfurter.dev/v2/rate/{base_c}/{quote_c}",
-                "body": f"Date: {d.get('date') or 'latest'}. Rate: 1 {base_c} = {rate} {quote_c}{conv_note}.",
+                "title": f"FX Rate: 1 {base_c} = {rate} {quote_c} (FX API)",
+                "href": ref_url,
+                "body": f"Date: {date_label}. Rate: 1 {base_c} = {rate} {quote_c}{conv_note}.",
                 "source": "frankfurter_api",
             }]
         except Exception:
@@ -1911,6 +1924,31 @@ class WebAPIManager:
         if not cleaned:
             return []
         try:
+            spec = self.get_api("nominatim_osm")
+            use_photon = bool(spec and "photon.komoot.io" in (spec.base_url or ""))
+            if use_photon:
+                res = self.call("nominatim_osm", "/", params={"q": cleaned, "limit": min(max_results, 3)})
+                feats = (res.get("data") or {}).get("features") if isinstance(res.get("data"), dict) else None
+                if isinstance(feats, list):
+                    out_geo: list[dict[str, str]] = []
+                    for f in feats[:max_results]:
+                        if not isinstance(f, dict):
+                            continue
+                        coords = ((f.get("geometry") or {}).get("coordinates")) or []
+                        props = f.get("properties") or {}
+                        if len(coords) < 2:
+                            continue
+                        lon, lat = coords[0], coords[1]
+                        label = ", ".join(
+                            str(props[k]) for k in ("name", "city", "state", "country") if props.get(k)
+                        ) or cleaned
+                        out_geo.append({
+                            "title": f"{label} (OSM)",
+                            "href": f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}",
+                            "body": f"Latitude: {lat}, Longitude: {lon}, Type: {props.get('osm_value') or props.get('type') or '-'}.",
+                            "source": "nominatim_osm_api",
+                        })
+                    return out_geo
             res = self.call("nominatim_osm", "/search", params={"q": cleaned, "format": "json", "limit": min(max_results, 3)})
             rows = res.get("data") if isinstance(res.get("data"), list) else []
             return [{
