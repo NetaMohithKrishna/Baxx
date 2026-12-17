@@ -51,6 +51,12 @@ _STOPWORDS = frozenset({
     "tier", "tiers", "current", "latest", "stable", "version", "release",
     "contents", "summary", "settings", "config", "configs", "notes",
     "keynote", "hardware", "event", "march", "official", "read",
+    "duckduckgo", "wikipedia", "inventing", "without", "stating",
+    "verify", "verified", "points", "bullet", "bullets", "audit",
+    "include", "titled", "real", "urls", "brief", "section", "tool",
+    "execution", "report", "error", "fallback", "falling", "back",
+    "guessing", "happened", "directly", "concise", "history", "purpose",
+    "summarize", "list", "order", "succeeded", "offline", "timed", "score",
 })
 
 
@@ -348,15 +354,13 @@ class WebSearchProvider:
         terms = cls._significant_terms(query)
         if not terms:
             return False
-        needed = min(2, len(terms))
+        needed = len(terms) if len(terms) <= 2 else max(2, (len(terms) * 3 + 4) // 5)
         for r in results:
-            haystack = (
-                str(r.get("title") or "")
-                + " "
-                + str(r.get("body") or r.get("snippet") or "")
-            ).lower()
+            title_low = str(r.get("title") or "").lower()
+            haystack = title_low + " " + str(r.get("body") or r.get("snippet") or "").lower()
             matched = sum(1 for term in terms if term in haystack)
-            if matched >= needed:
+            title_hits = sum(1 for term in terms if term in title_low)
+            if matched >= needed and (title_hits >= 1 or matched == len(terms)):
                 return True
         return False
 

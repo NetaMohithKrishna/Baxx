@@ -182,9 +182,30 @@ class Memory:
                         item["text"] = old_pat.sub(new_val, t)
                         replaced_any = True
                 if replaced_any:
+                    m_keep = re.search(
+                        r"\b(?:keep|retain)\s+(?:my\s+)?(.+?)\s+as\s+[\"“']?([A-Za-z0-9_.\-+\" ]+?)[\"”']?(?:[.,;]|$)",
+                        clean,
+                        re.IGNORECASE,
+                    )
+                    if m_keep:
+                        k_subj = re.sub(r"\s+", " ", m_keep.group(1)).strip()
+                        k_val = m_keep.group(2).strip().strip("\"'“”")
+                        if k_val and not any(k_val.lower() in str(it.get("text") or "").lower() for it in self.long):
+                            self.remember(f"my {k_subj} is {k_val}", category=category)
                     self._save_long()
                     return True, True
-                return self.remember(f"my {subj} is {new_val}", category=category), True
+                res_saved = self.remember(f"my {subj} is {new_val}", category=category)
+                m_keep = re.search(
+                    r"\b(?:keep|retain)\s+(?:my\s+)?(.+?)\s+as\s+[\"“']?([A-Za-z0-9_.\-+\" ]+?)[\"”']?(?:[.,;]|$)",
+                    clean,
+                    re.IGNORECASE,
+                )
+                if m_keep:
+                    k_subj = re.sub(r"\s+", " ", m_keep.group(1)).strip()
+                    k_val = m_keep.group(2).strip().strip("\"'“”")
+                    if k_val and not any(k_val.lower() in str(it.get("text") or "").lower() for it in self.long):
+                        self.remember(f"my {k_subj} is {k_val}", category=category)
+                return res_saved, True
         return self.remember(clean, category=category), False
 
     def forget(self, query):

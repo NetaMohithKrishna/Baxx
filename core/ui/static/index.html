@@ -463,6 +463,14 @@
     z-index: 65; display: none; flex-direction: column; gap: 10px;
   }
   .curiosity-dialog.show { display: flex; }
+  .api-recovery-dialog {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: min(490px, calc(100vw - 28px));
+    background: var(--bg-elev); border: 1px solid rgba(251, 191, 36, 0.55);
+    border-radius: 16px; padding: 18px 20px; box-shadow: var(--shadow);
+    z-index: 80; display: none; flex-direction: column; gap: 12px;
+  }
+  .api-recovery-dialog.show { display: flex; }
 </style>
 </head>
 <body>
@@ -2489,6 +2497,9 @@ async function sendChat(msg, approvedTools = []) {
     }
     if (finalDone && finalDone.curiosity_prompt && finalDone.curiosity_prompt.question) {
       showCuriosityDialog(finalDone.curiosity_prompt);
+    }
+    if (finalDone && finalDone.api_recovery_prompt && finalDone.api_recovery_prompt.original_prompt) {
+      showApiRecoveryDialog(finalDone.api_recovery_prompt);
     }
     if (finalDone && finalDone.chats_view) {
       renderChatsView(finalDone.chats_view, { loadMessages: false });
@@ -4675,6 +4686,77 @@ if (cDismiss) {
     refreshAdaptive().catch(() => {});
   });
 }
+
+let _activeApiRecovery = null;
+function showApiRecoveryDialog(item) {
+  const dlg = document.getElementById("api-recovery-modal");
+  const routeEl = document.getElementById("api-recovery-route");
+  const reasonEl = document.getElementById("api-recovery-reason");
+  const neededEl = document.getElementById("api-recovery-needed");
+  const inp = document.getElementById("api-recovery-input");
+  if (!dlg || !reasonEl || !neededEl || !inp || !item) return;
+  _activeApiRecovery = item;
+  if (routeEl) routeEl.textContent = String(item.route || "api").toUpperCase();
+  reasonEl.textContent = "Issue: " + String(item.reason || "API or search backend could not complete this task.");
+  neededEl.textContent = "Option: Provide " + String(item.needed || "a direct URL, API key in Vault, or narrower keywords") + ", Retry, or Drop this task.";
+  inp.value = "";
+  dlg.classList.add("show");
+  setTimeout(() => inp.focus(), 40);
+}
+function hideApiRecoveryDialog() {
+  const dlg = document.getElementById("api-recovery-modal");
+  if (dlg) dlg.classList.remove("show");
+  _activeApiRecovery = null;
+}
+const arForm = document.getElementById("api-recovery-form");
+if (arForm) {
+  arForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const val = (document.getElementById("api-recovery-input")?.value || "").trim();
+    if (!val) {
+      toast("Enter a URL, clearer keywords, or click Retry / Drop Task.", "err");
+      return;
+    }
+    hideApiRecoveryDialog();
+    await sendChat(val);
+  });
+}
+const arRetry = document.getElementById("api-recovery-retry");
+if (arRetry) {
+  arRetry.addEventListener("click", async () => {
+    hideApiRecoveryDialog();
+    await sendChat("retry");
+  });
+}
+const arSetup = document.getElementById("api-recovery-setup");
+if (arSetup) {
+  arSetup.addEventListener("click", () => {
+    const setupNav = document.querySelector('.nav-btn[data-tab="setup"]');
+    if (setupNav) setupNav.click();
+    toast("Configure APIs or Vault keys in Setup, then return and click Retry.");
+  });
+}
+const arDrop = document.getElementById("api-recovery-drop");
+if (arDrop) {
+  arDrop.addEventListener("click", async () => {
+    try {
+      arDrop.disabled = true;
+      const res = await apiPost("/api/search/recovery", { action: "drop" });
+      hideApiRecoveryDialog();
+      if (res && res.reply) {
+        appendChatBubble(res.reply, "baxx", false, "Task dropped");
+        chatHistory.push({ who: "baxx", text: res.reply, metaText: "Task dropped" });
+        saveChatSession();
+      }
+      if (res && res.chats_view) renderChatsView(res.chats_view, { loadMessages: false });
+      toast("Task dropped and feedback recorded.");
+    } catch (err) {
+      toast(err.message, "err");
+    } finally {
+      arDrop.disabled = false;
+    }
+  });
+}
 const skAddForm = document.getElementById("skill-add-form");
 if (skAddForm) {
   skAddForm.addEventListener("submit", async (e) => {
@@ -4724,6 +4806,23 @@ if (skAddForm) {
     <div class="row" style="justify-content:flex-end; gap:8px;">
       <button type="button" id="curiosity-popup-skip" class="btn">Skip</button>
       <button type="submit" class="btn primary">Save Answer</button>
+    </div>
+  </form>
+</div>
+<div id="api-recovery-modal" class="api-recovery-dialog" role="dialog" aria-modal="true" aria-labelledby="api-recovery-title">
+  <div class="row" style="justify-content:space-between; align-items:center;">
+    <strong id="api-recovery-title" style="color:#fbbf24; font-size:0.95rem;">API / Search Unavailable</strong>
+    <span id="api-recovery-route" class="pill net" style="font-size:0.72rem;">API</span>
+  </div>
+  <div id="api-recovery-reason" style="font-size:0.86rem; line-height:1.45;"></div>
+  <div id="api-recovery-needed" class="muted" style="font-size:0.82rem; line-height:1.4;"></div>
+  <form id="api-recovery-form" style="display:flex; flex-direction:column; gap:10px;">
+    <input id="api-recovery-input" type="text" placeholder="Optional: direct https:// URL, narrower keywords, or instructions…" autocomplete="off">
+    <div class="row" style="justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+      <button type="button" id="api-recovery-drop" class="btn danger">Drop Task</button>
+      <button type="button" id="api-recovery-setup" class="btn">APIs / Vault</button>
+      <button type="button" id="api-recovery-retry" class="btn">Retry</button>
+      <button type="submit" class="btn primary">Send Input &amp; Retry</button>
     </div>
   </form>
 </div>

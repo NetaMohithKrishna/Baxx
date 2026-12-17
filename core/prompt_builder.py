@@ -83,6 +83,20 @@ def build_llm_prompt(
         user_input or "",
         re.IGNORECASE,
     ):
+        from core.context_providers import extract_verified_math_facts
+        calc_facts = extract_verified_math_facts(user_input or "")
+        if calc_facts:
+            parts.append(
+                f"Verified Calculator Tool Results (USE THESE EXACT NUMBERS; DO NOT do mental arithmetic):\n{calc_facts}"
+            )
+            if callable(getattr(baxx, "_trace_step", None)):
+                baxx._trace_step(
+                    "calculator",
+                    "core/context_providers.py:extract_verified_math_facts",
+                    f"Pre-computed verified arithmetic ({calc_facts[:100]})",
+                    why="Deterministic Python AST calculator evaluated inline arithmetic before LLM reply",
+                    details={"tool": "calculator", "results": calc_facts},
+                )
         parts.append(
             "Math Formatting Rule: Write math in plain readable notation (², ³, √(...), ±, ×, ÷, ≈). NEVER use raw LaTeX commands (\\frac, \\sqrt, \\[, \\(, $$) or wrap equations in code blocks."
         )

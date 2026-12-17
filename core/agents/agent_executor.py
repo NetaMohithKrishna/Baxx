@@ -451,9 +451,21 @@ class AgentExecutor:
                             if f.name not in valid:
                                 valid.append(f.name)
             elif has_existing or kind in (TodoKind.FIX, TodoKind.COMPLEX):
-                # Editing existing code: attach test files for verification context.
+                # Editing existing code: attach ONLY relevant test files (matching target stem or importing target module),
+                # so unrelated broken workspace tests (e.g. test_utils.py) don't block changes to stats_cli.py.
+                stems = {Path(v).stem for v in valid if not Path(v).name.startswith("test_") and not v.endswith("_test.py")}
                 for f in sorted(self.workspace.glob("test_*.py")):
-                    if f.name not in valid:
+                    if f.name in valid:
+                        continue
+                    f_stem = f.stem[5:] if f.stem.startswith("test_") else f.stem
+                    relevant = f_stem in stems
+                    if not relevant and stems:
+                        try:
+                            txt = f.read_text(encoding="utf-8", errors="replace")
+                            relevant = any(_re.search(rf"\b{_re.escape(st)}\b", txt) for st in stems)
+                        except OSError:
+                            relevant = False
+                    if relevant or not stems:
                         valid.append(f.name)
             # Brand-new standalone module (e.g. baxx.py): do NOT pull unrelated
             # workspace files (like game.py) or the local model merges them.
@@ -850,7 +862,12 @@ class AgentExecutor:
             self._execute_coding(item)
             return
 
-        result = self._run_tests()
+        target_files = self._extract_target_files(
+            item.description,
+            kind=item.kind,
+            explicit_files=getattr(item, "files", None),
+        )
+        result = self._run_tests_for_targets(target_files, item.kind) if target_files else self._run_tests()
         item.record_attempt(
             "test_run",
             result.output,

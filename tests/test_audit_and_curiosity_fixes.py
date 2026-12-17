@@ -1072,6 +1072,170 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
         finally:
             b.shutdown()
 
+    def test_web_ui_api_recovery_popup_and_trace_fixes(self):
+        from http.server import ThreadingHTTPServer
+        import urllib.request
+        from baxx import Baxx
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.todo import TodoKind
+        from core.apis import WebAPIManager
+        from core.context_providers import clean_search_query, extract_verified_math_facts
+        from core.intent_engine import intent_engine
+        from core.memory import Memory
+        from core.research.web import WebSearchProvider
+        from core.ui.server import BaxxUIApp, make_handler
+
+        # 1. Clean search query & Wikipedia noise guard
+        self.assertEqual(
+            clean_search_query(
+                'Search DuckDuckGo for "Model Context Protocol stateless transport" and summarize the top 3 verified points with real URLs. At the end of your reply, include a brief section titled "Tool Execution Audit".'
+            ),
+            "Model Context Protocol stateless transport",
+        )
+        self.assertFalse(
+            WebSearchProvider._wikipedia_results_are_relevant(
+                "2030 FIFA World Cup Final score",
+                [{"title": "Donald Duck", "body": "Disney cartoon character appearing in official finals."}],
+            )
+        )
+        self.assertFalse(
+            WebSearchProvider._wikipedia_results_are_relevant(
+                "Model Context Protocol stateless transport",
+                [{"title": "The Kitchen in Paris", "body": "A film featuring a brief transport scene."}],
+            )
+        )
+
+        # 2. Deterministic inline math facts for multi-step/formatted prompts
+        facts1 = extract_verified_math_facts("Calculate ((245.5 * 8.2) - 113.1) / 16 and show intermediate steps")
+        self.assertIn("245.5 * 8.2 = 2013.1", facts1)
+        self.assertIn("((245.5 * 8.2) - 113.1) / 16 = 118.75", facts1)
+        facts2 = extract_verified_math_facts("BULLET 3: Exact result of 2^10 * 3.")
+        self.assertIn("= 3072", facts2)
+
+        # 3. Intent fixes: persistent memory save, Wikipedia pull, weather+date combo
+        self.assertEqual(
+            intent_engine.classify('Save to persistent memory: my primary backend language is Go and my active repo is called "TraceForge".').intent,
+            "memory_write",
+        )
+        self.assertEqual(
+            intent_engine.classify("Pull a concise 3-bullet summary from Wikipedia about the history and purpose of HTTP/3.").intent,
+            "search_request",
+        )
+        self.assertEqual(
+            intent_engine.classify("Get the current temperature in Tokyo using OpenMeteo, convert that to Fahrenheit, and tell me the current date and time.").intent,
+            "search_request",
+        )
+
+        # 4. Persistent memory update + keep + forget
+        with tempfile.TemporaryDirectory() as td:
+            mem = Memory(path=Path(td) / "mem.json")
+            mem.remember('my primary backend language is Go and my active repo is "TraceForge"')
+            ok_u, was_u = mem.apply_update('change primary backend language from Go to Zig, and keep my active repo as "TraceForge"')
+            self.assertTrue(ok_u and was_u)
+            self.assertTrue(mem.forget("TraceForge"))
+            ctx = " ".join(it.get("text", "") for it in mem.long)
+            self.assertIn("Zig", ctx)
+            self.assertNotIn("TraceForge", ctx)
+
+        # 5. OpenMeteo rejects fictional region mismatch and ignores 'of the week' noise
+        with tempfile.TemporaryDirectory() as td:
+            mgr = WebAPIManager(path=Path(td) / "apis.json")
+            seen_locs: list[str] = []
+
+            def _fake_geo_call(_api_name: str, _ep: str = "", params=None, **_kw):
+                nm = (params or {}).get("name", "")
+                seen_locs.append(nm)
+                if nm == "Middle Earth, Mordor":
+                    return {"ok": True, "data": {"results": []}}
+                if nm == "Middle Earth":
+                    return {"ok": True, "data": {"results": [{"name": "Middle Earth", "admin1": "Maryland", "country": "United States", "latitude": 38.32, "longitude": -76.51}]}}
+                if nm == "Chennai, India":
+                    return {"ok": True, "data": {"results": [{"name": "Chennai", "admin1": "Tamil Nadu", "country": "India", "latitude": 13.08, "longitude": 80.27}]}}
+                return {"ok": True, "data": {"current": {"temperature_2m": 29.0, "wind_speed_10m": 10.0, "precipitation": 0.0, "relative_humidity_2m": 60}, "current_units": {"temperature_2m": "°C"}}}
+
+            with mock.patch.object(mgr, "call", side_effect=_fake_geo_call):
+                mordor_hits = mgr.query_builtin_free_apis('Use OpenMeteo to get current temperature for "Middle Earth, Mordor".')
+                self.assertTrue(mordor_hits and mordor_hits[0].get("direct_error"))
+                multi_hits = mgr.query_builtin_free_apis("1. Calculate 2+2.\n2. Tell me day of the week.\n4. Fetch current weather for Chennai, India using OpenMeteo.")
+                self.assertEqual(multi_hits[0]["source"], "open_meteo_api")
+                self.assertIn("Chennai", seen_locs[2])
+
+        # 6. Coding Agent ignores unrelated broken test_utils.py when editing stats_cli.py + formatter.py
+        with tempfile.TemporaryDirectory() as ws_td:
+            ws = Path(ws_td)
+            (ws / "stats_cli.py").write_text("import formatter\n", encoding="utf-8")
+            (ws / "formatter.py").write_text("def fmt(): return 'ok'\n", encoding="utf-8")
+            (ws / "utils.py").write_text("def parse_timestamp(): pass\n", encoding="utf-8")
+            (ws / "test_main.py").write_text("import stats_cli\n", encoding="utf-8")
+            (ws / "test_utils.py").write_text("import utils\n", encoding="utf-8")
+            ex = AgentExecutor(workspace=ws, dry_run=True, interactive=False)
+            tfiles = ex._extract_target_files("Inspect stats_cli.py and formatter.py", kind=TodoKind.CODE, explicit_files=["stats_cli.py", "formatter.py"])
+            self.assertIn("test_main.py", tfiles)
+            self.assertNotIn("test_utils.py", tfiles)
+
+        # 7. Web UI API recovery popup: emits api_recovery_prompt + populates tool_calls + /api/search/recovery drop
+        with tempfile.TemporaryDirectory() as ui_td:
+            ui_root = Path(ui_td)
+            env_patch = {
+                "BAXX_ACCOUNTS_FILE": str(ui_root / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ui_root / "accounts"),
+                "BAXX_MEMORY_FILE": str(ui_root / "memory.json"),
+                "BAXX_CHATS_DIR": str(ui_root / "chats"),
+                "BAXX_TRACES_DIR": str(ui_root / "traces"),
+                "BAXX_ADAPTIVE_DIR": str(ui_root / "adaptive"),
+                "BAXX_REPORTS_FILE": str(ui_root / "reports.jsonl"),
+                "BAXX_PERSONA_FILE": str(ui_root / "persona.json"),
+            }
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    app = BaxxUIApp(baxx=b)
+                    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+                    th = threading.Thread(target=srv.serve_forever, daemon=True)
+                    th.start()
+                    base = f"http://127.0.0.1:{srv.server_port}"
+                    try:
+                        def _failing_search(_q, max_results=5):
+                            from core.trace_store import emit_trace_step
+                            emit_trace_step("web_search", "core/research/web.py:WebSearchProvider.search", f"Search query: {_q}", details={"query": _q})
+                            raise RuntimeError("Research unavailable: no search results")
+
+                        with mock.patch.object(b._get_research_manager(), "research", side_effect=_failing_search):
+                            req = urllib.request.Request(
+                                base + "/api/chat",
+                                data=json.dumps({"message": "search live NVDA price"}).encode("utf-8"),
+                                headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                                method="POST",
+                            )
+                            res = json.loads(urllib.request.urlopen(req, timeout=10).read().decode("utf-8"))
+                        self.assertTrue(res["ok"])
+                        self.assertIn("popup", res["reply"].lower())
+                        self.assertNotIn("reply `not possible`", res["reply"].lower())
+                        self.assertIsInstance(res.get("api_recovery_prompt"), dict)
+                        self.assertEqual(res["api_recovery_prompt"]["original_prompt"], "search live NVDA price")
+                        # Trace tool_calls populated even when web_search fails cleanly
+                        tr_doc = app.trace_store.get_document(res["trace_id"])
+                        self.assertTrue(any(tc.get("stage") == "web_search" for tc in (tr_doc["trace"].get("tool_calls") or [])))
+
+                        # Drop via popup endpoint
+                        drop_req = urllib.request.Request(
+                            base + "/api/search/recovery",
+                            data=json.dumps({"action": "drop"}).encode("utf-8"),
+                            headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                            method="POST",
+                        )
+                        drop_res = json.loads(urllib.request.urlopen(drop_req, timeout=10).read().decode("utf-8"))
+                        self.assertTrue(drop_res["ok"])
+                        self.assertTrue(drop_res["dropped"])
+                        self.assertIn("Task dropped", drop_res["reply"])
+                        self.assertIsNone(b._pending_blocked_task)
+                    finally:
+                        srv.shutdown()
+                        srv.server_close()
+                finally:
+                    b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

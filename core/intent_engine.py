@@ -693,7 +693,7 @@ def _hard_intent(
     # --------------------------------------------------------
 
     if not re.search(
-        r"\b(notes?|memory|save|store|record|reachabl|ping|check\s+if|https?://|\.yaml|\.json|\.log)\b",
+        r"\b(notes?|memory|save|store|record|reachabl|ping|check\s+if|https?://|\.yaml|\.json|\.log|open[- ]?meteo|weather|forecast|temperature)\b",
         s,
     ) and _contains_any(
         s,
@@ -876,7 +876,7 @@ def _hard_intent(
         or re.search(
             r"^\s*(?:please\s+)?(?:save|store|retain|keep|record|note|add)\s+"
             r"(?:this\b|that\b|it\b|the\s+following\b|"
-            r"to\s+memory\b|my\s+\w+|our\s+\w+)",
+            r"(?:in|into|to)\s+(?:my\s+)?(?:persistent\s+|long[- ]?term\s+)?memor(?:y|ies)\b|my\s+\w+|our\s+\w+)",
             s,
         )
     ):
@@ -922,7 +922,7 @@ def _hard_intent(
             r"benchmarks?|examples?|out\b|online|best\b|top\b)",
             s,
         ) or re.search(
-            r"\buse\s+(?:the\s+)?(?:openmeteo|open[- ]meteo|arxiv|wikipedia|github(?:\s+tool)?|duckduckgo|brave|tavily|serper|exa|finnhub)\b",
+            r"\b(?:use\s+(?:the\s+)?(?:openmeteo|open[- ]meteo|arxiv|wikipedia|github(?:\s+tool)?|duckduckgo|brave|tavily|serper|exa|finnhub)|(?:from|via)\s+wikipedia)\b",
             s,
         ) or (
             re.search(
@@ -1203,7 +1203,7 @@ def _hard_intent(
     # --------------------------------------------------------
 
     if not re.search(
-        r"\b(notes?|memory|save|store|record|reachabl|ping|check\s+if|https?://|\.yaml|\.json|\.log)\b",
+        r"\b(notes?|memory|save|store|record|reachabl|ping|check\s+if|https?://|\.yaml|\.json|\.log|open[- ]?meteo|weather|forecast|temperature)\b",
         s,
     ) and _contains_any(
         s,
@@ -1254,7 +1254,7 @@ def _hard_intent(
     # --------------------------------------------------------
 
     if not re.search(
-        r"\b(notes?|memory|save|store|record|reachabl|ping|check\s+if|https?://|\.yaml|\.json|\.log)\b",
+        r"\b(notes?|memory|save|store|record|reachabl|ping|check\s+if|https?://|\.yaml|\.json|\.log|open[- ]?meteo|weather|forecast|temperature)\b",
         s,
     ) and _contains_any(
         s,

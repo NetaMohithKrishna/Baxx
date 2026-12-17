@@ -95,11 +95,18 @@ def normalize_self_research_query(text: str) -> str:
 
 def clean_search_query(text: str) -> str:
     raw = text.strip().strip("\"'“”‘’").strip()
-    # Trim trailing formatting/output-only sentences ("Organize the findings in a Markdown table...",
-    # "Do NOT use any code snippets...") so web search engines receive clean keywords.
+    m_engine_quote = re.match(
+        r'^(?:please\s+)?(?:search|use)\s+(?:the\s+)?(?:duckduckgo|ddg|google|brave|tavily|serper|exa|wikipedia)\s+(?:tool\s+)?(?:for|to\s+search(?:\s+for)?)\s+["“]([^"”]{3,160})["”]',
+        raw,
+        flags=re.IGNORECASE,
+    )
+    if m_engine_quote:
+        return m_engine_quote.group(1).strip()
+
+    # Trim trailing formatting/output/audit sentences so search engines receive clean keywords.
     raw_core = re.split(
         r"(?<=[.!?])\s+(?=(?:organize|present|state|summarize|list|build|return|write|keep|format|"
-        r"do\s+not|note\s+any|provide|cite|include)\b)",
+        r"do\s+not|note\s+any|provide|cite|include|at\s+the\s+end|if\s+(?:the\s+event|you\s+cannot|search)|report\s+the)\b)",
         raw,
         maxsplit=1,
         flags=re.IGNORECASE,
@@ -113,6 +120,12 @@ def clean_search_query(text: str) -> str:
         flags=re.IGNORECASE,
     ).strip()
     cleaned = re.sub(
+        r"^(?:pull|fetch|get|grab)\s+(?:a\s+)?(?:concise\s+)?(?:\d+-bullet\s+)?(?:summary|overview|info|information|details)\s+(?:from|on)\s+(?:wikipedia|the\s+web)\s+(?:about|on|for)\s+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+    cleaned = re.sub(
         r"^(?:search(?:\s+(?:the\s+(?:web|internet)|online))?|research|"
         r"(?:conduct|perform|run|do)\s+(?:a\s+)?(?:deep\s+)?(?:web\s+research|web\s+search|internet\s+research)|"
         r"look\s+up|lookup|google|browse(?:\s+the\s+web)?|surf(?:\s+the\s+web)?|"
@@ -122,7 +135,13 @@ def clean_search_query(text: str) -> str:
         flags=re.IGNORECASE,
     ).strip()
     cleaned = re.sub(
-        r"^(?:use\s+(?:the\s+)?(?:duckduckgo|ddg)\s+(?:tool\s+)?to\s+(?:search\s+(?:for\s+)?)?)",
+        r"^(?:(?:use\s+(?:the\s+)?)?(?:duckduckgo|ddg|google|brave|tavily|serper|exa|wikipedia)\s+(?:(?:tool|to\s+search)\s+)?(?:for|about)\s+)",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+    cleaned = re.sub(
+        r"\s+and\s+(?:summarize|list|show|include|cite|give|explain)\s+(?:the\s+)?(?:top\s+\d+|key|only|a\s+brief|verified).*$",
         "",
         cleaned,
         flags=re.IGNORECASE,
@@ -150,9 +169,57 @@ def clean_search_query(text: str) -> str:
         "",
         cleaned,
         flags=re.IGNORECASE,
-    ).strip().rstrip("?.!").strip()
-    cleaned = candidate if candidate else cleaned.rstrip("?.!").strip()
+    ).strip().strip("\"'“”").rstrip("?.!").strip()
+    cleaned = candidate if candidate else cleaned.strip("\"'“”").rstrip("?.!").strip()
     return cleaned if cleaned else raw
+
+
+def extract_verified_math_facts(text: str) -> str:
+    """Deterministically evaluate inline arithmetic expressions (and inner parenthesized steps) via calculator."""
+    from core.nlu.normalizer import normalize_math
+    from tools.calculator import CalculatorError, calculate, format_result
+
+    raw = normalize_math(text or "")
+    # Match arithmetic expressions containing digits and binary operators (**, +, -, *, /, ^, %)
+    expr_re = re.compile(
+        r"(?:(?:\(\s*)*-?\d+(?:\.\d+)?(?:\s*\))*)(?:\s*(?:\*\*|[+\-*/^%])\s*(?:(?:\(\s*)*-?\d+(?:\.\d+)?(?:\s*\))*))+"
+    )
+    results: list[str] = []
+    seen_exprs: set[str] = set()
+
+    def _eval_clean(candidate: str) -> None:
+        disp = " ".join(candidate.split())
+        if len(disp) < 3 or disp in seen_exprs:
+            return
+        # Balance unbalanced trailing/leading parens cleanly
+        while disp.count("(") > disp.count(")") and disp.startswith("("):
+            disp = disp[1:].strip()
+        while disp.count(")") > disp.count("(") and disp.endswith(")"):
+            disp = disp[:-1].strip()
+        if not disp or disp in seen_exprs or not re.search(r"[+\-*/^%]", disp):
+            return
+        py_expr = disp.replace("^", "**")
+        try:
+            val = format_result(calculate(py_expr))
+        except CalculatorError as exc:
+            if "Division by zero" in str(exc):
+                seen_exprs.add(disp)
+                results.append(f"{disp} -> Error: Division by zero")
+            return
+        seen_exprs.add(disp)
+        results.append(f"{disp} = {val}")
+
+    for m in expr_re.finditer(raw):
+        full = m.group(0).strip()
+        # Evaluate inner parenthesized sub-expressions first so intermediate steps are exact
+        for inner in re.findall(r"\(([^()]{3,80})\)", full):
+            if re.search(r"\d", inner) and re.search(r"[+\-*/^%]", inner):
+                _eval_clean(inner)
+        _eval_clean(full)
+
+    if not results:
+        return ""
+    return " | ".join(results[:6])
 
 
 def handle_captcha_challenge(baxx: Any, exc: Any) -> str:

@@ -154,6 +154,32 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
         handler._send_json(sync_res)
         return True
 
+    if path == "/api/search/recovery":
+        from core.turn_handler import drop_blocked_task
+        act = str(data.get("action") or "dismiss").strip().lower()
+        with app._chat_lock:
+            if act == "drop":
+                dropped, msg = drop_blocked_task(
+                    app.baxx,
+                    user_trigger=str(data.get("note") or "drop (popup)"),
+                )
+                if dropped:
+                    try:
+                        app.chats.append_turn("(popup: Drop paused task)", msg, meta_text="Task dropped")
+                    except Exception:
+                        pass
+                app.notify_change()
+                handler._send_json({"ok": True, "dropped": dropped, "reply": msg, "chats_view": app.chats.list_view()})
+                return True
+            if act == "dismiss":
+                app.baxx._pending_blocked_task = None
+                app.baxx._pending_api_recovery_popup = None
+                app.notify_change()
+                handler._send_json({"ok": True, "dropped": False})
+                return True
+            handler._send_json({"error": f"Unsupported action: {act}"}, HTTPStatus.BAD_REQUEST)
+            return True
+
     if path == "/api/chat/feedback":
         res = app.adaptive.feedback.record_feedback(
             rating=str(data.get("rating") or ""),

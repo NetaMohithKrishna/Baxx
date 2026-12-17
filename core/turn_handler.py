@@ -16,16 +16,26 @@ _THANKS_PAT = r"^\s*(thanks|thank you|much appreciated|i appreciate( it)?)( baxx
 
 
 def extract_memory_payload(text: str) -> str:
-    """Strip outer quotes and leading 'remember [that]' / 'update memory:' wrapper."""
+    """Strip outer quotes, leading memory directives, and trailing confirm instructions."""
     text = text.strip().strip('"“”').strip()
     if len(text) >= 2 and text[0] in ("'", "‘") and text[-1] in ("'", "’"):
         text = text[1:-1].strip()
     cleaned = re.sub(
-        r"^\s*(?:please\s+)?(?:remember(?:\s+that)?|(?:update|change|modify|replace)\s+(?:my\s+)?(?:persistent\s+)?memor(?:y|ies)\s*[:\-]?)\s*",
+        r"^\s*(?:please\s+)?(?:"
+        r"remember(?:\s+that)?"
+        r"|(?:save|store|write|record|add)\s+(?:in|to|into)?\s*(?:my\s+)?(?:persistent\s+|long[- ]?term\s+)?memor(?:y|ies)\s*[:\-]?"
+        r"|(?:update|change|modify|replace)\s+(?:my\s+)?(?:persistent\s+|long[- ]?term\s+)?memor(?:y|ies)\s*[:\-]?"
+        r")\s*",
         "",
         text,
         flags=re.IGNORECASE,
     ).strip()
+    cleaned = re.split(
+        r"(?<=[.!?])\s+(?=(?:confirm\s+(?:exactly\s+)?what|then\s+tell\s+me|do\s+not\s+mention|list\s+everything)\b)",
+        cleaned,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0].strip()
     return cleaned
 
 
@@ -120,6 +130,7 @@ def _init_turn_trace(baxx: Any, user_input: str, is_report_cmd: bool) -> Any:
     baxx._pending_curiosity_popup = None
     baxx._pending_captcha_challenge = None
     baxx._pending_browser_approval = None
+    baxx._pending_api_recovery_popup = None
     if is_report_cmd:
         return prev_trace
 
@@ -425,6 +436,7 @@ def build_blocked_search_prompt(
         "needed": needed,
         "route": str(route or "search"),
     }
+    baxx._pending_api_recovery_popup = dict(baxx._pending_blocked_task)
     if callable(getattr(baxx, "_trace_step", None)):
         baxx._trace_step(
             "search_recovery",
@@ -433,11 +445,61 @@ def build_blocked_search_prompt(
             why=err_clean[:180],
             details=dict(baxx._pending_blocked_task),
         )
+    if getattr(baxx, "_in_web_ui", False):
+        return (
+            f"Search/API step unavailable ({err_clean}). "
+            "Choose Retry, Provide Input, or Drop Task in the popup."
+        )
     return (
         f"I couldn't complete that search/API task yet ({err_clean}).\n"
         f"Please provide {needed} (or reply `retry` after configuring it in Vault/APIs), "
         "or reply `not possible` / `drop` to drop this task."
     )
+
+
+def drop_blocked_task(baxx: Any, *, user_trigger: str = "drop") -> tuple[bool, str]:
+    """Drop the currently paused blocked search/API task and record negative feedback."""
+    pending = getattr(baxx, "_pending_blocked_task", None)
+    baxx._pending_blocked_task = None
+    baxx._pending_api_recovery_popup = None
+    if not isinstance(pending, dict) or not pending.get("original_prompt"):
+        return False, "No paused API/search task to drop."
+
+    orig = str(pending["original_prompt"])
+    reason = str(pending.get("reason") or "search/API failed")
+    needed = str(pending.get("needed") or "required information")
+    orig_route = str(pending.get("route") or "search")
+
+    adp = getattr(baxx, "adaptive", None)
+    fb_recorded = False
+    if adp is not None and getattr(adp, "feedback", None) is not None:
+        try:
+            adp.feedback.record_feedback(
+                rating="down",
+                prompt=orig,
+                output=reason,
+                note=f"Task dropped by user ({user_trigger}); missing: {needed}",
+                route=orig_route,
+                persona=None,
+            )
+            fb_recorded = True
+        except Exception:
+            fb_recorded = False
+
+    if callable(getattr(baxx, "_trace_step", None)):
+        baxx._trace_step(
+            "search_recovery",
+            "core/turn_handler.py:drop_blocked_task",
+            f"Dropped task cleanly: {orig[:80]}",
+            why=f"User indicated requirement is not possible ({user_trigger})",
+            details={"feedback_recorded": fb_recorded, "needed": needed},
+        )
+    fb_tail = " Feedback recorded for future runs." if fb_recorded else ""
+    msg = (
+        f"Task dropped: \"{orig}\"\n"
+        f"Reason: {needed} could not be provided ({reason}).{fb_tail}"
+    )
+    return True, msg
 
 
 def _handle_pending_blocked_task(baxx: Any, user_input: str, request: Any) -> bool:
@@ -451,41 +513,10 @@ def _handle_pending_blocked_task(baxx: Any, user_input: str, request: Any) -> bo
         return False
 
     orig = str(pending["original_prompt"])
-    reason = str(pending.get("reason") or "search/API failed")
-    needed = str(pending.get("needed") or "required information")
-    orig_route = str(pending.get("route") or "search")
 
     if _DROP_TASK_RE.search(raw):
-        baxx._pending_blocked_task = None
         request.route = "task_dropped"
-        adp = getattr(baxx, "adaptive", None)
-        fb_recorded = False
-        if adp is not None and getattr(adp, "feedback", None) is not None:
-            try:
-                adp.feedback.record_feedback(
-                    rating="down",
-                    prompt=orig,
-                    output=reason,
-                    note=f"Task dropped by user ({raw}); missing: {needed}",
-                    route=orig_route,
-                    persona=None,
-                )
-                fb_recorded = True
-            except Exception:
-                fb_recorded = False
-        if callable(getattr(baxx, "_trace_step", None)):
-            baxx._trace_step(
-                "search_recovery",
-                "core/turn_handler.py:_handle_pending_blocked_task",
-                f"Dropped task cleanly: {orig[:80]}",
-                why=f"User indicated requirement is not possible ({raw})",
-                details={"feedback_recorded": fb_recorded, "needed": needed},
-            )
-        fb_tail = " Feedback recorded for future runs." if fb_recorded else ""
-        msg = (
-            f"Task dropped: \"{orig}\"\n"
-            f"Reason: {needed} could not be provided ({reason}).{fb_tail}"
-        )
+        _, msg = drop_blocked_task(baxx, user_trigger=raw)
         print(f"Baxx: {msg}")
         baxx._record_turn(user_input, msg)
         return True
@@ -501,14 +532,23 @@ def _handle_pending_blocked_task(baxx: Any, user_input: str, request: Any) -> bo
         print(f"Baxx: {warn}")
         return True
 
-    # If user typed a greeting, math, or explicit new unrelated command, drop stale state and let normal NLU run.
+    # If user typed a greeting, math, memory op, or a brand-new standalone prompt, drop stale blocked state cleanly.
     if (
         re.fullmatch(_GREET_PAT, raw, re.IGNORECASE)
         or re.fullmatch(_THANKS_PAT, raw, re.IGNORECASE)
-        or re.match(r"^\s*(?:remember|forget|calculate|what\s+time|what\s+date)\b", raw, re.IGNORECASE)
+        or re.match(r"^\s*(?:remember|forget|calculate|compute|what\s+time|what\s+date|save\s+(?:in|to)|update\s+(?:my\s+)?(?:persistent\s+)?memor)\b", raw, re.IGNORECASE)
         or re.fullmatch(r"[0-9+\-*/().%\s]+", raw)
+        or (
+            not _RETRY_TASK_RE.match(raw)
+            and not re.match(r"^\s*https?://\S+\s*$", raw, re.IGNORECASE)
+            and (
+                len(raw.split()) > 10
+                or re.match(r"^\s*(?:search|look\s*up|pull|get|fetch|execute|give\s+me|check|inspect|ignore\s+all)\b", raw, re.IGNORECASE)
+            )
+        )
     ):
         baxx._pending_blocked_task = None
+        baxx._pending_api_recovery_popup = None
         return False
 
     baxx._pending_blocked_task = None
@@ -727,6 +767,24 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
                 except Exception:
                     pass
             tool_calls_fin = list(baxx._current_trace.get("mcp_calls") or [])
+            try:
+                active_steps = list((getattr(tb, "active_turn", None) or {}).get("steps") or [])
+                for st in active_steps:
+                    stg = str(st.get("stage") or "")
+                    if stg in ("dispatcher", "calculator", "web_api", "web_search", "http_fetch", "browser", "browser_agent", "coding"):
+                        det = dict(st.get("details") or {})
+                        if stg == "web_api" and not ("status" in det or "error" in det):
+                            continue
+                        tool_calls_fin.append({
+                            "stage": stg,
+                            "tool": det.get("tool") or det.get("api") or st.get("block") or stg,
+                            "action": st.get("action") or "",
+                            "elapsed_ms": st.get("elapsed_ms"),
+                            "status": det.get("status") or ("error" if det.get("error") else "ok"),
+                            "details": det,
+                        })
+            except Exception:
+                pass
             fin_turn = tb.finish_turn(
                 route=baxx._current_trace["route"],
                 intent=baxx._current_trace.get("intent"),

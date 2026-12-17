@@ -1119,10 +1119,16 @@ class WebAPIManager:
             if spec is not None and spec.enabled:
                 loc = ""
                 m_loc = re.search(
-                    r"(?:\b(?:in|for|at|of)\s+)([A-Za-z][A-Za-z\s,.'-]{1,60}?)(?=\s*(?:[?.!]|,|using|via|with|and\s+(?:convert|tell|multiply|check)|$))",
+                    r"\b(?:weather|temperature|forecast|wind\s+speed|precipitation)\b[^.?\n]{0,40}?\b(?:in|for|at|of)\s+([A-Za-z][A-Za-z\s,.'-]{1,60}?)(?=\s*(?:[?.!\n]|using|via|with|and\s+(?:convert|tell|multiply|check)|$))",
                     q,
                     re.IGNORECASE,
                 )
+                if not m_loc:
+                    m_loc = re.search(
+                        r"(?:\b(?:in|for|at)\s+)([A-Za-z][A-Za-z\s,.'-]{1,60}?)(?=\s*(?:[?.!\n]|,|using|via|with|and\s+(?:convert|tell|multiply|check)|$))",
+                        q,
+                        re.IGNORECASE,
+                    )
                 if m_loc:
                     loc = m_loc.group(1).strip(" ,.\"'")
                     loc = re.sub(r"^(?:the\s+)?(?:current\s+)?(?:weather|temperature|forecast)\s+(?:in|for|at)\s+", "", loc, flags=re.IGNORECASE).strip()
@@ -1140,13 +1146,24 @@ class WebAPIManager:
                         gdata = geo.get("data") if isinstance(geo.get("data"), dict) else {}
                         gresults = list(gdata.get("results") or [])
                         if not gresults and "," in loc:
-                            city_only = loc.split(",", 1)[0].strip()
+                            city_only, region_hint = [part.strip() for part in loc.split(",", 1)]
                             geo2 = self.call(
                                 "open_meteo",
                                 "https://geocoding-api.open-meteo.com/v1/search",
-                                params={"name": city_only, "count": 1, "language": "en", "format": "json"},
+                                params={"name": city_only, "count": 5, "language": "en", "format": "json"},
                             )
-                            gresults = list((geo2.get("data") or {}).get("results") or []) if isinstance(geo2.get("data"), dict) else []
+                            cand_list = list((geo2.get("data") or {}).get("results") or []) if isinstance(geo2.get("data"), dict) else []
+                            reg_low = region_hint.lower()
+                            if reg_low:
+                                gresults = [
+                                    pl for pl in cand_list
+                                    if reg_low in " ".join(
+                                        str(pl.get(k) or "").lower()
+                                        for k in ("country", "country_code", "admin1", "admin2")
+                                    )
+                                ]
+                            else:
+                                gresults = cand_list[:1]
                         if not gresults:
                             return [{
                                 "title": f"Location '{loc}' not found",
