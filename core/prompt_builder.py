@@ -33,9 +33,22 @@ def build_llm_prompt(
     lowered = " " + user_input.lower().strip() + " "
 
     has_messages = len(baxx.conversation.get_messages()) >= 2
-    needs_history = has_messages and (
-        any(marker in lowered for marker in _FOLLOWUP_MARKERS)
-        or not reference
+    is_bare_style_directive = bool(
+        re.fullmatch(
+            r"(?:please\s+)?(?:reply|respond|answer|write|speak|be|sound|keep\s+replies)\s+"
+            r"(?:only\s+)?(?:in|with|using)\s+[^?!]{3,80}[.!]?",
+            (user_input or "").strip(),
+            re.IGNORECASE,
+        )
+        and not re.search(r"\b(?:above|previous|that|this|it|question|file|calculate)\b", user_input or "", re.IGNORECASE)
+    )
+    needs_history = (
+        has_messages
+        and not is_bare_style_directive
+        and (
+            any(marker in lowered for marker in _FOLLOWUP_MARKERS)
+            or not reference
+        )
     )
 
     if reference and not memory_context and not needs_history:
@@ -248,6 +261,11 @@ def build_llm_prompt(
                     label = "User" if role == "user" else "Assistant"
                     lines.append(f"{label}: {content}")
                 parts.append("Recent conversation:\n" + "\n".join(lines))
+
+    if is_bare_style_directive:
+        parts.append(
+            "[Style Update Rule: The user only gave a style/formatting preference with no new question or task. Acknowledge cleanly and concisely in 1 sentence; do NOT replay or answer earlier messages.]"
+        )
 
     # Clarify first on ultra-short / ambiguous prompts without forcing guesses
     _norm_q = re.sub(r"[!.?,]+$", "", (user_input or "").strip().lower())

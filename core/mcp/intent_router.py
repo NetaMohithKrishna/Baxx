@@ -146,7 +146,11 @@ def match_builtin_mcp_intent(
             return False
         return True
 
-    m_eq = re.match(r"^(?:solve|find\s+roots?\s+of)\s+(.+=.+)$", q, flags=re.IGNORECASE)
+    m_eq = re.match(
+        r"^(?:solve|find\s+roots?\s+of)\s+(?:(?:the\s+)?equations?(?:\s+for\s+[A-Za-z_]\w*)?(?:\s*:)?\s+)?(.+=.+)$",
+        q,
+        flags=re.IGNORECASE,
+    )
     if m_eq and _can("math_solver", "solve_equation"):
         return ("math_solver", "solve_equation", {"equation": m_eq.group(1).strip()})
 
@@ -190,15 +194,9 @@ def match_builtin_mcp_intent(
         tbl_name, db_name = m_qall.group(1), m_qall.group(2)
         return ("sqlite_db", "query_sql", {"db_name": db_name, "sql": f'SELECT * FROM "{tbl_name}"'})
 
-    m_ct = re.match(
-        r"^create\s+(?:a\s+)?table\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z0-9_-]+(?:\.db)?)\s+with\s+(.+?)(?:\s+and\s+insert\s+(\d+)\s+(?:sample\s+)?rows?)?$",
-        q,
-        flags=re.IGNORECASE,
-    )
-    if m_ct and _can("sqlite_db", "create_table"):
-        tbl_name, db_name, cols_raw, ins_cnt_raw = m_ct.group(1), m_ct.group(2), m_ct.group(3), m_ct.group(4)
-        cols_spec: list[dict] = []
-        for part in cols_raw.split(","):
+    def _parse_sql_cols(cols_str: str) -> list[dict]:
+        cols_spec_out: list[dict] = []
+        for part in cols_str.split(","):
             tokens = part.strip().split()
             if not tokens or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", tokens[0]):
                 continue
@@ -216,29 +214,75 @@ def match_builtin_mcp_intent(
                 cons.append("NOT NULL")
             if "UNIQUE" in rest_up:
                 cons.append("UNIQUE")
-            cols_spec.append({"name": cname, "type": ctype, "constraints": cons})
+            cols_spec_out.append({"name": cname, "type": ctype, "constraints": cons})
+        return cols_spec_out
+
+    def _build_sample_rows(cols_spec: list[dict], n_rows: int) -> list[dict]:
+        n_rows = min(max(n_rows, 1), 10)
+        has_non_pk = any("PRIMARY KEY" not in c["constraints"] for c in cols_spec)
+        rows_payload: list[dict] = []
+        for idx in range(1, n_rows + 1):
+            row_obj: dict = {}
+            for col in cols_spec:
+                if col["type"] == "INTEGER" and "PRIMARY KEY" in col["constraints"] and has_non_pk:
+                    continue
+                if col["type"] == "INTEGER":
+                    row_obj[col["name"]] = idx if col["name"].lower() == "id" else (idx % 2)
+                elif col["type"] in ("REAL", "NUMERIC"):
+                    row_obj[col["name"]] = float(idx)
+                else:
+                    row_obj[col["name"]] = f"{col['name'].title()} {idx}"
+            rows_payload.append(row_obj)
+        return rows_payload
+
+    # Pattern A: SQL DDL + optional insert + optional chained select (`create table metrics(id INTEGER, name TEXT) in qa.db and insert 2 rows -> select all from metrics in qa.db`)
+    m_ct_sql = re.match(
+        r"^create\s+(?:a\s+)?table\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]+)\)\s+(?:in|of|into)\s+([A-Za-z0-9_-]+(?:\.db)?)"
+        r"(?:\s+and\s+insert\s+(\d+)\s+(?:sample\s+)?rows?)?"
+        r"(?:\s*(?:->|;|and\s+then)\s*(select|query|show|get|fetch)\s+(?:all\s+(?:rows\s+)?|\*\s+)?from\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s+(?:in|of|from)\s+([A-Za-z0-9_-]+(?:\.db)?))?)?$",
+        q,
+        flags=re.IGNORECASE,
+    )
+    if m_ct_sql and _can("sqlite_db", "create_table"):
+        tbl_name, cols_raw, db_name = m_ct_sql.group(1), m_ct_sql.group(2), m_ct_sql.group(3)
+        ins_cnt_raw = m_ct_sql.group(4)
+        sel_kw, sel_tbl, sel_db = m_ct_sql.group(5), m_ct_sql.group(6), m_ct_sql.group(7)
+        cols_spec = _parse_sql_cols(cols_raw)
         if cols_spec:
             actions: list[tuple] = [
                 ("sqlite_db", "create_table", {"db_name": db_name, "table": tbl_name, "columns": cols_spec})
             ]
             if ins_cnt_raw and _can("sqlite_db", "insert_rows"):
-                n_rows = min(max(int(ins_cnt_raw), 1), 10)
-                has_non_pk = any("PRIMARY KEY" not in c["constraints"] for c in cols_spec)
-                rows_payload: list[dict] = []
-                for idx in range(1, n_rows + 1):
-                    row_obj: dict = {}
-                    for col in cols_spec:
-                        if col["type"] == "INTEGER" and "PRIMARY KEY" in col["constraints"] and has_non_pk:
-                            continue
-                        if col["type"] == "INTEGER":
-                            row_obj[col["name"]] = idx if col["name"].lower() == "id" else (idx % 2)
-                        elif col["type"] in ("REAL", "NUMERIC"):
-                            row_obj[col["name"]] = float(idx)
-                        else:
-                            row_obj[col["name"]] = f"{col['name'].title()} {idx}"
-                    rows_payload.append(row_obj)
-                actions.append(("sqlite_db", "insert_rows", {"db_name": db_name, "table": tbl_name, "rows": rows_payload}))
+                actions.append(("sqlite_db", "insert_rows", {"db_name": db_name, "table": tbl_name, "rows": _build_sample_rows(cols_spec, int(ins_cnt_raw))}))
+            if sel_kw and _can("sqlite_db", "query_sql"):
+                target_tbl = sel_tbl or tbl_name
+                target_db = sel_db or db_name
+                actions.append(("sqlite_db", "query_sql", {"db_name": target_db, "sql": f'SELECT * FROM "{target_tbl}"'}))
             return actions if len(actions) > 1 else actions[0]
+
+    m_ct = re.match(
+        r"^create\s+(?:a\s+)?table\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([A-Za-z0-9_-]+(?:\.db)?)\s+with\s+(.+?)(?:\s+and\s+insert\s+(\d+)\s+(?:sample\s+)?rows?)?$",
+        q,
+        flags=re.IGNORECASE,
+    )
+    if m_ct and _can("sqlite_db", "create_table"):
+        tbl_name, db_name, cols_raw, ins_cnt_raw = m_ct.group(1), m_ct.group(2), m_ct.group(3), m_ct.group(4)
+        cols_spec = _parse_sql_cols(cols_raw)
+        if cols_spec:
+            actions = [
+                ("sqlite_db", "create_table", {"db_name": db_name, "table": tbl_name, "columns": cols_spec})
+            ]
+            if ins_cnt_raw and _can("sqlite_db", "insert_rows"):
+                actions.append(("sqlite_db", "insert_rows", {"db_name": db_name, "table": tbl_name, "rows": _build_sample_rows(cols_spec, int(ins_cnt_raw))}))
+            return actions if len(actions) > 1 else actions[0]
+
+    m_art = re.match(
+        r"^(?:draw|make|create|generate|render|print)\s+(?:an?\s+)?ascii(?:\s+art)?\s+(?:banner|text|art|logo|title)\s+(?:for|of|saying)\s+[\"']?([A-Za-z0-9 _.-]{1,40})[\"']?$",
+        q,
+        flags=re.IGNORECASE,
+    )
+    if m_art and _can("ascii_art", "text2art"):
+        return ("ascii_art", "text2art", {"text": m_art.group(1).strip()})
 
     m_git_sym = re.match(
         r"^(?:show\s+)?git\s+(?:summary|status|log)\s+and\s+(?:inspect\s+)?symbols\s+in\s+([A-Za-z0-9_./-]+)$",

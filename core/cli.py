@@ -39,7 +39,7 @@ KNOWN_SUBCOMMANDS = {
     "api": "Manage built-in Web APIs & Free API Directory (`list|directory|enable|disable|test|install|sync-catalog`)",
     "browser": "Manage isolated Baxx AI Browser (`status|watch|fetch|agent|clear`)",
     "eval": "Run Baxx regression eval gate (`--live` optional)",
-    "train": "Curate training dataset & manage 1.5B/GGUF LoRA (`status|collect|adapters|run`)",
+    "train": "Curate training dataset & manage 1.5B/GGUF LoRA (`status|prepare|collect|adapters|run`)",
     "install": "Install `baxx` CLI command into ~/.local/bin for global terminal use",
     "help": "Show help for CLI flags and subcommands",
 }
@@ -294,16 +294,15 @@ def _execute_single_prompt(baxx: Any, prompt_text: str, opts: dict[str, Any]) ->
 
     buf = io.StringIO()
     err_msg: str | None = None
-    orig_handle_slash = None
+    prev_disable_slash = getattr(baxx, "_disable_slash_commands", False)
     with contextlib.redirect_stdout(buf):
         try:
-            if opts["disable_slash"] and prompt_text.lstrip().startswith("/"):
-                prompt_to_send = " " + prompt_text.lstrip()
-            else:
-                prompt_to_send = prompt_text
-            baxx.handle(prompt_to_send)
+            baxx._disable_slash_commands = bool(opts.get("disable_slash"))
+            baxx.handle(prompt_text)
         except Exception as exc:
             err_msg = f"{type(exc).__name__}: {exc}"
+        finally:
+            baxx._disable_slash_commands = prev_disable_slash
     trace = getattr(baxx, "_last_turn_trace", None) or {}
     fin_trace = getattr(baxx, "_last_finished_trace", None) or {}
     tel = trace.get("telemetry") if isinstance(trace, dict) else None

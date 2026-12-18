@@ -1,6 +1,6 @@
 import re
 
-from core.facts import BAXX_CAPABILITIES_INFO, get_direct_answer, is_capabilities_query
+from core.facts import BAXX_CAPABILITIES_INFO, get_direct_answer, is_capabilities_query, is_live_status_query
 from core.intent_engine import IntentEngine
 
 
@@ -77,7 +77,7 @@ class Router:
                 "intent": "general_chat",
             }
 
-        if is_capabilities_query(text):
+        if is_capabilities_query(text) or is_live_status_query(text):
             return "respond", {
                 "text": BAXX_CAPABILITIES_INFO,
                 "intent": "factual_question",

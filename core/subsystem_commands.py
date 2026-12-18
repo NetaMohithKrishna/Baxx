@@ -1718,13 +1718,18 @@ def _cmd_api(baxx, rest: str):
             res = mgr.call(args[0], ep)
             print(" ", json.dumps(res["data"], indent=2, ensure_ascii=False)[:2500])
     elif action == "directory":
+        if args and args[0].lower() in ("search", "find") and len(args) >= 2:
+            args = args[1:]
         q = " ".join(args).strip()
         items = mgr.search_directory(query=q)
-        for it in items[:25]:
-            st = "INSTALLED" if it.get("installed") else "AVAILABLE"
-            print(f"  [{st}] {it['name']:<22} ({it['category']:<9}) {it['display_name']} — {it['base_url']}")
-        if len(items) > 25:
-            print(f"  ... showing 25 of {len(items)} matches (narrow with `/api directory <keyword>`).")
+        if not items:
+            print(f"  No directory APIs matched {q!r}." if q else "  Directory is empty.")
+        else:
+            for it in items[:25]:
+                st = "INSTALLED" if it.get("installed") else "AVAILABLE"
+                print(f"  [{st}] {it['name']:<22} ({it['category']:<9}) {it['display_name']} — {it['base_url']}")
+            if len(items) > 25:
+                print(f"  ... showing 25 of {len(items)} matches (narrow with `/api directory <keyword>`).")
     elif action == "install":
         if not args:
             print("Usage: /api install <directory_preset_name>")
@@ -1819,9 +1824,9 @@ def _cmd_browser(baxx, rest: str):
                 print(ares.get("answer") or "(done)")
             except CaptchaChallengeError as exc:
                 print(baxx._handle_captcha_challenge(exc) if hasattr(baxx, "_handle_captcha_challenge") else str(exc))
-    elif action == "watch":
-        mode = args[0].lower() if args else "status"
-        if mode == "status" or not args:
+    elif action in ("watch", "auto", "visible", "headless"):
+        mode = action if action in ("auto", "visible", "headless") else (args[0].lower() if args else "status")
+        if mode == "status":
             st = bm.status()
             print(f"  watch_mode={st.get('watch_mode')} | effective_headless={st.get('effective_headless')} ({st.get('visibility_reason')})")
         else:
@@ -1947,7 +1952,7 @@ def _cmd_train(baxx, rest: str):
     act = toks[0].lower() if toks else "status"
     arg = " ".join(toks[1:]).strip() if len(toks) > 1 else ""
     print()
-    if act == "collect":
+    if act in ("collect", "prepare", "export"):
         from core.agents.lessons import DEFAULT_LESSONS_PATH
         lessons_p = getattr(getattr(baxx, "account_paths", None), "root", None)
         man = curator.collect_and_export(
@@ -1957,6 +1962,8 @@ def _cmd_train(baxx, rest: str):
         )
         print(f"  Curated {man['total_examples']} unique example(s): train={man['train_count']}, val={man['val_count']}")
         print(f"  7B Colab script: {man['colab_7b_script']}")
+        if man.get("total_examples", 0) == 0:
+            print("  Warning: 0 training examples exported (give 👍/Teach feedback or record lessons first).")
     elif act == "run":
         man = curator.load_manifest()
         res = lora_mgr.run_local_1_5b_qlora(
@@ -1988,6 +1995,14 @@ def _cmd_train(baxx, rest: str):
         print("  Readiness:", rd)
         print("  Dataset manifest:", man)
         print("  Active adapter:", lora_mgr.get_active_adapter() or "(none)")
+        if man.get("total_examples", 0) == 0 and adp is not None:
+            try:
+                fstats = adp.feedback.stats()
+                pending_pairs = int(fstats.get("training_pairs") or 0)
+                if pending_pairs > 0:
+                    print(f"  Note: {pending_pairs} training pair(s) ready in {fstats.get('dataset_file')}; run `/train prepare` to export train.jsonl / val.jsonl.")
+            except Exception:
+                pass
     print()
 
 

@@ -117,6 +117,19 @@ class PersonaManager:
             return
         tone = str(raw.get("tone") or "warm").lower()
         expr = str(raw.get("expressiveness") or "high").lower()
+        raw_prefs = [
+            str(x)[:140] for x in (raw.get("learned_preferences") or [])[:20] if str(x).strip()
+        ]
+        # Consolidate legacy emoji preference notes with the explicit use_emojis flag
+        dedup_prefs: list[str] = []
+        seen_p: set[str] = set()
+        for p in raw_prefs:
+            pl = p.lower().strip()
+            if "avoid emojis" in pl or "no emojis" in pl:
+                continue
+            if pl not in seen_p:
+                seen_p.add(pl)
+                dedup_prefs.append(p)
         self.state = PersonaState(
             user_name=str(raw.get("user_name") or "")[:60],
             location=str(raw.get("location") or "")[:80],
@@ -125,9 +138,7 @@ class PersonaManager:
             mood=str(raw.get("mood") or "warm")[:32],
             use_emojis=bool(raw.get("use_emojis", True)),
             use_ascii_art=bool(raw.get("use_ascii_art", True)),
-            learned_preferences=[
-                str(x)[:140] for x in (raw.get("learned_preferences") or [])[:20] if str(x).strip()
-            ],
+            learned_preferences=dedup_prefs,
             feedback_count=int(raw.get("feedback_count") or 0),
         )
 
@@ -320,13 +331,20 @@ class PersonaManager:
             self.state.use_emojis = False
             if self.state.expressiveness == "high":
                 self.state.expressiveness = "medium"
-            self._add_preference("Avoid emojis in replies")
+            self.state.learned_preferences = [
+                p for p in self.state.learned_preferences
+                if "avoid emojis" not in p.lower() and "no emojis" not in p.lower()
+            ]
             learned.append("emojis=off")
             changed = True
         elif re.search(r"\b(?:use|express.*with|feel free to use)\s+(?:emojis?|ascii\s*art|kaomoji)\b", low):
             self.state.use_emojis = True
             self.state.use_ascii_art = True
             self.state.expressiveness = "high"
+            self.state.learned_preferences = [
+                p for p in self.state.learned_preferences
+                if "avoid emojis" not in p.lower() and "no emojis" not in p.lower()
+            ]
             learned.append("expressiveness=high")
             changed = True
 

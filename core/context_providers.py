@@ -102,7 +102,12 @@ def clean_search_query(text: str) -> str:
         raw,
         flags=re.IGNORECASE,
     )
-    if m_engine_quote and not re.search(r"\b(?:arxiv|github|open[- ]?meteo)\b", raw[:m_engine_quote.start() + 30], re.IGNORECASE):
+    if (
+        m_engine_quote
+        and not re.search(r"\b(?:arxiv|github|open[- ]?meteo)\b", raw, re.IGNORECASE)
+        and '"' not in raw[m_engine_quote.end():]
+        and "”" not in raw[m_engine_quote.end():]
+    ):
         return m_engine_quote.group(1).strip()
 
     # Trim trailing formatting/output/audit sentences so search engines receive clean keywords.
@@ -145,7 +150,7 @@ def clean_search_query(text: str) -> str:
     ).strip()
     cleaned = re.sub(r"^(?:for|about|on)\s+", "", cleaned, flags=re.IGNORECASE).strip()
     cleaned = re.sub(
-        r"\s+and\s+(?:give|show|list|summarize|output|report|cite|include)\s+(?:me\s+)?(?:the\s+)?(?:\d+|top\s+\d+|key|only|a\s+brief|verified).*$",
+        r"\s+and\s+(?:give|show|list|summarize|output|report|cite|include)\s+(?:me\s+)?(?:the\s+|each\s+|its\s+|their\s+)?(?:\d+|top\s+\d+|key|only|a\s+brief|verified|primary)?.*$",
         "",
         cleaned,
         flags=re.IGNORECASE,
@@ -173,9 +178,11 @@ def clean_search_query(text: str) -> str:
         "",
         cleaned,
         flags=re.IGNORECASE,
-    ).strip().strip("\"'“”").rstrip("?.!").strip()
-    cleaned = candidate if candidate else cleaned.strip("\"'“”").rstrip("?.!").strip()
-    return cleaned if cleaned else raw
+    ).strip().rstrip("?.!").strip()
+    base_clean = candidate if candidate else cleaned.rstrip("?.!").strip()
+    if len(base_clean) >= 2 and base_clean[0] in "\"'“‘" and base_clean[-1] in "\"'”’" and base_clean.count(base_clean[0]) <= 2:
+        base_clean = base_clean[1:-1].strip()
+    return base_clean if base_clean else raw
 
 
 def extract_verified_math_facts(text: str) -> str:
@@ -204,14 +211,23 @@ def extract_verified_math_facts(text: str) -> str:
             return
         py_expr = disp.replace("^", "**")
         try:
-            val = format_result(calculate(py_expr))
+            raw_val = calculate(py_expr)
+            val = format_result(raw_val)
         except CalculatorError as exc:
             if "Division by zero" in str(exc):
                 seen_exprs.add(disp)
                 results.append(f"{disp} -> Error: Division by zero")
             return
         seen_exprs.add(disp)
-        results.append(f"{disp} = {val}")
+        if (
+            isinstance(raw_val, float)
+            and not raw_val.is_integer()
+            and repr(raw_val) != val
+            and len(repr(raw_val)) <= 24
+        ):
+            results.append(f"{disp} = {val} (IEEE-754 float: {repr(raw_val)})")
+        else:
+            results.append(f"{disp} = {val}")
 
     for m in expr_re.finditer(raw):
         full = m.group(0).strip()

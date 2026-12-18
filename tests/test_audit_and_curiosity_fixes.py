@@ -1848,6 +1848,171 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
         self.assertEqual(turl2, "https://slow-dns-test.trycloudflare.com")
         self.assertIn("DNS still propagating", terr2 or "")
 
+    def test_qa_trace_fixes_and_cli_parity(self):
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.base import AgentResult
+        from core.agents.intake import _record_coding_trace_output
+        from core.agents.todo import TodoItem, TodoKind, TodoStatus
+        from core.cli import _parse_cli_args, run_cli
+        from core.context_providers import clean_search_query, extract_verified_math_facts
+        from core.mcp.intent_router import match_builtin_mcp_intent
+        from core.mcp.manager import MCPServerConfig, MCPToolSpec
+        from core.nlu.canonicalizer import Canonicalizer
+        from core.persona import PersonaManager
+        from core.prompt_builder import build_llm_prompt
+        from core.router import Router
+        from core.turn_handler import _clean_plain_math_latex
+        from core.ui.server import BaxxUIApp
+        from tools.mcp_servers.math_solver_mcp import tool_solve_equation
+
+        # 1. MCP intent router normalizes equation prefix, SQLite DDL->select chain, and ascii_art banner
+        fake_mgr = mock.MagicMock()
+        fake_mgr._is_server_in_cycle.return_value = True
+        fake_mgr.resolve_tool.side_effect = lambda name: MCPToolSpec(server_name=name.split(":")[0], name=name.split(":")[1], description="t")
+        self.assertEqual(
+            match_builtin_mcp_intent("solve equation x^2 - 5*x + 6 = 0", fake_mgr, None, None, None),
+            ("math_solver", "solve_equation", {"equation": "x^2 - 5*x + 6 = 0"}),
+        )
+        eq_sol = tool_solve_equation({"equation": "equation x^2 - 5*x + 6 = 0"})
+        self.assertEqual(eq_sol["variables"], ["x"])
+        self.assertEqual([s["x"]["value"]["text"] for s in eq_sol["solutions"]], ["2", "3"])
+
+        sql_steps = match_builtin_mcp_intent(
+            "create table metrics(id INTEGER, name TEXT) in qa.db and insert 2 rows -> select all from metrics in qa.db",
+            fake_mgr, None, None, None,
+        )
+        self.assertIsInstance(sql_steps, list)
+        self.assertEqual([s[1] for s in sql_steps], ["create_table", "insert_rows", "query_sql"])
+
+        self.assertEqual(
+            match_builtin_mcp_intent("draw ascii banner for BAXX", fake_mgr, None, None, None),
+            ("ascii_art", "text2art", {"text": "BAXX"}),
+        )
+
+        # 2. Multi-repo GitHub query preserved, 0.1+0.2 IEEE-754 float included, LaTeX cleaned
+        self.assertEqual(
+            clean_search_query(
+                'Look up "anthropics/claude-code" and "modelcontextprotocol/servers" on GitHub and list each primary language and purpose.'
+            ),
+            '"anthropics/claude-code" and "modelcontextprotocol/servers" on GitHub',
+        )
+        math_str = extract_verified_math_facts("Evaluate 0.1 + 0.2")
+        self.assertIn("0.30000000000000004", math_str)
+        self.assertEqual(
+            _clean_plain_math_latex(r"Result: \[\frac{1900}{16} = 118.75\] and \(2 \times 3\)"),
+            "Result: (1900) / (16) = 118.75 and 2 × 3",
+        )
+
+        # 3. NLU 'baxx status' routes cleanly to respond (never greeting), bare style directives skip old history
+        rt_name, rt_data = Router().route("baxx status")
+        self.assertEqual(rt_name, "respond")
+        self.assertEqual(rt_data["intent"], "factual_question")
+        bir_st = Canonicalizer().parse("baxx status")
+        self.assertEqual(bir_st.route, "respond")
+
+        # 4. PersonaManager deduplicates emoji preference vs use_emojis flag
+        with tempfile.TemporaryDirectory() as td:
+            pfile = Path(td) / "persona.json"
+            pfile.write_text(json.dumps({"use_emojis": False, "learned_preferences": ["Avoid emojis in replies", "Focus areas: Python"]}), encoding="utf-8")
+            pm = PersonaManager(path=pfile)
+            self.assertEqual(pm.state.learned_preferences, ["Focus areas: Python"])
+            pm.learn_from_message("no emojis please")
+            self.assertEqual(pm.state.learned_preferences, ["Focus areas: Python"])
+
+            # 5. Isolated Baxx: /api directory search, /browser visible, /train prepare, forget confirm remaining, --disable-slash-commands, CLI parity
+            ws = Path(td)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_MEMORY_FILE": str(ws / "memory.json"),
+                "BAXX_PERSONA_FILE": str(ws / "persona2.json"),
+                "BAXX_REPORTS_FILE": str(ws / "reports.jsonl"),
+                "BAXX_CHATS_DIR": str(ws / "chats"),
+                "BAXX_SECRET_VAULT_FILE": str(ws / "secrets.vault.enc"),
+                "BAXX_WEB_APIS_FILE": str(ws / "web_apis.json"),
+                "BAXX_BROWSER_PROFILE_DIR": str(ws / "browser_profile"),
+                "BAXX_RAG_DB": str(ws / "rag" / "baxx_rag.db"),
+                "BAXX_OBSIDIAN_VAULT": str(ws / "vault"),
+                "BAXX_INTEGRATION_REGISTRY": str(ws / "integrations" / "registry.json"),
+                "BAXX_INTEGRATION_CAPABILITIES": str(ws / "integrations" / "capabilities.json"),
+                "BAXX_ACTIVATION_RECORDS": str(ws / "activation" / "records.json"),
+                "BAXX_PERMISSIONS_FILE": str(ws / "permissions.json"),
+                "BAXX_AUDIT_FILE": str(ws / "audit.jsonl"),
+                "BAXX_MCP_SERVERS_FILE": str(ws / "mcp" / "servers.json"),
+                "BAXX_TRACES_DIR": str(ws / "traces"),
+                "BAXX_ADAPTIVE_DIR": str(ws / "adaptive"),
+            }
+            with mock.patch.dict(os.environ, env):
+                from baxx import Baxx
+
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    # Bare style directive skips unrelated chat history
+                    b.conversation.add_user("Earlier question")
+                    b.conversation.add_assistant("Earlier reply")
+                    built_p = build_llm_prompt(b, "Reply in crisp plain text with no emojis.")
+                    self.assertFalse(b._current_trace["context_breakdown"]["history_included"] if isinstance(b._current_trace, dict) else False)
+                    self.assertNotIn("Earlier question", built_p)
+
+                    # Memory delete with 'Confirm remaining keys' outputs remaining entries
+                    buf_mem = io.StringIO()
+                    with contextlib.redirect_stdout(buf_mem):
+                        b.handle('Save to persistent memory: my preferred language is Python, my project is "PulseCheck".')
+                        b.handle('Forget "PulseCheck" from persistent memory. Confirm remaining keys.')
+                    self.assertIn("Forgotten.", buf_mem.getvalue())
+                    self.assertIn("Python", buf_mem.getvalue())
+
+                    # /api directory search weather & /browser visible & /train prepare
+                    buf_cmd = io.StringIO()
+                    with contextlib.redirect_stdout(buf_cmd):
+                        b.handle("/api directory search weather")
+                        b.handle("/api directory zzz_no_such_api_999")
+                        b.handle("/browser visible")
+                        b.handle("/feedback up concise answer")
+                        b.handle("/train prepare")
+                    cmd_out = buf_cmd.getvalue()
+                    self.assertIn("noaa_nws", cmd_out)
+                    self.assertIn("No directory APIs matched 'zzz_no_such_api_999'", cmd_out)
+                    self.assertIn("'watch_mode': 'visible'", cmd_out)
+                    self.assertIn("Curated 1 unique example(s)", cmd_out)
+
+                    # Coding trace output helper & approval trace metadata init
+                    _record_coding_trace_output(b, "Result: SUCCESS")
+                    app = BaxxUIApp(baxx=b)
+                    self.assertEqual(app._pending_approval_traces, {})
+
+                    # CLI --disable-slash-commands prevents slash dispatch and unknown bare arg raises SystemExit(2)
+                    opts, rest = _parse_cli_args(["--disable-slash-commands", "-p", "/status"])
+                    self.assertTrue(opts["disable_slash"])
+                    self.assertEqual(rest, [])
+                    with self.assertRaises(SystemExit) as cm:
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            run_cli(["fdsfas"], Baxx)
+                    self.assertEqual(cm.exception.code, 2)
+                finally:
+                    b.shutdown()
+
+            # 6. AgentExecutor finds importing test_main.py and flags untouched edge-case TEST tasks
+            proj = ws / "proj"
+            proj.mkdir()
+            (proj / "stats_cli.py").write_text("def print_statistics(d):\n    return len(d)\n", encoding="utf-8")
+            (proj / "test_main.py").write_text("from stats_cli import print_statistics\ndef test_ok():\n    assert print_statistics([1]) == 1\n", encoding="utf-8")
+            from core.agents.direct_backend import DirectCodeBackend
+            from core.agents.test_runner import TestResult
+
+            fake_aider = mock.MagicMock(spec=DirectCodeBackend)
+            fake_aider.run.return_value = AgentResult(ok=True, agent="direct", task="ok", output="ok")
+            ex = AgentExecutor(workspace=proj, aider=fake_aider, interactive=False, max_aider_retries=0)
+            with mock.patch.object(ex.tester, "run", return_value=TestResult(passed=True, command="pytest", output="1 passed", returncode=0)) as m_test:
+                res_t = ex._run_tests_for_targets(["stats_cli.py"], TodoKind.CODE)
+                self.assertTrue(res_t.passed)
+                self.assertIn("test_main.py", m_test.call_args.kwargs.get("command", ""))
+
+            edge_item = TodoItem(id=2, description="Modify tests to handle empty and non-numeric edge cases in test_main.py", kind=TodoKind.TEST, files=["test_main.py"])
+            ex._execute_coding(edge_item)
+            self.assertEqual(edge_item.status, TodoStatus.NEEDS_USER)
+
 
 if __name__ == "__main__":
     unittest.main()

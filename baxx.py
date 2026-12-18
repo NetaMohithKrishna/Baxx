@@ -933,8 +933,8 @@ class Baxx:
     def _remember(self, text):
         return remember_entry(self, text)
 
-    def _forget(self, query):
-        return forget_entry(self, query)
+    def _forget(self, query, user_input=""):
+        return forget_entry(self, query, user_input=user_input)
 
     # ==================================================
     # SHOW MEMORY

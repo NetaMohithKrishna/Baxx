@@ -181,7 +181,7 @@ def _format_active_memory_list(baxx: Any, *, as_table: bool = False) -> str:
 def _wants_memory_list_after_write(text: str) -> bool:
     return bool(
         re.search(
-            r"\b(?:then\s+)?(?:list|show)\s+(?:all\s+)?(?:(?:currently|active|remaining)\s+)?(?:stored\s+)?(?:memor(?:y|ies)|keys?(?:\s+and\s+values?)?|entries|facts|items)\b",
+            r"\b(?:then\s+)?(?:list|show|confirm)\s+(?:all\s+|the\s+)?(?:(?:currently|active|remaining)\s+)?(?:stored\s+)?(?:memor(?:y|ies)|keys?(?:\s+and\s+values?)?|entries|facts|items)\b",
             text or "",
             re.IGNORECASE,
         )
@@ -233,7 +233,7 @@ def remember_entry(baxx: Any, text: str) -> str:
     return result
 
 
-def forget_entry(baxx: Any, query: str) -> str:
+def forget_entry(baxx: Any, query: str, user_input: str = "") -> str:
     """Delete matching memory entries and print the CLI response."""
     query = query.strip()
     if not query:
@@ -247,6 +247,9 @@ def forget_entry(baxx: Any, query: str) -> str:
         result = "Forgotten."
     else:
         result = "No matching memory found."
+    if user_input and _wants_memory_list_after_write(user_input):
+        wants_table = bool(re.search(r"\btable\b", user_input, re.IGNORECASE))
+        result = f"{result}\n{_format_active_memory_list(baxx, as_table=wants_table)}"
     print(f"Baxx: {result}")
     return result
 
@@ -328,6 +331,9 @@ class _CommandTee:
 
 
 def _handle_builtin_slash_command(baxx: Any, user_input: str, request: Any) -> bool:
+    if getattr(baxx, "_disable_slash_commands", False):
+        return False
+
     import contextlib
     import io
     import sys
@@ -875,6 +881,32 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
     baxx._record_turn(user_input, result)
 
 
+def _clean_plain_math_latex(text: str) -> str:
+    """Convert LaTeX wrappers (\\frac, \\[, \\(, \\times, \\div) into readable plain math outside code fences."""
+    raw = str(text or "")
+    if "\\" not in raw:
+        return raw
+    segments = re.split(r"(```[\s\S]*?```)", raw)
+    cleaned_parts: list[str] = []
+    for idx, seg in enumerate(segments):
+        if idx % 2 == 1:
+            cleaned_parts.append(seg)
+            continue
+        s = seg
+        # Replace simple \frac{num}{den} iteratively (up to 4 passes for simple nesting)
+        for _ in range(4):
+            nxt = re.sub(r"\\frac\{([^{}]+)\}\{([^{}]+)\}", r"(\1) / (\2)", s)
+            if nxt == s:
+                break
+            s = nxt
+        s = s.replace(r"\times", "×").replace(r"\div", "÷").replace(r"\cdot", "·").replace(r"\approx", "≈").replace(r"\pm", "±")
+        s = re.sub(r"\\(?:left|right)([()\[\]|])", r"\1", s)
+        s = re.sub(r"\\\[|\\\]|\\\(|\\\)", "", s)
+        s = re.sub(r"\n{3,}", "\n\n", s)
+        cleaned_parts.append(s)
+    return "".join(cleaned_parts)
+
+
 def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | None) -> None:
     prov_ok, prov_out = baxx._try_answer_provenance_followup(user_input)
     if prov_ok:
@@ -926,6 +958,18 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
     if auto_ok:
         request.route = auto_route
         result = auto_res
+
+    if (
+        request.route in ("calculation", "math")
+        or (
+            re.search(r"\\(?:frac|times|div|\[|\()", str(result or ""))
+            and (
+                re.search(r"\b(?:no\s+latex|plain\s+math|without\s+latex|plain\s+symbols?|calculator)\b", user_input or "", re.IGNORECASE)
+                or re.search(r"\b(?:calculate|compute|evaluate)\b", user_input or "", re.IGNORECASE)
+            )
+        )
+    ):
+        result = _clean_plain_math_latex(result)
 
     adp = getattr(baxx, "adaptive", None)
     baxx._pending_curiosity_popup = None
@@ -1135,8 +1179,8 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             return
 
         if route == "respond":
-            from core.facts import build_live_capabilities_summary, is_capabilities_query
-            if is_capabilities_query(user_input):
+            from core.facts import build_live_capabilities_summary, is_capabilities_query, is_live_status_query
+            if is_capabilities_query(user_input) or is_live_status_query(user_input):
                 result = build_live_capabilities_summary(baxx, compact=False)
             elif data.get("text"):
                 result = data["text"]
@@ -1199,7 +1243,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                 previous_intent,
                 baxx.last_memory_write,
             )
-            result = baxx._forget(query)
+            result = baxx._forget(query, user_input=user_input)
             baxx._record_turn(user_input, result)
             return
 

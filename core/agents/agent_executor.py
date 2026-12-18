@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shlex
 import sys
 import threading
@@ -1158,6 +1159,13 @@ class AgentExecutor:
                 aider_files = src_code_files
                 read_files = attached_tests
             low_desc = (item.description or "").lower()
+            defensive_hint = ""
+            if any(k in low_desc for k in ("empty", "non-numeric", "non numeric", "invalid", "missing", "keyerror", "zero")):
+                defensive_hint = (
+                    "\n- Explicitly guard empty inputs (`if not ...:`) so `len == 0` never raises ZeroDivisionError."
+                    "\n- Safely parse numeric strings using `try/except (ValueError, TypeError)` instead of unguarded `int()`/`float()`."
+                    "\n- You MUST modify the target code to implement these guards rather than leaving existing unguarded code unchanged."
+                )
             if item.kind == TodoKind.CODE and "pygame" not in low_desc and "flask" not in low_desc and "fastapi" not in low_desc:
                 aider_task = (
                     f"{item.description}\n\n"
@@ -1165,8 +1173,9 @@ class AgentExecutor:
                     "- Use Python standard library only (no uninstalled third-party packages).\n"
                     "- Keep functions pure and accept inputs explicitly as parameters rather than relying on global state.\n"
                     "- Guard CLI entrypoints under `if __name__ == '__main__':` so unit tests can import cleanly."
+                    f"{defensive_hint}"
                 )
-            elif item.kind == TodoKind.FIX:
+            elif item.kind == TodoKind.FIX or defensive_hint:
                 pre_test = self._run_tests_for_targets(target_files, item.kind) if target_files else self._run_tests()
                 pre_output = (pre_test.output or "").strip()
                 if pre_output and not pre_test.passed:
@@ -1174,11 +1183,13 @@ class AgentExecutor:
                         f"{item.description}\n\n"
                         f"Current test failure:\n"
                         f"{pre_output[-1500:]}"
+                        f"{defensive_hint}"
                     )
-                elif attached_tests:
+                elif attached_tests or defensive_hint:
                     aider_task = (
                         f"{item.description}\n\n"
                         "Preserve all existing function contracts and expected outputs verified in the REFERENCE test file(s)."
+                        f"{defensive_hint}"
                     )
         elif item.kind == TodoKind.TEST and has_py:
             test_only = [
@@ -1208,6 +1219,7 @@ class AgentExecutor:
                 "- Use exact stdlib imports: `import unittest`, `from io import StringIO`, `from unittest.mock import patch`, `import contextlib` (NEVER import `StringIO` from `unittest.mock`).\n"
                 "- Every test method MUST start with `def test_` inside a `unittest.TestCase` subclass (or top-level `def test_*`) so pytest collects tests (never return 0 collected items).\n"
                 "- Prefer testing the pure calculation/helper functions directly (`assertEqual`, `assertAlmostEqual`, `assertRaises`); only test `main()` if needed, matching its exact `sys.argv` / `argparse` / `print` output from REFERENCE.\n"
+                "- NEVER assign `.side_effect` onto real `io.StringIO` instances or built-in methods (StringIO has no `side_effect`); use `with contextlib.redirect_stdout(StringIO()) as buf:` or pass `unittest.mock.MagicMock()`.\n"
                 "- Never write tests for interactive `while True` loops or invent `sys.stdin` behavior unless REFERENCE reads `input()`/`sys.stdin`.\n"
                 "- To capture `print()` output, use `with contextlib.redirect_stdout(StringIO()) as buf:` and keep each test concise (2-3 assertions)."
             )
@@ -1225,6 +1237,24 @@ class AgentExecutor:
         lessons_block = self._lessons_block_for_item(item, target_files)
         if lessons_block:
             aider_task = f"{aider_task}\n\n{lessons_block}"
+
+        def _snapshot_files(rels: list[str]) -> dict[str, str]:
+            snaps: dict[str, str] = {}
+            for r in rels:
+                p = self.workspace / r
+                if p.is_file():
+                    try:
+                        snaps[r] = p.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        pass
+            return snaps
+
+        pre_edit_snaps = _snapshot_files(aider_files or target_files)
+        expects_edge_test_change = (
+            item.kind == TodoKind.TEST
+            and bool(pre_edit_snaps)
+            and any(k in (item.description or "").lower() for k in ("edge case", "empty", "non-numeric", "add test", "modify test"))
+        )
 
         # Initial attempt (serialize writes per file so parallel workers never touch same file)
         run_kwargs = {"read_files": read_files} if isinstance(aider, DirectCodeBackend) and read_files else {}
@@ -1247,11 +1277,16 @@ class AgentExecutor:
             )
 
             if result.ok:
-                test = self._run_tests_for_targets(target_files, item.kind)
-                if self._is_pass(test, item.kind):
-                    item.done(test.output)
-                    return
-                last_error = test.output or "tests failed"
+                post_snaps = _snapshot_files(aider_files or target_files)
+                unchanged_edge = expects_edge_test_change and pre_edit_snaps == post_snaps
+                if unchanged_edge:
+                    last_error = "Target test file was not updated with requested edge-case assertions."
+                else:
+                    test = self._run_tests_for_targets(target_files, item.kind)
+                    if self._is_pass(test, item.kind):
+                        item.done(test.output)
+                        return
+                    last_error = test.output or "tests failed"
             else:
                 last_error = result.error or result.output or "aider failed"
         finally:
@@ -1336,13 +1371,25 @@ class AgentExecutor:
             return name.startswith("test_") or name.endswith("_test.py")
 
         matched_tests: list[str] = []
+        excluded = getattr(self, "_excluded_plan_files", set())
         for f in target_files:
             if _is_test_name(f) and (self.workspace / f).is_file() and f not in matched_tests:
                 matched_tests.append(f)
             elif f.endswith(".py") and not _is_test_name(f):
                 cand_test = f"test_{Path(f).name}"
-                if (self.workspace / cand_test).is_file() and cand_test not in matched_tests:
+                if (self.workspace / cand_test).is_file() and cand_test not in matched_tests and cand_test.lower() not in excluded:
                     matched_tests.append(cand_test)
+                mod_stem = Path(f).stem
+                if mod_stem:
+                    for tf in sorted(self.workspace.glob("test_*.py")):
+                        if tf.name in matched_tests or tf.name.lower() in excluded:
+                            continue
+                        try:
+                            txt = tf.read_text(encoding="utf-8", errors="replace")
+                        except OSError:
+                            continue
+                        if re.search(rf"\b{re.escape(mod_stem)}\b", txt):
+                            matched_tests.append(tf.name)
 
         if matched_tests:
             quoted = " ".join(shlex.quote(t) for t in matched_tests)

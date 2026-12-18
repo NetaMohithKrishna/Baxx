@@ -202,6 +202,7 @@ class BaxxUIApp:
         self._sessions_lock = threading.Lock()
         self._event_cond = threading.Condition()
         self._event_seq = 0
+        self._pending_approval_traces: dict[str, str] = {}
 
     def issue_remote_session(self, user_agent: str = "") -> str:
         sid = secrets.token_urlsafe(24)
@@ -1187,10 +1188,18 @@ def make_handler(app: BaxxUIApp):
             if isinstance(fin_turn, dict):
                 try:
                     target_chat = saved_chat or app.chats.get_active_chat()
-                    fin_turn["chat_id"] = str(target_chat.get("id") or fin_turn.get("chat_id") or "")
+                    chat_id_key = str(target_chat.get("id") or fin_turn.get("chat_id") or "")
+                    fin_turn["chat_id"] = chat_id_key
                     fin_turn["chat_title"] = str(target_chat.get("title") or fin_turn.get("chat_title") or "New Chat")
+                    if pending_approval is not None:
+                        fin_turn["approval_stage"] = "awaiting_approval"
+                    elif approved_once and chat_id_key in app._pending_approval_traces:
+                        fin_turn["parent_trace_id"] = app._pending_approval_traces.pop(chat_id_key)
+                        fin_turn["approval_stage"] = "approved_execution"
                     saved_doc = app.trace_store.save_turn(fin_turn)
                     saved_trace_id = saved_doc.get("trace_id")
+                    if pending_approval is not None and saved_trace_id and chat_id_key:
+                        app._pending_approval_traces[chat_id_key] = str(saved_trace_id)
                     app.trace_bus.notify_saved(saved_trace_id)
                 except Exception:
                     saved_trace_id = None

@@ -92,8 +92,19 @@ def _parse_sympy_expr(raw: str) -> sp.Basic:
     return parse_expr(text, local_dict=local_dict, transformations=_TRANSFORMS, evaluate=True)
 
 
+def _strip_nl_equation_prefix(raw: str) -> str:
+    txt = str(raw or "").strip()
+    txt = re.sub(
+        r"^(?:please\s+)?(?:(?:solve|find\s+roots?\s+of)\s+)?(?:(?:the\s+)?equations?(?:\s+for\s+[A-Za-z_]\w*)?(?:\s*:)?\s+)",
+        "",
+        txt,
+        flags=re.IGNORECASE,
+    ).strip()
+    return txt
+
+
 def _parse_equation_or_expr(raw: str) -> Any:
-    text = _validate_text_expr(raw)
+    text = _validate_text_expr(_strip_nl_equation_prefix(raw))
     if "=" in text and not any(op in text for op in ("<=", ">=", "==")):
         parts = text.split("=")
         if len(parts) != 2:

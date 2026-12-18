@@ -114,6 +114,12 @@ def looks_like_coding_task(text: str) -> bool:
     return True
 
 
+def _record_coding_trace_output(baxx: Any, out_text: str) -> None:
+    if isinstance(getattr(baxx, "_current_trace", None), dict):
+        baxx._current_trace["route"] = baxx._current_trace.get("route") or "coding_agent"
+        baxx._current_trace["output"] = str(out_text or "")
+
+
 def handle_coding_task(baxx: Any, user_input: str) -> None:
     """Run decomposer -> executor for a coding task.
 
@@ -140,7 +146,9 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
     if gate is not None:
         allowed, reason = gate.check("coding_agent", detail=user_input[:80])
         if not allowed and getattr(gate, "mode", "enforce") == "enforce":
-            print(f"Baxx: Execution blocked: coding_agent ({reason})")
+            msg = f"Execution blocked: coding_agent ({reason})"
+            _record_coding_trace_output(baxx, msg)
+            print(f"Baxx: {msg}")
             return
 
     workspace = os.environ.get("BAXX_AGENT_WORKSPACE")
@@ -153,7 +161,9 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
     ws_resolved = Path(workspace).expanduser().resolve()
     home_resolved = Path.home().resolve()
     if ws_resolved in (Path("/"), home_resolved) or str(ws_resolved).startswith(("/etc", "/root", "/usr", "/bin")):
-        print(f"Baxx: Execution blocked: unsafe coding workspace {ws_resolved}")
+        msg = f"Execution blocked: unsafe coding workspace {ws_resolved}"
+        _record_coding_trace_output(baxx, msg)
+        print(f"Baxx: {msg}")
         return
 
     print(f"\n[agent] workspace: {workspace}")
@@ -173,7 +183,9 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
             report_manager=getattr(baxx, "report_manager", None),
         ).decompose(user_input)
     except Exception as exc:
-        print(f"[agent] decomposer failed: {exc}")
+        msg = f"[agent] decomposer failed: {exc}"
+        _record_coding_trace_output(baxx, msg)
+        print(msg)
         return
 
     print(f"[agent] plan: {len(todo.items)} item(s)")
@@ -211,7 +223,9 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
         )
         result = ex.run(todo)
     except Exception as exc:
-        print(f"[agent] executor failed: {exc}")
+        msg = f"[agent] executor failed: {exc}"
+        _record_coding_trace_output(baxx, msg)
+        print(msg)
         return
     finally:
         if callable(getattr(baxx.runtime, "is_using_worker_model", None)) and baxx.runtime.is_using_worker_model():
@@ -235,4 +249,6 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
         pass
     print()
     prefix = f"{mobile_notice}\n\n" if mobile_notice else ""
-    print(f"Baxx:\n{prefix}{result.format_human()}")
+    final_out = f"{prefix}{result.format_human()}"
+    _record_coding_trace_output(baxx, final_out)
+    print(f"Baxx:\n{final_out}")

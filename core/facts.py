@@ -251,6 +251,19 @@ def is_capabilities_query(text: str) -> bool:
     return any(_re.search(pat, lower) for pat in direct_patterns)
 
 
+def is_live_status_query(text: str) -> bool:
+    """Return True when the user asks for live Baxx runtime/health status in plain text."""
+    import re as _re
+
+    lower = " ".join((text or "").lower().strip().rstrip("?!.").split())
+    return bool(
+        _re.fullmatch(
+            r"(?:(?:show|check|get|what(?:'s|\s+is))\s+(?:the\s+|your\s+)?)?(?:baxx\s+status|system\s+status|your\s+status|runtime\s+status)",
+            lower,
+        )
+    )
+
+
 def get_reference(text: str) -> str:
     lowered = text.lower()
     matches = []
@@ -274,7 +287,7 @@ def get_direct_answer(text: str):
         text.lower().strip().rstrip("?!.").split()
     )
 
-    if is_capabilities_query(text):
+    if is_capabilities_query(text) or is_live_status_query(text):
         return BAXX_CAPABILITIES_INFO
 
     # Explicit overrides for misspellings / idiosyncratic phrasings

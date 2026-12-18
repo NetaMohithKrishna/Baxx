@@ -509,7 +509,7 @@ class CapabilityDispatcher:
                 previous_intent,
                 self.baxx.last_memory_write,
             )
-            return self.baxx._forget(query)
+            return self.baxx._forget(query, user_input=user_input)
 
         if capability in ("obsidian_read", "obsidian_write", "obsidian_list"):
             from tools.obsidian import ObsidianVault
