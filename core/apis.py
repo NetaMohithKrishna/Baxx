@@ -1204,11 +1204,24 @@ class WebAPIManager:
                                 temp_str = f"{temp_str} ({temp_f}°F)"
                             except Exception:
                                 pass
+                        local_time_raw = cur.get("time")
+                        local_time_human = str(local_time_raw or "")
+                        try:
+                            from datetime import datetime as _dt
+                            from zoneinfo import ZoneInfo as _ZI
+                            if local_time_raw:
+                                parsed_lt = _dt.fromisoformat(str(local_time_raw))
+                                local_time_human = f"{parsed_lt.strftime('%A, %d %B %Y, %I:%M %p')} ({local_time_raw})"
+                            elif fdata.get("timezone"):
+                                parsed_lt = _dt.now(_ZI(str(fdata.get("timezone"))))
+                                local_time_human = parsed_lt.strftime("%A, %d %B %Y, %I:%M %p %Z")
+                        except Exception:
+                            pass
                         out.append({
                             "title": f"Live Weather for {pname} (Open-Meteo)",
                             "href": f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,wind_speed_10m,precipitation&timezone=auto",
                             "body": (
-                                f"Location: {pname} (lat={lat}, lon={lon}, timezone={fdata.get('timezone')}, local_time={cur.get('time')}). "
+                                f"Location: {pname} (lat={lat}, lon={lon}, timezone={fdata.get('timezone')}, local_time={local_time_human}). "
                                 f"Current temperature: {temp_str}, "
                                 f"Wind speed: {cur.get('wind_speed_10m')} {units.get('wind_speed_10m', 'km/h')}, "
                                 f"Precipitation: {cur.get('precipitation')} {units.get('precipitation', 'mm')}, "
@@ -1226,12 +1239,17 @@ class WebAPIManager:
                 import xml.etree.ElementTree as ET
                 m_exact = re.search(r'["“]([^"”]{4,140})["”]', q)
                 search_q = m_exact.group(1).strip() if m_exact else re.sub(
-                    r"^(?:(?:find|search|look\s*up|get|fetch)\s+)?(?:\d+\s+)?(?:recent|latest|exact)?\s*(?:arxiv\s+)?(?:papers?|preprints?)\s*(?:titled|about|on|for)?\s*",
+                    r"^(?:(?:use\s+)?arxiv\s+to\s+)?(?:(?:find|search|look\s*up|get|fetch)\s+)?(?:\d+\s+)?(?:recent|latest|exact|real)?\s*(?:arxiv\s+)?(?:papers?|preprints?)\s*(?:titled|about|on|for)?\s*",
                     "",
                     q,
                     flags=re.IGNORECASE,
                 ).strip()
-                search_q = re.split(r"\s+(?:and\s+(?:summarize|list)|if\s+you\s+cannot)\b", search_q, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+                search_q = re.split(
+                    r"\s*(?:[.!?]\s+|\s+and\s+(?:summarize|list|give|show|provide)\b|\s+if\s+you\s+cannot\b)",
+                    search_q,
+                    maxsplit=1,
+                    flags=re.IGNORECASE,
+                )[0].strip()
                 if search_q:
                     try:
                         res = self.call(
@@ -1260,11 +1278,16 @@ class WebAPIManager:
                                 for a in ent.findall("a:author", ns)
                             ]
                             auth_str = ", ".join(a for a in authors[:5] if a) or "Unknown"
+                            pdf_url = eid.replace("/abs/", "/pdf/") if "/abs/" in eid else eid
+                            arxiv_id = eid.rstrip("/").rsplit("/", 1)[-1]
                             if title and eid:
                                 arxiv_hits.append({
-                                    "title": f"{title} (arXiv, {pub})",
+                                    "title": f"{title} (arXiv:{arxiv_id}, {pub})",
                                     "href": eid,
-                                    "body": f"Authors: {auth_str}. Published: {pub}. URL: {eid}. Abstract: {summ}",
+                                    "body": (
+                                        f"arXiv ID: {arxiv_id}. Authors: {auth_str}. Published: {pub}. "
+                                        f"PDF URL: {pdf_url}. Abstract URL: {eid}. Abstract: {summ}"
+                                    ),
                                     "source": "arxiv_api",
                                 })
                         if m_exact:

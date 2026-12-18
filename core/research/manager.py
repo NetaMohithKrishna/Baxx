@@ -181,11 +181,20 @@ class ResearchManager:
                 except Exception as exc:
                     logger.debug("Pre-synthesis LLM warmup skipped: %s", exc)
 
-            answer = self.synthesizer.synthesize(
-                query=query,
-                evidence=hybrid_result.evidence,
-                verification=hybrid_result.verification,
-            )
+            synth_prompt = getattr(self, "_synthesis_user_prompt", None) or query
+            try:
+                answer = self.synthesizer.synthesize(
+                    query=query,
+                    evidence=hybrid_result.evidence,
+                    verification=hybrid_result.verification,
+                    user_prompt=synth_prompt,
+                )
+            except TypeError:
+                answer = self.synthesizer.synthesize(
+                    query=query,
+                    evidence=hybrid_result.evidence,
+                    verification=hybrid_result.verification,
+                )
 
             self.last_answer = answer
             return answer

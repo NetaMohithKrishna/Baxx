@@ -142,6 +142,7 @@ class AgentExecutor:
         self._file_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._rt_lock = threading.Lock()
+        self._active_plan_files: list[str] = []
 
     def _get_llm(self):
         if self._llm is None:
@@ -258,6 +259,8 @@ class AgentExecutor:
 
         start = time.time()
         aborted = False
+        prev_plan_files = list(getattr(self, "_active_plan_files", []))
+        self._active_plan_files = self._collect_plan_filenames(todo_list)
         switched_worker = self._maybe_enter_worker_instruct(todo_list)
         deps_map = self._build_dependency_map(todo_list.items)
         by_id = {it.id: it for it in todo_list.items}
@@ -307,6 +310,7 @@ class AgentExecutor:
                 if aborted:
                     break
         finally:
+            self._active_plan_files = prev_plan_files
             if switched_worker or (
                 self.runtime is not None
                 and callable(getattr(self.runtime, "is_using_worker_model", None))
@@ -396,6 +400,39 @@ class AgentExecutor:
     # CODE / TEST / FIX
     # ------------------------------------------------------------------
 
+    def _extract_filenames_from_text(self, text: str) -> list[str]:
+        """Extract validated workspace-relative code/test filenames from text."""
+        import re as _re
+        out: list[str] = []
+        for n in _re.findall(
+            r"[A-Za-z0-9_./-]+\.(?:py|js|ts|jsx|tsx|html|css|sh|c|cpp|h|rs|go)\b",
+            text or "",
+        ):
+            clean = n.lstrip("/")
+            if not clean:
+                continue
+            try:
+                resolved = (self.workspace / clean).resolve()
+                resolved.relative_to(self.workspace)
+            except ValueError:
+                continue
+            if clean not in out:
+                out.append(clean)
+        return out
+
+    def _collect_plan_filenames(self, todo_list: TodoList) -> list[str]:
+        """Collect all explicitly scoped filenames across the TodoList and source prompt."""
+        out: list[str] = []
+        for fn in self._extract_filenames_from_text(todo_list.source_prompt):
+            if fn not in out:
+                out.append(fn)
+        for it in todo_list.items:
+            for fn in list(getattr(it, "files", None) or ()) + self._extract_filenames_from_text(it.description):
+                clean = str(fn or "").lstrip("/")
+                if clean and clean not in out:
+                    out.append(clean)
+        return out
+
     def _extract_target_files(
         self,
         description: str,
@@ -405,11 +442,7 @@ class AgentExecutor:
         """Find source/test paths mentioned in the description or explicit_files;
         include workspace context only when modifying existing files or writing tests.
         """
-        import re as _re
-        names = list(explicit_files or []) + _re.findall(
-            r"[A-Za-z0-9_./-]+\.(?:py|js|ts|jsx|tsx|html|css|sh|c|cpp|h|rs|go)\b",
-            description or "",
-        )
+        names = list(explicit_files or []) + self._extract_filenames_from_text(description or "")
         valid: list[str] = []
         for n in names:
             clean = n.lstrip("/")
@@ -435,17 +468,21 @@ class AgentExecutor:
 
             if is_test_task:
                 # Prefer matching module under test (e.g. test_snake_game.py -> snake_game.py)
+                has_explicit_src = any(
+                    not Path(v).name.startswith("test_") and not v.endswith("_test.py")
+                    for v in valid
+                )
                 matched_mods: list[str] = []
                 for v in list(valid):
                     bn = Path(v).name
                     stem = bn[5:-3] if bn.startswith("test_") and bn.endswith(".py") else (bn[:-8] if bn.endswith("_test.py") else "")
                     if stem:
                         cand_mod = f"{stem}.py"
-                        if (self.workspace / cand_mod).is_file() and cand_mod not in valid:
+                        if (self.workspace / cand_mod).is_file():
                             matched_mods.append(cand_mod)
-                if matched_mods:
-                    valid.extend(matched_mods)
-                else:
+                            if cand_mod not in valid:
+                                valid.append(cand_mod)
+                if not matched_mods and not has_explicit_src:
                     for pattern in ("test_*.py", "*.py"):
                         for f in sorted(self.workspace.glob(pattern)):
                             if f.name not in valid:
@@ -462,7 +499,7 @@ class AgentExecutor:
                     if not relevant and stems:
                         try:
                             txt = f.read_text(encoding="utf-8", errors="replace")
-                            relevant = any(_re.search(rf"\b{_re.escape(st)}\b", txt) for st in stems)
+                            relevant = any(__import__("re").search(rf"\b{__import__('re').escape(st)}\b", txt) for st in stems)
                         except OSError:
                             relevant = False
                     if relevant or not stems:
@@ -470,6 +507,19 @@ class AgentExecutor:
             # Brand-new standalone module (e.g. baxx.py): do NOT pull unrelated
             # workspace files (like game.py) or the local model merges them.
             return valid[:8]
+
+        # If this plan item omitted filenames (e.g. "Run command-line test on '10 20 30 40'"),
+        # inherit the scoped plan files + their matching tests before falling back to all workspace files.
+        plan_files = [f for f in getattr(self, "_active_plan_files", []) if (self.workspace / f).exists()]
+        if plan_files:
+            scoped = list(plan_files)
+            for pf in plan_files:
+                bn = Path(pf).name
+                if pf.endswith(".py") and not bn.startswith("test_") and not pf.endswith("_test.py"):
+                    cand_test = f"test_{bn}"
+                    if (self.workspace / cand_test).is_file() and cand_test not in scoped:
+                        scoped.append(cand_test)
+            return scoped[:8]
 
         # Fallback: all .py files in workspace root
         fallback = []
@@ -1081,10 +1131,10 @@ class AgentExecutor:
                 "- Do NOT write tests for interactive `while True` game loops (`main`, `play_game`, `tic_tac_toe`); test ONLY helper/logic/print functions directly.\n"
                 "- Explicitly write `from unittest.mock import patch` if any helper calls `input()`; NEVER call unmocked `input()` in tests.\n"
                 "- To capture `print()` output, import `from io import StringIO` and `import contextlib` and use `with contextlib.redirect_stdout(StringIO()) as buf:` (NEVER MagicMock or self.assertLogs).\n"
-                "- Check formatted output via `assertIn(...)` and keep each test method concise (2-3 obvious assertions, e.g. 1 clear win row and 1 clear non-win board)."
+                "- Check formatted output via `assertIn(...)` and keep each test method concise (2-3 obvious assertions checking normal inputs, edge cases, and expected CLI output)."
             )
         elif item.kind == TodoKind.FIX:
-            pre_test = self._run_tests()
+            pre_test = self._run_tests_for_targets(target_files, item.kind) if target_files else self._run_tests()
             pre_output = (pre_test.output or "").strip()
             if pre_output:
                 aider_task = (
@@ -1163,8 +1213,8 @@ class AgentExecutor:
                 f"Do not test endless `while True` interactive loops; use `from io import StringIO` + "
                 f"`contextlib.redirect_stdout(StringIO())` for stdout."
             )
-            retry_files = aider_files if attempt == 0 else target_files
-            retry_read = read_files if (attempt == 0 and read_files) else []
+            retry_files = aider_files if (attempt == 0 or item.kind == TodoKind.TEST) else target_files
+            retry_read = read_files if ((attempt == 0 or item.kind == TodoKind.TEST) and read_files) else []
             retry_kw = {"read_files": retry_read} if isinstance(aider, DirectCodeBackend) and retry_read else {}
             retry = aider.run(
                 task=repair_task,

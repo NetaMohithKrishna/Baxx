@@ -32,7 +32,7 @@ def extract_memory_payload(text: str) -> str:
         flags=re.IGNORECASE,
     ).strip()
     cleaned = re.split(
-        r"(?<=[.!?])\s+(?=(?:confirm\s+(?:exactly\s+)?what|then\s+tell\s+me|do\s+not\s+mention|list\s+everything)\b)",
+        r"(?<=[.!?])\s+(?=(?:confirm\s+(?:exactly\s+)?(?:what|the\s+exact)|then\s+(?:tell\s+me|list|show)|do\s+not\s+mention|list\s+(?:everything|all))\b)",
         cleaned,
         maxsplit=1,
         flags=re.IGNORECASE,
@@ -155,12 +155,26 @@ def _execute_compound_memory_sequence(baxx: Any, payload: str) -> str | None:
         return None
 
     if wants_list:
-        entries = list(getattr(baxx.memory, "long", []) or [])
-        if not entries:
-            return "Active memory:\n- (empty)"
-        lines = ["Active memory:"] + [f"- {it.get('text', '')}" for it in entries if it.get("text")]
-        return "\n".join(lines)
+        return _format_active_memory_list(baxx)
     return "Updated memory."
+
+
+def _format_active_memory_list(baxx: Any) -> str:
+    entries = list(getattr(baxx.memory, "long", []) or [])
+    if not entries:
+        return "Active memory:\n- (empty)"
+    lines = ["Active memory:"] + [f"- {it.get('text', '')}" for it in entries if it.get("text")]
+    return "\n".join(lines)
+
+
+def _wants_memory_list_after_write(text: str) -> bool:
+    return bool(
+        re.search(
+            r"\b(?:then\s+)?(?:list|show)\s+(?:all\s+)?(?:currently\s+)?(?:stored\s+)?memor(?:y|ies)\b",
+            text or "",
+            re.IGNORECASE,
+        )
+    )
 
 
 def remember_entry(baxx: Any, text: str) -> str:
@@ -171,6 +185,7 @@ def remember_entry(baxx: Any, text: str) -> str:
         print(f"Baxx: {result}")
         return result
 
+    wants_list = _wants_memory_list_after_write(text)
     try:
         seq_res = _execute_compound_memory_sequence(baxx, payload)
         if seq_res is not None:
@@ -181,6 +196,8 @@ def remember_entry(baxx: Any, text: str) -> str:
             stored, was_update = baxx.memory.apply_update(payload, category="general")
             baxx.last_memory_write = payload
             result = "Updated memory." if (stored and was_update) else ("Remembered." if stored else "Already remembered.")
+            if wants_list:
+                result = f"{result}\n{_format_active_memory_list(baxx)}"
             print(f"Baxx: {result}")
             return result
         stored = baxx.memory.remember(payload, category="general")
@@ -191,6 +208,8 @@ def remember_entry(baxx: Any, text: str) -> str:
 
     baxx.last_memory_write = payload
     result = "Remembered." if stored else "Already remembered."
+    if wants_list:
+        result = f"{result}\n{_format_active_memory_list(baxx)}"
     print(f"Baxx: {result}")
     return result
 
@@ -659,6 +678,39 @@ def _handle_pending_blocked_task(baxx: Any, user_input: str, request: Any) -> bo
     return True
 
 
+def _build_trace_tool_audit_block(baxx: Any) -> str:
+    """Summarize exact tools invoked and any fallback/errors from the active turn trace."""
+    tb = getattr(baxx, "trace_bus", None)
+    active = getattr(tb, "active_turn", None) if tb is not None else None
+    steps = list((active or {}).get("steps") or [])
+    tools: list[str] = []
+    fallbacks: list[str] = []
+    errors: list[str] = []
+    for st in steps:
+        stg = str(st.get("stage") or "")
+        if stg not in ("dispatcher", "calculator", "web_api", "web_search", "http_fetch", "browser", "browser_agent", "coding"):
+            continue
+        det = dict(st.get("details") or {})
+        act = str(st.get("action") or "")
+        tname = str(det.get("tool") or det.get("api") or det.get("sources") or st.get("block") or stg)
+        if tname == "core/research/web.py:WebSearchProvider.search" and isinstance(det.get("sources"), list):
+            tname = ",".join(str(x) for x in det["sources"] if x) or "web_search"
+        if tname and tname not in tools:
+            tools.append(tname)
+        if "fallback" in act.lower():
+            fallbacks.append(act)
+        if det.get("error"):
+            errors.append(str(det["error"]))
+        elif isinstance(det.get("status"), int) and det["status"] >= 400:
+            errors.append(f"HTTP {det['status']}")
+    invoked_str = ", ".join(tools) if tools else "research_pipeline"
+    status_str = (
+        f"errors={'; '.join(errors[:2])}" if errors
+        else (f"fallback ({fallbacks[0][:80]})" if fallbacks else "none")
+    )
+    return f"### Tool Audit\n- Tools invoked: {invoked_str}\n- Fallbacks/Errors: {status_str}"
+
+
 def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
     if re.match(
         r"^(?:search\s+(?:the\s+|repo\s+)?code|grep\s+(?:the\s+)?code|find\s+in\s+(?:the\s+)?code)\b",
@@ -716,7 +768,12 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
 
         if baxx._is_deep_research_request(user_input):
             request.route = "deep_research"
-            deep_result = baxx._get_deep_research_manager().research(research_query)
+            dm = baxx._get_deep_research_manager()
+            dm._synthesis_user_prompt = user_input
+            try:
+                deep_result = dm.research(research_query)
+            finally:
+                dm._synthesis_user_prompt = None
             result = deep_result.answer.answer
             ev_urls = [
                 str(getattr(ev, "url", "") or "")
@@ -727,7 +784,12 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
                 baxx._current_trace["fetched_urls"].extend(ev_urls[:8])
         else:
             request.route = "research"
-            research_result = baxx._get_research_manager().research(research_query)
+            rm = baxx._get_research_manager()
+            rm._synthesis_user_prompt = user_input
+            try:
+                research_result = rm.research(research_query)
+            finally:
+                rm._synthesis_user_prompt = None
             result = research_result.answer
             src_urls = [
                 str(getattr(s, "url", "") or "")
@@ -736,6 +798,11 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
             ]
             if isinstance(getattr(baxx, "_current_trace", None), dict) and src_urls:
                 baxx._current_trace["fetched_urls"].extend(src_urls[:8])
+
+        if re.search(r"\btool\s+audit\b", user_input or "", re.IGNORECASE) and "tool audit" not in (result or "").lower():
+            audit_block = _build_trace_tool_audit_block(baxx)
+            if audit_block:
+                result = f"{result.rstrip()}\n\n{audit_block}"
     except CaptchaChallengeError as exc:
         request.route = "captcha_challenge"
         result = baxx._handle_captcha_challenge(exc)

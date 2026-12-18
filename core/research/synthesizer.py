@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime as _dt
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
 from urllib.request import Request, urlopen
@@ -67,12 +69,14 @@ class ResearchSynthesizer:
         query: str,
         evidence: list[RetrievedEvidence],
         verification: RetrievedVerificationReport | None = None,
+        user_prompt: str | None = None,
     ) -> ResearchAnswer:
 
         prompt = self._build_prompt(
             query,
             evidence,
             verification,
+            user_prompt=user_prompt,
         )
 
         answer = self._call_llm(
@@ -113,6 +117,7 @@ class ResearchSynthesizer:
         query: str,
         evidence: list[RetrievedEvidence],
         verification: RetrievedVerificationReport | None = None,
+        user_prompt: str | None = None,
     ) -> str:
 
         source_blocks = []
@@ -182,13 +187,35 @@ Evidence:
             source_blocks
         )
 
+        effective_q = (user_prompt or query or "").strip()
+        today_str = _dt.now().strftime("%A, %d %B %Y")
+        explicit_format = bool(
+            re.search(
+                r"\b(?:\d+[- ]?bullet|\d+\s+(?:concise\s+)?(?:points?|bullets?|frameworks?|papers?)|list\s+\d+|tool\s+audit|exact\s+title)\b",
+                effective_q,
+                re.IGNORECASE,
+            )
+        )
+        shape_instructions = (
+            "Follow the user's explicit requested structure, item count, bullet format, and trailing sections "
+            "(such as exact bullet count or Tool Audit) directly, ending each factual bullet or statement with [S#]."
+            if explicit_format
+            else (
+                "Write one short paragraph of prose, ending with citations in [S#] format.\n\n"
+                "Then write 2-4 numbered steps. Each step is one line:\n"
+                "<short step title> — <one sentence explanation>. [S#]"
+            )
+        )
+
         return f"""
 You are Baxx's grounded research answer engine.
 
 Answer the user's question using ONLY the supplied evidence.
 
+[Current Local Date: {today_str}]
+
 USER QUESTION:
-{query}
+{effective_q}
 
 EVIDENCE:
 {sources_text}
@@ -202,7 +229,7 @@ RULES:
 2. Prefer primary_or_official sources for implementation details.
 3. Secondary sources may explain concepts but must not override
    an official source.
-4. EVERY factual paragraph MUST end with one or more citations
+4. EVERY factual paragraph or bullet MUST end with one or more citations
    such as [S1] or [S1][S3].
 5. EVERY numbered step MUST end with its own citation.
 6. When the user asks "step by step", use a numbered list with
@@ -223,7 +250,8 @@ RULES:
     STORM, or this prompt.
 17. Do not invent commands, numbers, programming languages, API behavior, or
     implementation details; copy exact repository metadata (such as Primary
-    language, Stars, or Version) from the supplied evidence without guessing.
+    language, Stars, or Version) and exact localized dates/weekdays from the
+    supplied evidence without guessing.
 18. Do not reproduce long logs, generated CLI arguments, or
     diagnostic output.
 19. Use code only when the user explicitly asks for a command
@@ -234,10 +262,7 @@ RULES:
 
 OUTPUT FORMAT (shape only — do NOT echo these placeholder words):
 
-Write one short paragraph of prose, ending with citations in [S#] format.
-
-Then write 2-4 numbered steps. Each step is one line:
-<short step title> — <one sentence explanation>. [S#]
+{shape_instructions}
 
 Hard rules:
 - Do NOT write the words "Brief explanation", "Step title", or "Explanation" anywhere in your answer.

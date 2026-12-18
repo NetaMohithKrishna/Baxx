@@ -1542,6 +1542,148 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
             mock_seed.assert_called_once()
             self.assertEqual(buf_warm.getvalue(), "")
 
+    def test_coding_scoping_openmeteo_weekday_arxiv_and_trailing_constraints(self):
+        from types import SimpleNamespace
+        from baxx import Baxx
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.todo import TodoItem, TodoKind, TodoList
+        from core.research.synthesizer import ResearchAnswer, ResearchSynthesizer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            # 1. Coding agent scoping: unrelated failing test_utils.py must NEVER be pulled into temp_stats.py plan
+            (ws / "temp_stats.py").write_text("def compute_stats(nums):\n    return sum(nums)/len(nums)\n", encoding="utf-8")
+            (ws / "test_temp_stats.py").write_text("def test_ok():\n    assert 1 == 1\n", encoding="utf-8")
+            (ws / "test_utils.py").write_text("def test_broken():\n    assert False\n", encoding="utf-8")
+
+            ex = AgentExecutor(workspace=ws, dry_run=True, interactive=False)
+            tfiles = ex._extract_target_files("Add tests for temp_stats.py in test_temp_stats.py", kind=TodoKind.TEST)
+            self.assertEqual(set(tfiles), {"temp_stats.py", "test_temp_stats.py"})
+            self.assertNotIn("test_utils.py", tfiles)
+
+            ex._active_plan_files = ex._collect_plan_filenames(
+                TodoList(
+                    source_prompt='Create "temp_stats.py" and run a test on "10 20 30 40".',
+                    items=[
+                        TodoItem(id=1, description="Create temp_stats.py", kind=TodoKind.CODE),
+                        TodoItem(id=2, description="Run command-line test on '10 20 30 40'", kind=TodoKind.TEST),
+                    ],
+                )
+            )
+            step3_files = ex._extract_target_files("Run command-line test on '10 20 30 40'", kind=TodoKind.TEST)
+            self.assertIn("temp_stats.py", step3_files)
+            self.assertIn("test_temp_stats.py", step3_files)
+            self.assertNotIn("test_utils.py", step3_files)
+
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                "BAXX_MEMORY_FILE": str(ws / "memory.json"),
+                "BAXX_WEB_APIS_FILE": str(ws / "web_apis.json"),
+                "BAXX_TRACES_DIR": str(ws / "traces"),
+                "BAXX_CHATS_DIR": str(ws / "chats"),
+                "BAXX_REPORTS_FILE": str(ws / "reports.json"),
+                "BAXX_PERSONA_FILE": str(ws / "persona.json"),
+                "BAXX_TOOL_GATE": "off",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                b = Baxx()
+                try:
+                    b.runtime.is_healthy = lambda: True
+                    b.runtime.start = lambda: None
+
+                    # 2. Memory update + trailing list instruction omits stale values
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        b.handle('Save to persistent memory: my preferred language is Rust, my database is DuckDB, and my project is "PulseCheck".')
+                    buf_upd = io.StringIO()
+                    with contextlib.redirect_stdout(buf_upd):
+                        b.handle("Update my persistent memory to change my preferred language from Rust to Go, keeping my database and project unchanged. Then list all currently stored memories—do not mention old values.")
+                    upd_out = buf_upd.getvalue()
+                    self.assertIn("Updated memory.", upd_out)
+                    self.assertIn("Active memory:", upd_out)
+                    self.assertIn("Go", upd_out)
+                    self.assertNotIn("Rust", upd_out)
+
+                    # 3. OpenMeteo Tokyo JST includes exact weekday ("Friday, 18 December 2026") + Fahrenheit conversion
+                    def _fake_meteo(name, ep, params=None):
+                        if "geocoding-api" in str(ep):
+                            return {"data": {"results": [{"name": "Tokyo", "admin1": "Tokyo", "country": "Japan", "latitude": 35.6895, "longitude": 139.69171}]}}
+                        return {
+                            "data": {
+                                "timezone": "Asia/Tokyo",
+                                "current": {
+                                    "time": "2026-12-18T13:15",
+                                    "temperature_2m": 15.5,
+                                    "wind_speed_10m": 8.0,
+                                    "precipitation": 0.0,
+                                    "relative_humidity_2m": 45,
+                                },
+                                "current_units": {"temperature_2m": "°C", "wind_speed_10m": "km/h", "precipitation": "mm"},
+                            }
+                        }
+
+                    with mock.patch.object(b.web_api_manager, "call", side_effect=_fake_meteo):
+                        m_hits = b.web_api_manager.query_builtin_free_apis(
+                            "Get the current temperature in Tokyo using OpenMeteo, convert that exact Celsius value to Fahrenheit using the Calculator"
+                        )
+                    self.assertEqual(len(m_hits), 1)
+                    self.assertIn("Friday, 18 December 2026", m_hits[0]["body"])
+                    self.assertIn("59.9°F", m_hits[0]["body"])
+
+                    # 4. ArXiv query cleaner strips "Use ArXiv to" + trailing instructions and emits PDF URL
+                    sample_xml = (
+                        '<?xml version="1.0" encoding="UTF-8"?>'
+                        '<feed xmlns="http://www.w3.org/2005/Atom">'
+                        '<entry>'
+                        '<id>http://arxiv.org/abs/2504.19277v1</id>'
+                        '<published>2025-04-27T12:00:00Z</published>'
+                        '<title>Small Models, Big Tasks</title>'
+                        '<summary>Function calling in small LMs.</summary>'
+                        '<author><name>Jane Doe</name></author>'
+                        '</entry>'
+                        '</feed>'
+                    )
+                    captured_params = {}
+
+                    def _fake_arxiv(name, ep, params=None):
+                        captured_params.update(params or {})
+                        return {"data": sample_xml}
+
+                    with mock.patch.object(b.web_api_manager, "call", side_effect=_fake_arxiv):
+                        a_hits = b.web_api_manager.query_builtin_free_apis(
+                            "Use ArXiv to find 2 real papers on tool-use or function-calling in small language models. Give the exact title, authors, publication date, arXiv ID, and PDF link."
+                        )
+                    self.assertIn("tool-use or function-calling in small language models", captured_params.get("search_query", ""))
+                    self.assertNotIn("Use ArXiv", captured_params.get("search_query", ""))
+                    self.assertNotIn("PDF link", captured_params.get("search_query", ""))
+                    self.assertEqual(len(a_hits), 1)
+                    self.assertIn("PDF URL: http://arxiv.org/pdf/2504.19277v1", a_hits[0]["body"])
+
+                    # 5. Synthesizer prompt honors explicit format & research route appends deterministic Tool Audit
+                    sp = ResearchSynthesizer()._build_prompt(
+                        "HTTP/3",
+                        [],
+                        user_prompt="Pull a concise 3-bullet summary from Wikipedia on HTTP/3.",
+                    )
+                    self.assertIn("explicit requested structure", sp)
+                    self.assertIn("[Current Local Date:", sp)
+
+                    fake_res = ResearchAnswer(
+                        answer="Bengaluru is 22.9°C (73.22°F). [S1]",
+                        evidence=tuple(),
+                    )
+                    fake_mgr = SimpleNamespace(research=lambda q: fake_res)
+                    buf_aud = io.StringIO()
+                    with mock.patch.object(b, "_get_research_manager", return_value=fake_mgr):
+                        with contextlib.redirect_stdout(buf_aud):
+                            b.handle('Check the current weather in Bengaluru using OpenMeteo and convert it to Fahrenheit. At the end, add a 2-line "Tool Audit" listing the exact tools invoked.')
+                    self.assertIn("### Tool Audit", buf_aud.getvalue())
+                    self.assertIn("Tools invoked:", buf_aud.getvalue())
+                    self.assertIn("Fallbacks/Errors:", buf_aud.getvalue())
+                finally:
+                    b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()
