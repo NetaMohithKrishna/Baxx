@@ -311,6 +311,9 @@ def handle_security_tools_post(handler: Any, app: Any, path: str, data: dict[str
         app.browser_manager._wipe_transient_state()
         if app.mcp is not None:
             app.mcp.disconnect_vault_servers()
+        from core.trace_store import emit_trace_step
+
+        emit_trace_step("vault", "core/vault.py:SecretVault.reset_vault", "Reset SecretVault")
         app.notify_change()
         handler._send_json({"ok": True, "status": st, "entries": []})
         return True
@@ -348,6 +351,9 @@ def handle_security_tools_post(handler: Any, app: Any, path: str, data: dict[str
             notes=notes,
         )
         linked_api = app.web_api_manager.link_vault_api(name, url=url) if kind == "api_key" else None
+        from core.trace_store import emit_trace_step
+
+        emit_trace_step("vault", "core/vault.py:SecretVault.set_entry", f"Saved {kind} entry {meta.get('handle')}")
         handler._send_json({
             "ok": True,
             "entry": meta,
@@ -357,7 +363,11 @@ def handle_security_tools_post(handler: Any, app: Any, path: str, data: dict[str
         return True
 
     if path == "/api/vault/delete":
-        deleted = app.secret_vault.delete_entry(str(data.get("name") or ""))
+        target_name = str(data.get("name") or "")
+        deleted = app.secret_vault.delete_entry(target_name)
+        from core.trace_store import emit_trace_step
+
+        emit_trace_step("vault", "core/vault.py:SecretVault.delete_entry", f"Deleted entry {target_name!r} -> {deleted}")
         handler._send_json({"ok": True, "deleted": deleted, "entries": app.secret_vault.list_entries()})
         return True
 

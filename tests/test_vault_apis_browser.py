@@ -470,6 +470,111 @@ class VaultApisBrowserTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 bm.open_url_in_ai_profile("http://127.0.0.1:8765/")
 
+    def test_vault_cli_aliases_lock_handling_web_ui_guard_and_trace_redaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_MEMORY_FILE": str(ws / "memory.json"),
+                "BAXX_PERSONA_FILE": str(ws / "persona.json"),
+                "BAXX_REPORTS_FILE": str(ws / "reports.jsonl"),
+                "BAXX_CHATS_DIR": str(ws / "chats"),
+                "BAXX_SECRET_VAULT_FILE": str(ws / "secrets.vault.enc"),
+                "BAXX_WEB_APIS_FILE": str(ws / "web_apis.json"),
+                "BAXX_BROWSER_PROFILE_DIR": str(ws / "browser_profile"),
+                "BAXX_RAG_DB": str(ws / "rag" / "baxx_rag.db"),
+                "BAXX_OBSIDIAN_VAULT": str(ws / "vault"),
+                "BAXX_INTEGRATION_REGISTRY": str(ws / "integrations" / "registry.json"),
+                "BAXX_INTEGRATION_CAPABILITIES": str(ws / "integrations" / "capabilities.json"),
+                "BAXX_ACTIVATION_RECORDS": str(ws / "activation" / "records.json"),
+                "BAXX_PERMISSIONS_FILE": str(ws / "permissions.json"),
+                "BAXX_AUDIT_FILE": str(ws / "audit.jsonl"),
+                "BAXX_MCP_SERVERS_FILE": str(ws / "mcp" / "servers.json"),
+                "BAXX_TRACES_DIR": str(ws / "traces"),
+                "BAXX_ADAPTIVE_DIR": str(ws / "adaptive"),
+            }
+            with patch.dict(os.environ, env):
+                from baxx import Baxx
+
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    # 1. Locking/uninitialized errors stay clean (no `[/vault] error: VaultLockedError`) and trace records output
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        b.handle("/vault list")
+                        b.handle("/vault set demo_key sk-demo-1234")
+                    txt0 = buf.getvalue()
+                    self.assertIn("not initialized", txt0)
+                    self.assertNotIn("VaultLockedError", txt0)
+                    self.assertTrue((b._last_finished_trace or {}).get("output"))
+
+                    # 2. Init + set alias + list + get + rm alias + locked list cleanly
+                    buf2 = io.StringIO()
+                    with contextlib.redirect_stdout(buf2):
+                        b.handle("/vault init MasterPass!9")
+                        b.handle("/vault set demo_key sk-demo-1234")
+                        b.handle("/vault ls")
+                        b.handle("/vault get demo_key")
+                        b.handle("/vault rm demo_key")
+                        b.handle("/vault lock")
+                        b.handle("/vault list")
+                    txt2 = buf2.getvalue()
+                    self.assertIn("Saved encrypted secret vault://demo_key", txt2)
+                    self.assertIn("vault://demo_key [secret]", txt2)
+                    self.assertIn("Handle  : vault://demo_key", txt2)
+                    self.assertIn("Deleted 'demo_key': True", txt2)
+                    self.assertIn("Vault is LOCKED", txt2)
+                    self.assertNotIn("VaultLockedError", txt2)
+                    self.assertNotIn("sk-demo-1234", txt2)
+
+                    # Trace documents redact inline vault secrets & tokens while preserving command outputs
+                    docs = b.trace_store.list_documents(limit=20)
+                    joined_traces = json.dumps(
+                        [b.trace_store.get_document(d["trace_id"])["trace"] for d in docs]
+                    )
+                    joined_md = "\n".join(
+                        b.trace_store.get_document(d["trace_id"])["markdown"] for d in docs
+                    )
+                    self.assertNotIn("MasterPass!9", joined_traces)
+                    self.assertNotIn("sk-demo-1234", joined_traces)
+                    self.assertNotIn("MasterPass!9", joined_md)
+                    self.assertNotIn("sk-demo-1234", joined_md)
+                    self.assertIn("Saved encrypted secret vault://demo_key", joined_traces)
+
+                    # 3. Web UI mode blocks interactive getpass/stdin hang cleanly
+                    b._in_web_ui = True
+                    buf3 = io.StringIO()
+                    with contextlib.redirect_stdout(buf3), patch("builtins.input", side_effect=AssertionError("must not prompt stdin in Web UI")):
+                        b.handle("/vault unlock")
+                        b.handle("/vault init")
+                        b.handle("/vault set another_key")
+                    self.assertIn("Setup → Vault", buf3.getvalue())
+
+                    # 4. Web UI /api/vault/init on already initialized vault returns 400 (not 500)
+                    app = BaxxUIApp(baxx=b)
+                    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+                    port = httpd.server_address[1]
+                    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+                    try:
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as r:
+                            csrf = re.search(r'<meta name="baxx-csrf" content="([^"]+)">', r.read().decode("utf-8")).group(1)
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/api/vault/init",
+                            data=json.dumps({"passphrase": "AnotherPass!"}).encode("utf-8"),
+                            headers={"Content-Type": "application/json", "X-Baxx-CSRF": csrf},
+                            method="POST",
+                        )
+                        with self.assertRaises(urllib.error.HTTPError) as init_err:
+                            urllib.request.urlopen(req)
+                        self.assertEqual(init_err.exception.code, 400)
+                    finally:
+                        httpd.shutdown()
+                        httpd.server_close()
+                finally:
+                    b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

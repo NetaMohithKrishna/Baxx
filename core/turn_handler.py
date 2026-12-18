@@ -307,75 +307,116 @@ def _init_turn_trace(baxx: Any, user_input: str, is_report_cmd: bool) -> Any:
     return prev_trace
 
 
+class _CommandTee:
+    """Mirror stdout writes into a capture buffer so slash commands populate turn traces."""
+
+    def __init__(self, primary: Any, mirror: Any) -> None:
+        self._primary = primary
+        self._mirror = mirror
+
+    def write(self, data: str) -> int:
+        n = self._primary.write(data)
+        self._mirror.write(data)
+        return n
+
+    def flush(self) -> None:
+        if hasattr(self._primary, "flush"):
+            self._primary.flush()
+
+    def isatty(self) -> bool:
+        return bool(hasattr(self._primary, "isatty") and self._primary.isatty())
+
+
 def _handle_builtin_slash_command(baxx: Any, user_input: str, request: Any) -> bool:
+    import contextlib
+    import io
+    import sys
+
+    from core.integration.security import redact_secrets
     from core.subsystem_commands import handle_subsystem_command
 
-    if handle_subsystem_command(baxx, user_input):
-        request.route = "command"
-        baxx._trace_step(
-            "command",
-            "core/subsystem_commands.py:handle_subsystem_command",
-            f"Executed slash command: {user_input.split()[0]}",
-            why="Input matched registered subsystem slash-command prefix",
-        )
-        return True
+    cap = io.StringIO()
+    tee = _CommandTee(sys.stdout, cap)
+    with contextlib.redirect_stdout(tee):
+        if handle_subsystem_command(baxx, user_input):
+            request.route = "command"
+            baxx._trace_step(
+                "command",
+                "core/subsystem_commands.py:handle_subsystem_command",
+                f"Executed slash command: {user_input.split()[0]}",
+                why="Input matched registered subsystem slash-command prefix",
+            )
+            if isinstance(getattr(baxx, "_current_trace", None), dict):
+                baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
+            return True
 
-    low = user_input.lower()
-    if low == "/integration" or low.startswith("/integration "):
-        request.route = "command"
-        baxx._integration_command(user_input)
-        return True
-    if low == "/help" or low.startswith("/help "):
-        request.route = "command"
-        baxx._help()
-        return True
-    if low == "/status" or low.startswith("/status "):
-        request.route = "command"
-        baxx._status()
-        return True
-    if low == "/memory" or low.startswith("/memory "):
-        request.route = "command"
-        if hasattr(baxx, "tool_gate") and baxx.tool_gate:
-            allowed, reason = baxx.tool_gate.check("memory")
-            if not allowed:
-                print(f"Baxx: Execution blocked: memory ({reason})")
-                return True
-        baxx._show_memory()
-        return True
-    if low.startswith("/remember "):
-        request.route = "command"
-        if hasattr(baxx, "tool_gate") and baxx.tool_gate:
-            allowed, reason = baxx.tool_gate.check("memory")
-            if not allowed:
-                print(f"Baxx: Execution blocked: memory ({reason})")
-                return True
-        baxx._remember(user_input[len("/remember "):])
-        return True
-    if low.startswith("/forget "):
-        request.route = "command"
-        if hasattr(baxx, "tool_gate") and baxx.tool_gate:
-            allowed, reason = baxx.tool_gate.check("memory")
-            if not allowed:
-                print(f"Baxx: Execution blocked: memory ({reason})")
-                return True
-        baxx._forget(user_input[len("/forget "):])
-        return True
-    if low in ("/clear-short", "/clear"):
-        request.route = "command"
-        baxx.memory.clear_session()
-        print("Baxx: Short-term memory cleared.")
-        return True
-    if low == "/clear-memory":
-        request.route = "command"
-        baxx.memory.clear_session()
-        baxx.memory.clear_long()
-        print("Baxx: All memory cleared.")
-        return True
-    if user_input.startswith("/"):
-        request.route = "command"
-        cmd_name = user_input.split()[0]
-        print(f"Baxx: Unknown command '{cmd_name}'. Type /help for available commands.")
-        return True
+        low = user_input.lower()
+        handled_legacy = False
+        if low == "/integration" or low.startswith("/integration "):
+            request.route = "command"
+            baxx._integration_command(user_input)
+            handled_legacy = True
+        elif low == "/help" or low.startswith("/help "):
+            request.route = "command"
+            baxx._help()
+            handled_legacy = True
+        elif low == "/status" or low.startswith("/status "):
+            request.route = "command"
+            baxx._status()
+            handled_legacy = True
+        elif low == "/memory" or low.startswith("/memory "):
+            request.route = "command"
+            if hasattr(baxx, "tool_gate") and baxx.tool_gate:
+                allowed, reason = baxx.tool_gate.check("memory")
+                if not allowed:
+                    print(f"Baxx: Execution blocked: memory ({reason})")
+                    if isinstance(getattr(baxx, "_current_trace", None), dict):
+                        baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
+                    return True
+            baxx._show_memory()
+            handled_legacy = True
+        elif low.startswith("/remember "):
+            request.route = "command"
+            if hasattr(baxx, "tool_gate") and baxx.tool_gate:
+                allowed, reason = baxx.tool_gate.check("memory")
+                if not allowed:
+                    print(f"Baxx: Execution blocked: memory ({reason})")
+                    if isinstance(getattr(baxx, "_current_trace", None), dict):
+                        baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
+                    return True
+            baxx._remember(user_input[len("/remember "):])
+            handled_legacy = True
+        elif low.startswith("/forget "):
+            request.route = "command"
+            if hasattr(baxx, "tool_gate") and baxx.tool_gate:
+                allowed, reason = baxx.tool_gate.check("memory")
+                if not allowed:
+                    print(f"Baxx: Execution blocked: memory ({reason})")
+                    if isinstance(getattr(baxx, "_current_trace", None), dict):
+                        baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
+                    return True
+            baxx._forget(user_input[len("/forget "):])
+            handled_legacy = True
+        elif low in ("/clear-short", "/clear"):
+            request.route = "command"
+            baxx.memory.clear_session()
+            print("Baxx: Short-term memory cleared.")
+            handled_legacy = True
+        elif low == "/clear-memory":
+            request.route = "command"
+            baxx.memory.clear_session()
+            baxx.memory.clear_long()
+            print("Baxx: All memory cleared.")
+            handled_legacy = True
+        elif user_input.startswith("/"):
+            request.route = "command"
+            cmd_name = user_input.split()[0]
+            print(f"Baxx: Unknown command '{cmd_name}'. Type /help for available commands.")
+            handled_legacy = True
+        if handled_legacy:
+            if isinstance(getattr(baxx, "_current_trace", None), dict):
+                baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
+            return True
     return False
 
 

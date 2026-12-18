@@ -1598,9 +1598,12 @@ def make_handler(app: BaxxUIApp):
                 self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             except Exception as exc:
                 from core.mcp.client import MCPError
-                from core.vault import VaultAuthError, VaultLockedError
+                from core.vault import VaultAuthError, VaultError, VaultLockedError
                 if isinstance(exc, (VaultAuthError, VaultLockedError)):
                     self._send_json({"error": str(exc)}, HTTPStatus.FORBIDDEN)
+                    return
+                if isinstance(exc, VaultError):
+                    self._send_json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                     return
                 if isinstance(exc, MCPError):
                     self._send_json({"error": str(exc)}, HTTPStatus.BAD_GATEWAY)

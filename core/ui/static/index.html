@@ -1088,6 +1088,8 @@ function activateSubtab(group, subtab) {
   if (group === "knowledge" && subtab === "rag") refreshRagDocs().catch(() => {});
   if (group === "tools" && subtab === "installed") refreshTools().catch(() => {});
   if (group === "tools" && subtab === "store") refreshCatalog().catch(() => {});
+  if (group === "setup" && subtab === "vault") refreshVaultAndApis().catch(() => {});
+  if (group === "setup" && subtab === "reports") refreshReports().catch(() => {});
 }
 
 document.querySelectorAll(".subtabs").forEach(bar => {
@@ -3870,6 +3872,14 @@ function renderVaultWorkspace() {
       return matchesQuery([item.name, item.kind, item.username, item.url, (item.pinned_hosts || []).join(" "), item.notes]);
     });
 
+    if (!unlocked && st.initialized && (st.entries_count || 0) > 0 && cat !== "apis") {
+      const lockedHint = document.createElement("div");
+      lockedHint.className = "muted";
+      lockedHint.style.fontSize = "0.84rem";
+      lockedHint.textContent = "Vault is locked (" + st.entries_count + " encrypted item(s) hidden). Enter your master passphrase above to view saved passwords, keys, or browser cookies.";
+      vBox.appendChild(lockedHint);
+    }
+
     if (unlocked && shownEntries.length === 0 && (cat === "login" || cat === "secret" || (cat === "cookies" && cookieItems.length === 0))) {
       const empty = document.createElement("div");
       empty.className = "muted";
@@ -3994,6 +4004,7 @@ function renderVaultWorkspace() {
         try {
           delete _vaultState.revealed[item.name];
           await apiPost("/api/vault/delete", { name: item.name });
+          toast("Deleted '" + item.name + "' from Vault.");
           await refreshVaultAndApis();
         } catch (err) { toast(err.message, "err"); }
       };

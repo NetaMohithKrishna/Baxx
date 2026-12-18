@@ -273,11 +273,61 @@ def contains_secret_or_unsafe(text: str) -> tuple[bool, str]:
     return False, ""
 
 
+def _redact_vault_cli_secrets(text: str) -> str:
+    """Mask inline passphrases/tokens/passwords inside `/vault ...` command strings."""
+    import shlex as _shlex
+
+    out = text
+    if "/vault" not in out.lower():
+        return out
+    lines = out.splitlines(keepends=True)
+    masked_lines: list[str] = []
+    for line in lines:
+        stripped = line.lstrip()
+        if not stripped.lower().startswith("/vault"):
+            masked_lines.append(line)
+            continue
+        suffix = "\n" if line.endswith("\n") else ""
+        try:
+            toks = _shlex.split(stripped)
+        except ValueError:
+            # Unterminated quote: mask everything after action if it's a secret subcommand.
+            parts = stripped.split(maxsplit=2)
+            if len(parts) >= 3 and parts[1].lower() in (
+                "init", "unlock", "set", "add", "add-secret", "add-api", "add-login"
+            ):
+                masked_lines.append(f"{parts[0]} {parts[1]} [REDACTED]{suffix}")
+            else:
+                masked_lines.append(line)
+            continue
+        if len(toks) >= 2:
+            act = toks[1].lower()
+            if act in ("init", "unlock") and len(toks) >= 3:
+                toks[2] = "[REDACTED]"
+                masked_lines.append(" ".join(toks[:3]) + suffix)
+                continue
+            if act in ("add-secret", "set", "add") and len(toks) >= 4:
+                toks[3] = "[REDACTED]"
+                masked_lines.append(" ".join(toks[:4]) + suffix)
+                continue
+            if act == "add-api" and len(toks) >= 5:
+                toks[4] = "[REDACTED]"
+                masked_lines.append(" ".join(toks[:5]) + suffix)
+                continue
+            if act == "add-login" and len(toks) >= 6:
+                toks[5] = "[REDACTED]"
+                masked_lines.append(" ".join(toks[:6]) + suffix)
+                continue
+        masked_lines.append(line)
+    return "".join(masked_lines)
+
+
 def redact_secrets(text: str) -> str:
     """Redact potential secrets before writing audit logs or returning errors."""
     out = str(text or "")
     out = re.sub(r"\x00", "", out)
-    out = re.sub(r"\b(?:sk|gsk|ghp|gho|glpat)[_-]?[A-Za-z0-9]{16,}\b", "[REDACTED_TOKEN]", out)
+    out = _redact_vault_cli_secrets(out)
+    out = re.sub(r"\b(?:sk|gsk|ghp|gho|glpat)[_-]?[A-Za-z0-9\-_]{10,}\b", "[REDACTED_TOKEN]", out)
     out = re.sub(r"\b(?:AIza[0-9A-Za-z\-_]{35}|AKIA[0-9A-Z]{16}|hf_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,})\b", "[REDACTED_TOKEN]", out)
     out = re.sub(r"\bBearer\s+[A-Za-z0-9._\-]{16,}\b", "Bearer [REDACTED]", out, flags=re.IGNORECASE)
     return out
