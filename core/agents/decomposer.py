@@ -163,14 +163,20 @@ class TaskDecomposer:
             lessons_block=self._load_lessons_block(task, lessons_context),
         )
 
-        # Self-consistency: two runs at different temperatures.
+        # Fast single-pass planning by default (~12s saved vs double-sampling);
+        # only run second self-consistency pass for long/complex multi-file prompts or if run A fails.
         plan_a = self._run_once(prompt, temperature=0.2)
-        plan_b = self._run_once(prompt, temperature=0.7)
+        needs_second_pass = (
+            plan_a is None
+            or len(task) > 320
+            or bool(re.search(r"\b(?:complex|architecture|multi-file|refactor\s+all)\b", task, re.IGNORECASE))
+        )
+        plan_b = self._run_once(prompt, temperature=0.7) if needs_second_pass else None
 
-        # Pick: intersection if both valid, else whichever is valid, else fallback.
+        # Pick: intersection if both valid AND passes guardrails, else whichever is valid, else fallback.
         if plan_a and plan_b:
             combined = self._intersect(plan_a, plan_b)
-            if combined:
+            if combined and not self._validate_items(combined, task):
                 logger.info(
                     "Self-consistency: %d+%d → %d items",
                     len(plan_a), len(plan_b), len(combined),
@@ -178,7 +184,7 @@ class TaskDecomposer:
                 items = combined
             else:
                 logger.info(
-                    "Self-consistency: no overlap → using run A (%d items)",
+                    "Self-consistency: keeping run A (%d items)",
                     len(plan_a),
                 )
                 items = plan_a
@@ -190,7 +196,9 @@ class TaskDecomposer:
             logger.warning(
                 "Both decomposer runs failed; falling back to single-item plan."
             )
-            return self._fallback(task)
+            fb = self._fallback(task)
+            fb_items = self._ensure_mentioned_files(task, fb.items)
+            return TodoList(source_prompt=task, items=fb_items)
 
         if not items:
             return self._fallback(task)
@@ -277,7 +285,7 @@ class TaskDecomposer:
             if low not in seen:
                 seen.add(low)
                 mentioned.append(fn)
-        if len(mentioned) < 2 or len(items) >= MAX_ITEMS:
+        if not mentioned:
             return items
 
         covered_text = "\n".join(
@@ -286,19 +294,62 @@ class TaskDecomposer:
         )
         missing = [fn for fn in mentioned if fn.lower() not in covered_text and Path(fn).name.lower() not in covered_text]
         out = list(items)
-        for fn in missing:
-            if len(out) >= MAX_ITEMS:
-                break
-            prev_id = out[-1].id if out else None
-            out.append(
-                TodoItem(
-                    id=len(out) + 1,
-                    description=f"Update and integrate {fn} as requested in task",
-                    kind=TodoKind.CODE,
-                    depends_on=[prev_id] if prev_id else [],
-                    files=[fn],
+        # Ensure explicit "Create/Write <mod>.py ... and tests" prompts have a CODE item creating <mod>.py BEFORE TEST items.
+        if any(it.kind == TodoKind.TEST for it in out) and re.search(r"\b(?:create|write|implement|build|add)\b", task or "", re.IGNORECASE):
+            src_mentioned = [
+                fn for fn in mentioned
+                if fn.lower().endswith(".py") and not (Path(fn).name.lower().startswith("test_") or fn.lower().endswith("_test.py"))
+            ]
+            for src_fn in src_mentioned:
+                has_code_for_src = any(
+                    it.kind in (TodoKind.CODE, TodoKind.COMPLEX, TodoKind.FIX)
+                    and (
+                        src_fn.lower() in f"{it.description} {' '.join(it.files or [])}".lower()
+                        or Path(src_fn).name.lower() in f"{it.description} {' '.join(it.files or [])}".lower()
+                    )
+                    for it in out
                 )
-            )
+                if not has_code_for_src and len(out) < MAX_ITEMS:
+                    prep_item = TodoItem(
+                        id=1,
+                        description=f"Create {src_fn} implementing requested CLI/module functionality",
+                        kind=TodoKind.CODE,
+                        depends_on=[],
+                        files=[src_fn],
+                    )
+                    shifted: list[TodoItem] = [prep_item]
+                    for it in out:
+                        new_deps = [d + 1 for d in (getattr(it, "depends_on", None) or [])]
+                        if it.kind == TodoKind.TEST and 1 not in new_deps:
+                            new_deps.append(1)
+                        shifted.append(
+                            TodoItem(
+                                id=it.id + 1,
+                                description=it.description,
+                                kind=it.kind,
+                                depends_on=new_deps,
+                                files=list(getattr(it, "files", None) or []),
+                                contract=getattr(it, "contract", ""),
+                            )
+                        )
+                    out = shifted
+                    if src_fn in missing:
+                        missing.remove(src_fn)
+
+        if len(mentioned) >= 2:
+            for fn in missing:
+                if len(out) >= MAX_ITEMS:
+                    break
+                prev_id = out[-1].id if out else None
+                out.append(
+                    TodoItem(
+                        id=len(out) + 1,
+                        description=f"Update and integrate {fn} as requested in task",
+                        kind=TodoKind.CODE,
+                        depends_on=[prev_id] if prev_id else [],
+                        files=[fn],
+                    )
+                )
         return out
 
     # ------------------------------------------------------------------

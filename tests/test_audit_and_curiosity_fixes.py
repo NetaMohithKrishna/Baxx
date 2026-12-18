@@ -2013,6 +2013,120 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
             ex._execute_coding(edge_item)
             self.assertEqual(edge_item.status, TodoStatus.NEEDS_USER)
 
+    def test_coding_agent_upgrades_diff_hunks_privacy_and_status(self):
+        from types import SimpleNamespace
+
+        from core.agents.decomposer import TaskDecomposer
+        from core.agents.direct_backend import DirectCodeBackend, resolve_coding_privacy_level
+        from core.agents.lessons import extract_lessons_from_report
+        from core.agents.todo import TodoKind
+        from core.setup_wizard import cloud_fallback_status
+
+        # 1. Search/Replace hunk patching updates existing files cleanly without rewriting untouched lines
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            (ws / "stats.py").write_text(
+                "def header():\n    return 'ok'\n\ndef avg(nums):\n    return sum(nums) / len(nums)\n",
+                encoding="utf-8",
+            )
+            patch_resp = (
+                "<<<SEARCH\n"
+                "def avg(nums):\n    return sum(nums) / len(nums)\n"
+                "===\n"
+                "def avg(nums):\n    return sum(nums) / len(nums) if nums else 0.0\n"
+                ">>>REPLACE"
+            )
+            updates = DirectCodeBackend._extract_file_updates(patch_resp, ["stats.py"], ws=ws)
+            self.assertIn("stats.py", updates)
+            self.assertIn("def header():", updates["stats.py"])
+            self.assertIn("if nums else 0.0", updates["stats.py"])
+
+        # 2. Coding-only privacy defaults to `no_training` while global Vault/chat privacy stays `local_only`
+        with mock.patch.dict(os.environ, {"BAXX_PRIVACY_LEVEL": "local_only", "GROQ_API_KEY": "gsk_test_123456"}, clear=False):
+            os.environ.pop("BAXX_CODING_PRIVACY_LEVEL", None)
+            self.assertEqual(resolve_coding_privacy_level(), "no_training")
+            self.assertEqual(cloud_fallback_status()["privacy_level"], "local_only")
+            self.assertFalse(cloud_fallback_status()["cloud_fallback_enabled"])
+
+        # 3. Single-pass decomposer + Code-before-Test integrity invariant
+        dec = TaskDecomposer()
+        calls: list[str] = []
+        ok_plan_json = json.dumps({
+            "items": [
+                {"description": "Create median_cli.py computing median from CLI args", "kind": "code", "files": ["median_cli.py"]},
+                {"description": "Write unit tests for median_cli.py in test_median_cli.py", "kind": "test", "files": ["test_median_cli.py"]},
+            ]
+        })
+        with mock.patch.object(dec, "_get_llm", return_value=SimpleNamespace(generate=lambda p, **kw: calls.append(p) or ok_plan_json)):
+            todo = dec.decompose('Create "median_cli.py" computing median and write tests in "test_median_cli.py"')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(todo.items), 2)
+
+        from core.agents.todo import TodoItem
+        repaired_items = TaskDecomposer._ensure_mentioned_files(
+            'Create "median_cli.py" computing median and write tests in "test_median_cli.py"',
+            [TodoItem(id=1, description="Write unit tests for median_cli.py in test_median_cli.py", kind=TodoKind.TEST, files=["test_median_cli.py"])],
+        )
+        self.assertEqual(repaired_items[0].kind, TodoKind.CODE)
+        self.assertIn("median_cli.py", repaired_items[0].files)
+        self.assertEqual(repaired_items[1].kind, TodoKind.TEST)
+        self.assertIn(1, repaired_items[1].depends_on)
+
+        # 4. Lesson extractor keeps actionable structural failures (ImportError) and drops noisy CodingFailure snippets
+        noisy_report = {
+            "report_id": "rpt_noisy",
+            "prompt": "build median_cli.py",
+            "coding_execution": {
+                "failed_items": [
+                    {"id": 1, "kind": "test", "description": "Write tests", "files": ["test_median_cli.py"], "error": "AttributeError: 'builtin_function_or_method' object has no attribute 'side_effect'"},
+                    {"id": 2, "kind": "code", "description": "Run game", "files": ["game.py"], "error": "ModuleNotFoundError: No module named 'pygame'"},
+                ]
+            },
+        }
+        extracted = extract_lessons_from_report(noisy_report)
+        self.assertEqual(len(extracted), 1)
+        self.assertEqual(extracted[0]["error_type"], "ImportError")
+
+        # 5. Live 'baxx status' uses build_live_capabilities_summary via dispatcher & intake keeps 7B active by default
+        with tempfile.TemporaryDirectory() as td:
+            ws = Path(td)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_MEMORY_FILE": str(ws / "memory.json"),
+                "BAXX_PERSONA_FILE": str(ws / "persona.json"),
+                "BAXX_REPORTS_FILE": str(ws / "reports.jsonl"),
+                "BAXX_CHATS_DIR": str(ws / "chats"),
+                "BAXX_SECRET_VAULT_FILE": str(ws / "secrets.vault.enc"),
+                "BAXX_WEB_APIS_FILE": str(ws / "web_apis.json"),
+                "BAXX_BROWSER_PROFILE_DIR": str(ws / "browser_profile"),
+                "BAXX_RAG_DB": str(ws / "rag" / "baxx_rag.db"),
+                "BAXX_OBSIDIAN_VAULT": str(ws / "vault"),
+                "BAXX_INTEGRATION_REGISTRY": str(ws / "integrations" / "registry.json"),
+                "BAXX_INTEGRATION_CAPABILITIES": str(ws / "integrations" / "capabilities.json"),
+                "BAXX_ACTIVATION_RECORDS": str(ws / "activation" / "records.json"),
+                "BAXX_PERMISSIONS_FILE": str(ws / "permissions.json"),
+                "BAXX_AUDIT_FILE": str(ws / "audit.jsonl"),
+                "BAXX_MCP_SERVERS_FILE": str(ws / "mcp" / "servers.json"),
+                "BAXX_TRACES_DIR": str(ws / "traces"),
+                "BAXX_ADAPTIVE_DIR": str(ws / "adaptive"),
+            }
+            with mock.patch.dict(os.environ, env):
+                from baxx import Baxx
+
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        b.handle("baxx status")
+                    out_st = buf.getvalue()
+                    self.assertIn("Live System State:", out_st)
+                    self.assertIn("Account: Account 1", out_st)
+                    self.assertIn("Enabled Web APIs", out_st)
+                finally:
+                    b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

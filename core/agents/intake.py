@@ -151,12 +151,28 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
             print(f"Baxx: {msg}")
             return
 
-    workspace = os.environ.get("BAXX_AGENT_WORKSPACE")
-    if not workspace:
-        if os.path.isdir("agent-sandbox"):
-            workspace = "agent-sandbox"
-        else:
-            workspace = os.getcwd()
+    from core.config import BASE_DIR
+
+    env_ws = (os.environ.get("BAXX_AGENT_WORKSPACE") or "").strip()
+    m_ws_hint = re.search(
+        r"\b(?:in|under|inside)\s+(agent-sandbox|workspace/aider)\b",
+        user_input or "",
+        flags=re.IGNORECASE,
+    )
+    env_is_external = False
+    if env_ws:
+        try:
+            env_is_external = not Path(env_ws).expanduser().resolve().is_relative_to(BASE_DIR.resolve())
+        except Exception:
+            env_is_external = False
+    if m_ws_hint and not env_is_external and (BASE_DIR / m_ws_hint.group(1)).is_dir():
+        workspace = str((BASE_DIR / m_ws_hint.group(1)).resolve())
+    elif env_ws:
+        workspace = env_ws
+    elif os.path.isdir("agent-sandbox"):
+        workspace = "agent-sandbox"
+    else:
+        workspace = os.getcwd()
 
     ws_resolved = Path(workspace).expanduser().resolve()
     home_resolved = Path.home().resolve()
@@ -211,13 +227,16 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
         and getattr(baxx, "_ui_server", None) is None
     )
     print(f"[agent] executing (interactive={interactive})...")
+    use_low_res_worker = os.environ.get("BAXX_LOW_RESOURCE", "").strip().lower() in ("1", "true", "yes")
     try:
         ex = AgentExecutor(
             workspace=workspace,
             interactive=interactive,
             max_aider_retries=2,
             max_total_seconds=420,
+            max_workers=3 if use_low_res_worker else 1,
             runtime=baxx.runtime,
+            use_worker_instruct=use_low_res_worker,
             baxx=baxx,
             report_manager=getattr(baxx, "report_manager", None),
         )

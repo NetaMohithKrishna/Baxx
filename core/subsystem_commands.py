@@ -277,21 +277,37 @@ def _cmd_agents(baxx, rest):
         return
     workspace.mkdir(parents=True, exist_ok=True)
 
+    from core.agents.agent_executor import AgentExecutor
+    from core.agents.decomposer import TaskDecomposer
+
+    if callable(getattr(baxx.runtime, "is_using_worker_model", None)) and baxx.runtime.is_using_worker_model():
+        baxx.runtime.restore_primary_model()
     if hasattr(baxx, "runtime") and baxx.runtime and not baxx.runtime.is_healthy():
         baxx.runtime.start()
 
-    from core.agents.orchestrator import CodingFeedbackLoop, AgentLoopConfig
-    loop = CodingFeedbackLoop(workspace=workspace, config=AgentLoopConfig())
-    r = loop.run(task=task, test_command=test_cmd)
+    use_low_res = os.environ.get("BAXX_LOW_RESOURCE", "").strip().lower() in ("1", "true", "yes")
+    todo = TaskDecomposer(report_manager=getattr(baxx, "report_manager", None)).decompose(task)
+    ex = AgentExecutor(
+        workspace=workspace,
+        test_command=test_cmd,
+        interactive=False,
+        max_aider_retries=2,
+        max_workers=3 if use_low_res else 1,
+        runtime=getattr(baxx, "runtime", None),
+        use_worker_instruct=use_low_res,
+        baxx=baxx,
+        report_manager=getattr(baxx, "report_manager", None),
+    )
+    r = ex.run(todo)
     print()
     print("=== AGENT ===")
-    print(f"  ok         : {r.ok}")
-    print(f"  iterations : {r.iterations}")
+    print(f"  ok         : {r.success}")
+    print(f"  summary    : {r.summary}")
     print(f"  elapsed    : {r.elapsed_seconds:.1f}s")
-    if r.error:
-        print(f"  error      : {r.error}")
-    if r.final_test:
-        print(f"  test passed: {r.final_test.passed}")
+    if r.report_id:
+        print(f"  report     : {r.report_id}")
+    print()
+    print(r.format_human())
     print()
 
 

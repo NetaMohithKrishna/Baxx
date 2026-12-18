@@ -396,17 +396,19 @@ def _cmd_models() -> None:
 
 
 def _cmd_agents(baxx: Any) -> None:
+    from core.agents.direct_backend import resolve_coding_privacy_level
     from core.agents.lessons import CodingLessonsStore
     from core.setup_wizard import cloud_fallback_status
 
     cf = cloud_fallback_status()
+    coding_priv = resolve_coding_privacy_level()
     store = CodingLessonsStore(report_manager=getattr(baxx, "report_manager", None))
     lessons = store.list_lessons(limit=200)
     print("\n===== BAXX CODING AGENTS =====")
-    print("  1. Primary Chat / Intent / Decomposer : baxx-qwen2.5-7b.gguf")
-    print("  2. Parallel Coding Workers (up to 3)  : Qwen2.5-1.5B-Instruct-Q4_K_M.gguf")
+    print("  1. Primary Chat / Planner / Coder     : baxx-qwen2.5-7b.gguf (Search/Replace + AST)")
+    print("  2. Low-Resource Coding Worker         : Qwen2.5-1.5B-Instruct-Q4_K_M.gguf (when BAXX_LOW_RESOURCE=1)")
     print(f"  3. Default Backend                    : {os.environ.get('BAXX_CODING_BACKEND', 'direct')} (DirectCodeBackend)")
-    print(f"  4. Cloud Code Fallback                : {'ACTIVE' if cf['cloud_fallback_enabled'] else 'BLOCKED'} (privacy={cf['privacy_level']}, providers={cf['cloud_providers_configured'] or 'none'})")
+    print(f"  4. Cloud Code Escalation              : coding_privacy={coding_priv} | global_privacy={cf['privacy_level']} | keys={cf['cloud_providers_configured'] or 'none'}")
     print(f"  5. Learned Coding Lessons             : {len(lessons)} rule(s) in {store.path}")
     print("==============================\n")
 

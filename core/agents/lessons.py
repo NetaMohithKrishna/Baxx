@@ -141,6 +141,12 @@ def extract_lessons_from_report(report: dict[str, Any]) -> list[dict[str, Any]]:
         err_blob = "\n".join(err_parts)
 
         err_type, rule = _distill_rule(err_blob, desc, files)
+        # Do not pollute future prompts with fragile raw assertion/mock trace snippets from failed attempts;
+        # keep actionable structural rules (ImportError/NameError/SyntaxError/TypeError/TimeoutOrInput).
+        if err_type == "CodingFailure":
+            continue
+        if err_type == "AssertionError" and any(tok in rule for tok in ("MagicMock", "assert 4 == 6", "side_effect", "with patch")):
+            continue
         kw = _extract_keywords(f"{source_prompt} {desc} {' '.join(files)} {err_type}")
         lessons.append({
             "source_report_id": rid,

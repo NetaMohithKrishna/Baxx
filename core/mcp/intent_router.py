@@ -446,6 +446,9 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
         f"{tools_desc}\n\n"
         "If an MCP tool should be called, reply ONLY with single-line JSON:\n"
         '{"server": "<server>", "tool": "<tool>", "arguments": {...}}\n'
+        'Examples:\n'
+        '- SQLite query: {"server": "sqlite_db", "tool": "query_sql", "arguments": {"db_name": "qa.db", "sql": "SELECT * FROM metrics"}}\n'
+        '- ASCII banner: {"server": "ascii_art", "tool": "text2art", "arguments": {"text": "BAXX"}}\n'
         "Otherwise reply ONLY with: NONE\n\n"
         f"User: {user_input.strip()}\n"
         "Decision:"

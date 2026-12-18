@@ -24,6 +24,21 @@ _FILE_BLOCK_RE = re.compile(
     re.S,
 )
 _ANY_FENCE_RE = re.compile(r"```(?:[A-Za-z0-9_+-]+)?\s*\n(.*?)```", re.S)
+_SEARCH_REPLACE_RE = re.compile(
+    r"<<<SEARCH\r?\n(.*?)\r?\n===\r?\n(.*?)\r?\n>>>REPLACE",
+    re.S,
+)
+
+
+def resolve_coding_privacy_level() -> str:
+    """Resolve privacy tier for coding agent cloud escalation (defaults to `no_training`, keeping global Vault/chat `local_only`)."""
+    explicit_coding = os.environ.get("BAXX_CODING_PRIVACY_LEVEL", "").strip().lower()
+    if explicit_coding:
+        return explicit_coding
+    global_lvl = os.environ.get("BAXX_PRIVACY_LEVEL", "").strip().lower()
+    if global_lvl in ("any", "any_free", "no_training"):
+        return global_lvl
+    return "no_training"
 
 
 class DirectCodeBackend(AgentBackend):
@@ -59,7 +74,7 @@ class DirectCodeBackend(AgentBackend):
                 registry=ProviderRegistry(),
                 chains=ChainManager(),
                 quota=QuotaTracker(),
-                health=HealthChecker(),
+                privacy_level=resolve_coding_privacy_level(),
             )
         return self._resolver
 
@@ -141,13 +156,59 @@ class DirectCodeBackend(AgentBackend):
         return content
 
     @staticmethod
+    def _apply_search_replace_hunks(original_text: str, section_text: str) -> str | None:
+        hunks = _SEARCH_REPLACE_RE.findall(section_text)
+        if not hunks:
+            return None
+        updated = original_text
+        for old, new in hunks:
+            if not old:
+                return None
+            if old in updated:
+                updated = updated.replace(old, new, 1)
+                continue
+            old_trimmed = old.strip("\r\n")
+            if old_trimmed and old_trimmed in updated:
+                updated = updated.replace(old_trimmed, new.strip("\r\n"), 1)
+                continue
+            return None
+        return updated if updated.endswith("\n") else (updated + "\n")
+
+    @classmethod
     def _extract_file_updates(
+        cls,
         response: str,
         allowed_files: list[str],
+        ws: Path | None = None,
     ) -> dict[str, str]:
-        """Parse either `### FILE: path` blocks or a single fenced code block."""
+        """Parse targeted `<<<SEARCH / === / >>>REPLACE` hunks or `### FILE: path` / fenced code blocks."""
         updates: dict[str, str] = {}
         allowed_norm = {f.lstrip("./"): f for f in allowed_files}
+
+        if "<<<SEARCH" in response and ">>>REPLACE" in response and ws is not None:
+            file_hdr_re = re.compile(r"(?:^|\n)#{1,4}\s*FILE:\s*([^\n`]+?)\s*\n", re.S)
+            hdr_matches = list(file_hdr_re.finditer(response))
+            if hdr_matches:
+                for idx, hm in enumerate(hdr_matches):
+                    clean = hm.group(1).strip().strip("`'\"").lstrip("./")
+                    target = allowed_norm.get(clean) or (allowed_files[0] if len(allowed_files) == 1 else None)
+                    if target is None:
+                        continue
+                    end_pos = hdr_matches[idx + 1].start() if idx + 1 < len(hdr_matches) else len(response)
+                    sec = response[hm.end():end_pos]
+                    fp = ws / target
+                    if fp.is_file():
+                        patched = cls._apply_search_replace_hunks(fp.read_text(encoding="utf-8", errors="replace"), sec)
+                        if patched is not None:
+                            updates[target] = patched
+            elif len(allowed_files) == 1:
+                fp = ws / allowed_files[0]
+                if fp.is_file():
+                    patched = cls._apply_search_replace_hunks(fp.read_text(encoding="utf-8", errors="replace"), response)
+                    if patched is not None:
+                        updates[allowed_files[0]] = patched
+            if updates:
+                return updates
 
         for raw_path, code in _FILE_BLOCK_RE.findall(response):
             clean = raw_path.strip().strip("`'\"").lstrip("./")
@@ -164,7 +225,7 @@ class DirectCodeBackend(AgentBackend):
             blocks = _ANY_FENCE_RE.findall(response)
             chosen = blocks[-1] if blocks else response
             cleaned = chosen.strip()
-            if cleaned:
+            if cleaned and "<<<SEARCH" not in cleaned:
                 updates[allowed_files[0]] = cleaned + "\n"
         return updates
 
@@ -176,11 +237,30 @@ class DirectCodeBackend(AgentBackend):
         read_files: list[str] | None = None,
     ) -> list[dict[str, str]]:
         multi = len(files) > 1
-        format_hint = (
-            "Output each modified file strictly as:\n### FILE: <filename>\n```python\n<full code>\n```"
-            if multi
-            else f"Output ONLY the complete updated code for `{files[0] if files else 'main.py'}` inside one ```python code block (no prose outside the block)."
+        has_existing_nontrivial = any(
+            (ws / f).is_file() and len((ws / f).read_text(encoding="utf-8", errors="replace").splitlines()) > 12
+            for f in files
         )
+        if has_existing_nontrivial:
+            if multi:
+                format_hint = (
+                    "For modifying existing files, prefer targeted patch hunks per file:\n"
+                    "### FILE: <filename>\n<<<SEARCH\nexact lines to replace\n===\nupdated lines\n>>>REPLACE\n"
+                    "(Or output complete file(s) as `### FILE: <filename>\\n```python\\n<code>\\n``` ` when rewriting >50%.)"
+                )
+            else:
+                target_nm = files[0] if files else "main.py"
+                format_hint = (
+                    f"To edit `{target_nm}` concisely without breaking unrelated code, prefer surgical patch hunks:\n"
+                    "<<<SEARCH\nexact existing lines\n===\nupdated lines\n>>>REPLACE\n"
+                    f"(Or output ONLY the complete updated code for `{target_nm}` inside one ```python code block.)"
+                )
+        else:
+            format_hint = (
+                "Output each modified file strictly as:\n### FILE: <filename>\n```python\n<full code>\n```"
+                if multi
+                else f"Output ONLY the complete updated code for `{files[0] if files else 'main.py'}` inside one ```python code block (no prose outside the block)."
+            )
         sys_msg = (
             "You are a precise Python software engineer. "
             "Write complete, clean, runnable code with zero placeholders or ellipsis. "
@@ -245,7 +325,7 @@ class DirectCodeBackend(AgentBackend):
                 error=f"{type(exc).__name__}: {exc}",
             )
 
-        updates = self._extract_file_updates(content, files)
+        updates = self._extract_file_updates(content, files, ws=ws)
         if files and not updates:
             return AgentResult(
                 ok=False,
