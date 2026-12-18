@@ -58,6 +58,7 @@ class ResearchManager:
         # New production research path.
         self.hybrid = HybridResearchPipeline()
         self.synthesizer = ResearchSynthesizer()
+        self.on_before_synthesize = None
 
         # Most recent hybrid result is retained so higher-level callers can
         # inspect evidence/verification without changing gather()'s return
@@ -174,6 +175,12 @@ class ResearchManager:
 
             self.last_hybrid_result = hybrid_result
 
+            if callable(getattr(self, "on_before_synthesize", None)):
+                try:
+                    self.on_before_synthesize()
+                except Exception as exc:
+                    logger.debug("Pre-synthesis LLM warmup skipped: %s", exc)
+
             answer = self.synthesizer.synthesize(
                 query=query,
                 evidence=hybrid_result.evidence,
@@ -251,7 +258,6 @@ class ResearchManager:
 
         try:
             import inspect as _inspect
-            from .synthesizer import ResearchAnswer
 
             sig = _inspect.signature(ResearchAnswer)
             kwargs = {}

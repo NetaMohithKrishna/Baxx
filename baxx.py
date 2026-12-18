@@ -475,6 +475,8 @@ class Baxx:
                     rm.hybrid.search.browser_manager = bm
                 if hasattr(rm.hybrid, "client"):
                     rm.hybrid.client.browser_manager = bm
+            if getattr(self, "runtime", None) is not None and callable(getattr(self.runtime, "start", None)):
+                rm.on_before_synthesize = self.runtime.start
             self._research_manager = rm
         return self._research_manager
 

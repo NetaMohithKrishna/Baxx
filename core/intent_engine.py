@@ -817,20 +817,23 @@ def _hard_intent(
     # Memory delete
     # --------------------------------------------------------
 
+    s_no_meta = re.sub(r'["“]no\s+matching\s+memory\s+found["”]', " ", s)
+    s_no_meta = re.sub(r"—\s*no\s+stale\b.*$", "", s_no_meta).strip()
     if (
         re.search(
             r"\b(forget|delete|erase|remove|clear|wipe)\b",
-            s,
+            s_no_meta,
         )
+        and not re.match(r"^\s*(?:please\s+)?(?:set|remember|save|store|keep|update|change)\s+(?:my\s+|that\b|to\b)", s_no_meta)
         and (
-            "memory" in s
-            or "remember" in s
-            or "saved" in s
-            or "stored" in s
-            or "what i told you" in s
-            or "the fact" in s
-            or "the information" in s
-            or "preference" in s
+            "memory" in s_no_meta
+            or "remember" in s_no_meta
+            or "saved" in s_no_meta
+            or "stored" in s_no_meta
+            or "what i told you" in s_no_meta
+            or "the fact" in s_no_meta
+            or "the information" in s_no_meta
+            or "preference" in s_no_meta
         )
     ):
         return IntentResult("memory_delete", "hard", 0.99)
@@ -866,7 +869,7 @@ def _hard_intent(
     if (
         re.search(r"^\s*(?:please\s+)?remember\s+.+", s)
         or re.search(
-            r"^\s*(?:please\s+)?(?:update|change|modify|replace|overwrite)\s+(?:my\s+)?(?:persistent\s+)?memor(?:y|ies)\b",
+            r"^\s*(?:please\s+)?(?:set|update|change|modify|replace|overwrite)\s+(?:my\s+|the\s+)?.+\b(?:to|from|memor(?:y|ies))\b",
             s,
         )
         or re.search(
@@ -880,9 +883,9 @@ def _hard_intent(
             s,
         )
     ):
-        if not re.search(
-            r"\b(forget|delete|remove|erase|clear|wipe)\b",
-            s,
+        if not re.match(r"^\s*(?:forget|delete|remove|erase|clear|wipe)\b", s) and (
+            re.match(r"^\s*(?:please\s+)?(?:set|remember|save|store|update|change)\b", s)
+            or not re.search(r"\b(forget|delete|remove|erase|clear|wipe)\b", s_no_meta)
         ):
             return IntentResult("memory_write", "hard", 0.99)
 

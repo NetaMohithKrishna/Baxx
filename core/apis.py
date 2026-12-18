@@ -1118,12 +1118,19 @@ class WebAPIManager:
             spec = self.get_api("open_meteo")
             if spec is not None and spec.enabled:
                 loc = ""
-                m_loc = re.search(
+                m_q_loc = re.search(
+                    r'\b(?:weather|temperature|forecast|wind\s+speed|precipitation)\b[^.?\n]{0,40}?\b(?:in|for|at|of)\s+["“]([^"”]{2,60})["”]',
+                    q,
+                    re.IGNORECASE,
+                )
+                if m_q_loc:
+                    loc = m_q_loc.group(1).strip()
+                m_loc = None if loc else re.search(
                     r"\b(?:weather|temperature|forecast|wind\s+speed|precipitation)\b[^.?\n]{0,40}?\b(?:in|for|at|of)\s+([A-Za-z][A-Za-z\s,.'-]{1,60}?)(?=\s*(?:[?.!\n]|using|via|with|and\s+(?:convert|tell|multiply|check)|$))",
                     q,
                     re.IGNORECASE,
                 )
-                if not m_loc:
+                if not loc and not m_loc:
                     m_loc = re.search(
                         r"(?:\b(?:in|for|at)\s+)([A-Za-z][A-Za-z\s,.'-]{1,60}?)(?=\s*(?:[?.!\n]|,|using|via|with|and\s+(?:convert|tell|multiply|check)|$))",
                         q,
@@ -1277,10 +1284,11 @@ class WebAPIManager:
                         pass
 
         # 3. GitHub Public REST API (direct owner/repo OR repo + open issues/PRs search)
-        if re.search(r"\bgithub\b", low) or re.search(r"\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\b", q):
+        q_gh = re.sub(r"(?:site:\S+|https?://\S+)", " ", q, flags=re.IGNORECASE)
+        if re.search(r"\bgithub\b", low) or re.search(r"\b[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,80}\b", q_gh):
             spec = self.get_api("github")
             if spec is not None and spec.enabled:
-                m_repo = re.search(r"\b([A-Za-z0-9_.-]{1,40})/([A-Za-z0-9_.-]{1,80})\b", q)
+                m_repo = re.search(r"\b([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/([A-Za-z0-9._-]{1,80})\b", q_gh)
                 repo_pair = None
                 if m_repo:
                     o, r = m_repo.group(1), m_repo.group(2)

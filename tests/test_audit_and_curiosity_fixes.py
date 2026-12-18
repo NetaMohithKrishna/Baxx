@@ -1236,6 +1236,105 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                 finally:
                     b.shutdown()
 
+    def test_chat_transcript_20261218_regressions(self):
+        from baxx import Baxx
+        from core.agents.intake import looks_like_coding_task
+        from core.apis import WebAPIManager
+        from core.context_providers import clean_search_query, extract_verified_tool_facts
+        from core.intent_engine import intent_engine
+        from core.research.hybrid_pipeline import HybridResearchPipeline
+        from core.research.manager import ResearchManager
+        from core.research.web import DirectAPIError
+
+        # 1. Search query cleaner strips instructions after "Search for \"...\""
+        self.assertEqual(
+            clean_search_query(
+                'Search for "Model Context Protocol stateless transport" and give me 3 concise points with exact URLs. If no relevant results are returned, say "No verified MCP results found" instead of summarizing unrelated pages.'
+            ),
+            "Model Context Protocol stateless transport",
+        )
+
+        # 2. DirectAPIError inside ResearchManager.research does NOT hit UnboundLocalError on ResearchAnswer
+        with tempfile.TemporaryDirectory() as td:
+            rm = ResearchManager(cache_path=Path(td) / "r.db")
+            with mock.patch.object(rm.hybrid, "research", side_effect=DirectAPIError("Location 'Wakanda Vibranium Ridge' not found.")):
+                ans = rm.research('Check the weather for "Wakanda Vibranium Ridge"')
+            self.assertIn("not found", ans.answer)
+
+        # 3. Official-source discovery must NOT match 'git' inside 'github' or validate 'git-scm.com/docs' as a GitHub repo
+        hp = HybridResearchPipeline()
+        self.assertEqual(hp._official_search_queries('GitHub repository "modelcontextprotocol/servers"'), [])
+        with tempfile.TemporaryDirectory() as td:
+            mgr = WebAPIManager(path=Path(td) / "apis.json")
+            called_endpoints: list[str] = []
+
+            def _fake_gh_call(_name: str, ep: str = "", **_kw):
+                called_endpoints.append(ep)
+                return {"ok": True, "data": {"full_name": "modelcontextprotocol/servers", "description": "MCP servers", "stargazers_count": 100, "html_url": "https://github.com/modelcontextprotocol/servers"}}
+
+            with mock.patch.object(mgr, "call", side_effect=lambda *_a, **_kw: {"ok": True, "data": {"results": []}}):
+                wak = mgr.query_builtin_free_apis(
+                    'Check the weather for "Wakanda Vibranium Ridge". If the place cannot be geocoded or does not exist in real-world data, return an explicit error.'
+                )
+                self.assertTrue(wak and "Wakanda Vibranium Ridge" in wak[0].get("direct_error", ""))
+
+            with mock.patch.object(mgr, "call", side_effect=_fake_gh_call):
+                mgr.query_builtin_free_apis('site:git-scm.com/docs GitHub repository "modelcontextprotocol/servers"')
+            self.assertFalse(any("git-scm.com" in e for e in called_endpoints))
+            self.assertTrue(any("modelcontextprotocol/servers" in e for e in called_endpoints))
+
+        # 4. Compound memory Set/Update/Delete/List executes sequentially instead of failing on "No matching memory found"
+        with tempfile.TemporaryDirectory() as td:
+            ui_root = Path(td)
+            env_patch = {
+                "BAXX_ACCOUNTS_FILE": str(ui_root / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ui_root / "accounts"),
+                "BAXX_MEMORY_FILE": str(ui_root / "memory.json"),
+                "BAXX_CHATS_DIR": str(ui_root / "chats"),
+                "BAXX_TRACES_DIR": str(ui_root / "traces"),
+                "BAXX_ADAPTIVE_DIR": str(ui_root / "adaptive"),
+                "BAXX_REPORTS_FILE": str(ui_root / "reports.jsonl"),
+                "BAXX_PERSONA_FILE": str(ui_root / "persona.json"),
+            }
+            with mock.patch.dict(os.environ, env_patch, clear=False):
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    prompt_mem = (
+                        'Set my preferred database to Postgres and my project codename to "Aether". '
+                        'Next turn, update the database to DuckDB, delete the project codename, and list '
+                        'only the active keys and values—no stale names or "No matching memory found" ambiguity.'
+                    )
+                    self.assertEqual(intent_engine.classify(prompt_mem).intent, "memory_write")
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        b.handle(prompt_mem)
+                    out_mem = buf.getvalue()
+                    self.assertIn("DuckDB", out_mem)
+                    self.assertNotIn("Postgres", out_mem)
+                    self.assertNotIn("Aether", out_mem)
+                    self.assertNotIn("No matching memory found", out_mem)
+
+                    # 6. Multi-task date + real GitHub 404 helper avoids simulation
+                    with mock.patch.object(b.web_api_manager, "call", side_effect=RuntimeError("API github HTTP 404: Not Found")):
+                        tblocks = extract_verified_tool_facts(
+                            b,
+                            'Do all three independently: (1) calculate 4096 / 32, (2) report the weekday 30 days from today, and (3) fetch issues from "invalid-org-000/no-such-repo-xyz".',
+                        )
+                    joined_tb = "\n".join(tblocks)
+                    self.assertIn("30 days from", joined_tb.lower())
+                    self.assertIn("404", joined_tb)
+                finally:
+                    b.shutdown()
+
+        # 5. Coding intake triggers on "Read stats_cli.py and formatter.py... fix ... and run..."
+        self.assertTrue(
+            looks_like_coding_task(
+                'Read "stats_cli.py" and "formatter.py" from disk first. Confirm whether `stats_cli.py` imports `format_summary`, fix any missing/non-numeric CSV handling without touching unrelated test files, and run one command-line check on a temp CSV showing stdout/stderr.'
+            )
+        )
+        self.assertFalse(looks_like_coding_task("Read README.md and summarize it in bullet points."))
+
 
 if __name__ == "__main__":
     unittest.main()

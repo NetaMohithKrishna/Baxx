@@ -115,12 +115,15 @@ class HybridResearchPipeline:
         self,
         query: str,
     ) -> list[str]:
+        import re as _re
         lowered = query.lower()
+        if "site:" in lowered:
+            return []
 
         queries = []
 
         for keyword, site_filter in self.OFFICIAL_SITE_HINTS:
-            if keyword in lowered:
+            if _re.search(rf"(?<![a-z0-9]){_re.escape(keyword)}(?![a-z0-9])", lowered):
                 queries.append(
                     f"{site_filter} {query}"
                 )
@@ -211,11 +214,12 @@ class HybridResearchPipeline:
 
         if normal_results and all(
             getattr(r, "source", "") == "wikipedia"
+            or str(getattr(r, "source", "")).endswith("_api")
             for r in normal_results
         ):
             logger.info(
                 "Skipping official-source discovery "
-                "(DDGS exhausted; using Wikipedia results)"
+                "(authoritative fallback/API results already present)"
             )
             return self._deduplicate_results(combined)
 

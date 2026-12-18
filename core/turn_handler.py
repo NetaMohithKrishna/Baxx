@@ -79,6 +79,89 @@ def extract_forget_query(
     return cleaned
 
 
+def _execute_compound_memory_sequence(baxx: Any, payload: str) -> str | None:
+    """Execute multi-step memory set/update/delete/list prompts sequentially in one turn."""
+    low = (payload or "").lower()
+    has_seq = bool(
+        re.search(r"\bnext\s+turn\b", low)
+        or (
+            re.search(r"\b(?:set|update|change|remember|save)\b", low)
+            and re.search(r"\b(?:delete|forget|remove)\b", low)
+        )
+    )
+    if not has_seq:
+        return None
+
+    clean_src = re.sub(r'["“]no\s+matching\s+memory\s+found["”]', " ", payload, flags=re.IGNORECASE)
+    clean_src = re.sub(r"—.*$", "", clean_src).strip()
+    clean_src = re.sub(r"\bnext\s+turn\s*,?\s*", ". ", clean_src, flags=re.IGNORECASE)
+    raw_clauses = [
+        c.strip(" .;")
+        for c in re.split(r"[.;]+|\s*,\s+(?=(?:update|set|change|delete|forget|remove|list|show)\b)", clean_src, flags=re.IGNORECASE)
+        if c.strip(" .;")
+    ]
+    wants_list = False
+    wrote_or_deleted = False
+
+    for clause in raw_clauses:
+        cl_low = clause.lower()
+        # Strip trailing list directive from a compound clause if present
+        m_tail_list = re.split(r",?\s*\b(?:and\s+)?(?:list|show)\s+(?:only\s+)?(?:the\s+)?(?:active|current|remaining)\b", clause, maxsplit=1, flags=re.IGNORECASE)
+        if len(m_tail_list) > 1:
+            wants_list = True
+            clause = m_tail_list[0].strip(" ,.")
+            cl_low = clause.lower()
+        if not clause:
+            continue
+        if re.match(r"^(?:and\s+)?(?:list|show)\s+(?:only\s+)?(?:the\s+)?(?:active|current|remaining)\b", cl_low):
+            wants_list = True
+            continue
+        if re.match(r"^(?:set|remember|save|store)\b", cl_low):
+            if hasattr(baxx.memory, "apply_update"):
+                baxx.memory.apply_update(clause, category="general")
+            else:
+                baxx.memory.remember(clause, category="general")
+            wrote_or_deleted = True
+            continue
+        if re.match(r"^(?:update|change|modify|replace|switch)\b", cl_low):
+            m_upd = re.match(r"^(?:update|change|modify|replace|switch)\s+(?:my\s+|the\s+)?([a-z][a-z\s]{1,40}?)\s+to\s+([A-Za-z0-9_.\-+\"“” ]+)$", clause, re.IGNORECASE)
+            if m_upd and hasattr(baxx.memory, "long"):
+                subj_toks = [t for t in re.findall(r"[a-z0-9_]+", m_upd.group(1).lower()) if t not in ("the", "my", "preferred")]
+                new_val = m_upd.group(2).strip().strip("\"'“”")
+                matched_upd = False
+                for it in baxx.memory.long:
+                    t_low = str(it.get("text") or "").lower()
+                    if subj_toks and any(tok in t_low for tok in subj_toks):
+                        m_prefix = re.match(r"^(.+?\b(?:is|are|to)\s+)(.+)$", str(it["text"]), re.IGNORECASE)
+                        if m_prefix:
+                            it["text"] = m_prefix.group(1) + new_val
+                            matched_upd = True
+                if matched_upd:
+                    baxx.memory._save_long()
+                elif hasattr(baxx.memory, "apply_update"):
+                    baxx.memory.apply_update(clause, category="general")
+            elif hasattr(baxx.memory, "apply_update"):
+                baxx.memory.apply_update(clause, category="general")
+            wrote_or_deleted = True
+            continue
+        m_del = re.match(r"^(?:delete|forget|remove|erase)\s+(?:the\s+|my\s+)?(.+)$", clause, re.IGNORECASE)
+        if m_del:
+            target = m_del.group(1).strip().strip("\"'“”")
+            baxx.memory.forget(target)
+            wrote_or_deleted = True
+
+    if not wrote_or_deleted:
+        return None
+
+    if wants_list:
+        entries = list(getattr(baxx.memory, "long", []) or [])
+        if not entries:
+            return "Active memory:\n- (empty)"
+        lines = ["Active memory:"] + [f"- {it.get('text', '')}" for it in entries if it.get("text")]
+        return "\n".join(lines)
+    return "Updated memory."
+
+
 def remember_entry(baxx: Any, text: str) -> str:
     """Store or update an explicit memory entry and print the CLI response."""
     payload = baxx._extract_memory_payload(text)
@@ -88,6 +171,11 @@ def remember_entry(baxx: Any, text: str) -> str:
         return result
 
     try:
+        seq_res = _execute_compound_memory_sequence(baxx, payload)
+        if seq_res is not None:
+            baxx.last_memory_write = payload
+            print(f"Baxx: {seq_res}")
+            return seq_res
         if re.search(r"\b(?:change|update|modify|replace|switch)\b.+\bfrom\b.+\bto\b", payload, re.IGNORECASE) and hasattr(baxx.memory, "apply_update"):
             stored, was_update = baxx.memory.apply_update(payload, category="general")
             baxx.last_memory_write = payload

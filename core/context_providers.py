@@ -96,17 +96,20 @@ def normalize_self_research_query(text: str) -> str:
 def clean_search_query(text: str) -> str:
     raw = text.strip().strip("\"'“”‘’").strip()
     m_engine_quote = re.match(
-        r'^(?:please\s+)?(?:search|use)\s+(?:the\s+)?(?:duckduckgo|ddg|google|brave|tavily|serper|exa|wikipedia)\s+(?:tool\s+)?(?:for|to\s+search(?:\s+for)?)\s+["“]([^"”]{3,160})["”]',
+        r'^(?:please\s+)?(?:(?:search|use|query)(?:\s+(?:the\s+(?:web|internet)|online))?\s+'
+        r'(?:(?:the\s+)?(?:duckduckgo|ddg|google|brave|tavily|serper|exa|wikipedia)\s+(?:tool\s+)?)?'
+        r'(?:for|to\s+search(?:\s+for)?)\s+|(?:look\s*up|lookup|find|google)\s+)["“]([^"”]{3,160})["”]',
         raw,
         flags=re.IGNORECASE,
     )
-    if m_engine_quote:
+    if m_engine_quote and not re.search(r"\b(?:arxiv|github|open[- ]?meteo)\b", raw[:m_engine_quote.start() + 30], re.IGNORECASE):
         return m_engine_quote.group(1).strip()
 
     # Trim trailing formatting/output/audit sentences so search engines receive clean keywords.
     raw_core = re.split(
         r"(?<=[.!?])\s+(?=(?:organize|present|state|summarize|list|build|return|write|keep|format|"
-        r"do\s+not|note\s+any|provide|cite|include|at\s+the\s+end|if\s+(?:the\s+event|you\s+cannot|search)|report\s+the)\b)",
+        r"do\s+not|note\s+any|provide|cite|include|at\s+the\s+end|if\s+(?:no|the\s+event|you\s+cannot|search)|"
+        r"report\s+the|then\s+output)\b)",
         raw,
         maxsplit=1,
         flags=re.IGNORECASE,
@@ -140,8 +143,9 @@ def clean_search_query(text: str) -> str:
         cleaned,
         flags=re.IGNORECASE,
     ).strip()
+    cleaned = re.sub(r"^(?:for|about|on)\s+", "", cleaned, flags=re.IGNORECASE).strip()
     cleaned = re.sub(
-        r"\s+and\s+(?:summarize|list|show|include|cite|give|explain)\s+(?:the\s+)?(?:top\s+\d+|key|only|a\s+brief|verified).*$",
+        r"\s+and\s+(?:give|show|list|summarize|output|report|cite|include)\s+(?:me\s+)?(?:the\s+)?(?:\d+|top\s+\d+|key|only|a\s+brief|verified).*$",
         "",
         cleaned,
         flags=re.IGNORECASE,
@@ -220,6 +224,56 @@ def extract_verified_math_facts(text: str) -> str:
     if not results:
         return ""
     return " | ".join(results[:6])
+
+
+def extract_verified_tool_facts(baxx: Any, user_input: str) -> list[str]:
+    """Run deterministic date math & targeted zero-key API lookups for multi-part prompts on llm route."""
+    text = (user_input or "").strip()
+    if not text:
+        return []
+    blocks: list[str] = []
+
+    if re.search(r"\b\d+\s+days\s+(?:from|before|after|ago)\b|\bdays\s+left\b|\bweekday\b", text, re.IGNORECASE):
+        try:
+            from tools.date_time import compute_date_math
+            dm = compute_date_math(text)
+            if dm:
+                blocks.append(f"Verified Date/Time Tool Result (USE EXACTLY):\n{dm}")
+                if callable(getattr(baxx, "_trace_step", None)):
+                    baxx._trace_step(
+                        "dispatcher",
+                        "tools/date_time.py:compute_date_math",
+                        f"Computed deterministic date/time: {dm[:90]}",
+                        why="Prompt requested calendar offset/weekday alongside other tasks",
+                        details={"tool": "date_time", "result": dm},
+                    )
+        except Exception:
+            pass
+
+    wm = getattr(baxx, "web_api_manager", None)
+    has_api_ref = bool(
+        re.search(r"\b[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{2,80}\b", text)
+        or re.search(r"\b(?:github|open[- ]?meteo|arxiv)\b", text, re.IGNORECASE)
+    )
+    if wm is not None and has_api_ref and callable(getattr(wm, "query_builtin_free_apis", None)):
+        try:
+            hits = list(wm.query_builtin_free_apis(text, max_results=3) or [])
+            if hits:
+                lines = []
+                for h in hits[:3]:
+                    if h.get("direct_error"):
+                        lines.append(f"- REAL API ERROR: {h['direct_error']}")
+                    else:
+                        lines.append(f"- {h.get('title')}: {h.get('body')} ({h.get('href')})")
+                if lines:
+                    blocks.append(
+                        "Verified Live Web API Results (report these exact real results/errors; NEVER simulate JSON or mock responses):\n"
+                        + "\n".join(lines)
+                    )
+        except Exception:
+            pass
+
+    return blocks
 
 
 def handle_captcha_challenge(baxx: Any, exc: Any) -> str:

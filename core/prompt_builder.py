@@ -101,6 +101,16 @@ def build_llm_prompt(
             "Math Formatting Rule: Write math in plain readable notation (², ³, √(...), ±, ×, ÷, ≈). NEVER use raw LaTeX commands (\\frac, \\sqrt, \\[, \\(, $$) or wrap equations in code blocks."
         )
 
+    from core.context_providers import extract_verified_tool_facts
+    extra_tool_blocks = extract_verified_tool_facts(baxx, user_input or "")
+    for blk in extra_tool_blocks:
+        parts.append(blk)
+
+    if re.search(r"\b[A-Za-z0-9_.-]+\.(?:py|js|ts|json|csv|md|sh|go|rs)\b", user_input or "", re.IGNORECASE):
+        parts.append(
+            "[System grounding note: Workspace files were NOT opened from disk in this chat turn and no shell commands ran. Do NOT pretend to read disk files, invent `# assuming this is what you have` snippets, or fabricate terminal output.]"
+        )
+
     if re.search(
         r"\b(?:esp32|stm32|lora|uart|gpio|pwm|spi|i2c|adc|mcu|hardware|board|pinout|microcontroller)\b",
         user_input or "",

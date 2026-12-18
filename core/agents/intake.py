@@ -23,15 +23,22 @@ def looks_like_coding_task(text: str) -> bool:
 
     if lower.endswith("?") or "yes or no" in lower:
         return False
-    if lower.startswith((
-        "what ", "how ", "why ", "when ", "where ",
-        "who ", "explain ", "tell me about ", "describe ",
-        "can you ", "could you ", "are you able to ",
-        "would you ", "do you ", "remember ", "forget ",
-        "fetch ", "open ", "go to ", "navigate to ",
-        "browse ", "surf ", "search ", "look up ", "lookup ",
-        "summarize ", "read ",
-    )) or re.search(
+    _mutates_or_runs_code = bool(
+        re.search(r"\.(?:py|js|ts|jsx|tsx|go|rs|java|html|css|sh|c|cpp|h)\b", lower)
+        and re.search(r"\b(?:fix|repair|debug|edit|update|modify|refactor|wire|add|implement|write|create|run|test)\b", lower)
+    )
+    if (
+        lower.startswith((
+            "what ", "how ", "why ", "when ", "where ",
+            "who ", "explain ", "tell me about ", "describe ",
+            "can you ", "could you ", "are you able to ",
+            "would you ", "do you ", "remember ", "forget ",
+            "fetch ", "open ", "go to ", "navigate to ",
+            "browse ", "surf ", "search ", "look up ", "lookup ",
+            "summarize ", "read ",
+        ))
+        and not _mutates_or_runs_code
+    ) or re.search(
         r"\b(?:persistent\s+memor(?:y|ies)|(?:from|to|in)\s+(?:your|ur|my|the)?\s*memor(?:y|ies))\b",
         lower,
     ):

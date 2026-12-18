@@ -35,6 +35,7 @@ _ddgs_failure_count = 0
 _ddgs_open_until = 0.0
 _DDGS_FAILURE_THRESHOLD = 4
 _DDGS_COOLDOWN_SECONDS = 30.0
+_DDGS_INIT_LOCK = __import__("threading").Lock()
 
 
 _STOPWORDS = frozenset({
@@ -129,7 +130,8 @@ class WebSearchProvider:
         query: str,
         max_results: int,
     ) -> list[dict]:
-        client = DDGS(timeout=self.timeout)
+        with _DDGS_INIT_LOCK:
+            client = DDGS(timeout=self.timeout)
         if backend == "__news__" and hasattr(client, "news"):
             return list(client.news(query, max_results=max_results) or [])
         return list(client.text(query, max_results=max_results, backend=backend) or [])
@@ -139,84 +141,87 @@ class WebSearchProvider:
         query: str,
         max_results: int,
     ) -> list[dict]:
-        """Try DDGS backends in parallel; merge top results across fast siblings."""
-        import queue
-        import threading
+        """Try DDGS backends in parallel via bounded pool; merge top results across fast siblings."""
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
         import time as _time
 
         backends: list[str] = list(self._active_text_backends())
         if self._NEWS_QUERY_RE.search(query):
             backends.insert(0, "__news__")
 
-        results_queue: queue.Queue[tuple[str, list[dict] | Exception]] = queue.Queue()
-
-        def _worker(backend: str):
+        def _worker(backend: str) -> tuple[str, list[dict] | Exception]:
             try:
                 res = self._search_backend(backend, query, max_results)
-                results_queue.put((backend, res or []))
+                return backend, (res or [])
             except (TimeoutException, DDGSException, Exception) as exc:
-                results_queue.put((backend, exc))
-
-        for b in backends:
-            threading.Thread(target=_worker, args=(b,), daemon=True).start()
+                return backend, exc
 
         deadline = _time.monotonic() + self.timeout + 0.5
         merge_deadline: float | None = None
         last_error: Exception | None = None
-        collected = 0
         merged: list[dict] = []
         seen_urls: set[str] = set()
         succeeded_backends: list[str] = []
 
-        while collected < len(backends):
-            cap = deadline
-            if merge_deadline is not None:
-                cap = min(cap, merge_deadline)
-            remaining = max(0.0, cap - _time.monotonic())
-            if remaining <= 0:
-                break
-            try:
-                backend, outcome = results_queue.get(timeout=remaining)
-                collected += 1
-            except queue.Empty:
-                break
-
-            if isinstance(outcome, Exception):
-                last_error = outcome
-                logger.debug("DDGS backend %s missed: %s", backend, outcome)
-            elif outcome:
-                added = 0
-                per_backend_cap = max(2, (max_results + 1) // 2) if backend == "__news__" and len(backends) > 1 else max_results
-                for item in outcome:
-                    if not isinstance(item, dict):
-                        continue
-                    title = str(item.get("title") or "").strip()
-                    url = str(item.get("href") or item.get("url") or "").strip()
-                    if not title or not url:
-                        continue
-                    try:
-                        safe_url = validate_public_url(url)
-                    except PermissionError:
-                        continue
-                    key = safe_url.lower().rstrip("/")
-                    if not key or key in seen_urls or "grokipedia.com" in key:
-                        continue
-                    seen_urls.add(key)
-                    clean_item = dict(item)
-                    clean_item["title"] = title
-                    clean_item["href"] = safe_url
-                    merged.append(clean_item)
-                    added += 1
-                    if added >= per_backend_cap:
-                        break
-                if added > 0:
-                    succeeded_backends.append(backend)
-                    if merge_deadline is None:
-                        merge_deadline = _time.monotonic() + 0.55
-                if len(merged) >= max_results and len(succeeded_backends) >= 2:
+        pool = ThreadPoolExecutor(max_workers=min(4, max(1, len(backends))), thread_name_prefix="baxx-ddgs")
+        pending = {pool.submit(_worker, b): b for b in backends}
+        try:
+            while pending:
+                cap = deadline
+                if merge_deadline is not None:
+                    cap = min(cap, merge_deadline)
+                remaining = max(0.0, cap - _time.monotonic())
+                if remaining <= 0:
                     break
-            else:
-                logger.debug("DDGS backend returned no results: %s", backend)
+                done, _ = wait(pending.keys(), timeout=remaining, return_when=FIRST_COMPLETED)
+                if not done:
+                    break
+                for fut in done:
+                    backend = pending.pop(fut)
+                    try:
+                        b_name, outcome = fut.result()
+                    except Exception as exc:
+                        b_name, outcome = backend, exc
+
+                    if isinstance(outcome, Exception):
+                        last_error = outcome
+                        logger.debug("DDGS backend %s missed: %s", b_name, outcome)
+                    elif outcome:
+                        added = 0
+                        per_backend_cap = max(2, (max_results + 1) // 2) if b_name == "__news__" and len(backends) > 1 else max_results
+                        for item in outcome:
+                            if not isinstance(item, dict):
+                                continue
+                            title = str(item.get("title") or "").strip()
+                            url = str(item.get("href") or item.get("url") or "").strip()
+                            if not title or not url:
+                                continue
+                            try:
+                                safe_url = validate_public_url(url)
+                            except PermissionError:
+                                continue
+                            key = safe_url.lower().rstrip("/")
+                            if not key or key in seen_urls or "grokipedia.com" in key:
+                                continue
+                            seen_urls.add(key)
+                            clean_item = dict(item)
+                            clean_item["title"] = title
+                            clean_item["href"] = safe_url
+                            merged.append(clean_item)
+                            added += 1
+                            if added >= per_backend_cap:
+                                break
+                        if added > 0:
+                            succeeded_backends.append(b_name)
+                            if merge_deadline is None:
+                                merge_deadline = _time.monotonic() + 0.55
+                        if len(merged) >= max_results and len(succeeded_backends) >= 2:
+                            pending.clear()
+                            break
+                    else:
+                        logger.debug("DDGS backend returned no results: %s", b_name)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
 
         if merged:
             logger.info(

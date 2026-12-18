@@ -164,6 +164,32 @@ class Memory:
         clean = str(raw_text or "").strip()
         if not clean:
             return False, False
+        clean_no_next = re.sub(r"\s+(?:and\s+)?next\s+turn,.*$", "", clean, flags=re.IGNORECASE).strip()
+        if not clean_no_next:
+            clean_no_next = clean
+        # Handle "Set my X to Y [and my Z to W]" cleanly as separate attribute facts
+        m_set_parts = re.findall(
+            r"\b(?:set\s+)?(?:my\s+)([a-z][a-z\s]{1,40}?)\s+to\s+([A-Za-z0-9_.\-+\"“” ]+?)(?=\s*(?:\band\b|\.|,|;|$))",
+            clean_no_next,
+            re.IGNORECASE,
+        )
+        if m_set_parts and re.match(r"^\s*(?:set|change|update)\s+my\b", clean_no_next, re.IGNORECASE):
+            any_saved = False
+            any_updated = False
+            for subj_raw, val_raw in m_set_parts:
+                subj = re.sub(r"\s+", " ", subj_raw).strip()
+                val = val_raw.strip().strip("\"'“”")
+                if not subj or not val:
+                    continue
+                had_attr = any(
+                    self._normalize(it.get("text", "")).startswith(self._normalize(f"my {subj} is") + " ")
+                    for it in self.long
+                )
+                saved = self.remember(f"my {subj} is {val}", category=category)
+                any_saved = any_saved or saved
+                any_updated = any_updated or had_attr
+            if any_saved or any_updated:
+                return any_saved, any_updated
         m_swap = re.search(
             r"(?:change|update|modify|replace|switch)\s+(?:my\s+)?(.+?)\s+from\s+(.+?)\s+to\s+([A-Za-z0-9_.\-+\" ]+?)(?:[.,;]|(?:\s+(?:and|while)\s+(?:keep|leave|confirm)\b)|$)",
             clean,
@@ -217,17 +243,29 @@ class Memory:
 
         changed = False
         remaining: list[dict] = []
+        norm_q = re.sub(r"^(?:the|my|your|our|a|an)\s+", "", query).strip()
+        q_tokens = [t for t in re.findall(r"[a-z0-9_]+", norm_q) if len(t) >= 3]
         for item in self.long:
             raw_t = str(item.get("text", ""))
             low_t = raw_t.lower()
-            if query not in low_t:
+            is_match = (query in low_t) or (bool(norm_q) and norm_q in low_t)
+            if not is_match and len(q_tokens) >= 2:
+                is_match = all(t in low_t for t in q_tokens)
+            if not is_match:
                 remaining.append(item)
                 continue
             changed = True
             # If the entry is a compound sentence joined by ' and ', remove only the clause matching query
             clauses = re.split(r"\s+\band\b\s+", raw_t, flags=re.IGNORECASE)
             if len(clauses) > 1:
-                kept = [c.strip().rstrip(".") for c in clauses if query not in c.lower() and c.strip()]
+                kept = [
+                    c.strip().rstrip(".")
+                    for c in clauses
+                    if c.strip()
+                    and query not in c.lower()
+                    and not (norm_q and norm_q in c.lower())
+                    and not (len(q_tokens) >= 2 and all(t in c.lower() for t in q_tokens))
+                ]
                 if kept:
                     new_text = " and ".join(kept) + ("." if raw_t.rstrip().endswith(".") else "")
                     item = dict(item)
