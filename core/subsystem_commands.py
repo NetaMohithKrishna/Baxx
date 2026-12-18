@@ -924,7 +924,12 @@ def _cmd_ui(baxx, rest):
         if tunnel_url:
             baxx._ui_remote_url = tunnel_url
             print(f"  Mobile URL  : {tunnel_url}/?token={tok}")
-            print("  Open Mobile URL on your phone (uses outbound HTTPS, works behind college Wi-Fi NAT/firewalls).")
+            if tunnel_err:
+                print(f"  Note        : {tunnel_err}")
+                print("                If mobile shows DNS/NXDOMAIN error, wait 20s and refresh, or use same-Wi-Fi bind:")
+                print("                BAXX_UI_BIND=0.0.0.0 baxx ui remote")
+            else:
+                print("  Open Mobile URL on your phone (DNS verified; works behind Wi-Fi NAT/firewalls).")
         else:
             print(f"  Tunnel auto-start skipped ({tunnel_err}).")
             print("  To create an outbound HTTPS tunnel (no root/port-forwarding needed), install cloudflared once:")

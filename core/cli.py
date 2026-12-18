@@ -486,6 +486,8 @@ def _run_ui_foreground(baxx: Any, port: int | None, remote_mode: bool) -> None:
         if turl:
             baxx._ui_remote_url = turl
             print(f"Mobile Tunnel URL: {turl}/?token={tok}")
+            if terr:
+                print(f"Tunnel warning   : {terr}")
         else:
             print(f"Tunnel not auto-started ({terr}); run: cloudflared tunnel --url http://127.0.0.1:{actual_port}")
     print("Press Ctrl+C to stop.")

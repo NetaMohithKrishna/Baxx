@@ -1810,6 +1810,44 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
             self.assertEqual(fake_aider.run.call_args.kwargs.get("files"), ["stats_cli.py"])
             self.assertEqual(fake_aider.run.call_args.kwargs.get("read_files"), ["test_main.py"])
 
+    def test_remote_tunnel_http2_fallback_and_dns_propagation(self):
+        import core.ui.server as ui_srv
+
+        dummy_p1 = mock.MagicMock()
+        dummy_p2 = mock.MagicMock()
+
+        # 1. If default QUIC fails to register, start_quick_tunnel falls back to --protocol http2 and verifies DoH DNS
+        with mock.patch.object(ui_srv, "find_cloudflared_binary", return_value="/usr/bin/cloudflared"), \
+             mock.patch.object(
+                 ui_srv,
+                 "_launch_cloudflared_once",
+                 side_effect=[
+                     (dummy_p1, None, False, "cloudflared exited early (quic blocked)"),
+                     (dummy_p2, "https://alpha-beta-gamma.trycloudflare.com", True, None),
+                 ],
+             ) as m_launch, \
+             mock.patch.object(ui_srv, "_wait_tunnel_dns_ready", return_value=True) as m_dns:
+            proc, turl, terr = ui_srv.start_quick_tunnel(8765, wait_seconds=10.0)
+        self.assertIs(proc, dummy_p2)
+        self.assertEqual(turl, "https://alpha-beta-gamma.trycloudflare.com")
+        self.assertIsNone(terr)
+        self.assertEqual(m_launch.call_count, 2)
+        self.assertEqual(m_launch.call_args_list[1].kwargs.get("protocol"), "http2")
+        m_dns.assert_called_once()
+
+        # 2. If registered tunnel DNS still returns NXDOMAIN on DoH, return URL + propagation warning (non-fatal)
+        with mock.patch.object(ui_srv, "find_cloudflared_binary", return_value="/usr/bin/cloudflared"), \
+             mock.patch.object(
+                 ui_srv,
+                 "_launch_cloudflared_once",
+                 return_value=(dummy_p1, "https://slow-dns-test.trycloudflare.com", True, None),
+             ), \
+             mock.patch.object(ui_srv, "_wait_tunnel_dns_ready", return_value=False):
+            proc2, turl2, terr2 = ui_srv.start_quick_tunnel(8765, wait_seconds=10.0)
+        self.assertIs(proc2, dummy_p1)
+        self.assertEqual(turl2, "https://slow-dns-test.trycloudflare.com")
+        self.assertIn("DNS still propagating", terr2 or "")
+
 
 if __name__ == "__main__":
     unittest.main()
