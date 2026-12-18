@@ -201,7 +201,9 @@ class Memory:
             old_val = m_swap.group(2).strip().strip("\"'“”")
             new_val = m_swap.group(3).strip().strip("\"'“”")
             if old_val and new_val:
-                old_pat = re.compile(re.escape(old_val), re.IGNORECASE)
+                left_b = r"\b" if old_val[0].isalnum() else ""
+                right_b = r"\b" if old_val[-1].isalnum() else ""
+                old_pat = re.compile(left_b + re.escape(old_val) + right_b, re.IGNORECASE)
                 replaced_any = False
                 for item in self.long:
                     t = str(item.get("text") or "")

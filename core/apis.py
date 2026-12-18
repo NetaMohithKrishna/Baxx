@@ -1218,7 +1218,7 @@ class WebAPIManager:
                                 local_time_human = parsed_lt.strftime("%A, %d %B %Y, %I:%M %p %Z")
                             extra_clocks = format_timezone_clocks(q)
                             if len(extra_clocks) > 1:
-                                local_time_human += " | Verified Clocks: " + "; ".join(extra_clocks)
+                                local_time_human += " | Verified Local Clocks (report exact date, weekday, and clock time for each): " + "; ".join(extra_clocks)
                         except Exception:
                             pass
                         out.append({
@@ -1254,16 +1254,25 @@ class WebAPIManager:
                     maxsplit=1,
                     flags=re.IGNORECASE,
                 )[0].strip()
+                if not m_exact and search_q:
+                    kw_parts = [
+                        tok for tok in re.findall(r"[A-Za-z0-9_-]+", search_q)
+                        if tok.lower() not in {"in", "on", "of", "for", "with", "and", "or", "the", "a", "an", "to", "via", "using"}
+                    ]
+                    if kw_parts:
+                        search_q = " AND ".join(f"all:{tok}" for tok in kw_parts[:6])
+                else:
+                    search_q = f"all:{search_q}" if search_q else ""
                 if search_q:
                     try:
                         res = self.call(
                             "arxiv",
                             "",
                             params={
-                                "search_query": f"all:{search_q}",
+                                "search_query": search_q,
                                 "start": 0,
                                 "max_results": max(3, min(max_results, 8)),
-                                "sortBy": "submittedDate" if not m_exact else "relevance",
+                                "sortBy": "submittedDate" if (not m_exact and re.search(r"\b(?:newest|latest)\b", low)) else "relevance",
                                 "sortOrder": "descending",
                             },
                         )

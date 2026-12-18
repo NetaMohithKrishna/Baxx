@@ -1654,9 +1654,12 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                         a_hits = b.web_api_manager.query_builtin_free_apis(
                             "Use ArXiv to find 2 real papers on tool-use or function-calling in small language models. Give the exact title, authors, publication date, arXiv ID, and PDF link."
                         )
-                    self.assertIn("tool-use or function-calling in small language models", captured_params.get("search_query", ""))
-                    self.assertNotIn("Use ArXiv", captured_params.get("search_query", ""))
-                    self.assertNotIn("PDF link", captured_params.get("search_query", ""))
+                    sq = captured_params.get("search_query", "")
+                    self.assertIn("all:tool-use", sq)
+                    self.assertIn("all:function-calling", sq)
+                    self.assertEqual(captured_params.get("sortBy"), "relevance")
+                    self.assertNotIn("Use ArXiv", sq)
+                    self.assertNotIn("PDF link", sq)
                     self.assertEqual(len(a_hits), 1)
                     self.assertIn("PDF URL: http://arxiv.org/pdf/2504.19277v1", a_hits[0]["body"])
 
@@ -1784,6 +1787,28 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                     self.assertEqual(rt_cfg.get("accelerator"), "cuda")
                 finally:
                     b.shutdown()
+
+            # 5. Guardrail catches `from unittest.mock import StringIO` & CODE tasks keep attached tests read-only
+            from core.agents.guardrails import validate_generated_python
+            from core.agents.base import AgentResult
+            ok_imp, imp_issues = validate_generated_python("from unittest.mock import patch, StringIO\n", filename="test_x.py")
+            self.assertFalse(ok_imp)
+            self.assertIn("from io import StringIO", " ".join(imp_issues))
+
+            (ws / "stats_cli.py").write_text("def print_statistics(d):\n    print('Total rows:', len(d))\n", encoding="utf-8")
+            (ws / "test_main.py").write_text("from stats_cli import print_statistics\ndef test_ok():\n    print_statistics([])\n", encoding="utf-8")
+            from core.agents.direct_backend import DirectCodeBackend
+            fake_aider = mock.MagicMock(spec=DirectCodeBackend)
+            fake_aider.run.return_value = AgentResult(ok=True, agent="direct", task="ok", output="ok")
+            ex2 = AgentExecutor(workspace=ws, aider=fake_aider, interactive=False, max_aider_retries=0)
+            c_item = TodoItem(id=1, description="Update print_statistics in stats_cli.py", kind=TodoKind.CODE, files=["stats_cli.py"])
+            with mock.patch.object(ex2, "_run_tests_for_targets") as mock_rt:
+                from core.agents.test_runner import TestResult
+                mock_rt.return_value = TestResult(passed=True, command="pytest", output="1 passed", returncode=0)
+                ex2._execute_coding(c_item)
+            self.assertEqual(c_item.status, TodoStatus.DONE)
+            self.assertEqual(fake_aider.run.call_args.kwargs.get("files"), ["stats_cli.py"])
+            self.assertEqual(fake_aider.run.call_args.kwargs.get("read_files"), ["test_main.py"])
 
 
 if __name__ == "__main__":

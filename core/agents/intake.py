@@ -204,7 +204,7 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
             workspace=workspace,
             interactive=interactive,
             max_aider_retries=2,
-            max_total_seconds=300,
+            max_total_seconds=420,
             runtime=baxx.runtime,
             baxx=baxx,
             report_manager=getattr(baxx, "report_manager", None),

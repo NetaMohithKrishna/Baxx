@@ -1145,24 +1145,57 @@ class AgentExecutor:
         aider_task = f"{item.description}{contract_note}"
         aider_files = target_files
         read_files: list[str] = []
+        src_only: list[str] = []
         sig_summary = ""
         has_py = any(f.endswith(".py") for f in target_files)
-        if item.kind == TodoKind.CODE and has_py:
+        if item.kind in (TodoKind.CODE, TodoKind.FIX) and has_py:
+            src_code_files = [
+                f for f in target_files
+                if not (Path(f).name.startswith("test_") or f.endswith("_test.py"))
+            ]
+            attached_tests = [f for f in target_files if f not in src_code_files]
+            if src_code_files and attached_tests and not any(t in (item.description or "") for t in attached_tests):
+                aider_files = src_code_files
+                read_files = attached_tests
             low_desc = (item.description or "").lower()
-            if "pygame" not in low_desc and "flask" not in low_desc and "fastapi" not in low_desc:
+            if item.kind == TodoKind.CODE and "pygame" not in low_desc and "flask" not in low_desc and "fastapi" not in low_desc:
                 aider_task = (
                     f"{item.description}\n\n"
                     "Rules:\n"
-                    "- Use Python standard library only (no pygame or uninstalled packages).\n"
-                    "- Pass all state (e.g., board, score) explicitly as function parameters.\n"
-                    "- Guard interactive CLI loops under `if __name__ == '__main__':` so unit tests can import cleanly."
+                    "- Use Python standard library only (no uninstalled third-party packages).\n"
+                    "- Keep functions pure and accept inputs explicitly as parameters rather than relying on global state.\n"
+                    "- Guard CLI entrypoints under `if __name__ == '__main__':` so unit tests can import cleanly."
                 )
+            elif item.kind == TodoKind.FIX:
+                pre_test = self._run_tests_for_targets(target_files, item.kind) if target_files else self._run_tests()
+                pre_output = (pre_test.output or "").strip()
+                if pre_output and not pre_test.passed:
+                    aider_task = (
+                        f"{item.description}\n\n"
+                        f"Current test failure:\n"
+                        f"{pre_output[-1500:]}"
+                    )
+                elif attached_tests:
+                    aider_task = (
+                        f"{item.description}\n\n"
+                        "Preserve all existing function contracts and expected outputs verified in the REFERENCE test file(s)."
+                    )
         elif item.kind == TodoKind.TEST and has_py:
             test_only = [
                 f for f in target_files
                 if Path(f).name.startswith("test_") or f.endswith("_test.py")
             ]
             src_only = [f for f in target_files if f not in test_only and f.endswith(".py")]
+            explicit_test_mentioned = any(t in (item.description or "") for t in test_only)
+            if src_only and (not test_only or not explicit_test_mentioned):
+                excluded = getattr(self, "_excluded_plan_files", set())
+                for s_file in src_only:
+                    cand_test = f"test_{Path(s_file).name}"
+                    if cand_test.lower() not in excluded:
+                        test_only = [cand_test]
+                        if cand_test not in target_files:
+                            target_files = [cand_test] + list(target_files)
+                        break
             if test_only:
                 aider_files = test_only
                 read_files = src_only
@@ -1171,16 +1204,17 @@ class AgentExecutor:
             aider_task = (
                 f"{item.description}{sig_block}\n\n"
                 "Rules:\n"
-                "- Import functions with their exact signatures from the module shown.\n"
-                "- Do NOT write tests for interactive `while True` game loops (`main`, `play_game`, `tic_tac_toe`); test ONLY helper/logic/print functions directly.\n"
-                "- Explicitly write `from unittest.mock import patch` if any helper calls `input()`; NEVER call unmocked `input()` in tests.\n"
-                "- To capture `print()` output, import `from io import StringIO` and `import contextlib` and use `with contextlib.redirect_stdout(StringIO()) as buf:` (NEVER MagicMock or self.assertLogs).\n"
-                "- Check formatted output via `assertIn(...)` and keep each test method concise (2-3 obvious assertions checking normal inputs, edge cases, and expected CLI output)."
+                "- Import functions with their exact signatures from the REFERENCE module shown.\n"
+                "- Use exact stdlib imports: `import unittest`, `from io import StringIO`, `from unittest.mock import patch`, `import contextlib` (NEVER import `StringIO` from `unittest.mock`).\n"
+                "- Every test method MUST start with `def test_` inside a `unittest.TestCase` subclass (or top-level `def test_*`) so pytest collects tests (never return 0 collected items).\n"
+                "- Prefer testing the pure calculation/helper functions directly (`assertEqual`, `assertAlmostEqual`, `assertRaises`); only test `main()` if needed, matching its exact `sys.argv` / `argparse` / `print` output from REFERENCE.\n"
+                "- Never write tests for interactive `while True` loops or invent `sys.stdin` behavior unless REFERENCE reads `input()`/`sys.stdin`.\n"
+                "- To capture `print()` output, use `with contextlib.redirect_stdout(StringIO()) as buf:` and keep each test concise (2-3 assertions)."
             )
         elif item.kind == TodoKind.FIX:
             pre_test = self._run_tests_for_targets(target_files, item.kind) if target_files else self._run_tests()
             pre_output = (pre_test.output or "").strip()
-            if pre_output:
+            if pre_output and not pre_test.passed:
                 aider_task = (
                     f"{item.description}\n\n"
                     f"Current test failure:\n"
@@ -1254,11 +1288,13 @@ class AgentExecutor:
                 f"Attempt {attempt + 2} for task: {item.description}{sig_note}\n\n"
                 f"Previous attempt failed:\n{err_tail}\n\n"
                 f"Fix or replace every failing test/assertion shown above so pytest passes 100%. "
-                f"Do not test endless `while True` interactive loops; use `from io import StringIO` + "
-                f"`contextlib.redirect_stdout(StringIO())` for stdout."
+                f"Match exact function signatures, CLI `sys.argv` usage, and printed output formatting from the module. "
+                f"Never import `StringIO` from `unittest.mock` (use `from io import StringIO`)."
             )
-            retry_files = aider_files if (attempt == 0 or item.kind == TodoKind.TEST) else target_files
-            retry_read = read_files if ((attempt == 0 or item.kind == TodoKind.TEST) and read_files) else []
+            src_bug_hit = any(f in (err_tail or "") for f in src_only) if item.kind == TodoKind.TEST else False
+            can_fix_both = (item.kind == TodoKind.COMPLEX) or src_bug_hit
+            retry_files = target_files if can_fix_both else aider_files
+            retry_read = [] if can_fix_both else read_files
             retry_kw = {"read_files": retry_read} if isinstance(aider, DirectCodeBackend) and retry_read else {}
             retry = aider.run(
                 task=repair_task,
@@ -1334,10 +1370,14 @@ class AgentExecutor:
             from .test_runner import TestResult
             return TestResult(passed=True, command="noop", output="Non-Python artifact created.", returncode=0)
 
+        if getattr(self, "_excluded_plan_files", None):
+            from .test_runner import TestResult
+            return TestResult(passed=False, command="pytest (scoped)", output="collected 0 items", returncode=5)
+
         return self._run_tests()
 
     @staticmethod
-    def _summarize_test_failure(raw_output: str, limit: int = 1200) -> str:
+    def _summarize_test_failure(raw_output: str, limit: int = 2200) -> str:
         """Extract concise failure lines and exact file:line errors for repair prompts."""
         txt = (raw_output or "").strip()
         if not txt:

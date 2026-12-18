@@ -224,7 +224,7 @@ class DirectCodeBackend(AgentBackend):
         extra_data: dict | None = None,
     ) -> AgentResult:
         messages = self._build_messages(task, ws, files, read_files=read_files)
-        max_tok = 900 if is_local else 2048
+        max_tok = (1600 if len(files) > 1 else 1100) if is_local else 2048
         temp = 0.25 if (is_local and self.skip_local_on_retry) else 0.1
         try:
             content = self._chat_completion(

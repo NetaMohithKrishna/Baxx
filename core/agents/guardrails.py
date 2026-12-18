@@ -121,6 +121,14 @@ def validate_generated_python(
                 if p in ("/", "/etc", "/usr", "/bin", "/root", "~") or p.startswith("/"):
                     issues.append(f"{filename}:{node.lineno}: blocked absolute shutil.rmtree({p!r})")
 
+    for imp_node in ast.walk(tree):
+        if isinstance(imp_node, ast.ImportFrom) and imp_node.module == "unittest.mock":
+            for alias in imp_node.names:
+                if alias.name == "StringIO":
+                    issues.append(
+                        f"{filename}:{imp_node.lineno}: invalid import 'StringIO' from unittest.mock (use 'from io import StringIO')"
+                    )
+
     if check_undefined:
         issues.extend(_pyflakes_undefined_names(code, filename))
 
