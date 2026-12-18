@@ -221,8 +221,9 @@ RULES:
     technical mechanism.
 16. Do not mention Baxx, retrieval, NLI, Haystack, Crawl4AI,
     STORM, or this prompt.
-17. Do not invent commands, numbers, API behavior, or
-    implementation details.
+17. Do not invent commands, numbers, programming languages, API behavior, or
+    implementation details; copy exact repository metadata (such as Primary
+    language, Stars, or Version) from the supplied evidence without guessing.
 18. Do not reproduce long logs, generated CLI arguments, or
     diagnostic output.
 19. Use code only when the user explicitly asks for a command

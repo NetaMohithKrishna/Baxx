@@ -1731,6 +1731,11 @@ def start_ui_server(
         threading.Thread(target=_idle_watchdog, daemon=True).start()
 
     if background:
+        try:
+            from core.nlu.reranker import warmup_reranker
+            warmup_reranker(background=True, quiet=True)
+        except Exception:
+            pass
         t = threading.Thread(target=httpd.serve_forever, daemon=True)
         t.start()
         return httpd, url

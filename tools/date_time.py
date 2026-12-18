@@ -1,5 +1,29 @@
 from datetime import date, datetime, timedelta
 import re
+from zoneinfo import ZoneInfo
+
+
+_TZ_PREFIXES = (
+    "Africa", "America", "Antarctica", "Arctic", "Asia",
+    "Atlantic", "Australia", "Europe", "Indian", "Pacific", "Etc",
+)
+_TZ_RE = re.compile(
+    r"\b("
+    + "|".join(_TZ_PREFIXES)
+    + r")/[A-Za-z0-9_+-]+(?:/[A-Za-z0-9_+-]+)?\b|\bUTC\b",
+)
+
+
+def extract_requested_timezone(text: str) -> str | None:
+    """Return a validated IANA timezone string mentioned in *text*, or None."""
+    for m in _TZ_RE.finditer(text or ""):
+        cand = m.group(0).strip()
+        try:
+            ZoneInfo(cand)
+            return cand
+        except Exception:
+            continue
+    return None
 
 
 def get_time():
@@ -37,11 +61,23 @@ def compute_date_math(user_input: str, *, now: datetime | None = None) -> str | 
     if not q:
         return None
     low = q.lower()
-    cur = now or datetime.now()
+    tz_name = extract_requested_timezone(q)
+    if now is not None:
+        cur = now.astimezone(ZoneInfo(tz_name)) if (tz_name and now.tzinfo is not None) else now
+    elif tz_name:
+        cur = datetime.now(ZoneInfo(tz_name))
+    else:
+        cur = datetime.now()
     parts: list[str] = []
 
-    if re.search(r"\b(?:current|today'?s)\s+(?:date(?:\s+and\s+time)?|time)\b|\btoday\b", low):
-        parts.append(f"Current date and time: {cur.strftime('%A, %d %B %Y, %I:%M:%S %p')}")
+    if re.search(
+        r"\b(?:current|today'?s)\s+(?:date(?:\s+and\s+time)?|time)\b|\btoday\b|\bdate\s+in\s+",
+        low,
+    ):
+        tz_label = f" in {tz_name}" if tz_name else ""
+        tz_abbr = f" {cur.strftime('%Z')}".rstrip() if cur.tzinfo is not None else ""
+        stamp = f"{cur.strftime('%A, %d %B %Y, %I:%M:%S %p')}{(' ' + tz_abbr.strip()) if tz_abbr.strip() else ''}"
+        parts.append(f"Current date and time{tz_label}: {stamp}")
 
     for m_off in re.finditer(
         r"(\d+)\s+days?\s+(from\s+(?:today|now)|after\s+[A-Za-z]+\s+\d{1,2},?\s+\d{4}|before\s+[A-Za-z]+\s+\d{1,2},?\s+\d{4}|ago)",

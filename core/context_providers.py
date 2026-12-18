@@ -233,7 +233,13 @@ def extract_verified_tool_facts(baxx: Any, user_input: str) -> list[str]:
         return []
     blocks: list[str] = []
 
-    if re.search(r"\b\d+\s+days\s+(?:from|before|after|ago)\b|\bdays\s+left\b|\bweekday\b", text, re.IGNORECASE):
+    if re.search(
+        r"\b\d+\s+days\s+(?:from|before|after|ago)\b|\bdays\s+left\b|\bweekday\b"
+        r"|\b(?:today'?s|current)\s+(?:date(?:\s+and\s+time)?|time)\b"
+        r"|\b(?:date|time)\s+in\s+[A-Za-z_+-]+(?:/[A-Za-z0-9_+-]+)?\b",
+        text,
+        re.IGNORECASE,
+    ):
         try:
             from tools.date_time import compute_date_math
             dm = compute_date_math(text)
@@ -244,15 +250,25 @@ def extract_verified_tool_facts(baxx: Any, user_input: str) -> list[str]:
                         "dispatcher",
                         "tools/date_time.py:compute_date_math",
                         f"Computed deterministic date/time: {dm[:90]}",
-                        why="Prompt requested calendar offset/weekday alongside other tasks",
+                        why="Prompt requested calendar offset/weekday/timezone date alongside other tasks",
                         details={"tool": "date_time", "result": dm},
                     )
         except Exception:
             pass
 
     wm = getattr(baxx, "web_api_manager", None)
+    _tz_areas = {
+        "africa", "america", "antarctica", "arctic", "asia",
+        "atlantic", "australia", "europe", "indian", "pacific", "etc",
+    }
+    _repo_hits = [
+        m.group(0)
+        for m in re.finditer(r"\b([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/([A-Za-z0-9._-]{2,80})\b", text)
+        if m.group(1).lower() not in _tz_areas
+        and m.group(1).lower() not in {"tcp", "http", "https", "km", "and", "or", "with"}
+    ]
     has_api_ref = bool(
-        re.search(r"\b[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{2,80}\b", text)
+        _repo_hits
         or re.search(r"\b(?:github|open[- ]?meteo|arxiv)\b", text, re.IGNORECASE)
     )
     if wm is not None and has_api_ref and callable(getattr(wm, "query_builtin_free_apis", None)):

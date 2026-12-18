@@ -1437,6 +1437,111 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                 finally:
                     b.shutdown()
 
+    def test_weekday_timezone_github_language_and_reranker_warmup(self):
+        from zoneinfo import ZoneInfo
+        from baxx import Baxx
+        from core.context_providers import extract_verified_tool_facts
+        from core.nlu import reranker as reranker_mod
+        from core.research.synthesizer import ResearchSynthesizer
+        from tools.date_time import compute_date_math, extract_requested_timezone
+
+        # 1. Weekday + Timezone deterministic check (#8)
+        self.assertEqual(extract_requested_timezone("list today's date in Asia/Kolkata"), "Asia/Kolkata")
+        fixed_now = datetime(2026, 12, 18, 9, 8, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+        dm = compute_date_math(
+            "Run a quick local check: compute 17 * 19, list today's date in Asia/Kolkata",
+            now=fixed_now,
+        )
+        self.assertIsNotNone(dm)
+        self.assertIn("Friday, 18 December 2026", dm)
+        self.assertIn("Asia/Kolkata", dm)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                "BAXX_WEB_APIS_FILE": str(ws / "web_apis.json"),
+                "BAXX_TOOL_GATE": "off",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                b = Baxx()
+                try:
+                    # extract_verified_tool_facts must inject Verified Date/Time Tool Result and NOT confuse Asia/Kolkata for owner/repo
+                    with mock.patch.object(b.web_api_manager, "query_builtin_free_apis") as spy_api:
+                        blocks = extract_verified_tool_facts(
+                            b,
+                            "Run a quick local check: compute 17 * 19, list today's date in Asia/Kolkata, and confirm no network call.",
+                        )
+                    spy_api.assert_not_called()
+                    joined = "\n".join(blocks)
+                    self.assertIn("Verified Date/Time Tool Result", joined)
+                    self.assertIn("Asia/Kolkata", joined)
+
+                    ok_dt, dt_res = b.dispatcher.dispatch("date_time", "date_time", {}, "What is today's date in Asia/Kolkata?")
+                    self.assertTrue(ok_dt)
+                    self.assertIn("Asia/Kolkata", dt_res)
+                    self.assertIn("IST", dt_res)
+
+                    # 2. GitHub REST API includes Primary language & supports multiple owner/repo mentions (#4)
+                    def _fake_github_call(name, endpoint, params=None):
+                        if endpoint == "/repos/anthropics/claude-code":
+                            return {
+                                "data": {
+                                    "full_name": "anthropics/claude-code",
+                                    "html_url": "https://github.com/anthropics/claude-code",
+                                    "description": "Claude Code is an agentic coding tool.",
+                                    "language": "TypeScript",
+                                    "stargazers_count": 45000,
+                                    "forks_count": 3000,
+                                    "default_branch": "main",
+                                    "license": {"spdx_id": "MIT"},
+                                }
+                            }
+                        if endpoint == "/repos/modelcontextprotocol/python-sdk":
+                            return {
+                                "data": {
+                                    "full_name": "modelcontextprotocol/python-sdk",
+                                    "html_url": "https://github.com/modelcontextprotocol/python-sdk",
+                                    "description": "Official Python SDK for MCP servers and clients.",
+                                    "language": "Python",
+                                    "stargazers_count": 15000,
+                                    "forks_count": 1800,
+                                    "default_branch": "main",
+                                    "license": {"spdx_id": "MIT"},
+                                }
+                            }
+                        if endpoint.endswith("/issues"):
+                            return {"data": []}
+                        raise RuntimeError("unexpected endpoint: " + endpoint)
+
+                    with mock.patch.object(b.web_api_manager, "call", side_effect=_fake_github_call):
+                        hits = b.web_api_manager.query_builtin_free_apis(
+                            'Look up the GitHub repository "anthropics/claude-code" or "modelcontextprotocol/python-sdk" and list its primary language and purpose.'
+                        )
+                    self.assertEqual(len(hits), 2)
+                    self.assertIn("Primary language: TypeScript", hits[0]["body"])
+                    self.assertIn("Primary language: Python", hits[1]["body"])
+
+                    synth_prompt = ResearchSynthesizer()._build_prompt("check language", [])
+                    self.assertIn("programming languages", synth_prompt)
+                finally:
+                    b.shutdown()
+
+        # 3. Reranker quiet warmup helper (#7)
+        with mock.patch.object(reranker_mod, "is_reranker_warm", return_value=False), \
+             mock.patch.object(reranker_mod, "_seed_embeddings", return_value=((), None)) as mock_seed:
+            # Under PYTEST_CURRENT_TEST, background=True stays a no-op so unit tests stay fast
+            self.assertIsNone(reranker_mod.warmup_reranker(background=True, quiet=True))
+            mock_seed.assert_not_called()
+            # Explicit foreground warmup invokes _seed_embeddings quietly
+            buf_warm = io.StringIO()
+            with contextlib.redirect_stdout(buf_warm):
+                reranker_mod.warmup_reranker(background=False, quiet=True)
+            mock_seed.assert_called_once()
+            self.assertEqual(buf_warm.getvalue(), "")
+
 
 if __name__ == "__main__":
     unittest.main()

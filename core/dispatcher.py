@@ -465,7 +465,7 @@ class CapabilityDispatcher:
                 return f"Calculator error: {exc}"
 
         if capability == "date_time":
-            from tools.date_time import compute_date_math, get_date, get_time
+            from tools.date_time import compute_date_math, extract_requested_timezone, get_date, get_time
             lower = (user_input or "").lower()
             date_math = compute_date_math(user_input)
             if date_math and (
@@ -475,6 +475,7 @@ class CapabilityDispatcher:
                 or "days ago" in lower
                 or "days left" in lower
                 or "day of the week" in lower
+                or extract_requested_timezone(user_input or "") is not None
             ):
                 return date_math
             wants_both = (("date" in lower) or ("day" in lower)) and ("time" in lower)

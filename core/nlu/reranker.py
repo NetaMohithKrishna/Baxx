@@ -1,8 +1,16 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import logging
+import os
+import threading
 
 from core.intent_engine import ROUTE_SEEDS
+
+logger = logging.getLogger(__name__)
+_LOAD_LOCK = threading.RLock()
+_WARMUP_STARTED = False
+_QUIET_WARMUP = False
 
 
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
@@ -107,26 +115,27 @@ RERANK_ANCHORS = {
 
 @lru_cache(maxsize=1)
 def _load_model():
-    import torch
-    from sentence_transformers import SentenceTransformer
+    with _LOAD_LOCK:
+        import torch
+        from sentence_transformers import SentenceTransformer
 
-    import os as _os
-    _want_cuda = _os.environ.get("BAXX_RERANKER_DEVICE", "").strip().lower() == "cuda"
-    _force_cpu = _os.environ.get("BAXX_ACCELERATOR", "").strip().lower() == "cpu"
-    device = (
-        "cuda"
-        if (_want_cuda and torch.cuda.is_available() and not _force_cpu)
-        else "cpu"
-    )
+        _want_cuda = os.environ.get("BAXX_RERANKER_DEVICE", "").strip().lower() == "cuda"
+        _force_cpu = os.environ.get("BAXX_ACCELERATOR", "").strip().lower() == "cpu"
+        device = (
+            "cuda"
+            if (_want_cuda and torch.cuda.is_available() and not _force_cpu)
+            else "cpu"
+        )
 
-    print(
-        f"[RERANKER] Loading {MODEL_NAME} on {device}"
-    )
+        if _QUIET_WARMUP:
+            logger.debug("[RERANKER] Background-loading %s on %s", MODEL_NAME, device)
+        else:
+            print(f"[RERANKER] Loading {MODEL_NAME} on {device}")
 
-    return SentenceTransformer(
-        MODEL_NAME,
-        device=device,
-    )
+        return SentenceTransformer(
+            MODEL_NAME,
+            device=device,
+        )
 
 
 @lru_cache(maxsize=1)
@@ -156,21 +165,63 @@ def _seed_data():
 
 @lru_cache(maxsize=1)
 def _seed_embeddings():
-    model = _load_model()
+    with _LOAD_LOCK:
+        model = _load_model()
 
-    intent_names, seed_texts = _seed_data()
+        intent_names, seed_texts = _seed_data()
 
-    embeddings = model.encode(
-        list(seed_texts),
-        normalize_embeddings=True,
-        convert_to_numpy=True,
-        show_progress_bar=False,
-    )
+        embeddings = model.encode(
+            list(seed_texts),
+            normalize_embeddings=True,
+            convert_to_numpy=True,
+            show_progress_bar=False,
+        )
 
-    return (
-        intent_names,
-        embeddings,
-    )
+        return (
+            intent_names,
+            embeddings,
+        )
+
+
+def is_reranker_warm() -> bool:
+    """Return True if the reranker model and seed embeddings are already cached."""
+    return bool(_seed_embeddings.cache_info().currsize > 0)
+
+
+def warmup_reranker(*, background: bool = True, quiet: bool = True) -> threading.Thread | None:
+    """Preload the NLU reranker model and anchor embeddings so mid-session turns stay instant."""
+    global _WARMUP_STARTED
+    if is_reranker_warm():
+        return None
+    if background and (
+        os.environ.get("BAXX_SKIP_WARMUP", "").strip() == "1"
+        or os.environ.get("PYTEST_CURRENT_TEST")
+    ):
+        return None
+
+    def _run() -> None:
+        global _QUIET_WARMUP
+        with _LOAD_LOCK:
+            prev_quiet = _QUIET_WARMUP
+            _QUIET_WARMUP = bool(quiet)
+            try:
+                _seed_embeddings()
+            except Exception as exc:
+                logger.debug("Reranker warmup skipped: %s", exc)
+            finally:
+                _QUIET_WARMUP = prev_quiet
+
+    if not background:
+        _run()
+        return None
+
+    with _LOAD_LOCK:
+        if _WARMUP_STARTED or is_reranker_warm():
+            return None
+        _WARMUP_STARTED = True
+        th = threading.Thread(target=_run, name="baxx-reranker-warmup", daemon=True)
+        th.start()
+        return th
 
 
 def rerank(

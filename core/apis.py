@@ -1285,44 +1285,95 @@ class WebAPIManager:
 
         # 3. GitHub Public REST API (direct owner/repo OR repo + open issues/PRs search)
         q_gh = re.sub(r"(?:site:\S+|https?://\S+)", " ", q, flags=re.IGNORECASE)
-        if re.search(r"\bgithub\b", low) or re.search(r"\b[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,80}\b", q_gh):
+        _ignore_owners = {
+            "tcp", "http", "https", "km", "c", "o", "and", "or", "with",
+            "africa", "america", "antarctica", "arctic", "asia",
+            "atlantic", "australia", "europe", "indian", "pacific", "etc",
+        }
+        repo_pairs: list[str] = []
+        for m_repo in re.finditer(r"\b([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/([A-Za-z0-9._-]{1,80})\b", q_gh):
+            o, r = m_repo.group(1), m_repo.group(2)
+            if o.lower() in _ignore_owners or (o.isdigit() or r.isdigit()):
+                continue
+            if "-" in (o + r) or "_" in (o + r) or len(r) >= 4:
+                pair = f"{o}/{r}"
+                if pair not in repo_pairs:
+                    repo_pairs.append(pair)
+                if len(repo_pairs) >= 2:
+                    break
+
+        if re.search(r"\bgithub\b", low) or repo_pairs:
             spec = self.get_api("github")
             if spec is not None and spec.enabled:
-                m_repo = re.search(r"\b([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/([A-Za-z0-9._-]{1,80})\b", q_gh)
-                repo_pair = None
-                if m_repo:
-                    o, r = m_repo.group(1), m_repo.group(2)
-                    if o.lower() not in {"tcp", "http", "https", "km", "c", "o", "and", "or", "with"} and not (o.isdigit() or r.isdigit()):
-                        if "-" in (o + r) or "_" in (o + r) or len(r) >= 4:
-                            repo_pair = f"{o}/{r}"
-                if repo_pair and ("github" in low or "repo" in low or "issue" in low or "pull" in low or "pr" in low):
-                    try:
-                        repo_res = self.call("github", f"/repos/{repo_pair}")
-                        rdata = repo_res.get("data") if isinstance(repo_res.get("data"), dict) else {}
-                        desc = str(rdata.get("description") or "").strip()
-                        stars = rdata.get("stargazers_count", 0)
-                        issues_res = self.call("github", f"/repos/{repo_pair}/issues", params={"state": "open", "per_page": 5})
-                        idata = issues_res.get("data") if isinstance(issues_res.get("data"), list) else []
-                        issue_lines = [
-                            f"#{it.get('number')} ({'PR' if it.get('pull_request') else 'Issue'}): {it.get('title')} ({it.get('html_url')})"
-                            for it in idata[:5] if isinstance(it, dict)
-                        ]
-                        out.append({
-                            "title": f"{repo_pair} on GitHub (Stars: {stars})",
-                            "href": str(rdata.get("html_url") or f"https://github.com/{repo_pair}"),
-                            "body": (f"Repository: {repo_pair}. {desc}. " + ("Recent open issues/PRs: " + "; ".join(issue_lines) if issue_lines else "No open issues/PRs found.")),
-                            "source": "github_api",
-                        })
-                    except Exception as exc:
-                        if "HTTP 404" in str(exc):
-                            return [{
-                                "title": f"GitHub repository '{repo_pair}' not found (404)",
-                                "href": f"https://github.com/{repo_pair}",
-                                "body": f"GitHub API returned 404: repository '{repo_pair}' does not exist.",
-                                "source": "api_error",
-                                "direct_error": f"Repository '{repo_pair}' not found on GitHub (404).",
-                            }]
-                elif "github" in low and not repo_pair:
+                wants_repo_meta = bool(
+                    re.search(
+                        r"\b(?:github|repo(?:sitory)?|issues?|pull|prs?|language|stars|forks?|license|release|sdk|purpose)\b",
+                        low,
+                    )
+                )
+                if repo_pairs and wants_repo_meta:
+                    repo_errors: list[dict[str, str]] = []
+                    wants_issues = bool(re.search(r"\b(?:issues?|pull|prs?|bug|open)\b", low))
+                    for repo_pair in repo_pairs:
+                        try:
+                            repo_res = self.call("github", f"/repos/{repo_pair}")
+                            rdata = repo_res.get("data") if isinstance(repo_res.get("data"), dict) else {}
+                            desc = str(rdata.get("description") or "").strip()
+                            stars = rdata.get("stargazers_count", 0)
+                            forks = rdata.get("forks_count", 0)
+                            lang = str(rdata.get("language") or "").strip() or "Not specified (multi-language/docs)"
+                            branch = str(rdata.get("default_branch") or "").strip()
+                            lic_obj = rdata.get("license")
+                            lic = str(lic_obj.get("spdx_id") or "").strip() if isinstance(lic_obj, dict) else ""
+
+                            issue_lines: list[str] = []
+                            if wants_issues or len(repo_pairs) == 1:
+                                try:
+                                    issues_res = self.call("github", f"/repos/{repo_pair}/issues", params={"state": "open", "per_page": 5})
+                                    idata = issues_res.get("data") if isinstance(issues_res.get("data"), list) else []
+                                    issue_lines = [
+                                        f"#{it.get('number')} ({'PR' if it.get('pull_request') else 'Issue'}): {it.get('title')} ({it.get('html_url')})"
+                                        for it in idata[:5] if isinstance(it, dict)
+                                    ]
+                                except Exception:
+                                    issue_lines = []
+
+                            meta_bits = [
+                                f"Repository: {repo_pair}",
+                                f"Primary language: {lang}",
+                                f"Stars: {stars}",
+                                f"Forks: {forks}",
+                            ]
+                            if branch:
+                                meta_bits.append(f"Default branch: {branch}")
+                            if lic and lic != "NOASSERTION":
+                                meta_bits.append(f"License: {lic}")
+                            if desc:
+                                meta_bits.append(f"Description: {desc}")
+                            body_text = ". ".join(meta_bits) + "."
+                            if issue_lines:
+                                body_text += " Recent open issues/PRs: " + "; ".join(issue_lines)
+                            elif wants_issues:
+                                body_text += " No open issues/PRs found."
+
+                            out.append({
+                                "title": f"{repo_pair} on GitHub (Language: {lang}, Stars: {stars})",
+                                "href": str(rdata.get("html_url") or f"https://github.com/{repo_pair}"),
+                                "body": body_text,
+                                "source": "github_api",
+                            })
+                        except Exception as exc:
+                            if "HTTP 404" in str(exc):
+                                repo_errors.append({
+                                    "title": f"GitHub repository '{repo_pair}' not found (404)",
+                                    "href": f"https://github.com/{repo_pair}",
+                                    "body": f"GitHub API returned 404: repository '{repo_pair}' does not exist.",
+                                    "source": "api_error",
+                                    "direct_error": f"Repository '{repo_pair}' not found on GitHub (404).",
+                                })
+                    if not out and repo_errors:
+                        return repo_errors
+                elif "github" in low and not repo_pairs:
                     gh_q = re.sub(r"\b(?:look\s*up|check|search|find|on|github|repository|repo|popular|and|summarize|its|most|recent|open|issues|pull|requests|prs)\b", " ", q, flags=re.IGNORECASE)
                     gh_q = re.sub(r"\s+", " ", gh_q).strip() or "AI agent"
                     try:
@@ -1332,6 +1383,7 @@ class WebAPIManager:
                             full = str(repo.get("full_name") or "").strip()
                             hurl = str(repo.get("html_url") or "").strip()
                             stars = repo.get("stargazers_count", 0)
+                            lang = str(repo.get("language") or "").strip() or "Not specified"
                             desc = str(repo.get("description") or "").strip()
                             extra = ""
                             if idx == 0 and full and re.search(r"\b(?:issue|issues|pull\s*request|prs?)\b", low):
@@ -1347,9 +1399,9 @@ class WebAPIManager:
                                     pass
                             if full and hurl:
                                 out.append({
-                                    "title": f"{full} (GitHub, {stars}★)",
+                                    "title": f"{full} (GitHub, {lang}, {stars}★)",
                                     "href": hurl,
-                                    "body": f"{desc}.{extra}".strip(),
+                                    "body": f"Primary language: {lang}. {desc}.{extra}".strip(),
                                     "source": "github_api",
                                 })
                     except Exception:

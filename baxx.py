@@ -583,6 +583,12 @@ class Baxx:
         print("Type /exit or /quit to stop.")
         print()
 
+        try:
+            from core.nlu.reranker import warmup_reranker
+            warmup_reranker(background=True, quiet=True)
+        except Exception:
+            pass
+
         self._apply_startup_chat(startup_mode=startup_mode, resume_chat_id=resume_chat_id)
         self.running = True
 
