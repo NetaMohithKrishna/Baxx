@@ -143,6 +143,7 @@ class AgentExecutor:
         self._locks_guard = threading.Lock()
         self._rt_lock = threading.Lock()
         self._active_plan_files: list[str] = []
+        self._excluded_plan_files: set[str] = set()
 
     def _get_llm(self):
         if self._llm is None:
@@ -260,6 +261,9 @@ class AgentExecutor:
         start = time.time()
         aborted = False
         prev_plan_files = list(getattr(self, "_active_plan_files", []))
+        prev_excluded = set(getattr(self, "_excluded_plan_files", set()))
+        from .decomposer import TaskDecomposer as _TD
+        self._excluded_plan_files = _TD._extract_excluded_files(todo_list.source_prompt)
         self._active_plan_files = self._collect_plan_filenames(todo_list)
         switched_worker = self._maybe_enter_worker_instruct(todo_list)
         deps_map = self._build_dependency_map(todo_list.items)
@@ -311,6 +315,7 @@ class AgentExecutor:
                     break
         finally:
             self._active_plan_files = prev_plan_files
+            self._excluded_plan_files = prev_excluded
             if switched_worker or (
                 self.runtime is not None
                 and callable(getattr(self.runtime, "is_using_worker_model", None))
@@ -422,14 +427,17 @@ class AgentExecutor:
 
     def _collect_plan_filenames(self, todo_list: TodoList) -> list[str]:
         """Collect all explicitly scoped filenames across the TodoList and source prompt."""
+        excluded = getattr(self, "_excluded_plan_files", set())
         out: list[str] = []
         for fn in self._extract_filenames_from_text(todo_list.source_prompt):
+            if fn.lower() in excluded or Path(fn).name.lower() in excluded:
+                continue
             if fn not in out:
                 out.append(fn)
         for it in todo_list.items:
             for fn in list(getattr(it, "files", None) or ()) + self._extract_filenames_from_text(it.description):
                 clean = str(fn or "").lstrip("/")
-                if clean and clean not in out:
+                if clean and clean.lower() not in excluded and Path(clean).name.lower() not in excluded and clean not in out:
                     out.append(clean)
         return out
 
@@ -442,11 +450,14 @@ class AgentExecutor:
         """Find source/test paths mentioned in the description or explicit_files;
         include workspace context only when modifying existing files or writing tests.
         """
+        excluded = getattr(self, "_excluded_plan_files", set())
         names = list(explicit_files or []) + self._extract_filenames_from_text(description or "")
         valid: list[str] = []
         for n in names:
             clean = n.lstrip("/")
             if not clean:
+                continue
+            if clean.lower() in excluded or Path(clean).name.lower() in excluded:
                 continue
             try:
                 resolved = (self.workspace / clean).resolve()
@@ -917,6 +928,39 @@ class AgentExecutor:
             kind=item.kind,
             explicit_files=getattr(item, "files", None),
         )
+        # If a TEST step targets specific module(s) (e.g. "Run pytest for mean_cli.py")
+        # and no test_<mod>.py exists yet, author the scoped test file instead of running unrelated workspace tests.
+        if target_files:
+            def _is_t(rel: str) -> bool:
+                bn = Path(rel).name
+                return bn.startswith("test_") or bn.endswith("_test.py")
+
+            existing_src = [
+                f for f in target_files
+                if f.endswith(".py") and not _is_t(f) and (self.workspace / f).is_file()
+            ]
+            has_matching_test = any(
+                (_is_t(f) and (self.workspace / f).is_file())
+                or (not _is_t(f) and f.endswith(".py") and (self.workspace / f"test_{Path(f).name}").is_file())
+                for f in target_files
+            )
+            if existing_src and not has_matching_test:
+                primary_mod = existing_src[0]
+                test_file = f"test_{Path(primary_mod).name}"
+                scoped_item = TodoItem(
+                    id=item.id,
+                    description=f"Create concise unit tests for {primary_mod} in {test_file}",
+                    kind=TodoKind.TEST,
+                    depends_on=list(item.depends_on or []),
+                    files=[test_file, primary_mod],
+                    contract=getattr(item, "contract", ""),
+                )
+                self._execute_coding(scoped_item)
+                item.status = scoped_item.status
+                item.error = scoped_item.error
+                item.attempts.extend(scoped_item.attempts)
+                return
+
         result = self._run_tests_for_targets(target_files, item.kind) if target_files else self._run_tests()
         item.record_attempt(
             "test_run",

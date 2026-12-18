@@ -109,6 +109,8 @@ CRITICAL for fix tasks:
 - Include: filename + function name + what the correct behavior should be.
 - Do NOT generate a separate "Run test" item — the executor runs tests
   automatically after each fix. One fix item is enough.
+- NEVER include files the user explicitly told you to ignore/exclude/not touch
+  (e.g., "ignore test_utils.py").
 {lessons_block}
 Now process:
 {task}
@@ -197,8 +199,71 @@ class TaskDecomposer:
         return TodoList(source_prompt=task, items=items)
 
     @staticmethod
-    def _ensure_mentioned_files(task: str, items: list[TodoItem]) -> list[TodoItem]:
+    def _extract_excluded_files(task: str) -> set[str]:
+        """Return filenames preceded by ignore/exclude/skip/do-not-touch directives in *task*."""
+        excluded: set[str] = set()
+        for m in re.finditer(
+            r"\b(?:ignore|exclude|skip|except|unrelated(?:\s+files?)?(?:\s+like)?|"
+            r"without\s+(?:touching|modifying|editing|running)|"
+            r"(?:do\s+not|don't)\s+(?:touch|modify|edit|update|run|include))\b.+?(?=[;\n]|\.(?:\s|$)|\)|$)",
+            task or "",
+            re.IGNORECASE,
+        ):
+            seg = m.group(0)
+            for fm in re.finditer(
+                r"\b([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|java|c|cpp|h|sh|html|css))\b",
+                seg,
+            ):
+                fn = fm.group(1).strip()
+                excluded.add(fn.lower())
+                excluded.add(Path(fn).name.lower())
+        return excluded
+
+    @classmethod
+    def _filter_excluded_items(cls, task: str, items: list[TodoItem]) -> list[TodoItem]:
+        """Drop plan items whose only purpose is touching explicitly ignored/excluded files."""
+        excluded = cls._extract_excluded_files(task)
+        if not excluded:
+            return items
+        kept: list[TodoItem] = []
+        for it in items:
+            it_files = [str(f).lower() for f in (getattr(it, "files", None) or [])]
+            desc_files = [
+                fm.group(1).lower()
+                for fm in re.finditer(
+                    r"\b([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|java|c|cpp|h|sh|html|css))\b",
+                    it.description or "",
+                )
+            ]
+            all_refs = it_files + desc_files
+            if all_refs and all(r in excluded or Path(r).name in excluded for r in all_refs):
+                continue
+            kept.append(it)
+        if not kept:
+            return items
+        id_map: dict[int, int] = {}
+        reindexed: list[TodoItem] = []
+        for idx, it in enumerate(kept, start=1):
+            id_map[it.id] = idx
+        for idx, it in enumerate(kept, start=1):
+            deps = [id_map[d] for d in (getattr(it, "depends_on", None) or []) if d in id_map]
+            reindexed.append(
+                TodoItem(
+                    id=idx,
+                    description=it.description,
+                    kind=it.kind,
+                    depends_on=deps,
+                    files=[f for f in (getattr(it, "files", None) or []) if f.lower() not in excluded and Path(f).name.lower() not in excluded],
+                    contract=getattr(it, "contract", ""),
+                )
+            )
+        return reindexed
+
+    @classmethod
+    def _ensure_mentioned_files(cls, task: str, items: list[TodoItem]) -> list[TodoItem]:
         """Ensure explicitly mentioned multi-file targets (e.g. formatter.py + stats_cli.py) are covered."""
+        items = cls._filter_excluded_items(task, items)
+        excluded = cls._extract_excluded_files(task)
         mentioned: list[str] = []
         seen: set[str] = set()
         for m in re.finditer(
@@ -207,6 +272,8 @@ class TaskDecomposer:
         ):
             fn = m.group(1).strip()
             low = fn.lower()
+            if low in excluded or Path(fn).name.lower() in excluded:
+                continue
             if low not in seen:
                 seen.add(low)
                 mentioned.append(fn)

@@ -32,11 +32,12 @@ def extract_memory_payload(text: str) -> str:
         flags=re.IGNORECASE,
     ).strip()
     cleaned = re.split(
-        r"(?<=[.!?])\s+(?=(?:confirm\s+(?:exactly\s+)?(?:what|the\s+exact)|then\s+(?:tell\s+me|list|show)|do\s+not\s+mention|list\s+(?:everything|all))\b)",
+        r"(?:(?<=[.!?])|,)\s*(?=(?:confirm\s+(?:exactly\s+)?(?:what|the\s+exact)|then\s+(?:tell\s+me|list|show)|do\s+not\s+mention|list\s+(?:everything|all))\b)",
         cleaned,
         maxsplit=1,
         flags=re.IGNORECASE,
     )[0].strip()
+    cleaned = re.sub(r"^\s*(?:so(?:\s+that)?|that)\s+(?=my\b)", "", cleaned, flags=re.IGNORECASE).strip()
     return cleaned
 
 
@@ -159,18 +160,28 @@ def _execute_compound_memory_sequence(baxx: Any, payload: str) -> str | None:
     return "Updated memory."
 
 
-def _format_active_memory_list(baxx: Any) -> str:
+def _format_active_memory_list(baxx: Any, *, as_table: bool = False) -> str:
     entries = list(getattr(baxx.memory, "long", []) or [])
     if not entries:
         return "Active memory:\n- (empty)"
-    lines = ["Active memory:"] + [f"- {it.get('text', '')}" for it in entries if it.get("text")]
-    return "\n".join(lines)
+    texts = [str(it.get("text", "")).strip() for it in entries if str(it.get("text", "")).strip()]
+    if as_table:
+        rows = ["| Key | Value |", "|---|---|"]
+        for idx, txt in enumerate(texts, start=1):
+            m_kv = re.match(r"^(?:my\s+)?(.+?)\s+(?:is|are|called|named)\s+(.+)$", txt, re.IGNORECASE)
+            if m_kv:
+                k, v = m_kv.group(1).strip(), m_kv.group(2).strip().rstrip(".")
+            else:
+                k, v = f"entry_{idx}", txt
+            rows.append(f"| {k} | {v} |")
+        return "\n".join(rows)
+    return "\n".join(["Active memory:"] + [f"- {t}" for t in texts])
 
 
 def _wants_memory_list_after_write(text: str) -> bool:
     return bool(
         re.search(
-            r"\b(?:then\s+)?(?:list|show)\s+(?:all\s+)?(?:currently\s+)?(?:stored\s+)?memor(?:y|ies)\b",
+            r"\b(?:then\s+)?(?:list|show)\s+(?:all\s+)?(?:(?:currently|active|remaining)\s+)?(?:stored\s+)?(?:memor(?:y|ies)|keys?(?:\s+and\s+values?)?|entries|facts|items)\b",
             text or "",
             re.IGNORECASE,
         )
@@ -186,18 +197,26 @@ def remember_entry(baxx: Any, text: str) -> str:
         return result
 
     wants_list = _wants_memory_list_after_write(text)
+    wants_table = bool(re.search(r"\btable\b", text or "", re.IGNORECASE))
     try:
         seq_res = _execute_compound_memory_sequence(baxx, payload)
         if seq_res is not None:
             baxx.last_memory_write = payload
             print(f"Baxx: {seq_res}")
             return seq_res
-        if re.search(r"\b(?:change|update|modify|replace|switch)\b.+\bfrom\b.+\bto\b", payload, re.IGNORECASE) and hasattr(baxx.memory, "apply_update"):
+        is_attr_update = bool(
+            re.search(
+                r"\b(?:change|update|modify|replace|switch|set)\b|\bmy\s+[a-z][a-z\s]{1,40}?\s+(?:is|are|to)\b",
+                text or "",
+                re.IGNORECASE,
+            )
+        )
+        if is_attr_update and hasattr(baxx.memory, "apply_update"):
             stored, was_update = baxx.memory.apply_update(payload, category="general")
             baxx.last_memory_write = payload
             result = "Updated memory." if (stored and was_update) else ("Remembered." if stored else "Already remembered.")
             if wants_list:
-                result = f"{result}\n{_format_active_memory_list(baxx)}"
+                result = f"{result}\n{_format_active_memory_list(baxx, as_table=wants_table)}"
             print(f"Baxx: {result}")
             return result
         stored = baxx.memory.remember(payload, category="general")
@@ -209,7 +228,7 @@ def remember_entry(baxx: Any, text: str) -> str:
     baxx.last_memory_write = payload
     result = "Remembered." if stored else "Already remembered."
     if wants_list:
-        result = f"{result}\n{_format_active_memory_list(baxx)}"
+        result = f"{result}\n{_format_active_memory_list(baxx, as_table=wants_table)}"
     print(f"Baxx: {result}")
     return result
 
@@ -904,9 +923,22 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
         tel_summary = dict(request.summary() or {})
         rt = getattr(baxx, "runtime", None)
         if rt is not None:
+            explicit_gpu = getattr(rt, "gpu_layers", None)
+            plan_obj = getattr(rt, "_last_compute_plan", None)
+            plan_accel = getattr(getattr(plan_obj, "accelerator", None), "value", None)
+            resolved_gpu = (
+                explicit_gpu
+                if explicit_gpu is not None
+                else (
+                    "auto"
+                    if (plan_accel and plan_accel != "cpu")
+                    else (0 if plan_accel == "cpu" else "auto-on-start")
+                )
+            )
             tel_summary["runtime_config"] = {
                 "n_threads": getattr(rt, "threads", None),
-                "n_gpu_layers": getattr(rt, "gpu_layers", None),
+                "n_gpu_layers": resolved_gpu,
+                "accelerator": plan_accel or "standby",
                 "n_ctx": getattr(rt, "context_size", None),
                 "kv_cache_quant": getattr(rt, "kv_cache_quant", None),
                 "slots": getattr(rt, "slots", None),

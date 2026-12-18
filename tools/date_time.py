@@ -14,16 +14,67 @@ _TZ_RE = re.compile(
 )
 
 
-def extract_requested_timezone(text: str) -> str | None:
-    """Return a validated IANA timezone string mentioned in *text*, or None."""
+_TZ_ALIASES = {
+    "jst": "Asia/Tokyo",
+    "tokyo": "Asia/Tokyo",
+    "ist": "Asia/Kolkata",
+    "chennai": "Asia/Kolkata",
+    "bengaluru": "Asia/Kolkata",
+    "bangalore": "Asia/Kolkata",
+    "mumbai": "Asia/Kolkata",
+    "delhi": "Asia/Kolkata",
+    "kolkata": "Asia/Kolkata",
+    "pst": "America/Los_Angeles",
+    "pdt": "America/Los_Angeles",
+    "est": "America/New_York",
+    "edt": "America/New_York",
+    "gmt": "UTC",
+    "london": "Europe/London",
+    "bst": "Europe/London",
+}
+
+
+def extract_requested_timezones(text: str) -> list[str]:
+    """Return ordered unique IANA timezones referenced by IANA path or common city/tz code."""
+    found: list[str] = []
     for m in _TZ_RE.finditer(text or ""):
         cand = m.group(0).strip()
         try:
             ZoneInfo(cand)
-            return cand
+            if cand not in found:
+                found.append(cand)
         except Exception:
             continue
-    return None
+    if re.search(r"\b(?:time|date|weekday|clock|local\s+time|jst|ist|utc)\b", text or "", re.IGNORECASE):
+        for m_al in re.finditer(
+            r"\b(" + "|".join(re.escape(k) for k in _TZ_ALIASES) + r")\b",
+            text or "",
+            re.IGNORECASE,
+        ):
+            tz = _TZ_ALIASES[m_al.group(1).lower()]
+            if tz not in found:
+                found.append(tz)
+    return found
+
+
+def extract_requested_timezone(text: str) -> str | None:
+    """Return the first validated IANA timezone string mentioned in *text*, or None."""
+    zones = extract_requested_timezones(text)
+    return zones[0] if zones else None
+
+
+def format_timezone_clocks(text: str, *, now: datetime | None = None) -> list[str]:
+    """Return verified localized date/weekday/time strings for all requested timezones."""
+    zones = extract_requested_timezones(text)
+    if not zones:
+        return []
+    base_utc = (now if (now and now.tzinfo is not None) else datetime.now().astimezone()).astimezone(ZoneInfo("UTC"))
+    out: list[str] = []
+    for tz in zones:
+        dt_loc = base_utc.astimezone(ZoneInfo(tz))
+        abbr = dt_loc.strftime("%Z") or tz
+        out.append(f"{tz} ({abbr}): {dt_loc.strftime('%A, %d %B %Y, %I:%M:%S %p %Z')}")
+    return out
 
 
 def get_time():
@@ -41,15 +92,22 @@ def get_datetime():
 
 
 def _parse_anchor_date(text: str) -> date | None:
-    for fmt in ("%B %d, %Y", "%B %d %Y", "%b %d, %Y", "%b %d %Y", "%Y-%m-%d"):
-        m = re.search(
-            r"(?:[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})",
-            text,
-        )
-        if not m:
-            return None
+    clean = re.sub(
+        r"\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?),?\s+",
+        "",
+        text or "",
+        flags=re.IGNORECASE,
+    )
+    m = re.search(
+        r"(?:\d{1,2}\s+[A-Za-z]{3,9},?\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2})",
+        clean,
+    )
+    if not m:
+        return None
+    snippet = m.group(0).strip()
+    for fmt in ("%d %B %Y", "%d %b %Y", "%d %B, %Y", "%d %b, %Y", "%B %d, %Y", "%B %d %Y", "%b %d, %Y", "%b %d %Y", "%Y-%m-%d"):
         try:
-            return datetime.strptime(m.group(0).strip(), fmt).date()
+            return datetime.strptime(snippet, fmt).date()
         except ValueError:
             continue
     return None
@@ -61,7 +119,8 @@ def compute_date_math(user_input: str, *, now: datetime | None = None) -> str | 
     if not q:
         return None
     low = q.lower()
-    tz_name = extract_requested_timezone(q)
+    tz_list = extract_requested_timezones(q)
+    tz_name = tz_list[0] if tz_list else None
     if now is not None:
         cur = now.astimezone(ZoneInfo(tz_name)) if (tz_name and now.tzinfo is not None) else now
     elif tz_name:
@@ -71,16 +130,25 @@ def compute_date_math(user_input: str, *, now: datetime | None = None) -> str | 
     parts: list[str] = []
 
     if re.search(
-        r"\b(?:current|today'?s)\s+(?:date(?:\s+and\s+time)?|time)\b|\btoday\b|\bdate\s+in\s+",
+        r"\b(?:current|today'?s)\s+(?:date(?:\s+and\s+time)?|time)\b|\btoday\b|\b(?:date|time|weekday)\s+(?:and\s+(?:weekday|time)\s+)?in\s+",
         low,
     ):
-        tz_label = f" in {tz_name}" if tz_name else ""
-        tz_abbr = f" {cur.strftime('%Z')}".rstrip() if cur.tzinfo is not None else ""
-        stamp = f"{cur.strftime('%A, %d %B %Y, %I:%M:%S %p')}{(' ' + tz_abbr.strip()) if tz_abbr.strip() else ''}"
-        parts.append(f"Current date and time{tz_label}: {stamp}")
+        clocks = format_timezone_clocks(q, now=now)
+        if len(clocks) > 1:
+            parts.extend(f"Current date and time in {c}" for c in clocks)
+        else:
+            tz_label = f" in {tz_name}" if tz_name else ""
+            tz_abbr = f" {cur.strftime('%Z')}".rstrip() if cur.tzinfo is not None else ""
+            stamp = f"{cur.strftime('%A, %d %B %Y, %I:%M:%S %p')}{(' ' + tz_abbr.strip()) if tz_abbr.strip() else ''}"
+            parts.append(f"Current date and time{tz_label}: {stamp}")
 
+    _date_chunk = (
+        r"(?:today|now|"
+        r"(?:(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?),?\s+)?"
+        r"(?:\d{1,2}\s+[A-Za-z]{3,9},?\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2}))"
+    )
     for m_off in re.finditer(
-        r"(\d+)\s+days?\s+(from\s+(?:today|now)|after\s+[A-Za-z]+\s+\d{1,2},?\s+\d{4}|before\s+[A-Za-z]+\s+\d{1,2},?\s+\d{4}|ago)",
+        rf"(\d+)\s+days?\s+((?:from|after|before)\s+{_date_chunk}|ago)\b",
         q,
         re.IGNORECASE,
     ):
@@ -90,10 +158,13 @@ def compute_date_math(user_input: str, *, now: datetime | None = None) -> str | 
         anchor = _parse_anchor_date(tail) or cur.date()
         if tail_low.startswith(("before", "ago")):
             target = anchor - timedelta(days=n_days)
-            label = f"{n_days} days before {anchor.strftime('%B %d, %Y')}"
+            label = f"{n_days} days before {anchor.strftime('%A, %d %B %Y')}"
         else:
             target = anchor + timedelta(days=n_days)
-            label = f"{n_days} days from {'today' if 'today' in tail_low or 'now' in tail_low else anchor.strftime('%B %d, %Y')}"
+            label = (
+                f"{n_days} days from "
+                + ("today" if ("today" in tail_low or "now" in tail_low) else anchor.strftime("%A, %d %B %Y"))
+            )
         parts.append(f"{label}: {target.strftime('%A, %d %B %Y')}")
 
     if re.search(r"\bdays?\s+(?:are\s+)?left\s+(?:until|till|to|in)\s+(?:the\s+)?(?:end\s+of\s+(?:the\s+|this\s+)?year|20\d\d)\b", low):

@@ -920,10 +920,13 @@ def _hard_intent(
             r"\b(?:conduct|perform|run|do)\s+(?:a\s+)?(?:deep\s+)?(?:web\s+research|web\s+search|internet\s+research)\b",
             s,
         ) or re.search(
-            r"\bfind\s+(?:me\s+)?(?:\d+\s+)?(?:the\s+)?(?:recent|latest|official|info|information|details|"
-            r"docs|documentation|datasheet|articles?|arxiv|papers?|tutorials?|repos?|repositories|"
+            r"\bfind\s+(?:me\s+)?(?:\d+\s+)?(?:[a-z]+\s+){0,2}?(?:the\s+)?(?:recent|latest|official|info|information|details|"
+            r"docs|documentation|datasheet|articles?|arxiv(?:\.org)?|papers?|preprints?|tutorials?|repos?|repositories|"
             r"benchmarks?|examples?|out\b|online|best\b|top\b)",
             s,
+        ) or (
+            re.search(r"\barxiv(?:\.org)?\b", s)
+            and not re.search(r"\b(?:capabilities|do you have|what is arxiv)\b", s)
         ) or re.search(
             r"\b(?:use\s+(?:the\s+)?(?:openmeteo|open[- ]meteo|arxiv|wikipedia|github(?:\s+tool)?|duckduckgo|brave|tavily|serper|exa|finnhub)|(?:from|via)\s+wikipedia)\b",
             s,

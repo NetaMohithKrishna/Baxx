@@ -1209,12 +1209,16 @@ class WebAPIManager:
                         try:
                             from datetime import datetime as _dt
                             from zoneinfo import ZoneInfo as _ZI
+                            from tools.date_time import format_timezone_clocks
                             if local_time_raw:
                                 parsed_lt = _dt.fromisoformat(str(local_time_raw))
                                 local_time_human = f"{parsed_lt.strftime('%A, %d %B %Y, %I:%M %p')} ({local_time_raw})"
                             elif fdata.get("timezone"):
                                 parsed_lt = _dt.now(_ZI(str(fdata.get("timezone"))))
                                 local_time_human = parsed_lt.strftime("%A, %d %B %Y, %I:%M %p %Z")
+                            extra_clocks = format_timezone_clocks(q)
+                            if len(extra_clocks) > 1:
+                                local_time_human += " | Verified Clocks: " + "; ".join(extra_clocks)
                         except Exception:
                             pass
                         out.append({

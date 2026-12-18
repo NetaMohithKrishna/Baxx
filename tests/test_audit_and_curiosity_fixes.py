@@ -1684,6 +1684,107 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                 finally:
                     b.shutdown()
 
+    def test_negative_file_exclusion_multi_tz_anchor_date_arxiv_and_memory_table(self):
+        from zoneinfo import ZoneInfo
+        from baxx import Baxx
+        from core.agents.agent_executor import AgentExecutor
+        from core.agents.decomposer import TaskDecomposer
+        from core.agents.todo import TodoItem, TodoKind, TodoList, TodoStatus
+        from core.intent_engine import IntentEngine
+        from tools.date_time import compute_date_math, format_timezone_clocks
+
+        # 1. ArXiv prompt ("Find 2 real ArXiv papers...") MUST route to search_request, never llm
+        ie = IntentEngine()
+        self.assertEqual(
+            ie.classify(
+                "Find 2 real ArXiv papers on function-calling or tool use in small language models. Only include entries that have a verified arxiv.org ID."
+            ).intent,
+            "search_request",
+        )
+
+        # 2. Explicit weekday + multi-timezone (JST + IST) and anchored date math ("30 days from Friday, 18 December 2026")
+        dm_anchor = compute_date_math("weekday 30 days from Friday, 18 December 2026")
+        self.assertIsNotNone(dm_anchor)
+        self.assertIn("Sunday, 17 January 2027", dm_anchor)
+
+        fixed_utc = datetime(2026, 12, 18, 4, 45, 0, tzinfo=ZoneInfo("UTC"))
+        clocks = format_timezone_clocks(
+            "report the exact local date, weekday, and time in Tokyo (JST) and Chennai (IST)",
+            now=fixed_utc,
+        )
+        joined_clocks = "\n".join(clocks)
+        self.assertIn("Asia/Tokyo (JST): Friday, 18 December 2026, 01:45:00 PM JST", joined_clocks)
+        self.assertIn("Asia/Kolkata (IST): Friday, 18 December 2026, 10:15:00 AM IST", joined_clocks)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            # 3. Decomposer & Executor negative constraint: ignore test_utils.py AND do not run unrelated test_calculator.py
+            task = (
+                'Create "mean_cli.py" in workspace/aider that computes mean and median from CLI numbers, '
+                'and only run tests for "mean_cli.py" (ignore unrelated files like test_utils.py).'
+            )
+            excluded = TaskDecomposer._extract_excluded_files(task)
+            self.assertIn("test_utils.py", excluded)
+
+            raw_items = [
+                TodoItem(id=1, description="Create mean_cli.py", kind=TodoKind.CODE),
+                TodoItem(id=2, description="Run pytest for mean_cli.py", kind=TodoKind.TEST, depends_on=[1]),
+                TodoItem(id=3, description="Update test_utils.py", kind=TodoKind.CODE, depends_on=[2], files=["test_utils.py"]),
+            ]
+            filtered = TaskDecomposer._ensure_mentioned_files(task, raw_items)
+            self.assertFalse(any("test_utils.py" in (it.description + " ".join(it.files or [])).lower() for it in filtered))
+
+            (ws / "mean_cli.py").write_text("def mean(xs):\n    return sum(xs)/len(xs)\n", encoding="utf-8")
+            (ws / "test_calculator.py").write_text("def test_fail():\n    assert 4 == 6\n", encoding="utf-8")
+            ex = AgentExecutor(workspace=ws, dry_run=False, interactive=False, max_aider_retries=0)
+            ex._excluded_plan_files = excluded
+            t_item = TodoItem(id=2, description="Run pytest for mean_cli.py", kind=TodoKind.TEST)
+            with mock.patch.object(ex, "_execute_coding") as mock_code, \
+                 mock.patch.object(ex, "_run_tests") as mock_all_tests:
+                mock_code.side_effect = lambda sc: setattr(sc, "status", TodoStatus.DONE)
+                ex._execute_test(t_item)
+            mock_code.assert_called_once()
+            mock_all_tests.assert_not_called()
+            self.assertEqual(mock_code.call_args[0][0].files, ["test_mean_cli.py", "mean_cli.py"])
+
+            # 4. Memory update table + trace runtime_config.n_gpu_layers non-null
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                "BAXX_MEMORY_FILE": str(ws / "memory.json"),
+                "BAXX_TRACES_DIR": str(ws / "traces"),
+                "BAXX_CHATS_DIR": str(ws / "chats"),
+                "BAXX_REPORTS_FILE": str(ws / "reports.json"),
+                "BAXX_PERSONA_FILE": str(ws / "persona.json"),
+                "BAXX_TOOL_GATE": "off",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                b = Baxx()
+                try:
+                    b.runtime.is_healthy = lambda: True
+                    b.runtime.start = lambda: None
+                    b.runtime._last_compute_plan = mock.MagicMock(accelerator=mock.MagicMock(value="cuda"))
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        b.handle("Remember my preferred language is Go and my database is DuckDB.")
+                    buf_tbl = io.StringIO()
+                    with contextlib.redirect_stdout(buf_tbl):
+                        b.handle(
+                            "Update my persistent memory so my preferred language is Python and my database is SQLite, "
+                            "then list ALL currently stored keys and values in a single table with no stale entries."
+                        )
+                    out_tbl = buf_tbl.getvalue()
+                    self.assertIn("| Key | Value |", out_tbl)
+                    self.assertIn("Python", out_tbl)
+                    self.assertIn("SQLite", out_tbl)
+                    self.assertNotIn("Go", out_tbl)
+                    self.assertNotIn("DuckDB", out_tbl)
+                    rt_cfg = (b._last_turn_trace.get("telemetry") or {}).get("runtime_config") or {}
+                    self.assertEqual(rt_cfg.get("n_gpu_layers"), "auto")
+                    self.assertEqual(rt_cfg.get("accelerator"), "cuda")
+                finally:
+                    b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -167,13 +167,14 @@ class Memory:
         clean_no_next = re.sub(r"\s+(?:and\s+)?next\s+turn,.*$", "", clean, flags=re.IGNORECASE).strip()
         if not clean_no_next:
             clean_no_next = clean
-        # Handle "Set my X to Y [and my Z to W]" cleanly as separate attribute facts
+        # Handle "Set/Update my X to/is Y [and my Z to/is W]" cleanly as separate attribute facts
+        clean_set = re.sub(r"^\s*(?:so(?:\s+that)?|that)\s+", "", clean_no_next, flags=re.IGNORECASE).strip()
         m_set_parts = re.findall(
-            r"\b(?:set\s+)?(?:my\s+)([a-z][a-z\s]{1,40}?)\s+to\s+([A-Za-z0-9_.\-+\"“” ]+?)(?=\s*(?:\band\b|\.|,|;|$))",
-            clean_no_next,
+            r"\b(?:(?:set|update|change|keep)\s+)?(?:my\s+)([a-z][a-z\s]{1,40}?)\s+(?:to|is)\s+([A-Za-z0-9_.\-+\"“” ]+?)(?=\s*(?:\band\b|\.|,|;|$))",
+            clean_set,
             re.IGNORECASE,
         )
-        if m_set_parts and re.match(r"^\s*(?:set|change|update)\s+my\b", clean_no_next, re.IGNORECASE):
+        if m_set_parts and re.match(r"^\s*(?:(?:set|change|update|so(?:\s+that)?)\s+)?my\b", clean_set, re.IGNORECASE):
             any_saved = False
             any_updated = False
             for subj_raw, val_raw in m_set_parts:

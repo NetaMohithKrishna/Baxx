@@ -84,6 +84,7 @@ class LLMRuntime:
         self.gpu_layers = gpu_layers
         self.flash_attention = flash_attention
         self.compute = ComputeManager()
+        self._last_compute_plan = None
 
         self.context_size = (
             context_size
@@ -166,6 +167,7 @@ class LLMRuntime:
                 allow_cpu_fallback=True,
             )
         )
+        self._last_compute_plan = compute_plan
 
         compute_args = server_arguments(
             compute_plan,
