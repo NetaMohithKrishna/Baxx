@@ -1335,6 +1335,108 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
         )
         self.assertFalse(looks_like_coding_task("Read README.md and summarize it in bullet points."))
 
+    def test_cli_terminal_popups_and_cli_updates(self):
+        from baxx import Baxx
+        from core.cli import KNOWN_SUBCOMMANDS, _parse_cli_args
+        from core.terminal_popup import handle_cli_popups
+
+        for sub in ("traces", "api", "browser", "eval", "train"):
+            self.assertIn(sub, KNOWN_SUBCOMMANDS)
+            _opts, rest = _parse_cli_args([sub])
+            self.assertEqual(rest, [sub])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                "BAXX_TRACES_DIR": str(ws / "traces"),
+                "BAXX_ADAPTIVE_DIR": str(ws / "adaptive"),
+                "BAXX_MEMORY_FILE": str(ws / "memory.json"),
+                "BAXX_CHATS_DIR": str(ws / "chats"),
+                "BAXX_REPORTS_FILE": str(ws / "reports.json"),
+                "BAXX_PERSONA_FILE": str(ws / "persona.json"),
+                "BAXX_TOOL_GATE": "off",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                b = Baxx()
+                try:
+                    b.runtime.is_healthy = lambda: True
+                    b.runtime.start = lambda: None
+                    b._force_terminal_popups = True
+
+                    # 1. Greeting typo normalization ("hlo" / "helo" -> greeting, 0 LLM calls)
+                    from core.intent_engine import IntentEngine
+
+                    ie = IntentEngine()
+                    self.assertEqual(ie.classify("hlo").intent, "greeting")
+                    self.assertEqual(ie.classify("helo").intent, "greeting")
+                    buf_greet = io.StringIO()
+                    with contextlib.redirect_stdout(buf_greet):
+                        b.handle("hlo")
+                    self.assertIn("Hello!", buf_greet.getvalue())
+                    self.assertEqual(b._last_turn_trace["route"], "greeting")
+                    self.assertEqual(b._last_turn_trace["telemetry"]["llm_calls"], 0)
+
+                    # 2. Terminal Curiosity Popup keeps LLM reply clean and saves answer outside chat
+                    b.adaptive.curiosity.set_enabled(True)
+                    b.adaptive.curiosity.cooldown_turns = 1
+                    b.adaptive.curiosity.turns_since_last = 1
+                    b.adaptive.curiosity.enqueue("coding_stack", "Which language do you want examples in?")
+                    with mock.patch.object(b.llm, "generate", return_value="Here is a clean concise answer."), \
+                         mock.patch.object(b.llm, "generate_stream", side_effect=lambda *a, **kw: iter(["Here is a clean concise answer."])):
+                        buf_llm = io.StringIO()
+                        with contextlib.redirect_stdout(buf_llm):
+                            b.handle("Explain event loops briefly.")
+                        self.assertIn("Here is a clean concise answer.", buf_llm.getvalue())
+                        self.assertNotIn("Which language do you want examples in?", buf_llm.getvalue())
+                        self.assertIsNotNone(b._pending_curiosity_popup)
+
+                    msg_count_before = len(b.conversation.messages)
+                    buf_cur = io.StringIO()
+                    with contextlib.redirect_stdout(buf_cur):
+                        shown_cur = handle_cli_popups(b, input_fn=lambda _p: "Rust and Python")
+                    self.assertTrue(shown_cur)
+                    self.assertIn("Baxx is Curious", buf_cur.getvalue())
+                    self.assertIn("Saved preference outside chat history", buf_cur.getvalue())
+                    self.assertEqual(len(b.conversation.messages), msg_count_before)
+                    self.assertIsNone(b._pending_curiosity_popup)
+
+                    # 3. Terminal API Recovery Popup ("d" drops task and records feedback)
+                    b._pending_blocked_task = {
+                        "original_prompt": "Check obscure live endpoint",
+                        "route": "api",
+                        "reason": "Mock API offline",
+                        "needed": "a direct https:// URL or API key",
+                    }
+                    b._pending_api_recovery_popup = dict(b._pending_blocked_task)
+                    buf_api = io.StringIO()
+                    with contextlib.redirect_stdout(buf_api):
+                        shown_api = handle_cli_popups(b, input_fn=lambda _p: "d")
+                    self.assertTrue(shown_api)
+                    self.assertIn("API / Search Unavailable", buf_api.getvalue())
+                    self.assertIn("Task dropped:", buf_api.getvalue())
+                    self.assertIn("Feedback recorded", buf_api.getvalue())
+                    self.assertIsNone(b._pending_api_recovery_popup)
+                    self.assertIsNone(b._pending_blocked_task)
+
+                    # 4. New CLI slash commands (/traces, /feedback, /status)
+                    buf_cmd = io.StringIO()
+                    with contextlib.redirect_stdout(buf_cmd):
+                        b.handle("/traces list")
+                        b.handle("/traces show latest")
+                        b.handle("/feedback up great answer")
+                        b.handle("/status")
+                    cmd_out = buf_cmd.getvalue()
+                    self.assertIn("Saved Traces", cmd_out)
+                    self.assertIn("Trace   :", cmd_out)
+                    self.assertIn("Recorded 'up' feedback", cmd_out)
+                    self.assertIn("Web APIs", cmd_out)
+                    self.assertIn("Saved traces", cmd_out)
+                finally:
+                    b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

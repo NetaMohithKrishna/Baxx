@@ -35,6 +35,11 @@ KNOWN_SUBCOMMANDS = {
     "tools": "List integrated tools and ToolGate policies",
     "usage": "Show recent debug reports and usage stats (`list|show <id|latest>|clear`)",
     "reports": "Alias for usage",
+    "traces": "Inspect saved execution traces & tool_calls (`list|show <id|latest>|last|clear`)",
+    "api": "Manage built-in Web APIs & Free API Directory (`list|directory|enable|disable|test|install|sync-catalog`)",
+    "browser": "Manage isolated Baxx AI Browser (`status|watch|fetch|agent|clear`)",
+    "eval": "Run Baxx regression eval gate (`--live` optional)",
+    "train": "Curate training dataset & manage 1.5B/GGUF LoRA (`status|collect|adapters|run`)",
     "install": "Install `baxx` CLI command into ~/.local/bin for global terminal use",
     "help": "Show help for CLI flags and subcommands",
 }
@@ -80,6 +85,11 @@ def format_cli_help() -> str:
         "  mcp [list|tools|connect|enable|disable|remove]  Manage MCP servers\n"
         "  tools                              List integrated tools and ToolGate permissions\n"
         "  usage [list|show <id>|clear]       Inspect debug reports and session usage\n"
+        "  traces [list|show <id|latest>|clear]  Inspect saved turn execution traces\n"
+        "  api [list|directory|test|install]  Inspect Web APIs & Free API Directory\n"
+        "  browser [status|watch|fetch|agent] Inspect/run isolated Baxx AI Browser\n"
+        "  eval [--live]                      Run NLU/safety/grounding eval gate\n"
+        "  train [status|collect|adapters]    Inspect training readiness & LoRA adapters\n"
         "  install                            Install `baxx` launcher into ~/.local/bin/baxx\n"
         "  help                               Show this help\n"
     )
@@ -295,6 +305,7 @@ def _execute_single_prompt(baxx: Any, prompt_text: str, opts: dict[str, Any]) ->
         except Exception as exc:
             err_msg = f"{type(exc).__name__}: {exc}"
     trace = getattr(baxx, "_last_turn_trace", None) or {}
+    fin_trace = getattr(baxx, "_last_finished_trace", None) or {}
     tel = trace.get("telemetry") if isinstance(trace, dict) else None
     reply = _extract_reply_clean(buf.getvalue())
     return {
@@ -305,6 +316,10 @@ def _execute_single_prompt(baxx: Any, prompt_text: str, opts: dict[str, Any]) ->
         "reply": reply,
         "error": err_msg,
         "telemetry": tel,
+        "trace_id": fin_trace.get("trace_id") if isinstance(fin_trace, dict) else None,
+        "curiosity_prompt": getattr(baxx, "_pending_curiosity_popup", None),
+        "api_recovery_prompt": getattr(baxx, "_pending_api_recovery_popup", None),
+        "captcha_challenge": getattr(baxx, "_pending_captcha_challenge", None),
     }
 
 
@@ -528,6 +543,31 @@ def _dispatch_subcommand(sub: str, sub_args: list[str], baxx_cls: Any, opts: dic
 
         if low in ("usage", "reports"):
             action_line = "/report " + (" ".join(sub_args) if sub_args else "list")
+            handle_subsystem_command(baxx, action_line)
+            return
+
+        if low in ("traces", "trace", "inspector"):
+            action_line = "/traces " + (" ".join(sub_args) if sub_args else "list")
+            handle_subsystem_command(baxx, action_line)
+            return
+
+        if low == "api":
+            action_line = "/api " + (" ".join(sub_args) if sub_args else "list")
+            handle_subsystem_command(baxx, action_line)
+            return
+
+        if low == "browser":
+            action_line = "/browser " + (" ".join(sub_args) if sub_args else "status")
+            handle_subsystem_command(baxx, action_line)
+            return
+
+        if low == "eval":
+            action_line = "/eval " + " ".join(sub_args)
+            handle_subsystem_command(baxx, action_line.strip())
+            return
+
+        if low == "train":
+            action_line = "/train " + (" ".join(sub_args) if sub_args else "status")
             handle_subsystem_command(baxx, action_line)
             return
 

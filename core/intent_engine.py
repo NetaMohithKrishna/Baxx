@@ -546,7 +546,7 @@ def _hard_intent(
 
     if (
         re.fullmatch(
-            r"(?:baxx[,\s]+)?(?:hi|hello|hey|yo)(?:\s+(?:baxx|assistant|there(?:\s+assistant)?))?(?:[,\s]+(?:are you (?:there|working)|i need some help))?[!.?,]*",
+            r"(?:baxx[,\s]+)?(?:hi+|hlo|helo|hello|hey+|yo|hai|hola|namaste)(?:\s+(?:baxx|assistant|there(?:\s+assistant)?))?(?:[,\s]+(?:are you (?:there|working)|i need some help))?[!.?,]*",
             s,
         )
         or re.fullmatch(r"(?:baxx[,\s]+)?good\s+(?:morning|afternoon|evening)[!.?,]*", s)

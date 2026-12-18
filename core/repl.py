@@ -129,10 +129,13 @@ def configure_tty_readline() -> None:
 
         slash_cmds = [
             "/help", "/status", "/ui", "/remote", "/models", "/agents",
-            "/tools", "/mcp", "/chats", "/conversations", "/account",
-            "/report", "/usage", "/privacy", "/persona", "/obsidian",
-            "/rag", "/vault", "/api", "/browser", "/research", "/plan", "/pack", "/memory", "/remember",
-            "/forget", "/clear", "/clear-short", "/clear-memory",
+            "/tools", "/activation", "/activate", "/deactivate",
+            "/mcp", "/chats", "/conversations", "/account", "/traces", "/inspector",
+            "/feedback", "/report", "/reports", "/usage", "/privacy",
+            "/persona", "/curiosity", "/skill", "/skills", "/adaptive", "/eval", "/train",
+            "/obsidian", "/rag", "/vault", "/api", "/browser", "/research",
+            "/plan", "/pack", "/memory", "/remember", "/forget",
+            "/clear", "/clear-short", "/clear-memory",
             "/providers", "/chains", "/subsystems", "/resources",
             "/exit", "/quit",
         ]
@@ -243,6 +246,50 @@ def show_status(baxx: Any) -> None:
         print(f"Active tools   : {', '.join(sorted(active_tools))}")
     else:
         print("Active tools   : (none bootstrapped yet)")
+    acct_mgr = getattr(baxx, "account_manager", None)
+    if acct_mgr is not None:
+        acct = acct_mgr.get_active()
+        print(f"Account        : {acct.name} ({acct.id})")
+    pm = getattr(baxx, "persona", None)
+    if pm is not None and getattr(pm, "state", None) is not None:
+        st = pm.state
+        print(f"Persona        : tone={st.tone}, mood={st.mood}, expressiveness={st.expressiveness}, emojis={st.use_emojis}")
+    wm = getattr(baxx, "web_api_manager", None)
+    mcp_mgr = getattr(baxx, "mcp_manager", None)
+    bm = getattr(baxx, "browser_manager", None)
+    if wm is not None:
+        apis = wm.list_apis()
+        print(f"Web APIs       : {sum(1 for a in apis if a.get('enabled'))}/{len(apis)} enabled (+ {len(wm.search_directory())} directory presets)")
+    if mcp_mgr is not None:
+        srvs = mcp_mgr.list_servers()
+        conn = sum(1 for s in srvs if mcp_mgr.is_connected(s.name))
+        print(f"MCP servers    : {conn}/{len(srvs)} connected ({len(mcp_mgr.all_tools())} cached tools)")
+    if bm is not None and callable(getattr(bm, "status", None)):
+        try:
+            bst = bm.status()
+            print(f"Browser profile: ready={bst.get('ready')} engine={bst.get('preferred_engine')} watch={bst.get('watch_mode')} headless={bst.get('effective_headless')}")
+        except Exception:
+            pass
+    adp = getattr(baxx, "adaptive", None)
+    lora_mgr = getattr(baxx, "lora_manager", None)
+    if adp is not None:
+        try:
+            ast = adp.status()
+            ds = ast["dataset"]
+            cur = ast["curiosity"]
+            lora_act = lora_mgr.get_active_adapter() if lora_mgr is not None else None
+            print(
+                f"Adaptive / LoRA: skills={len(ast['skills'])}, curiosity={'on' if cur['enabled'] else 'off'} "
+                f"(q={len(cur['queued'])}/ans={cur['answered_count']}), pairs={ds['training_pairs']}, adapter={lora_act or 'none'}"
+            )
+        except Exception:
+            pass
+    ts = getattr(baxx, "trace_store", None)
+    if ts is not None and callable(getattr(ts, "list_documents", None)):
+        try:
+            print(f"Saved traces   : {len(ts.list_documents(limit=500))} document(s) (inspect via `/traces`)")
+        except Exception:
+            pass
     try:
         from core.setup_wizard import cloud_fallback_status
         cf = cloud_fallback_status()
@@ -376,10 +423,14 @@ Memory & Accounts:
   /account [list|use|create|rename|delete]  Manage isolated user accounts
   /chats [list|new|use|finish|save|rename|search|remember|delete]  Manage multi-chats, search & takeaways
   /report [note|list|show|clear]    Store or inspect debug reports for incorrect/error turns
+  /traces [list|show <id|latest>|clear]  Inspect saved turn execution traces & tool_calls
+  /feedback [up|down|teach <text>]  Rate/teach the last reply for adaptive persona & LoRA training
   /privacy [level]                  View/set privacy level for cloud coding fallback (local_only|no_training|any_free|any)
+  /providers [status|test|enable|disable]  Inspect AI model providers & quota
+  /chains                           Show active model fallback chains (chat, coding, fix)
   /memory                           Show current memory state
   /persona [tone|express|name|city|reset]  View or customize Baxx persona & preferences
-  /curiosity [on|off|status|clear]  Manage Baxx's gated curiosity question queue
+  /curiosity [on|off|status|clear]  Manage Baxx's gated curiosity question popups
   /skill [list|save|delete]         Manage learned SKILL.md workflow recipes
   /adaptive                         Inspect continuity context, skills & training dataset stats
   /eval [--live]                    Run offline NLU/safety/grounding regression eval gate
@@ -388,6 +439,9 @@ Memory & Accounts:
   /forget <text>                    Remove long-term memory
   /clear-short                      Clear short-term context
   /clear-memory                     Clear all memories
+
+Terminal Popups (interactive TTY):
+  API recovery, CAPTCHA verification, and Curiosity prompts appear automatically as boxed terminal popups.
 
 Lifecycle:
   /exit                             Shutdown Baxx

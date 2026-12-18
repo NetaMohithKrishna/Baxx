@@ -645,6 +645,8 @@ class Baxx:
             self.handle(
                 user_input
             )
+            from core.terminal_popup import handle_cli_popups
+            handle_cli_popups(self)
 
     # ==================================================
     # REQUEST HANDLER

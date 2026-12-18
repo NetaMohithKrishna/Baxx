@@ -13,7 +13,7 @@ cd "$BASE" || exit 1
 
 _usage() {
     echo "Usage: baxx [flags] [subcommand]"
-    echo "Subcommands: status, ui, remote-control, conversations, agents, models, mcp, tools, usage, install, help"
+    echo "Subcommands: status, ui, remote-control, conversations, agents, models, mcp, tools, usage, traces, api, browser, eval, train, install, help"
     echo "Flags: -p/--print, -i/--prompt-interactive, -c/--continue, -r/--resume, --output-format, --mode, --privacy, --remote-control, -q/--quiet"
 }
 
@@ -60,7 +60,7 @@ if [ -n "$_first_pos" ]; then
             _usage
             exit 0
             ;;
-        status|models|conversations|chats|chat|agents|agent|mcp|tools|usage|reports|install)
+        status|models|conversations|chats|chat|agents|agent|mcp|tools|usage|reports|traces|trace|inspector|api|browser|eval|train|install)
             _banner_suppress=1
             ;;
         ui|remote-control|remote)

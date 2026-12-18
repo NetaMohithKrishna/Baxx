@@ -63,6 +63,10 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/report":        _cmd_report,
         "/reports":       _cmd_report,
         "/usage":         _cmd_report,
+        "/traces":        _cmd_traces,
+        "/trace":         _cmd_traces,
+        "/inspector":     _cmd_traces,
+        "/feedback":      _cmd_feedback,
     }
 
     # Lazy import so a broken providers package doesn't break all
@@ -1836,5 +1840,134 @@ def _cmd_train(baxx, rest: str):
         print("  Readiness:", rd)
         print("  Dataset manifest:", man)
         print("  Active adapter:", lora_mgr.get_active_adapter() or "(none)")
+    print()
+
+
+def _cmd_traces(baxx, rest: str):
+    """Inspect live and persisted execution traces (/traces [list [q]|show <id|latest>|last|clear])."""
+    ts = getattr(baxx, "trace_store", None)
+    if ts is None:
+        from core.trace_store import TraceDocumentStore
+        acct_paths = getattr(baxx, "account_paths", None)
+        traces_dir = (acct_paths.root / "traces") if acct_paths is not None else None
+        ts = TraceDocumentStore(traces_dir=traces_dir)
+        baxx.trace_store = ts
+
+    parts = (rest or "").strip().split(maxsplit=1)
+    act = parts[0].lower() if parts else "list"
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    if act in ("last", "latest"):
+        act, arg = "show", "latest"
+
+    print()
+    if act == "clear":
+        removed = ts.clear_documents()
+        print(f"  Cleared {removed} trace file(s).")
+    elif act == "show":
+        target = arg or "latest"
+        if target in ("latest", "last"):
+            rows = ts.list_documents(limit=1)
+            if not rows:
+                print("  No saved traces yet.")
+                print()
+                return
+            target = str(rows[0]["trace_id"])
+        try:
+            doc = ts.get_document(target)
+        except (KeyError, ValueError) as exc:
+            print(f"  Trace error: {exc}")
+            print()
+            return
+        tr = doc["trace"]
+        print(f"  Trace   : {doc['trace_id']} ({tr.get('timestamp_local') or tr.get('timestamp_utc')})")
+        print(f"  Route   : {tr.get('route')} | Intent: {tr.get('intent')} | Duration: {tr.get('duration_ms')} ms")
+        print(f"  Files   : {doc['md_file']}")
+        tcalls = tr.get("tool_calls") or []
+        print(f"  Tools   : {len(tcalls)} call(s)")
+        for tc in tcalls[:12]:
+            print(f"    - [{tc.get('stage')}] {tc.get('tool')}: status={tc.get('status')} ({tc.get('action')})")
+        print("  Steps   :")
+        for st in (tr.get("steps") or [])[:25]:
+            print(f"    {st.get('seq'):>2}. [{st.get('stage')}] {st.get('action')} ({st.get('elapsed_ms')} ms)")
+    else:
+        q = arg if act == "list" else (rest or "").strip()
+        rows = ts.list_documents(limit=15, q=q)
+        if not rows:
+            print("  No matching saved traces found.")
+        else:
+            print(f"  Saved Traces (showing {len(rows)}):")
+            for r in rows:
+                t_ms = r.get("duration_ms") or 0
+                t_calls = r.get("tool_calls_count") or 0
+                print(
+                    f"  - {r.get('trace_id')} [{r.get('route') or '-'}] "
+                    f"{t_ms}ms tools={t_calls} | {(r.get('prompt_preview') or '')[:60]}"
+                )
+    print()
+
+
+def _cmd_feedback(baxx, rest: str):
+    """Rate or teach the last reply from CLI (/feedback [up|down|teach <note_or_reply>])."""
+    adp = getattr(baxx, "adaptive", None)
+    if adp is None or getattr(adp, "feedback", None) is None:
+        print("  Adaptive feedback store is not initialized.")
+        return
+
+    raw = (rest or "").strip()
+    parts = raw.split(maxsplit=1)
+    act = parts[0].lower() if parts else "status"
+    arg = parts[1].strip() if len(parts) > 1 else ""
+
+    print()
+    if act in ("status", "stats"):
+        st = adp.feedback.stats()
+        print("  Feedback counts:", st.get("feedback_counts"))
+        print("  Training pairs :", st.get("training_pairs"))
+        print()
+        return
+
+    rating_map = {"up": "up", "good": "up", "+": "up", "down": "down", "bad": "down", "-": "down", "teach": "correct", "correct": "correct"}
+    rating = rating_map.get(act)
+    if not rating:
+        print("  Usage: /feedback [status|up [note]|down [note]|teach <corrected reply>]")
+        print()
+        return
+
+    tr = getattr(baxx, "_last_turn_trace", None) if isinstance(getattr(baxx, "_last_turn_trace", None), dict) else {}
+    last_prompt = str(tr.get("user_prompt") or "").strip()
+    last_output = str(tr.get("output") or "").strip()
+    last_route = str(tr.get("route") or "").strip()
+    if (not last_prompt or not last_output) and getattr(baxx, "conversation", None) is not None:
+        msgs = list(baxx.conversation.get_messages() or [])
+        for m in reversed(msgs):
+            r = m.get("role") if isinstance(m, dict) else getattr(m, "role", "")
+            c = m.get("content", "") if isinstance(m, dict) else getattr(m, "content", "")
+            if r == "assistant" and not last_output:
+                last_output = str(c or "").strip()
+            elif r == "user" and not last_prompt:
+                last_prompt = str(c or "").strip()
+            if last_prompt and last_output:
+                break
+
+    if not last_prompt or not last_output:
+        print("  No completed exchange yet to rate.")
+        print()
+        return
+
+    if rating == "correct" and not arg:
+        print("  Usage: /feedback teach <corrected reply text>")
+        print()
+        return
+
+    res = adp.feedback.record_feedback(
+        rating=rating,
+        prompt=last_prompt,
+        output=last_output,
+        corrected_output=arg if rating == "correct" else "",
+        note=arg if rating != "correct" else "CLI teach correction",
+        route=last_route,
+        persona=getattr(baxx, "persona", None),
+    )
+    print(f"  Recorded '{rating}' feedback (saved_training_pair={res.get('saved_training_pair')}). Stats: {res.get('stats')}")
     print()
 

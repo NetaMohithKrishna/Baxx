@@ -8,10 +8,11 @@ from typing import Any
 from core.facts import get_direct_answer
 from core.llm import LLMError
 from core.telemetry import telemetry
+from core.terminal_popup import is_interactive_terminal
 from tools.calculator import CalculatorError, calculate, format_result
 from tools.date_time import get_date, get_time
 
-_GREET_PAT = r"^\s*(hi|hello|hey)( baxx)?[!.?,]*\s*$"
+_GREET_PAT = r"^\s*(hi+|hlo|helo|hello|hey+|hai)( baxx)?[!.?,]*\s*$"
 _THANKS_PAT = r"^\s*(thanks|thank you|much appreciated|i appreciate( it)?)( baxx)?[!.?,]*\s*$"
 
 
@@ -533,7 +534,7 @@ def build_blocked_search_prompt(
             why=err_clean[:180],
             details=dict(baxx._pending_blocked_task),
         )
-    if getattr(baxx, "_in_web_ui", False):
+    if getattr(baxx, "_in_web_ui", False) or is_interactive_terminal(baxx):
         return (
             f"Search/API step unavailable ({err_clean}). "
             "Choose Retry, Provide Input, or Drop Task in the popup."
@@ -804,6 +805,7 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
     if adp is not None and (request.route or "llm") not in ("captcha_challenge", "safety_guard"):
         try:
             in_web_ui = bool(getattr(baxx, "_in_web_ui", False))
+            use_popup = in_web_ui or is_interactive_terminal(baxx)
             curiosity_q = adp.after_reply(
                 user_input,
                 result,
@@ -811,10 +813,10 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
                 intent=str(intent or ""),
                 persona=getattr(baxx, "persona", None),
                 memory=getattr(baxx, "memory", None),
-                auto_capture=not in_web_ui,
+                auto_capture=not use_popup,
             )
             if curiosity_q:
-                if in_web_ui:
+                if use_popup:
                     pq = dict(getattr(adp.curiosity, "pending_question", None) or {})
                     pq.setdefault("question", curiosity_q)
                     baxx._pending_curiosity_popup = pq
