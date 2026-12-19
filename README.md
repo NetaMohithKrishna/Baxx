@@ -193,6 +193,32 @@ All suites run isolated against temporary state and are verified in GitHub Actio
 
 ---
 
+## About Baxx
+
+**What it is:** Baxx is a private, local-first personal AI assistant built to run directly on your own computer—combining fast deterministic Python tools (`0` LLM calls), local GGUF inference via `llama.cpp`, sandboxed MCP tools, chat-scoped document search, web/browser research, and an autonomous coding loop under strict fail-closed security.
+
+**How it was created:** Started on **July 13, 2026** (`51d7cf5`) as a portable local AI CLI (`v1.0-alpha`), Baxx grew iteratively over **225 commits** into **v4.0.0** around a single design goal: keep everyday actions instant, private, inspectable, and safely gated even on consumer laptop hardware.
+
+| Layer | Built With |
+|:---|:---|
+| **Core Runtime & CLI** | Python 3.10+ (CI on 3.12), dynamic capability dispatcher, `ToolGate`, `bwrap` |
+| **Local Inference** | `llama.cpp` (`Qwen2.5-7B-Instruct` & `Qwen2.5-1.5B-Instruct` GGUF, CUDA/CPU hybrid) |
+| **Documents & Notes** | SQLite FTS5 BM25 + `sentence-transformers` (`all-MiniLM-L6-v2`), `pypdf`, Obsidian Markdown |
+| **Web & Browser** | `httpx`, `requests`, `ddgs`, `trafilatura`, local SearXNG, Playwright (Firefox / Chromium) |
+| **Tools, Math & Coding** | `sympy`, JSON-RPC 2.0 MCP (stdio/HTTP), isolated tool `.venv` installer, Search/Replace patcher |
+| **Security & Vault** | `cryptography` (AES-256-GCM SecretVault), SSRF/path guards, `0600` files, child-env stripping |
+| **UI & Remote Access** | Zero-build HTML/CSS/JS Web Workbench, SSE `/inspector` traces, Cloudflare Quick Tunnel |
+
+### Repository & Project Info
+- **Creator / Maintainer:** Neta Mohith Krishna
+- **GitHub Repository:** [https://github.com/NetaMohithKrishna/Baxx](https://github.com/NetaMohithKrishna/Baxx)
+- **Clone URL:** `https://github.com/NetaMohithKrishna/Baxx.git`
+- **Default Branch:** `master`
+- **Current Version:** `4.0.0` (MIT License)
+- **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [CI Workflow](.github/workflows/ci.yml) · [License](LICENSE)
+
+---
+
 ## License & Changelog
 
 - **License:** MIT — see [LICENSE](LICENSE).

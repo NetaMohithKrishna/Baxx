@@ -26,6 +26,10 @@ FACTS = {
 
 
 BAXX_CAPABILITIES_INFO = (
+    "Baxx v4.0.0 — a local-first, privacy-focused Python AI assistant created by Neta Mohith Krishna "
+    "(repository: https://github.com/NetaMohithKrishna/Baxx, branch: master, started 2026-07-13, MIT License).\n"
+    "Built with Python 3.10+, llama.cpp (Qwen2.5-7B / 1.5B GGUF), SQLite FTS5 + MiniLM RAG, Playwright, SymPy, "
+    "AES-256-GCM SecretVault, bwrap sandboxing, and a local Web Workbench (/ui & /inspector).\n\n"
     "I have the following built-in capabilities and tools:\n"
     "• Calculator & Math Solver: arithmetic fast-path plus symbolic SymPy algebra (/mcp math_solver)\n"
     "• Date & Time: current local time and calendar date\n"
@@ -58,6 +62,10 @@ def is_self_analysis_query(text: str) -> bool:
         return False
     patterns = (
         r"\b(?:self[- ]?analysis|analyze\s+yourself|analyse\s+yourself|describe\s+yourself|about\s+yourself)\b",
+        r"\b(?:who|what)\s+(?:made|built|created|owns|developed|maintains)\s+(?:you|baxx)\b",
+        r"\bhow\s+(?:were|was|are|is)\s+(?:you|baxx)\s+(?:made|built|created|designed|developed)\b",
+        r"\b(?:which|what)\s+(?:git(?:hub)?(?:\s+repo(?:sitory)?)?|repo(?:sitory)?|source\s+code|license)\s+(?:do\s+you|does\s+baxx|is\s+baxx)\b",
+        r"\byour\s+(?:git(?:hub)?|repo(?:sitory)?|creator|author|developer|origin|history|background|license)\b",
         r"\byour\s+(?:current\s+|latest\s+)?(?:capabilities|features|tools|limitations|weaknesses|strengths|enhancements|upgrades|architecture|status)\b",
         r"\b(?:missing|lacking)\s+in\s+any\b",
         r"\bwhat\s+(?:can|could)\s+(?:you|baxx)\s+(?:improve|upgrade|add|not\s+do|do\s+right\s+now)\b",
@@ -204,6 +212,8 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
     if compact:
         return (
             "[Live Baxx Self-Manifest — Verified Runtime State]\n"
+            "• Identity & Repo: Baxx v4.0.0 by Neta Mohith Krishna | GitHub: https://github.com/NetaMohithKrishna/Baxx (branch: master, started 2026-07-13, MIT License)\n"
+            "• Stack: Python 3.10+, llama.cpp (Qwen2.5 GGUF), SQLite FTS5 + MiniLM RAG, Playwright, SymPy, trafilatura, AES-256-GCM Vault, bwrap, local HTML/JS Web Workbench\n"
             + "\n".join(live_lines)
             + "\nCore Built-ins: Calculator, Date/Time, Persistent Memory, Persona, Hardware Facts (ESP32/LoRa/STM32 only), "
             "Autonomous Coding Agent, Web/Deep Research, Web UI (/ui) & Live Trace Inspector (/inspector), Offline Eval Gate & 1.5B QLoRA (--lora)."
