@@ -643,10 +643,10 @@
 
             <div id="chat-rag-chips" class="chat-rag-chips" aria-label="Documents attached to this chat"></div>
             <form id="chat-form" class="composer-box">
-              <button class="chat-attach-btn" type="button" id="chat-attach-btn" title="Attach document to this chat (PDF, DOCX, TXT, MD, CSV, code)" aria-label="Attach document">
+              <button class="chat-attach-btn" type="button" id="chat-attach-btn" title="Attach document or image to this chat (PDF, DOCX, PPTX, XLSX, TXT, MD, code, PNG/JPG/WEBP)" aria-label="Attach document">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
               </button>
-              <input id="chat-file-input" type="file" multiple accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.js,.ts,.log,.yaml,.yml,.html,.htm,.docx,.pdf" style="display:none;">
+              <input id="chat-file-input" type="file" multiple accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.js,.ts,.log,.yaml,.yml,.html,.htm,.docx,.pptx,.xlsx,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.tiff,.tif,.gif" style="display:none;">
               <textarea id="chat-input" rows="1" placeholder="Message Baxx… (Enter to send, Shift+Enter for new line, or attach a document)"></textarea>
               <button class="btn primary" type="submit" id="chat-send">Send</button>
             </form>
@@ -706,8 +706,8 @@
           <div class="card">
             <h2>Add Document to Memory</h2>
             <div id="rag-dropzone" class="cap-item" style="margin-bottom:10px; border-style:dashed; text-align:center; padding:12px;">
-              <div class="muted" style="font-size:0.84rem; margin-bottom:6px;">Drag &amp; drop or choose a file (<code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.py</code>, <code>.json</code>, <code>.html</code>, <code>.docx</code>, <code>.pdf</code>)</div>
-              <input id="rag-file-input" type="file" accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.js,.ts,.log,.yaml,.yml,.html,.htm,.docx,.pdf" style="width:auto; display:inline-block;">
+              <div class="muted" style="font-size:0.84rem; margin-bottom:6px;">Drag &amp; drop or choose a file (<code>.txt</code>, <code>.md</code>, <code>.csv</code>, <code>.py</code>, <code>.json</code>, <code>.html</code>, <code>.docx</code>, <code>.pptx</code>, <code>.xlsx</code>, <code>.pdf</code>, <code>.png</code>, <code>.jpg</code>, <code>.webp</code>)</div>
+              <input id="rag-file-input" type="file" accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.js,.ts,.log,.yaml,.yml,.html,.htm,.docx,.pptx,.xlsx,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.tiff,.tif,.gif" style="width:auto; display:inline-block;">
             </div>
             <form id="rag-index-form" style="display:grid; gap:10px;">
               <input id="rag-title" type="text" placeholder="Document title (e.g. biology_ch1.txt)">
@@ -845,7 +845,17 @@
             <button class="btn good" id="btn-download-model" type="button">Download Selected Model</button>
           </div>
           <div id="setup-models-list"></div>
-          <div class="row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border, #2d333b); align-items:center; flex-wrap:wrap;">
+          <div class="row" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border, #2d333b); align-items:center; flex-wrap:wrap; gap:8px;">
+            <label for="resource-mode-select" class="muted" style="margin-right:4px;">Resource Priority:</label>
+            <select id="resource-mode-select" style="width:auto; min-width:210px;">
+              <option value="low">Low — Background / Gaming (CPU, low RAM)</option>
+              <option value="mid">Mid — Balanced (default)</option>
+              <option value="high">High — Full Speed (GPU + max threads)</option>
+            </select>
+            <button class="btn" id="btn-save-resource-mode" type="button">Apply Priority</button>
+            <span id="resource-mode-badge" class="pill">Checking…</span>
+          </div>
+          <div class="row" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border, #2d333b); align-items:center; flex-wrap:wrap;">
             <label for="privacy-level-select" class="muted" style="margin-right:6px;">Cloud Fallback Privacy:</label>
             <select id="privacy-level-select" style="width:auto; min-width:150px;">
               <option value="local_only">local_only</option>
@@ -3097,7 +3107,8 @@ function renderChatRagChips(docs, enabled = true) {
     chip.className = "chat-rag-chip";
     chip.title = "Attached strictly to this chat (" + (d.chunks || 0) + " chunks)";
     const lbl = document.createElement("span");
-    lbl.textContent = "📄 " + d.title + " · " + (d.chunks || 0) + "c";
+    const isImg = /\.(png|jpe?g|webp|bmp|tiff?|gif)$/i.test(String(d.title || ""));
+    lbl.textContent = (isImg ? "🖼 " : "📄 ") + d.title + " · " + (d.chunks || 0) + "c";
     const del = document.createElement("button");
     del.type = "button";
     del.title = "Remove document from this chat";
@@ -3191,8 +3202,8 @@ async function refreshRagDocs() {
 
 async function uploadRagFile(file) {
   if (!file) return;
-  if (file.size > 5 * 1024 * 1024) {
-    toast("File exceeds 5 MB limit.", "err");
+  if (file.size > 10 * 1024 * 1024) {
+    toast("File exceeds 10 MB limit.", "err");
     return;
   }
   try {
@@ -3865,6 +3876,32 @@ document.getElementById("btn-download-model").addEventListener("click", async ()
   } catch (err) { toast(err.message, "err"); }
   finally { b.disabled = false; b.textContent = "Download Selected Model"; }
 });
+
+async function refreshResourceMode() {
+  try {
+    const res = await apiGet("/api/resource-mode");
+    const sel = document.getElementById("resource-mode-select");
+    const badge = document.getElementById("resource-mode-badge");
+    if (sel && res.mode) sel.value = res.mode;
+    if (badge && res.profile) {
+      const p = res.profile;
+      badge.textContent = p.mode.toUpperCase() + " · " + p.threads + "t · " + p.context_size + " ctx · nice=" + p.nice_level;
+      badge.className = "pill " + (p.mode === "low" ? "warn" : (p.mode === "high" ? "ok" : "net"));
+    }
+  } catch (e) {}
+}
+const saveResModeBtn = document.getElementById("btn-save-resource-mode");
+if (saveResModeBtn) {
+  saveResModeBtn.addEventListener("click", async () => {
+    const sel = document.getElementById("resource-mode-select");
+    const mode = sel ? sel.value : "mid";
+    try {
+      const res = await apiPost("/api/resource-mode", { mode, restart: true });
+      toast("Resource priority set to " + (res.profile ? res.profile.label : mode) + (res.restarted ? " (restarted LLM)" : ""));
+      await refreshResourceMode();
+    } catch (err) { toast(err.message, "err"); }
+  });
+}
 
 document.getElementById("btn-save-privacy").addEventListener("click", async () => {
   const sel = document.getElementById("privacy-level-select");
@@ -5102,6 +5139,7 @@ if (skAddForm) {
   refreshNotes().catch(() => {});
   refreshReports().catch(() => {});
   refreshRagDocs().catch(() => {});
+  refreshResourceMode().catch(() => {});
   refreshAdaptive().catch(() => {});
   refreshTraining().catch(() => {});
   refreshPersona().catch(() => {});

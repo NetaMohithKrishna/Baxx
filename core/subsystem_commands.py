@@ -60,6 +60,8 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/eval":          _cmd_eval,
         "/train":         _cmd_train,
         "/privacy":       _cmd_privacy,
+        "/priority":      _cmd_priority,
+        "/resource":      _cmd_priority,
         "/report":        _cmd_report,
         "/reports":       _cmd_report,
         "/usage":         _cmd_report,
@@ -1170,6 +1172,51 @@ def _cmd_report(baxx, rest: str):
         print(f"  Tools / MCP Active : {len([t for t in saved.get('tools', []) if t.get('active')])} active tools, {len([m for m in saved.get('mcp_servers', []) if m.get('enabled')])} enabled MCP servers")
         print(f"  Telemetry          : {tel.get('total_tokens', 0)} tokens, {tel.get('total_time_ms', 0)} ms")
         print(f"  Stored at          : {rm.path}")
+    print()
+
+
+def _cmd_priority(baxx, rest):
+    """View or set Baxx resource priority (/priority [low|mid|high|status])."""
+    from core.compute.resource_mode import get_resource_profile, resolve_resource_mode, save_resource_mode
+
+    arg = (rest or "").strip().lower()
+    print()
+    if arg and arg not in ("status", "show", "info"):
+        try:
+            rt = getattr(baxx, "runtime", None)
+            if rt is not None and hasattr(rt, "apply_resource_mode"):
+                res = rt.apply_resource_mode(arg, restart=True)
+                prof = res["profile"]
+                rnote = " (restarted llama-server)" if res.get("restarted") else ""
+            else:
+                saved = save_resource_mode(arg)
+                prof = get_resource_profile(saved)
+                rnote = ""
+            print(f"  Resource priority set to: {prof['label']}{rnote}")
+            print(
+                f"  Settings: accel={prof['accelerator']} | threads={prof['threads']} | "
+                f"ctx={prof['context_size']} | nice={prof['nice_level']} | rag={prof['rag_device']} | "
+                f"browser_headless={prof['browser_headless']}"
+            )
+        except ValueError as exc:
+            print(f"  {exc}")
+    else:
+        rt = getattr(baxx, "runtime", None)
+        has_gpu = False
+        if rt is not None and getattr(rt, "compute", None) is not None:
+            snap = rt.compute.refresh()
+            has_gpu = any(
+                getattr(d, "available", False) and getattr(d.accelerator, "value", "cpu") != "cpu"
+                for d in getattr(snap, "devices", ())
+            )
+        prof = get_resource_profile(resolve_resource_mode(), has_gpu=has_gpu)
+        print(f"  Resource priority: {prof['label']} (gpu_available={has_gpu})")
+        print(
+            f"  Settings: accel={prof['accelerator']} | threads={prof['threads']} | "
+            f"ctx={prof['context_size']} | nice={prof['nice_level']} | rag={prof['rag_device']} | "
+            f"browser_headless={prof['browser_headless']}"
+        )
+        print("  Switch anytime: /priority low | /priority mid | /priority high")
     print()
 
 

@@ -53,6 +53,7 @@ class LLMRuntime:
 
         self._primary_model_path = self.model_path
         self._model_alias = "baxx-local-qwen2.5-7b"
+        self.mmproj_path: Path | None = None
         self.slots = max(1, int(os.environ.get("BAXX_LLM_SLOTS", str(slots or 1))))
         self.kv_cache_quant = bool(kv_cache_quant)
         env_lora = os.environ.get("BAXX_LORA_PATH", "").strip()
@@ -98,6 +99,30 @@ class LLMRuntime:
         self._host, self._port = self._parse_server_url(
             LLM_SERVER_URL
         )
+
+    def apply_resource_mode(self, mode: str, *, restart: bool = False) -> dict:
+        """Persist and apply a resource priority profile ('low' | 'mid' | 'high')."""
+        from core.compute.resource_mode import get_resource_profile, save_resource_mode
+
+        saved = save_resource_mode(mode)
+        snap = self.compute.refresh()
+        has_gpu = any(
+            getattr(d, "available", False) and getattr(d.accelerator, "value", "cpu") != "cpu"
+            for d in getattr(snap, "devices", ())
+        )
+        prof = get_resource_profile(saved, has_gpu=has_gpu)
+        self.threads = prof["threads"]
+        self.context_size = prof["context_size"]
+        self.slots = prof["slots"]
+        self._last_resource_profile = prof
+
+        was_running = self.process is not None and self.process.poll() is None
+        restarted = False
+        if restart and was_running:
+            self.stop()
+            self.start()
+            restarted = True
+        return {"ok": True, "profile": prof, "restarted": restarted}
 
     def _parse_server_url(self, url):
         from urllib.parse import urlparse
@@ -160,14 +185,33 @@ class LLMRuntime:
                 "Stop it before starting Baxx."
             )
 
+        compute_snapshot = getattr(self.compute, "capabilities", None)
+        has_gpu = any(
+            getattr(d, "available", False) and getattr(d.accelerator, "value", "cpu") != "cpu"
+            for d in getattr(compute_snapshot, "devices", ())
+        )
+        from core.compute.resource_mode import get_resource_profile, is_resource_mode_configured, resolve_resource_mode
+
+        active_mode = resolve_resource_mode()
+        res_profile = get_resource_profile(active_mode, has_gpu=has_gpu)
+        env_accel = os.environ.get("BAXX_ACCELERATOR", "").strip().lower()
+        pref_accel = env_accel or res_profile["accelerator"]
+
         compute_plan = self.compute.plan(
             ComputeRequest(
                 kind=TaskKind.LLM,
-                preferred_accelerator="auto",
+                preferred_accelerator=pref_accel,
                 allow_cpu_fallback=True,
             )
         )
         self._last_compute_plan = compute_plan
+        self._last_resource_profile = res_profile
+
+        use_profile_sizing = is_resource_mode_configured() and not self.is_using_worker_model()
+        eff_threads = res_profile["threads"] if use_profile_sizing else self.threads
+        eff_ctx = res_profile["context_size"] if use_profile_sizing else self.context_size
+        eff_slots = max(1, int(getattr(self, "slots", 1))) if not use_profile_sizing else res_profile["slots"]
+        nice_level = int(res_profile.get("nice_level", 0) or 0) if use_profile_sizing else 0
 
         compute_args = server_arguments(
             compute_plan,
@@ -182,14 +226,17 @@ class LLMRuntime:
             self._model_alias,
             "--jinja",
             "-t",
-            str(self.threads),
+            str(eff_threads),
             "-c",
-            str(self.context_size),
+            str(eff_ctx),
             "-np",
-            str(max(1, int(getattr(self, "slots", 1)))),
+            str(eff_slots),
         ]
 
         command.extend(compute_args)
+
+        if self.mmproj_path is not None and Path(self.mmproj_path).is_file():
+            command.extend(["-mm", str(Path(self.mmproj_path))])
 
         if not self.is_using_worker_model():
             valid_loras = [str(Path(p)) for p in (self.lora_paths or []) if Path(p).is_file()]
@@ -250,12 +297,22 @@ class LLMRuntime:
         except OSError:
             log_fh = None
 
+        preexec = None
+        if nice_level > 0 and os.name == "posix" and hasattr(os, "nice"):
+            def _lower_priority(_n=nice_level):
+                try:
+                    os.nice(_n)
+                except OSError:
+                    pass
+            preexec = _lower_priority
+
         try:
             self.process = subprocess.Popen(
                 command,
                 stdout=log_fh if log_fh is not None else subprocess.DEVNULL,
                 stderr=subprocess.STDOUT,
                 env=env,
+                preexec_fn=preexec,
             )
         finally:
             if log_fh is not None:
@@ -350,19 +407,29 @@ class LLMRuntime:
         *,
         slots: int = 1,
         alias: str | None = None,
+        mmproj_path: str | Path | None = None,
     ) -> bool:
         """Swap the Baxx-managed llama-server to another local GGUF cleanly."""
         target = Path(model_path)
         if not target.is_file():
             return False
+        want_mmproj = Path(mmproj_path) if (mmproj_path and Path(mmproj_path).is_file()) else None
         want_slots = max(1, int(slots))
         want_alias = alias or target.stem
         try:
             same_model = Path(self.model_path).resolve() == target.resolve()
         except Exception:
             same_model = str(self.model_path) == str(target)
+        same_mmproj = (
+            (self.mmproj_path is None and want_mmproj is None)
+            or (
+                self.mmproj_path is not None
+                and want_mmproj is not None
+                and Path(self.mmproj_path).resolve() == want_mmproj.resolve()
+            )
+        )
 
-        if same_model and int(self.slots) == want_slots and self._model_alias == want_alias:
+        if same_model and same_mmproj and int(self.slots) == want_slots and self._model_alias == want_alias:
             if self.is_running or self.is_healthy():
                 return True
 
@@ -373,10 +440,26 @@ class LLMRuntime:
         if self.is_running:
             self.stop()
         self.model_path = target
+        self.mmproj_path = want_mmproj
         self.slots = want_slots
         self._model_alias = want_alias
         self.start()
         return True
+
+    def switch_to_vision_model(self, *, slots: int = 1) -> bool:
+        """Swap temporarily to a local Vision-Language GGUF + `--mmproj` projector."""
+        from core.media.vision import find_mmproj_file, find_vision_model
+
+        vmodel = find_vision_model()
+        mmproj = find_mmproj_file()
+        if vmodel is None or mmproj is None:
+            return False
+        return self.switch_model(
+            vmodel,
+            slots=max(1, int(slots)),
+            alias="baxx-local-vision",
+            mmproj_path=mmproj,
+        )
 
     def switch_to_worker_instruct(self, *, slots: int = 3) -> bool:
         """Swap temporarily to Qwen2.5-1.5B-Instruct with multi-slot batching for parallel coding."""
@@ -407,7 +490,7 @@ class LLMRuntime:
 
     def restore_primary_model(self, *, slots: int = 1) -> bool:
         """Restore the default 7B model for general chat, intent capture, planning, and debugging."""
-        return self.switch_model(self._primary_model_path, slots=slots, alias="baxx-local-qwen2.5-7b")
+        return self.switch_model(self._primary_model_path, slots=slots, alias="baxx-local-qwen2.5-7b", mmproj_path=None)
 
     def __enter__(self):
         self.start()

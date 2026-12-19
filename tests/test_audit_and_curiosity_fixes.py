@@ -2385,6 +2385,262 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                 finally:
                     b.shutdown()
 
+    def test_resource_priority_profiles_cli_and_ui_api(self):
+        """User-selectable low/mid/high priority persists, scales runtime/browser/RAG settings, and exposes /priority + UI API."""
+        from http.server import ThreadingHTTPServer
+        import urllib.request
+        from core.browser import BrowserProfileManager
+        from core.compute.resource_mode import (
+            get_resource_profile,
+            prompt_resource_mode_cli,
+            resolve_resource_mode,
+        )
+        from core.ui.server import BaxxUIApp, make_handler
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            mode_file = ws / "resource_mode.json"
+            env = {
+                "BAXX_RESOURCE_MODE_FILE": str(mode_file),
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                "BAXX_MEMORY_FILE": str(ws / "memory.json"),
+                "BAXX_PERSONA_FILE": str(ws / "persona.json"),
+                "BAXX_REPORTS_FILE": str(ws / "reports.jsonl"),
+                "BAXX_CHATS_DIR": str(ws / "chats"),
+                "BAXX_SECRET_VAULT_FILE": str(ws / "secrets.vault.enc"),
+                "BAXX_WEB_APIS_FILE": str(ws / "web_apis.json"),
+                "BAXX_BROWSER_PROFILE_DIR": str(ws / "browser_profile"),
+                "BAXX_RAG_DB": str(ws / "rag" / "baxx_rag.db"),
+                "BAXX_OBSIDIAN_VAULT": str(ws / "vault"),
+                "BAXX_INTEGRATION_REGISTRY": str(ws / "integrations" / "registry.json"),
+                "BAXX_INTEGRATION_CAPABILITIES": str(ws / "integrations" / "capabilities.json"),
+                "BAXX_ACTIVATION_RECORDS": str(ws / "activation" / "records.json"),
+                "BAXX_PERMISSIONS_FILE": str(ws / "permissions.json"),
+                "BAXX_AUDIT_FILE": str(ws / "audit.jsonl"),
+                "BAXX_MCP_SERVERS_FILE": str(ws / "mcp" / "servers.json"),
+                "BAXX_TRACES_DIR": str(ws / "traces"),
+                "BAXX_ADAPTIVE_DIR": str(ws / "adaptive"),
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                os.environ.pop("BAXX_RESOURCE_MODE", None)
+                os.environ.pop("BAXX_LOW_RESOURCE", None)
+                os.environ.pop("BAXX_BROWSER_HEADLESS", None)
+                os.environ["BAXX_ACCELERATOR"] = "auto"
+
+                # 1. Interactive prompt selects and persists 'low'
+                chosen = prompt_resource_mode_cli(input_fn=lambda _: "1")
+                self.assertEqual(chosen, "low")
+                self.assertEqual(resolve_resource_mode(), "low")
+                low_prof = get_resource_profile("low", has_gpu=True)
+                high_prof = get_resource_profile("high", has_gpu=True)
+                self.assertEqual(low_prof["accelerator"], "cpu")
+                self.assertEqual(low_prof["context_size"], 2048)
+                self.assertEqual(low_prof["nice_level"], 15)
+                self.assertTrue(low_prof["browser_headless"])
+                self.assertEqual(high_prof["rag_device"], "cuda")
+                self.assertEqual(high_prof["context_size"], 8192)
+                self.assertGreaterEqual(high_prof["threads"], low_prof["threads"])
+
+                # 2. Browser honors 'low' priority -> headless even when display exists
+                with mock.patch.dict(os.environ, {"DISPLAY": ":0"}, clear=False):
+                    bm = BrowserProfileManager(profile_dir=ws / "browser_profile")
+                    hl, reason = bm.should_use_headless_browser()
+                    self.assertTrue(hl)
+                    self.assertEqual(reason, "resource_mode_low")
+
+                # 3. /priority command + /api/resource-mode HTTP endpoints
+                from baxx import Baxx
+
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        b.handle("/priority high")
+                        b.handle("/priority status")
+                    out = buf.getvalue()
+                    self.assertIn("High (Full Speed)", out)
+                    self.assertEqual(b.runtime.context_size, 8192)
+
+                    app = BaxxUIApp(baxx=b)
+                    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+                    th = threading.Thread(target=srv.serve_forever, daemon=True)
+                    th.start()
+                    base = f"http://127.0.0.1:{srv.server_port}"
+                    try:
+                        req = urllib.request.Request(
+                            base + "/api/resource-mode",
+                            data=json.dumps({"mode": "low", "restart": False}).encode("utf-8"),
+                            headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                        )
+                        post_res = json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+                        self.assertEqual(post_res["mode"], "low")
+                        get_res = json.loads(urllib.request.urlopen(base + "/api/resource-mode", timeout=5).read().decode("utf-8"))
+                        self.assertEqual(get_res["mode"], "low")
+                        html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                        self.assertIn('id="resource-mode-select"', html)
+                    finally:
+                        srv.shutdown()
+                        srv.server_close()
+                finally:
+                    b.shutdown()
+
+    def test_pptx_xlsx_ocr_and_vision_mmproj_integration(self):
+        """Pure-Python PPTX/XLSX parsing, scanned PDF OCR fallback, runtime --mmproj swap, and image upload pipeline."""
+        import base64
+        import io as _io
+        import zipfile
+        from http.server import ThreadingHTTPServer
+        import urllib.request
+        from core.compute import AcceleratorKind, ComputePlan
+        from core.runtime import LLMRuntime
+        from core.ui.server import BaxxUIApp, make_handler
+        from tools.rag import extract_text_from_upload
+
+        # 1. Pure-Python .pptx extraction (slides + speaker notes)
+        pptx_buf = _io.BytesIO()
+        with zipfile.ZipFile(pptx_buf, "w") as zf:
+            zf.writestr(
+                "ppt/slides/slide1.xml",
+                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                '<p:cSld><p:spTree><p:sp><p:txBody>'
+                '<a:p><a:r><a:t>Baxx Architecture</a:t></a:r></a:p>'
+                '<a:p><a:r><a:t>Local-first AI</a:t></a:r></a:p>'
+                '</p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+            )
+            zf.writestr(
+                "ppt/notesSlides/notesSlide1.xml",
+                '<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+                '<a:p><a:r><a:t>Mention ToolGate defaults</a:t></a:r></a:p></p:notes>',
+            )
+        pptx_txt = extract_text_from_upload("deck.pptx", pptx_buf.getvalue())
+        self.assertIn("## Slide 1", pptx_txt)
+        self.assertIn("Baxx Architecture", pptx_txt)
+        self.assertIn("Notes: Mention ToolGate defaults", pptx_txt)
+
+        # 2. Pure-Python .xlsx extraction (sheet names + shared strings + numeric values)
+        xlsx_buf = _io.BytesIO()
+        with zipfile.ZipFile(xlsx_buf, "w") as zf:
+            zf.writestr(
+                "xl/workbook.xml",
+                '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<sheets><sheet name="Metrics" sheetId="1"/></sheets></workbook>',
+            )
+            zf.writestr(
+                "xl/sharedStrings.xml",
+                '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                '<si><t>Tool</t></si><si><t>LatencyMs</t></si><si><t>Calculator</t></si></sst>',
+            )
+            zf.writestr(
+                "xl/worksheets/sheet1.xml",
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+                '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+                '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>2</v></c></row>'
+                '</sheetData></worksheet>',
+            )
+        xlsx_txt = extract_text_from_upload("report.xlsx", xlsx_buf.getvalue())
+        self.assertIn("## Sheet: Metrics", xlsx_txt)
+        self.assertIn("Tool | LatencyMs", xlsx_txt)
+        self.assertIn("Calculator | 2", xlsx_txt)
+
+        # 3. Runtime --mmproj swap & restore clears projector cleanly
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            p7 = ws / "baxx-qwen2.5-7b.gguf"
+            pvl = ws / "Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf"
+            pmm = ws / "mmproj-Qwen2.5-VL-3B-Instruct-Q8_0.gguf"
+            for f in (p7, pvl, pmm):
+                f.write_bytes(b"0" * 2048)
+
+            rt = LLMRuntime(model_path=p7, server_path="/bin/true")
+            cmds: list[list[str]] = []
+
+            class _FP:
+                def poll(self):
+                    return None
+                def terminate(self):
+                    pass
+                def wait(self, timeout=None):
+                    pass
+
+            fp = ComputePlan(task_kind="llm", backend="llama_cpp", accelerator=AcceleratorKind.CUDA, device_ids=("0",), gpu_layers=-1, fit=True, reason="test")
+            with mock.patch("core.runtime.subprocess.Popen", side_effect=lambda c, **k: (cmds.append(list(c)), _FP())[1]), \
+                 mock.patch.object(rt.compute, "plan", return_value=fp), \
+                 mock.patch.object(rt, "is_healthy", side_effect=[False, False, True, False, False, True]), \
+                 mock.patch("core.media.vision.find_vision_model", return_value=pvl), \
+                 mock.patch("core.media.vision.find_mmproj_file", return_value=pmm):
+                self.assertTrue(rt.switch_to_vision_model(slots=1))
+                self.assertTrue(rt.restore_primary_model())
+            self.assertIn("-mm", cmds[0])
+            self.assertEqual(cmds[0][cmds[0].index("-mm") + 1], str(pmm))
+            self.assertNotIn("-mm", cmds[1])
+
+            # 4. /api/rag/upload with image + /api/vision/status + UI accept list
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                "BAXX_MEMORY_FILE": str(ws / "memory.json"),
+                "BAXX_PERSONA_FILE": str(ws / "persona.json"),
+                "BAXX_REPORTS_FILE": str(ws / "reports.jsonl"),
+                "BAXX_CHATS_DIR": str(ws / "chats"),
+                "BAXX_SECRET_VAULT_FILE": str(ws / "secrets.vault.enc"),
+                "BAXX_WEB_APIS_FILE": str(ws / "web_apis.json"),
+                "BAXX_BROWSER_PROFILE_DIR": str(ws / "browser_profile"),
+                "BAXX_RAG_DB": str(ws / "rag" / "baxx_rag.db"),
+                "BAXX_OBSIDIAN_VAULT": str(ws / "vault"),
+                "BAXX_INTEGRATION_REGISTRY": str(ws / "integrations" / "registry.json"),
+                "BAXX_INTEGRATION_CAPABILITIES": str(ws / "integrations" / "capabilities.json"),
+                "BAXX_ACTIVATION_RECORDS": str(ws / "activation" / "records.json"),
+                "BAXX_PERMISSIONS_FILE": str(ws / "permissions.json"),
+                "BAXX_AUDIT_FILE": str(ws / "audit.jsonl"),
+                "BAXX_MCP_SERVERS_FILE": str(ws / "mcp" / "servers.json"),
+                "BAXX_TRACES_DIR": str(ws / "traces"),
+                "BAXX_ADAPTIVE_DIR": str(ws / "adaptive"),
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                from baxx import Baxx
+
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    app = BaxxUIApp(baxx=b)
+                    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+                    th = threading.Thread(target=srv.serve_forever, daemon=True)
+                    th.start()
+                    base = f"http://127.0.0.1:{srv.server_port}"
+                    try:
+                        vstat = json.loads(urllib.request.urlopen(base + "/api/vision/status", timeout=5).read().decode("utf-8"))
+                        self.assertTrue(vstat["ok"])
+                        self.assertIn("vision_available", vstat)
+
+                        fake_png = base64.b64encode(b"\x89PNG\r\n\x1a\nfakedata").decode("ascii")
+                        with mock.patch("core.media.vision.vision_status", return_value={"vision_available": True}), \
+                             mock.patch("core.media.vision.describe_image_with_vision", return_value={"ok": True, "text": "Bar chart showing latency 2 ms vs 40 ms."}), \
+                             mock.patch("tools.rag.extract_text_from_upload", return_value="Latency Chart"):
+                            req = urllib.request.Request(
+                                base + "/api/rag/upload",
+                                data=json.dumps({"filename": "chart.png", "content_b64": fake_png, "chat_id": "img_c1"}).encode("utf-8"),
+                                headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                            )
+                            up_res = json.loads(urllib.request.urlopen(req, timeout=10).read().decode("utf-8"))
+                        self.assertTrue(up_res["ok"])
+                        self.assertTrue(up_res["ocr_used"])
+                        self.assertTrue(up_res["vision_used"])
+                        self.assertEqual(up_res["source"], "chart.png")
+
+                        html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                        self.assertIn(".pptx,.xlsx,.pdf,.png,.jpg,.jpeg,.webp", html)
+                    finally:
+                        srv.shutdown()
+                        srv.server_close()
+                finally:
+                    b.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,6 +15,7 @@ _OVERRIDE_VARS = (
     "BAXX_WEB_APIS_FILE",
     "BAXX_BROWSER_PROFILE_DIR",
     "BAXX_ADAPTIVE_DIR",
+    "BAXX_RESOURCE_MODE",
 )
 
 
@@ -30,6 +31,7 @@ def _isolate_baxx_test_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("BAXX_ACCOUNTS_ISOLATE_PRIMARY", "1")
     monkeypatch.setenv("BAXX_CODING_LESSONS_FILE", str(iso / "coding_lessons.jsonl"))
     monkeypatch.setenv("BAXX_TRACES_DIR", str(iso / "traces"))
+    monkeypatch.setenv("BAXX_RESOURCE_MODE_FILE", str(iso / "resource_mode.json"))
     monkeypatch.setattr("core.reports.DEFAULT_REPORTS_PATH", iso / "reports.jsonl")
     monkeypatch.setattr("core.agents.lessons.DEFAULT_LESSONS_PATH", iso / "coding_lessons.jsonl")
     monkeypatch.setattr("core.trace_store.DEFAULT_TRACES_DIR", iso / "traces")

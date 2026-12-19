@@ -25,6 +25,33 @@ def handle_workbench_get(handler: Any, app: Any, path: str) -> bool:
         })
         return True
 
+    if path == "/api/vision/status":
+        from core.media.vision import vision_status
+
+        handler._send_json({"ok": True, **vision_status()})
+        return True
+
+    if path == "/api/resource-mode":
+        from core.compute.resource_mode import RESOURCE_MODES, get_resource_profile, resolve_resource_mode
+
+        rt = getattr(app.baxx, "runtime", None)
+        has_gpu = False
+        if rt is not None and getattr(rt, "compute", None) is not None:
+            snap = rt.compute.refresh()
+            has_gpu = any(
+                getattr(d, "available", False) and getattr(d.accelerator, "value", "cpu") != "cpu"
+                for d in getattr(snap, "devices", ())
+            )
+        mode = resolve_resource_mode()
+        handler._send_json({
+            "ok": True,
+            "mode": mode,
+            "modes": list(RESOURCE_MODES),
+            "has_gpu": has_gpu,
+            "profile": get_resource_profile(mode, has_gpu=has_gpu),
+        })
+        return True
+
     if path == "/api/browser/status":
         if app.secret_vault.is_unlocked():
             app.browser_manager.sync_ui_cookies_to_vault()
@@ -308,6 +335,23 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
             "adapters": lm.list_adapters(),
             "active_adapter": lm.get_active_adapter(),
         })
+        return True
+
+    if path == "/api/resource-mode":
+        from core.compute.resource_mode import get_resource_profile, save_resource_mode
+
+        want_mode = str(data.get("mode") or "").strip().lower()
+        rt = getattr(app.baxx, "runtime", None)
+        restarted = False
+        if rt is not None and hasattr(rt, "apply_resource_mode"):
+            res = rt.apply_resource_mode(want_mode, restart=bool(data.get("restart", True)))
+            prof = res["profile"]
+            restarted = bool(res.get("restarted"))
+        else:
+            saved = save_resource_mode(want_mode)
+            prof = get_resource_profile(saved)
+        app.notify_change()
+        handler._send_json({"ok": True, "mode": prof["mode"], "profile": prof, "restarted": restarted})
         return True
 
     if path == "/api/training/adapter":

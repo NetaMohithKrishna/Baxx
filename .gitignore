@@ -70,6 +70,7 @@ data/secrets.vault.enc
 data/web_apis.json
 data/traces/
 data/adaptive/
+data/resource_mode.json
 data/**/*.lock
 agent-sandbox/
 mini-review-test/

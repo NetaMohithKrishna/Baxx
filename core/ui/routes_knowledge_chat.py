@@ -580,6 +580,13 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         return True
 
     if path == "/api/rag/upload":
+        from core.media.vision import (
+            IMAGE_EXTENSIONS,
+            describe_image_with_vision,
+            render_pdf_pages_to_png,
+            save_chat_image,
+            vision_status,
+        )
         from tools.rag import LocalRAG, extract_text_from_upload
 
         allowed, reason = handler._check_ui_gate("rag", "rag_index", "ui-upload")
@@ -596,13 +603,10 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         except Exception:
             handler._send_json({"error": "Invalid base64 file payload."}, HTTPStatus.BAD_REQUEST)
             return True
-        if len(raw_bytes) > 5 * 1024 * 1024:
-            handler._send_json({"error": "Uploaded document exceeds 5 MB limit."}, HTTPStatus.BAD_REQUEST)
+        if len(raw_bytes) > 10 * 1024 * 1024:
+            handler._send_json({"error": "Uploaded file exceeds 10 MB limit."}, HTTPStatus.BAD_REQUEST)
             return True
-        extracted = extract_text_from_upload(filename, raw_bytes)
-        if not extracted.strip():
-            handler._send_json({"error": "No readable text found in uploaded file."}, HTTPStatus.BAD_REQUEST)
-            return True
+
         scope = str(data.get("scope") or "chat").strip().lower()
         raw_chat_id = str(data.get("chat_id") or "").strip()
         if not raw_chat_id and scope != "all":
@@ -612,6 +616,72 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
                 raw_chat_id = ""
         list_chat_id = None if scope == "all" else raw_chat_id
         safe_name = Path(filename.replace("\\", "/")).name or "upload.txt"
+        ext = Path(safe_name).suffix.lower()
+        want_vision = bool(data.get("use_vision", True))
+        vision_used = False
+        ocr_used = False
+
+        if ext in IMAGE_EXTENSIONS:
+            saved_img = save_chat_image(
+                raw_bytes,
+                safe_name,
+                app.account_paths.attachments_dir,
+                chat_id=raw_chat_id,
+            )
+            parts: list[str] = []
+            ocr_txt = extract_text_from_upload(safe_name, raw_bytes)
+            if ocr_txt.strip():
+                ocr_used = True
+                parts.append(f"## OCR Text ({safe_name})\n{ocr_txt.strip()}")
+            if want_vision and vision_status().get("vision_available"):
+                vres = describe_image_with_vision(
+                    saved_img,
+                    runtime=getattr(app.baxx, "runtime", None),
+                )
+                if vres.get("ok") and vres.get("text"):
+                    vision_used = True
+                    parts.append(f"## Visual Analysis ({safe_name})\n{vres['text']}")
+            extracted = "\n\n".join(parts)
+            if not extracted.strip():
+                handler._send_json(
+                    {
+                        "error": (
+                            "Image saved, but neither OCR (tesseract) nor a local Vision model + mmproj "
+                            "produced text. Ensure Qwen2.5-VL GGUF + mmproj are in models/ or install tesseract-ocr."
+                        ),
+                        "saved_image": str(saved_img),
+                        "vision": vision_status(),
+                    },
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return True
+        else:
+            extracted = extract_text_from_upload(safe_name, raw_bytes)
+            if ext == ".pdf" and len(extracted.strip()) < 40 and want_vision and vision_status().get("vision_available"):
+                tmp_dir, page_imgs = render_pdf_pages_to_png(raw_bytes, max_pages=4, dpi=140)
+                if tmp_dir is not None:
+                    try:
+                        v_pages: list[str] = []
+                        for p_idx, p_img in enumerate(page_imgs, start=1):
+                            vres = describe_image_with_vision(
+                                p_img,
+                                prompt=(
+                                    "Transcribe all visible text, tables, numbers, and summarize diagrams on this PDF page "
+                                    "accurately. Do not guess illegible text."
+                                ),
+                                runtime=getattr(app.baxx, "runtime", None),
+                            )
+                            if vres.get("ok") and vres.get("text"):
+                                vision_used = True
+                                v_pages.append(f"## Page {p_idx} (Vision)\n{vres['text']}")
+                        if v_pages:
+                            extracted = "\n\n".join(v_pages)
+                    finally:
+                        tmp_dir.cleanup()
+            if not extracted.strip():
+                handler._send_json({"error": "No readable text found in uploaded file."}, HTTPStatus.BAD_REQUEST)
+                return True
+
         rag = LocalRAG(db_path=app.account_paths.rag_db)
         chunks = rag.index_text(text=extracted, source=safe_name, title=safe_name, chat_id=raw_chat_id)
         app.notify_change()
@@ -622,6 +692,8 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
             "display_source": safe_name,
             "chat_id": raw_chat_id,
             "chunks": chunks,
+            "ocr_used": ocr_used,
+            "vision_used": vision_used,
             "documents": rag.list_documents(chat_id=list_chat_id),
             "status": rag.status(chat_id=list_chat_id),
         })

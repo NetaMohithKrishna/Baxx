@@ -589,6 +589,12 @@ class Baxx:
         except Exception:
             pass
 
+        try:
+            from core.compute.resource_mode import prompt_resource_mode_cli
+            prompt_resource_mode_cli()
+        except Exception:
+            pass
+
         self._apply_startup_chat(startup_mode=startup_mode, resume_chat_id=resume_chat_id)
         self.running = True
 

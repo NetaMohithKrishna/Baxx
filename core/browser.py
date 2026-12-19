@@ -511,6 +511,16 @@ class BrowserProfileManager:
             return True, "cpu_low_resource_mode"
         if os.environ.get("BAXX_LOW_RESOURCE", "").strip().lower() in ("1", "true", "yes", "on"):
             return True, "low_resource_mode"
+        try:
+            from core.compute.resource_mode import get_resource_profile, is_resource_mode_configured
+            if is_resource_mode_configured():
+                rm_prof = get_resource_profile()
+                if rm_prof.get("browser_headless") is True:
+                    return True, f"resource_mode_{rm_prof['mode']}"
+                if rm_prof.get("browser_headless") is False:
+                    return False, f"resource_mode_{rm_prof['mode']}"
+        except Exception:
+            pass
         mem_mb = _read_mem_available_mb()
         if mem_mb is not None and mem_mb < low_ram_mb:
             return True, f"low_ram_{mem_mb}mb"
