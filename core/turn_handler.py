@@ -977,11 +977,14 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
         try:
             in_web_ui = bool(getattr(baxx, "_in_web_ui", False))
             use_popup = in_web_ui or is_interactive_terminal(baxx)
+            cur_trace = getattr(baxx, "_current_trace", None)
+            cur_chat_id = str(cur_trace.get("chat_id") or "") if isinstance(cur_trace, dict) else ""
             curiosity_q = adp.after_reply(
                 user_input,
                 result,
                 route=str(request.route or "llm"),
                 intent=str(intent or ""),
+                chat_id=cur_chat_id,
                 persona=getattr(baxx, "persona", None),
                 memory=getattr(baxx, "memory", None),
                 auto_capture=not use_popup,

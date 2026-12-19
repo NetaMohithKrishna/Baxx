@@ -215,29 +215,38 @@ def _handle_curiosity_popup(baxx: Any, item: dict[str, Any], reader: Callable[[s
     adp = getattr(baxx, "adaptive", None)
     topic = str(item.get("topic") or "curiosity").strip()
     question = str(item.get("question") or "").strip()
+    reason = str(item.get("reason") or "").strip()
     if adp is None or not question:
         return
 
+    body_lines = [question]
+    if reason:
+        body_lines.append(f"Why: {reason}")
     print(
         _render_popup_box(
             f"[?] Baxx is Curious ({topic.replace('_', ' ')})",
-            [question],
-            ["Type your answer (saved separately from chat) | [s] Skip | [o] Turn curiosity off"],
+            body_lines,
+            ["Type answer (saved separately) | [s] Skip | [m] Mute topic | [o] Curiosity off"],
             tone="info",
         )
     )
     _flush_stale_input()
     try:
-        ans = str(reader("Your answer [s/o/Enter to skip]: ") or "").strip()
+        ans = str(reader("Your answer [s/m/o/Enter to skip]: ") or "").strip()
     except (EOFError, KeyboardInterrupt):
         print()
-        adp.curiosity.dismiss_dialog()
+        adp.curiosity.dismiss_dialog(topic=topic)
         return
 
     low = ans.lower()
     if not ans or low in ("s", "skip", "later"):
-        adp.curiosity.dismiss_dialog()
+        adp.curiosity.dismiss_dialog(topic=topic)
         print("Skipped.\n")
+        return
+
+    if low in ("m", "mute", "never"):
+        adp.curiosity.dismiss_dialog(topic=topic, mute=True)
+        print(f"Muted topic '{topic}' (re-enable anytime with `/curiosity unmute {topic}`).\n")
         return
 
     if low in ("o", "off", "disable"):

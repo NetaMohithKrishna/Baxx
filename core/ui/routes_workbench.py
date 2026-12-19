@@ -217,7 +217,20 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
             handler._send_json(res)
             return True
         if act == "dismiss":
-            st = app.adaptive.curiosity.dismiss_dialog()
+            st = app.adaptive.curiosity.dismiss_dialog(
+                topic=str(data.get("topic") or ""),
+                mute=bool(data.get("mute", False)),
+            )
+            app.notify_change()
+            handler._send_json({"ok": True, "curiosity": st})
+            return True
+        if act == "mute":
+            st = app.adaptive.curiosity.mute_topic(str(data.get("topic") or ""))
+            app.notify_change()
+            handler._send_json({"ok": True, "curiosity": st})
+            return True
+        if act == "unmute":
+            st = app.adaptive.curiosity.unmute_topic(str(data.get("topic") or ""))
             app.notify_change()
             handler._send_json({"ok": True, "curiosity": st})
             return True

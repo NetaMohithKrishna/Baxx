@@ -52,6 +52,7 @@ class AdaptiveHookPipeline:
         *,
         route: str = "",
         intent: str = "",
+        chat_id: str = "",
         persona: Any = None,
         memory: Any = None,
         auto_capture: bool = True,
@@ -60,6 +61,9 @@ class AdaptiveHookPipeline:
         self.curiosity.observe_turn(
             user_input,
             route=route,
+            intent=intent,
+            reply=assistant_reply,
+            chat_id=chat_id,
             persona=persona,
             memory=memory,
             auto_capture=auto_capture,
@@ -69,6 +73,7 @@ class AdaptiveHookPipeline:
             route=route,
             intent=intent,
             reply=assistant_reply,
+            chat_id=chat_id,
         )
         return question
 

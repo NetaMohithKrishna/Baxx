@@ -2041,9 +2041,17 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
             self.assertIn("def header():", updates["stats.py"])
             self.assertIn("if nums else 0.0", updates["stats.py"])
 
-        # 2. Coding-only privacy defaults to `no_training` while global Vault/chat privacy stays `local_only`
+        # 2. Coding-only privacy inherits global `local_only` by default (fail-closed); opts in only via explicit BAXX_CODING_PRIVACY_LEVEL
         with mock.patch.dict(os.environ, {"BAXX_PRIVACY_LEVEL": "local_only", "GROQ_API_KEY": "gsk_test_123456"}, clear=False):
             os.environ.pop("BAXX_CODING_PRIVACY_LEVEL", None)
+            self.assertEqual(resolve_coding_privacy_level(), "local_only")
+            self.assertEqual(cloud_fallback_status()["privacy_level"], "local_only")
+            self.assertFalse(cloud_fallback_status()["cloud_fallback_enabled"])
+
+            os.environ["BAXX_CODING_PRIVACY_LEVEL"] = "invalid_tier"
+            self.assertEqual(resolve_coding_privacy_level(), "local_only")
+
+            os.environ["BAXX_CODING_PRIVACY_LEVEL"] = "no_training"
             self.assertEqual(resolve_coding_privacy_level(), "no_training")
             self.assertEqual(cloud_fallback_status()["privacy_level"], "local_only")
             self.assertFalse(cloud_fallback_status()["cloud_fallback_enabled"])
@@ -2126,6 +2134,126 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                     self.assertIn("Enabled Web APIs", out_st)
                 finally:
                     b.shutdown()
+
+    def test_curiosity_v2_ttl_known_skip_friction_mute_and_single_source(self):
+        """CuriosityEngine v2: cooldown=8, queue<=5, TTL/chat expiry, known-pref skip, friction trigger, stats/mute, and dedup storage."""
+        from types import SimpleNamespace
+        from core.adaptive.curiosity import CuriosityEngine, DEFAULT_COOLDOWN_TURNS, MAX_ITEM_AGE_TURNS, MAX_QUEUE
+
+        with tempfile.TemporaryDirectory() as tmp:
+            eng = CuriosityEngine(Path(tmp) / "curiosity.json")
+            self.assertEqual(DEFAULT_COOLDOWN_TURNS, 8)
+            self.assertEqual(eng.cooldown_turns, 8)
+            self.assertEqual(MAX_QUEUE, 5)
+            self.assertEqual(MAX_ITEM_AGE_TURNS, 20)
+
+            # 1. Queue cap at 5 and staleness TTL / chat_id expiry
+            for i in range(7):
+                eng.enqueue(f"topic_{i}", f"Question {i}?", chat_id="chat_a")
+            self.assertEqual(len(eng.queue), 5)
+
+            eng.total_turns = 25
+            eng._prune_queue(chat_id="chat_a")
+            self.assertEqual(len(eng.queue), 0)
+
+            eng.total_turns = 30
+            eng.enqueue("fresh_chat_a", "Only for chat A?", chat_id="chat_a")
+            self.assertEqual(len(eng.queue), 1)
+            eng._prune_queue(chat_id="chat_b")
+            self.assertEqual(len(eng.queue), 0)
+
+            # 2. Skip enqueue when memory/persona already knows the preference
+            mem_store = []
+
+            class FakeMem:
+                def current(self):
+                    return {"long": list(mem_store), "short": []}
+
+                def remember(self, text, category="general"):
+                    mem_store.append({"text": text, "category": category})
+
+                def forget(self, needle):
+                    mem_store[:] = [m for m in mem_store if needle not in m["text"]]
+
+            fake_mem = FakeMem()
+            fake_mem.remember("preferred language: Python", category="fact")
+            fake_persona = SimpleNamespace(
+                state=SimpleNamespace(
+                    tone="concise",
+                    use_emojis=False,
+                    use_ascii_art=False,
+                    learned_preferences=[],
+                ),
+                add_learned_preference=lambda p: fake_persona.state.learned_preferences.append(p) or True,
+            )
+            self.assertFalse(
+                eng.enqueue("dev_stack", "Which stack?", persona=fake_persona, memory=fake_mem)
+            )
+            self.assertFalse(
+                eng.enqueue("response_style", "Short or long?", persona=fake_persona, memory=fake_mem)
+            )
+
+            # 3. Evidence-based friction trigger fires with explicit reason and passes coding_agent gate
+            eng.turns_since_last = eng.cooldown_turns
+            eng.observe_turn(
+                "Create helper.py",
+                route="coding_agent",
+                intent="coding_task",
+                reply="Result: FAILED\nneeds_user=1\nMultiple files match in workspace/aider vs agent-sandbox",
+                chat_id="chat_f",
+                persona=fake_persona,
+                memory=fake_mem,
+                auto_capture=False,
+            )
+            q_fr = eng.maybe_next_question(
+                "Create helper.py",
+                route="coding_agent",
+                intent="coding_task",
+                reply="Result: FAILED\nneeds_user=1",
+                chat_id="chat_f",
+            )
+            self.assertIn("agent-sandbox", q_fr)
+            self.assertEqual(eng.pending_question["source"], "friction")
+            self.assertIn("friction", eng.pending_question["reason"].lower())
+            self.assertEqual(eng.topic_stats["coding_default_workspace"]["asked"], 1)
+
+            # 4. Single source of truth: factual topic -> memory only; style topic -> memory + dedup persona
+            eng.submit_dialog_answer(
+                "agent-sandbox",
+                topic="coding_default_workspace",
+                persona=fake_persona,
+                memory=fake_mem,
+            )
+            self.assertEqual(eng.topic_stats["coding_default_workspace"]["answered"], 1)
+            self.assertTrue(any("[coding_default_workspace] agent-sandbox" in m["text"] for m in mem_store))
+            self.assertEqual(len(fake_persona.state.learned_preferences), 1)
+
+            # Duplicate emoji preference is NOT mirrored into persona.learned_preferences
+            eng.submit_dialog_answer(
+                "avoid emojis in replies",
+                topic="response_style",
+                persona=fake_persona,
+                memory=fake_mem,
+            )
+            self.assertFalse(any("emoji" in p.lower() for p in fake_persona.state.learned_preferences))
+
+            # Factual/off-topic topic stays exclusively in memory (not duplicated to persona)
+            eng.submit_dialog_answer(
+                "hiking and photography",
+                topic="off_topic_interests",
+                persona=fake_persona,
+                memory=fake_mem,
+            )
+            self.assertTrue(any("[off_topic_interests] hiking" in m["text"] for m in mem_store))
+            self.assertFalse(any("off_topic_interests" in p for p in fake_persona.state.learned_preferences))
+
+            # 5. Mute blocks future enqueue and tracks dismissed count
+            eng.dismiss_dialog(topic="workflow_habits", mute=True)
+            self.assertIn("workflow_habits", eng.muted_topics)
+            self.assertEqual(eng.topic_stats["workflow_habits"]["dismissed"], 1)
+            self.assertFalse(eng.enqueue("workflow_habits", "Should not appear"))
+            eng.unmute_topic("workflow_habits")
+            self.assertNotIn("workflow_habits", eng.muted_topics)
 
 
 if __name__ == "__main__":

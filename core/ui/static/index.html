@@ -4658,12 +4658,18 @@ let _activeCuriosityTopic = "";
 function showCuriosityDialog(item) {
   const dlg = document.getElementById("curiosity-popup-modal");
   const qEl = document.getElementById("curiosity-popup-question");
+  const rEl = document.getElementById("curiosity-popup-reason");
   const tEl = document.getElementById("curiosity-popup-topic");
   const inp = document.getElementById("curiosity-popup-input");
   if (!dlg || !qEl || !inp || !item || !item.question) return;
   _activeCuriosityTopic = String(item.topic || "curiosity");
   if (tEl) tEl.textContent = _activeCuriosityTopic.replace(/_/g, " ");
   qEl.textContent = item.question;
+  if (rEl) {
+    const why = String(item.reason || "").trim();
+    rEl.textContent = why ? "Why: " + why : "";
+    rEl.style.display = why ? "block" : "none";
+  }
   inp.value = "";
   dlg.classList.add("show");
   setTimeout(() => inp.focus(), 40);
@@ -4692,8 +4698,21 @@ if (cForm) {
 const cDismiss = document.getElementById("curiosity-popup-skip");
 if (cDismiss) {
   cDismiss.addEventListener("click", async () => {
+    const topic = _activeCuriosityTopic;
     hideCuriosityDialog();
-    try { await apiPost("/api/adaptive/curiosity", { action: "dismiss" }); } catch (e) {}
+    try { await apiPost("/api/adaptive/curiosity", { action: "dismiss", topic }); } catch (e) {}
+    refreshAdaptive().catch(() => {});
+  });
+}
+const cMute = document.getElementById("curiosity-popup-mute");
+if (cMute) {
+  cMute.addEventListener("click", async () => {
+    const topic = _activeCuriosityTopic;
+    hideCuriosityDialog();
+    try {
+      await apiPost("/api/adaptive/curiosity", { action: "dismiss", topic, mute: true });
+      toast("Muted topic '" + topic + "'.");
+    } catch (e) {}
     refreshAdaptive().catch(() => {});
   });
 }
@@ -4812,9 +4831,11 @@ if (skAddForm) {
     <span id="curiosity-popup-topic" class="pill net" style="font-size:0.72rem;">curiosity</span>
   </div>
   <div id="curiosity-popup-question" style="font-size:0.88rem; line-height:1.45;"></div>
+  <div id="curiosity-popup-reason" class="muted" style="font-size:0.78rem; line-height:1.35; display:none;"></div>
   <form id="curiosity-popup-form" style="display:flex; flex-direction:column; gap:8px;">
     <input id="curiosity-popup-input" type="text" placeholder="Reply here (kept separate from chat)…" autocomplete="off">
-    <div class="row" style="justify-content:flex-end; gap:8px;">
+    <div class="row" style="justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+      <button type="button" id="curiosity-popup-mute" class="btn">Don't ask again</button>
       <button type="button" id="curiosity-popup-skip" class="btn">Skip</button>
       <button type="submit" class="btn primary">Save Answer</button>
     </div>

@@ -30,15 +30,18 @@ _SEARCH_REPLACE_RE = re.compile(
 )
 
 
+_VALID_PRIVACY_LEVELS = ("local_only", "no_training", "any_free", "any")
+
+
 def resolve_coding_privacy_level() -> str:
-    """Resolve privacy tier for coding agent cloud escalation (defaults to `no_training`, keeping global Vault/chat `local_only`)."""
+    """Resolve privacy tier for coding agent cloud escalation (inherits BAXX_PRIVACY_LEVEL; fails closed to `local_only`)."""
     explicit_coding = os.environ.get("BAXX_CODING_PRIVACY_LEVEL", "").strip().lower()
-    if explicit_coding:
+    if explicit_coding in _VALID_PRIVACY_LEVELS:
         return explicit_coding
     global_lvl = os.environ.get("BAXX_PRIVACY_LEVEL", "").strip().lower()
-    if global_lvl in ("any", "any_free", "no_training"):
+    if global_lvl in _VALID_PRIVACY_LEVELS:
         return global_lvl
-    return "no_training"
+    return "local_only"
 
 
 class DirectCodeBackend(AgentBackend):

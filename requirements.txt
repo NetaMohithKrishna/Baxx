@@ -1,31 +1,32 @@
 # Baxx Core Runtime Dependencies
 
 # Math & Calculation Engine
-sympy>=1.13.0
+sympy>=1.13.0,<2.0.0
 
 # Local Embeddings & Vector RAG (MiniLM)
-sentence-transformers>=2.2.0
-torch>=2.0.0
-numpy>=1.24.0
+sentence-transformers>=5.0.0,<6.0.0
+transformers>=4.45.0,<5.0.0
+torch>=2.0.0,<3.0.0
+numpy>=2.0.0,<3.0.0
 
 # HTTP, MCP Streamable HTTP & Local Web Research
-httpx>=0.27.0
-requests>=2.31.0
-ddgs>=7.0.0
-beautifulsoup4>=4.12.0
-lxml>=5.0.0
-trafilatura>=1.12.0
+httpx>=0.27.0,<1.0.0
+requests>=2.31.0,<3.0.0
+ddgs>=9.0.0,<10.0.0
+beautifulsoup4>=4.12.0,<5.0.0
+lxml>=5.0.0,<6.0.0
+trafilatura>=2.0.0,<3.0.0
 
 # Encrypted SecretVault & Browser Automation
-cryptography>=42.0.0
-playwright>=1.45.0
+cryptography>=42.0.0,<51.0.0
+playwright>=1.45.0,<2.0.0
 
 # Document Upload Parsing (PDF)
-pypdf>=5.0.0
+pypdf>=5.0.0,<8.0.0
 
 # Schema & Plan Validation
-pydantic>=2.0.0
-jsonschema>=4.20.0
+pydantic>=2.0.0,<3.0.0
+jsonschema>=4.20.0,<5.0.0
 
 # Optional legacy external coding CLI (BAXX_CODING_BACKEND=aider; default backend is DirectCodeBackend)
 # Install separately or with `--no-deps` if needed so strict transitive pins do not conflict:

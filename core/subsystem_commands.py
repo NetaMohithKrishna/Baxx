@@ -1866,28 +1866,50 @@ def _cmd_browser(baxx, rest: str):
 
 
 def _cmd_curiosity(baxx, rest: str):
-    """Toggle or inspect Baxx's gated curiosity engine (/curiosity [on|off|status|clear])."""
+    """Toggle or inspect Baxx's gated curiosity engine (/curiosity [on|off|status|clear|mute <topic>|unmute <topic>])."""
     adp = getattr(baxx, "adaptive", None)
     if adp is None:
         print("  Adaptive subsystem is not initialized.")
         return
     toks = rest.strip().split()
     act = toks[0].lower() if toks else "status"
+    arg = toks[1].strip() if len(toks) > 1 else ""
     print()
     if act == "on":
         st = adp.curiosity.set_enabled(True)
-        print(f"  Curiosity enabled (cooldown={st['cooldown_turns']} turns, queued={len(st['queued'])}).")
+        print(f"  Curiosity enabled (cooldown={st['cooldown_turns']} turns, max_queue={st.get('max_queue', 5)}, ttl={st.get('ttl_turns', 20)} turns, queued={len(st['queued'])}).")
     elif act == "off":
         adp.curiosity.set_enabled(False)
         print("  Curiosity disabled.")
     elif act == "clear":
         adp.curiosity.clear()
         print("  Cleared queued curiosity questions.")
+    elif act == "mute" and arg:
+        st = adp.curiosity.mute_topic(arg)
+        print(f"  Muted curiosity topic '{arg}'. Muted total: {len(st.get('muted_topics') or [])}.")
+    elif act == "unmute" and arg:
+        adp.curiosity.unmute_topic(arg)
+        print(f"  Unmuted curiosity topic '{arg}'.")
     else:
         st = adp.curiosity.status()
-        print(f"  Enabled: {st['enabled']} | Cooldown: {st['turns_since_last']}/{st['cooldown_turns']} | Queued: {len(st['queued'])} | Answered: {st['answered_count']}")
+        print(
+            f"  Enabled: {st['enabled']} | Cooldown: {st['turns_since_last']}/{st['cooldown_turns']}"
+            f" | Queue: {len(st['queued'])}/{st.get('max_queue', 5)} (TTL {st.get('ttl_turns', 20)} turns)"
+            f" | Answered: {st['answered_count']}"
+        )
+        muted = st.get("muted_topics") or []
+        if muted:
+            print(f"  Muted topics: {', '.join(muted)}")
         for q in st["queued"][:5]:
-            print(f"   - [{q['topic']}] {q['question']}")
+            why = f"  ({q['reason']})" if q.get("reason") else ""
+            print(f"   - [{q['topic']}] {q['question']}{why}")
+        stats = st.get("topic_stats") or {}
+        if stats:
+            summary = ", ".join(
+                f"{k}(ask={v.get('asked', 0)},ans={v.get('answered', 0)},skip={v.get('skipped', 0)},dis={v.get('dismissed', 0)})"
+                for k, v in sorted(stats.items())[:8]
+            )
+            print(f"  Topic stats: {summary}")
     print()
 
 
