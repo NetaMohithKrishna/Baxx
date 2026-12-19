@@ -1924,6 +1924,7 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
             env = {
                 "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
                 "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
                 "BAXX_MEMORY_FILE": str(ws / "memory.json"),
                 "BAXX_PERSONA_FILE": str(ws / "persona2.json"),
                 "BAXX_REPORTS_FILE": str(ws / "reports.jsonl"),
@@ -2101,6 +2102,7 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
             env = {
                 "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
                 "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
                 "BAXX_MEMORY_FILE": str(ws / "memory.json"),
                 "BAXX_PERSONA_FILE": str(ws / "persona.json"),
                 "BAXX_REPORTS_FILE": str(ws / "reports.jsonl"),
@@ -2254,6 +2256,134 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
             self.assertFalse(eng.enqueue("workflow_habits", "Should not appear"))
             eng.unmute_topic("workflow_habits")
             self.assertNotIn("workflow_habits", eng.muted_topics)
+
+    def test_chat_scoped_rag_isolation_auto_prompt_and_floating_notes_ui(self):
+        """Documents are isolated per account AND per chat, auto-injected into active chat prompts, and UI exposes attach + floating Notes."""
+        import base64
+        from http.server import ThreadingHTTPServer
+        import urllib.request
+        from core.prompt_builder import build_llm_prompt
+        from core.ui.server import BaxxUIApp, make_handler
+        from tools.rag import LocalRAG
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            env = {
+                "BAXX_ACCOUNTS_FILE": str(ws / "accounts.json"),
+                "BAXX_ACCOUNTS_ROOT": str(ws / "accounts"),
+                "BAXX_ACCOUNTS_ISOLATE_PRIMARY": "1",
+                "BAXX_MEMORY_FILE": str(ws / "memory.json"),
+                "BAXX_PERSONA_FILE": str(ws / "persona.json"),
+                "BAXX_REPORTS_FILE": str(ws / "reports.jsonl"),
+                "BAXX_CHATS_DIR": str(ws / "chats"),
+                "BAXX_SECRET_VAULT_FILE": str(ws / "secrets.vault.enc"),
+                "BAXX_WEB_APIS_FILE": str(ws / "web_apis.json"),
+                "BAXX_BROWSER_PROFILE_DIR": str(ws / "browser_profile"),
+                "BAXX_RAG_DB": str(ws / "rag" / "baxx_rag.db"),
+                "BAXX_OBSIDIAN_VAULT": str(ws / "vault"),
+                "BAXX_INTEGRATION_REGISTRY": str(ws / "integrations" / "registry.json"),
+                "BAXX_INTEGRATION_CAPABILITIES": str(ws / "integrations" / "capabilities.json"),
+                "BAXX_ACTIVATION_RECORDS": str(ws / "activation" / "records.json"),
+                "BAXX_PERMISSIONS_FILE": str(ws / "permissions.json"),
+                "BAXX_AUDIT_FILE": str(ws / "audit.jsonl"),
+                "BAXX_MCP_SERVERS_FILE": str(ws / "mcp" / "servers.json"),
+                "BAXX_TRACES_DIR": str(ws / "traces"),
+                "BAXX_ADAPTIVE_DIR": str(ws / "adaptive"),
+            }
+            with mock.patch.dict(os.environ, env):
+                from baxx import Baxx
+
+                # 1. LocalRAG direct chat scoping (same filename in two chats -> zero collision / zero leakage)
+                b = Baxx()
+                b.quiet_telemetry = True
+                try:
+                    rag = LocalRAG(db_path=b.account_paths.rag_db)
+                    rag.index_text("Alpha secret rocket propulsion ratio is 42.", source="spec.txt", title="spec.txt", chat_id="chat_alpha")
+                    rag.index_text("Beta submarine sonar frequency is 99.", source="spec.txt", title="spec.txt", chat_id="chat_beta")
+
+                    alpha_docs = rag.list_documents(chat_id="chat_alpha")
+                    beta_docs = rag.list_documents(chat_id="chat_beta")
+                    self.assertEqual(len(alpha_docs), 1)
+                    self.assertEqual(len(beta_docs), 1)
+                    self.assertEqual(alpha_docs[0]["display_source"], "spec.txt")
+                    self.assertEqual(rag.status(chat_id="chat_alpha")["documents"], 1)
+
+                    alpha_hits = rag.query("propulsion ratio", top_k=2, chat_id="chat_alpha")
+                    beta_cross = rag.query("propulsion ratio", top_k=2, chat_id="chat_beta")
+                    self.assertTrue(any("42" in h["content"] for h in alpha_hits))
+                    self.assertFalse(any("42" in h["content"] for h in beta_cross))
+
+                    # Deleting spec.txt in chat_alpha does NOT delete spec.txt in chat_beta
+                    self.assertTrue(rag.delete_document("spec.txt", chat_id="chat_alpha"))
+                    self.assertEqual(rag.status(chat_id="chat_alpha")["documents"], 0)
+                    self.assertEqual(rag.status(chat_id="chat_beta")["documents"], 1)
+
+                    # 2. Automatic ChatGPT-style prompt grounding strictly from active chat docs
+                    b._in_web_ui = True
+                    b._web_chat_meta = {"chat_id": "chat_beta", "chat_title": "Beta"}
+                    prompt_beta = build_llm_prompt(b, "What is the sonar frequency?")
+                    self.assertIn("Attached documents in this chat", prompt_beta)
+                    self.assertIn("99", prompt_beta)
+
+                    b._web_chat_meta = {"chat_id": "chat_other", "chat_title": "Other"}
+                    prompt_other = build_llm_prompt(b, "What is the sonar frequency?")
+                    self.assertNotIn("Attached documents in this chat", prompt_other)
+                    self.assertNotIn("submarine sonar", prompt_other)
+
+                    # 3. HTTP endpoints enforce chat_id scoping + UI ships attach button & floating Notes window
+                    app = BaxxUIApp(baxx=b)
+                    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
+                    th = threading.Thread(target=srv.serve_forever, daemon=True)
+                    th.start()
+                    base = f"http://127.0.0.1:{srv.server_port}"
+                    try:
+                        def _post(path, payload):
+                            req = urllib.request.Request(
+                                base + path,
+                                data=json.dumps(payload).encode("utf-8"),
+                                headers={"Content-Type": "application/json", "X-Baxx-CSRF": app.csrf_token},
+                            )
+                            return json.loads(urllib.request.urlopen(req, timeout=10).read().decode("utf-8"))
+
+                        b64_a = base64.b64encode(b"Chat one confidential token FOX-111").decode("ascii")
+                        b64_b = base64.b64encode(b"Chat two confidential token OWL-222").decode("ascii")
+                        up_a = _post("/api/rag/upload", {"filename": "doc.txt", "content_b64": b64_a, "chat_id": "c1"})
+                        self.assertEqual(up_a["source"], "doc.txt")
+                        _post("/api/rag/upload", {"filename": "doc.txt", "content_b64": b64_b, "chat_id": "c2"})
+
+                        c1_list = json.loads(urllib.request.urlopen(base + "/api/rag?scope=chat&chat_id=c1", timeout=5).read().decode("utf-8"))
+                        c2_list = json.loads(urllib.request.urlopen(base + "/api/rag?scope=chat&chat_id=c2", timeout=5).read().decode("utf-8"))
+                        self.assertEqual(len(c1_list["documents"]), 1)
+                        self.assertEqual(len(c2_list["documents"]), 1)
+
+                        q1 = _post("/api/rag/query", {"query": "confidential token", "chat_id": "c1"})
+                        self.assertTrue(any("FOX-111" in r["content"] for r in q1["results"]))
+                        self.assertFalse(any("OWL-222" in r["content"] for r in q1["results"]))
+
+                        # Delete chat documents cleanly when deleting a chat
+                        self.assertEqual(rag.delete_chat_documents("c1"), 1)
+                        c1_after = json.loads(urllib.request.urlopen(base + "/api/rag?scope=chat&chat_id=c1", timeout=5).read().decode("utf-8"))
+                        self.assertEqual(len(c1_after["documents"]), 0)
+                        c2_after = json.loads(urllib.request.urlopen(base + "/api/rag?scope=chat&chat_id=c2", timeout=5).read().decode("utf-8"))
+                        self.assertEqual(len(c2_after["documents"]), 1)
+
+                        # UI markup contains ChatGPT-style attach controls + floating Notes window controls
+                        html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                        for marker in (
+                            'id="chat-attach-btn"',
+                            'id="chat-rag-chips"',
+                            'id="rag-scope-all"',
+                            'id="notes-fab"',
+                            'id="notes-float-win"',
+                            'id="notes-float-max"',
+                            'id="notes-float-min"',
+                        ):
+                            self.assertIn(marker, html)
+                    finally:
+                        srv.shutdown()
+                        srv.server_close()
+                finally:
+                    b.shutdown()
 
 
 if __name__ == "__main__":

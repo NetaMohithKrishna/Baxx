@@ -532,11 +532,24 @@ class CapabilityDispatcher:
             from tools.rag import LocalRAG
             acct_paths = getattr(self.baxx, "account_paths", None)
             rag = LocalRAG(db_path=acct_paths.rag_db) if acct_paths else LocalRAG()
+            cur_chat_id = ""
+            ct = getattr(self.baxx, "_current_trace", None)
+            if isinstance(ct, dict) and ct.get("chat_id"):
+                cur_chat_id = str(ct.get("chat_id") or "")
+            elif getattr(self.baxx, "_in_web_ui", False) and isinstance(getattr(self.baxx, "_web_chat_meta", None), dict):
+                cur_chat_id = str(self.baxx._web_chat_meta.get("chat_id") or "")
+            else:
+                cs = getattr(self.baxx, "chat_store", None)
+                if cs is not None:
+                    try:
+                        cur_chat_id = str(cs.get_active_chat().get("id") or "")
+                    except Exception:
+                        cur_chat_id = ""
             if capability == "rag_query":
                 q = data.get("query") or user_input
-                chunks = rag.query(q, top_k=3)
+                chunks = rag.query(q, top_k=3, chat_id=cur_chat_id if cur_chat_id else None)
                 if not chunks:
-                    return "No relevant knowledge found in local database."
+                    return "No relevant knowledge found in this chat's attached documents."
                 out = [f"Found {len(chunks)} relevant excerpt(s):"]
                 for c in chunks:
                     out.append(f"• [{c['title']} | score={c['score']}]: {c['content'][:250]}...")
@@ -544,7 +557,7 @@ class CapabilityDispatcher:
             elif capability == "rag_index":
                 default_target = str(acct_paths.vault_dir) if acct_paths else "data/vault"
                 target = data.get("path") or default_target
-                res = rag.index_directory(target)
+                res = rag.index_directory(target, chat_id=cur_chat_id if cur_chat_id else None)
                 return f"Indexed {res['indexed_files']} file(s) ({res['total_chunks']} chunks) from {target}."
 
         return None

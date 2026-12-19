@@ -457,7 +457,7 @@
     .curiosity-dialog { right: 12px; left: 12px; bottom: 12px; width: auto; }
   }
   .curiosity-dialog {
-    position: fixed; right: 20px; bottom: 20px; width: min(410px, calc(100vw - 32px));
+    position: fixed; right: 20px; bottom: 78px; width: min(410px, calc(100vw - 32px));
     background: var(--bg-elev); border: 1px solid rgba(138, 180, 248, 0.55);
     border-radius: 14px; padding: 14px 16px; box-shadow: var(--shadow);
     z-index: 65; display: none; flex-direction: column; gap: 10px;
@@ -471,6 +471,79 @@
     z-index: 80; display: none; flex-direction: column; gap: 12px;
   }
   .api-recovery-dialog.show { display: flex; }
+
+  /* ChatGPT-style chat attachment chips & button */
+  .chat-rag-chips {
+    display: none; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; align-items: center;
+  }
+  .chat-rag-chips.show { display: flex; }
+  .chat-rag-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--bg-elev); border: 1px solid var(--border-strong);
+    border-radius: 999px; padding: 4px 10px; font-size: 0.78rem; color: var(--text);
+  }
+  .chat-rag-chip button {
+    background: transparent; border: 0; color: var(--muted); cursor: pointer;
+    font-weight: 700; padding: 0 2px; line-height: 1;
+  }
+  .chat-rag-chip button:hover { color: #f87171; }
+  .chat-attach-btn {
+    background: transparent; border: 1px solid var(--border-strong); color: var(--text);
+    width: 34px; height: 34px; border-radius: 999px; display: inline-flex;
+    align-items: center; justify-content: center; cursor: pointer; flex: 0 0 auto;
+    transition: background 0.14s, border-color 0.14s;
+  }
+  .chat-attach-btn:hover { background: var(--panel); border-color: var(--accent); color: var(--accent); }
+  #tab-chat.rag-drag-over .composer-box {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(138, 180, 248, 0.35);
+  }
+
+  /* Floating Notes Logo Button & Minimizable/Maximizable Window */
+  .notes-fab {
+    position: fixed; right: 20px; bottom: 20px; width: 48px; height: 48px;
+    border-radius: 999px; border: 1px solid rgba(138, 180, 248, 0.55);
+    background: var(--bg-elev); color: var(--accent); cursor: pointer;
+    box-shadow: var(--shadow); z-index: 60;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: transform 0.14s, background 0.14s, border-color 0.14s;
+  }
+  .notes-fab:hover { transform: translateY(-2px); background: var(--panel); border-color: var(--accent); }
+  .notes-float-win {
+    position: fixed; right: 20px; bottom: 78px;
+    width: min(390px, calc(100vw - 28px)); height: min(440px, calc(100dvh - 110px));
+    background: var(--bg-elev); border: 1px solid var(--border-strong);
+    border-radius: 16px; box-shadow: var(--shadow); z-index: 64;
+    display: none; flex-direction: column; overflow: hidden;
+  }
+  .notes-float-win.show { display: flex; }
+  .notes-float-win.maximized {
+    right: auto; bottom: auto; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: min(920px, 94vw); height: min(740px, 86dvh);
+    z-index: 75;
+  }
+  .notes-float-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 12px; border-bottom: 1px solid var(--border); background: var(--panel);
+  }
+  .notes-float-body {
+    flex: 1; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; overflow: hidden;
+  }
+  .notes-float-win.maximized .notes-float-body {
+    display: grid; grid-template-columns: 240px 1fr; gap: 12px;
+  }
+  .notes-float-list {
+    display: flex; flex-wrap: wrap; gap: 5px; max-height: 92px; overflow-y: auto; align-content: flex-start;
+  }
+  .notes-float-win.maximized .notes-float-list {
+    flex-direction: column; flex-wrap: nowrap; max-height: none; height: calc(100% - 40px);
+  }
+  .notes-float-editor {
+    flex: 1; display: flex; flex-direction: column; gap: 7px; min-height: 0;
+  }
+  .notes-float-editor textarea {
+    flex: 1; min-height: 90px; resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84rem;
+  }
 </style>
 </head>
 <body>
@@ -568,8 +641,13 @@
             <div id="chat-approval" class="approval-box" style="display:none;"></div>
             <div id="chat-captcha-banner" class="approval-box" style="display:none;"></div>
 
+            <div id="chat-rag-chips" class="chat-rag-chips" aria-label="Documents attached to this chat"></div>
             <form id="chat-form" class="composer-box">
-              <textarea id="chat-input" rows="1" placeholder="Message Baxx… (Enter to send, Shift+Enter for new line)"></textarea>
+              <button class="chat-attach-btn" type="button" id="chat-attach-btn" title="Attach document to this chat (PDF, DOCX, TXT, MD, CSV, code)" aria-label="Attach document">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+              </button>
+              <input id="chat-file-input" type="file" multiple accept=".txt,.md,.markdown,.csv,.tsv,.json,.py,.js,.ts,.log,.yaml,.yml,.html,.htm,.docx,.pdf" style="display:none;">
+              <textarea id="chat-input" rows="1" placeholder="Message Baxx… (Enter to send, Shift+Enter for new line, or attach a document)"></textarea>
               <button class="btn primary" type="submit" id="chat-send">Send</button>
             </form>
           </div>
@@ -604,7 +682,7 @@
         <div class="page-head">
           <div>
             <h1>Documents &amp; Notes</h1>
-            <div class="muted">Private knowledge base &amp; Markdown vault scoped to <code id="rag-ns-label">account_1</code>.</div>
+            <div class="muted">Private knowledge base &amp; Markdown vault scoped to <code id="rag-ns-label">account_1</code> · chat <code id="rag-chat-label">current</code>.</div>
           </div>
         </div>
         <div class="subtabs" data-subtabs="knowledge">
@@ -614,10 +692,13 @@
 
         <div id="sub-knowledge-rag" class="subview active">
           <div class="card">
-            <h2>Search Indexed Documents</h2>
-            <div id="rag-docs-list" class="row" style="gap:6px; margin-bottom:6px; flex-wrap:wrap;">Checking indexed documents…</div>
+            <div class="row" style="justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+              <h2 style="margin:0;">Search Indexed Documents</h2>
+              <label class="muted" style="font-size:0.8rem;"><input id="rag-scope-all" type="checkbox"> Show all chats in this account</label>
+            </div>
+            <div id="rag-docs-list" class="row" style="gap:6px; margin-top:8px; margin-bottom:6px; flex-wrap:wrap;">Checking indexed documents…</div>
             <form id="rag-query-form" class="row" style="margin-top:10px;">
-              <input id="rag-q" type="text" placeholder="Ask or search across this account's indexed documents…" style="flex:1; min-width:200px;">
+              <input id="rag-q" type="text" placeholder="Ask or search across this chat's attached documents…" style="flex:1; min-width:200px;">
               <button class="btn primary" type="submit">Search</button>
             </form>
             <div id="rag-results" style="margin-top:12px;"></div>
@@ -2746,7 +2827,11 @@ function renderChatsView(view, opts = {}) {
   const recent = Array.isArray(view.recent) ? view.recent : [];
   const archived = Array.isArray(view.archived) ? view.archived : [];
   const active = view.active_chat || null;
+  const prevChatId = activeChatId;
   if (active && active.id) activeChatId = active.id;
+  if (activeChatId !== prevChatId) {
+    refreshRagDocs().catch(() => {});
+  }
 
   const badgeC = document.getElementById("badge-chats");
   if (badgeC) badgeC.textContent = String(view.total_count || recent.length);
@@ -2993,6 +3078,44 @@ document.getElementById("account-create-form").addEventListener("submit", async 
   } catch (err) { toast(err.message, "err"); }
 });
 
+function _ragScope() {
+  const cb = document.getElementById("rag-scope-all");
+  return (cb && cb.checked) ? "all" : "chat";
+}
+
+function renderChatRagChips(docs, enabled = true) {
+  const bar = document.getElementById("chat-rag-chips");
+  if (!bar) return;
+  bar.innerHTML = "";
+  if (enabled === false || !docs || !docs.length) {
+    bar.classList.remove("show");
+    return;
+  }
+  bar.classList.add("show");
+  docs.forEach(d => {
+    const chip = document.createElement("span");
+    chip.className = "chat-rag-chip";
+    chip.title = "Attached strictly to this chat (" + (d.chunks || 0) + " chunks)";
+    const lbl = document.createElement("span");
+    lbl.textContent = "📄 " + d.title + " · " + (d.chunks || 0) + "c";
+    const del = document.createElement("button");
+    del.type = "button";
+    del.title = "Remove document from this chat";
+    del.textContent = "×";
+    del.onclick = async () => {
+      del.disabled = true;
+      try {
+        await apiPost("/api/rag/delete", { source: d.source, chat_id: activeChatId, scope: "chat" });
+        toast("Removed from this chat: " + d.title);
+        await refreshRagDocs();
+      } catch (err) { del.disabled = false; toast(err.message, "err"); }
+    };
+    chip.appendChild(lbl);
+    chip.appendChild(del);
+    bar.appendChild(chip);
+  });
+}
+
 function renderRagDocsList(docs, enabled = true, reason = "") {
   const box = document.getElementById("rag-docs-list");
   if (!box) return;
@@ -3007,7 +3130,9 @@ function renderRagDocsList(docs, enabled = true, reason = "") {
   if (!docs || !docs.length) {
     const m = document.createElement("span");
     m.className = "muted";
-    m.textContent = "No documents indexed in this account yet.";
+    m.textContent = _ragScope() === "all"
+      ? "No documents indexed in this account yet."
+      : "No documents attached to this chat yet. Attach a file from Chat or upload below.";
     box.appendChild(m);
     return;
   }
@@ -3016,7 +3141,8 @@ function renderRagDocsList(docs, enabled = true, reason = "") {
     chip.className = "pill";
     chip.style.gap = "6px";
     const lbl = document.createElement("span");
-    lbl.textContent = d.title + " (" + d.chunks + " chunks)";
+    const chatTag = (_ragScope() === "all" && d.chat_id) ? (" [" + d.chat_id.slice(-4) + "]") : "";
+    lbl.textContent = d.title + chatTag + " (" + d.chunks + " chunks)";
     const del = document.createElement("button");
     del.type = "button";
     del.title = "Delete indexed document";
@@ -3025,9 +3151,9 @@ function renderRagDocsList(docs, enabled = true, reason = "") {
     del.onclick = async () => {
       del.disabled = true;
       try {
-        const res = await apiPost("/api/rag/delete", { source: d.source });
+        const res = await apiPost("/api/rag/delete", { source: d.source, chat_id: d.chat_id || activeChatId, scope: _ragScope() });
         if (Array.isArray(res.documents)) renderRagDocsList(res.documents, true, "");
-        else chip.remove();
+        await refreshChatRagChips();
         toast("Deleted indexed document: " + d.title);
       } catch (err) { del.disabled = false; toast(err.message, "err"); }
     };
@@ -3037,11 +3163,29 @@ function renderRagDocsList(docs, enabled = true, reason = "") {
   });
 }
 
+async function refreshChatRagChips() {
+  try {
+    const cid = activeChatId || "";
+    const data = await apiGet("/api/rag?scope=chat&chat_id=" + encodeURIComponent(cid));
+    renderChatRagChips(data.documents || [], data.enabled !== false);
+  } catch (e) {}
+}
+
 async function refreshRagDocs() {
   try {
-    const data = await apiGet("/api/rag");
-    document.getElementById("rag-ns-label").textContent = data.active_account_id || "account_1";
+    const scope = _ragScope();
+    const cid = activeChatId || "";
+    const data = await apiGet("/api/rag?scope=" + encodeURIComponent(scope) + "&chat_id=" + encodeURIComponent(cid));
+    const nsEl = document.getElementById("rag-ns-label");
+    if (nsEl) nsEl.textContent = data.active_account_id || "account_1";
+    const clEl = document.getElementById("rag-chat-label");
+    if (clEl) clEl.textContent = scope === "all" ? "all chats" : (data.active_chat_id || cid || "current");
     renderRagDocsList(data.documents || [], data.enabled !== false, data.reason || "");
+    if (scope === "chat") {
+      renderChatRagChips(data.documents || [], data.enabled !== false);
+    } else {
+      await refreshChatRagChips();
+    }
   } catch (e) {}
 }
 
@@ -3060,13 +3204,56 @@ async function uploadRagFile(file) {
       bin += String.fromCharCode(...bytes.subarray(i, i + step));
     }
     const content_b64 = btoa(bin);
-    const res = await apiPost("/api/rag/upload", { filename: file.name, content_b64 });
-    toast("Uploaded & indexed " + res.source + " (" + res.chunks + " chunks)");
-    if (Array.isArray(res.documents)) renderRagDocsList(res.documents, true, "");
-    else await refreshRagDocs();
+    const res = await apiPost("/api/rag/upload", {
+      filename: file.name,
+      content_b64,
+      chat_id: activeChatId || "",
+      scope: _ragScope(),
+    });
+    toast("Attached & indexed " + (res.display_source || res.source) + " (" + res.chunks + " chunks) for this chat");
+    await refreshRagDocs();
   } catch (err) {
     toast(err.message, "err");
   }
+}
+
+const ragScopeAllCb = document.getElementById("rag-scope-all");
+if (ragScopeAllCb) {
+  ragScopeAllCb.addEventListener("change", () => refreshRagDocs());
+}
+
+const chatAttachBtn = document.getElementById("chat-attach-btn");
+const chatFileInput = document.getElementById("chat-file-input");
+if (chatAttachBtn && chatFileInput) {
+  chatAttachBtn.addEventListener("click", () => chatFileInput.click());
+  chatFileInput.addEventListener("change", async () => {
+    const files = Array.from(chatFileInput.files || []);
+    for (const f of files) {
+      await uploadRagFile(f);
+    }
+    chatFileInput.value = "";
+  });
+}
+const tabChatSection = document.getElementById("tab-chat");
+if (tabChatSection) {
+  tabChatSection.addEventListener("dragover", (e) => {
+    if (e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files")) {
+      e.preventDefault();
+      tabChatSection.classList.add("rag-drag-over");
+    }
+  });
+  tabChatSection.addEventListener("dragleave", (e) => {
+    if (e.target === tabChatSection) tabChatSection.classList.remove("rag-drag-over");
+  });
+  tabChatSection.addEventListener("drop", async (e) => {
+    tabChatSection.classList.remove("rag-drag-over");
+    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+    if (!files.length) return;
+    e.preventDefault();
+    for (const f of files) {
+      await uploadRagFile(f);
+    }
+  });
 }
 
 const ragFileInput = document.getElementById("rag-file-input");
@@ -3095,11 +3282,12 @@ document.getElementById("rag-index-form").addEventListener("submit", async (e) =
     const res = await apiPost("/api/rag/index", {
       title: document.getElementById("rag-title").value.trim(),
       text: document.getElementById("rag-text").value,
+      chat_id: activeChatId || "",
+      scope: _ragScope(),
     });
-    toast("Indexed " + res.chunks + " chunk(s) into active account RAG");
+    toast("Indexed " + res.chunks + " chunk(s) into active chat RAG");
     document.getElementById("rag-text").value = "";
-    if (Array.isArray(res.documents)) renderRagDocsList(res.documents, true, "");
-    else await refreshRagDocs();
+    await refreshRagDocs();
   } catch (err) { toast(err.message, "err"); }
 });
 
@@ -3107,7 +3295,7 @@ document.getElementById("rag-query-form").addEventListener("submit", async (e) =
   e.preventDefault();
   try {
     const q = document.getElementById("rag-q").value.trim();
-    const res = await apiPost("/api/rag/query", { query: q });
+    const res = await apiPost("/api/rag/query", { query: q, chat_id: activeChatId || "", scope: _ragScope() });
     const box = document.getElementById("rag-results");
     box.innerHTML = "";
     if (!(res.results || []).length) {
@@ -3205,6 +3393,9 @@ async function refreshNotes() {
   try {
     const data = await apiGet("/api/notes");
     renderNotesList(data.notes || [], data.enabled !== false, data.reason || "");
+    if (notesFloatWin && notesFloatWin.classList.contains("show")) {
+      refreshFloatNotes().catch(() => {});
+    }
   } catch (e) {}
 }
 
@@ -3235,8 +3426,106 @@ document.getElementById("note-save-form").addEventListener("submit", async (e) =
       _setActiveNoteViewer(nm, nd.content || "");
     }
     if (!Array.isArray(res.notes)) await refreshNotes();
+    if (typeof refreshFloatNotes === "function") refreshFloatNotes().catch(() => {});
   } catch (err) { toast(err.message, "err"); }
 });
+
+/* Floating Notes window wiring */
+let _floatNotesMax = false;
+async function refreshFloatNotes() {
+  const listEl = document.getElementById("notes-float-list");
+  if (!listEl) return;
+  try {
+    const data = await apiGet("/api/notes");
+    listEl.innerHTML = "";
+    const notes = data.notes || [];
+    if (!notes.length) {
+      const empty = document.createElement("span");
+      empty.className = "muted";
+      empty.style.fontSize = "0.78rem";
+      empty.textContent = data.enabled === false ? "Notes disabled for this account." : "No notes yet.";
+      listEl.appendChild(empty);
+      return;
+    }
+    notes.forEach(n => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn";
+      b.style.cssText = "padding:4px 8px; font-size:0.76rem; text-align:left;";
+      b.textContent = n;
+      b.onclick = async () => {
+        try {
+          const nd = await apiGet("/api/notes?name=" + encodeURIComponent(n));
+          document.getElementById("notes-float-name").value = n;
+          document.getElementById("notes-float-content").value = nd.content || "";
+          document.getElementById("notes-float-append").checked = false;
+        } catch (err) { toast(err.message, "err"); }
+      };
+      listEl.appendChild(b);
+    });
+  } catch (e) {}
+}
+const notesFabBtn = document.getElementById("notes-fab");
+const notesFloatWin = document.getElementById("notes-float-win");
+if (notesFabBtn && notesFloatWin) {
+  notesFabBtn.addEventListener("click", () => {
+    const willOpen = !notesFloatWin.classList.contains("show");
+    notesFloatWin.classList.toggle("show", willOpen);
+    if (willOpen) refreshFloatNotes().catch(() => {});
+  });
+}
+const nfMaxBtn = document.getElementById("notes-float-max");
+if (nfMaxBtn && notesFloatWin) {
+  nfMaxBtn.addEventListener("click", () => {
+    _floatNotesMax = !_floatNotesMax;
+    notesFloatWin.classList.toggle("maximized", _floatNotesMax);
+    nfMaxBtn.textContent = _floatNotesMax ? "⤡" : "⤢";
+    nfMaxBtn.title = _floatNotesMax ? "Restore compact window" : "Maximize window";
+  });
+}
+const nfMinBtn = document.getElementById("notes-float-min");
+if (nfMinBtn && notesFloatWin) {
+  nfMinBtn.addEventListener("click", () => {
+    notesFloatWin.classList.remove("show");
+  });
+}
+const nfNewBtn = document.getElementById("notes-float-new");
+if (nfNewBtn) {
+  nfNewBtn.addEventListener("click", () => {
+    document.getElementById("notes-float-name").value = "";
+    document.getElementById("notes-float-content").value = "";
+    document.getElementById("notes-float-append").checked = false;
+    document.getElementById("notes-float-name").focus();
+  });
+}
+const nfDelBtn = document.getElementById("notes-float-del");
+if (nfDelBtn) {
+  nfDelBtn.addEventListener("click", async () => {
+    const nm = document.getElementById("notes-float-name").value.trim();
+    if (!nm) return;
+    await _deleteNoteByName(nm);
+    document.getElementById("notes-float-name").value = "";
+    document.getElementById("notes-float-content").value = "";
+    refreshFloatNotes().catch(() => {});
+  });
+}
+const nfForm = document.getElementById("notes-float-form");
+if (nfForm) {
+  nfForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const nm = document.getElementById("notes-float-name").value.trim() || "quick_note.md";
+      const res = await apiPost("/api/notes", {
+        name: nm,
+        content: document.getElementById("notes-float-content").value,
+        append: document.getElementById("notes-float-append").checked,
+      });
+      toast(res.message || "Note saved.");
+      refreshFloatNotes().catch(() => {});
+      refreshNotes().catch(() => {});
+    } catch (err) { toast(err.message, "err"); }
+  });
+}
 
 document.getElementById("btn-note-search").addEventListener("click", async () => {
   try {
@@ -4857,6 +5146,36 @@ if (skAddForm) {
       <button type="submit" class="btn primary">Send Input &amp; Retry</button>
     </div>
   </form>
+</div>
+<button type="button" id="notes-fab" class="notes-fab" title="Open Notes" aria-label="Open floating Notes">
+  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+</button>
+<div id="notes-float-win" class="notes-float-win" role="dialog" aria-labelledby="notes-float-title">
+  <div class="notes-float-head">
+    <strong id="notes-float-title" style="font-size:0.88rem; color:var(--accent);">Notes</strong>
+    <div class="row" style="gap:4px;">
+      <button type="button" id="notes-float-new" class="copy-btn" title="New note">+ New</button>
+      <button type="button" id="notes-float-max" class="copy-btn" title="Maximize window" aria-label="Maximize notes">⤢</button>
+      <button type="button" id="notes-float-min" class="copy-btn" title="Minimize to logo" aria-label="Minimize notes">—</button>
+    </div>
+  </div>
+  <div class="notes-float-body">
+    <div style="display:flex; flex-direction:column; gap:6px; min-height:0;">
+      <div class="muted" style="font-size:0.74rem;">Account Notes Vault</div>
+      <div id="notes-float-list" class="notes-float-list"></div>
+    </div>
+    <form id="notes-float-form" class="notes-float-editor">
+      <input id="notes-float-name" type="text" placeholder="Note filename (e.g. ideas.md)">
+      <textarea id="notes-float-content" placeholder="Write your Markdown note…"></textarea>
+      <div class="row" style="justify-content:space-between; gap:6px; flex-wrap:wrap;">
+        <label class="muted" style="font-size:0.76rem;"><input id="notes-float-append" type="checkbox"> Append</label>
+        <div class="row" style="gap:6px;">
+          <button type="button" id="notes-float-del" class="btn danger" style="padding:4px 9px; font-size:0.78rem;">Delete</button>
+          <button type="submit" class="btn primary" style="padding:4px 11px; font-size:0.78rem;">Save</button>
+        </div>
+      </div>
+    </form>
+  </div>
 </div>
 </body>
 </html>

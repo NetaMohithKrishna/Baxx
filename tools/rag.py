@@ -1,6 +1,8 @@
 """Local SQLite-backed Vector & Hybrid RAG Engine for Baxx.
 
 Stores documents and chunk embeddings locally in SQLite (data/rag/baxx_rag.db).
+Each account has its own database file, and documents can also be strictly
+scoped per `chat_id` within an account so chats never leak documents to each other.
 Embeddings are computed with all-MiniLM-L6-v2 (cached locally).
 Zero external network calls; 100% private.
 """
@@ -25,6 +27,29 @@ from core.config import BASE_DIR
 DEFAULT_DB_PATH = str(BASE_DIR / "data" / "rag" / "baxx_rag.db")
 _RAG_MODEL_LOCK = threading.Lock()
 _SHARED_RAG_MODEL = None
+
+
+def _scoped_source(source: str, chat_id: str | None) -> str:
+    """Build a collision-free storage key scoped to `chat_id` when provided."""
+    clean_src = str(source or "").strip()
+    cid = str(chat_id or "").strip()
+    if not cid:
+        return clean_src
+    prefix = f"chat:{cid}::"
+    if clean_src.startswith(prefix):
+        return clean_src
+    return f"{prefix}{clean_src}"
+
+
+def _display_source(stored_source: str, chat_id: str = "") -> str:
+    """Strip internal `chat:<id>::` prefix for user-facing display."""
+    s = str(stored_source or "")
+    cid = str(chat_id or "").strip()
+    if cid:
+        prefix = f"chat:{cid}::"
+        if s.startswith(prefix):
+            return s[len(prefix):]
+    return s
 
 
 def _cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
@@ -116,9 +141,15 @@ class LocalRAG:
                     source TEXT UNIQUE NOT NULL,
                     title TEXT,
                     char_count INTEGER,
-                    created_at REAL
+                    created_at REAL,
+                    chat_id TEXT NOT NULL DEFAULT ''
                 );
             """)
+            # Migrate existing DBs that predate per-chat isolation.
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(documents)").fetchall()}
+            if "chat_id" not in cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN chat_id TEXT NOT NULL DEFAULT ''")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_documents_chat_id ON documents(chat_id)")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS chunks (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -178,8 +209,15 @@ class LocalRAG:
             i += (chunk_size - overlap)
         return chunks
 
-    def index_text(self, text: str, source: str, title: str = "") -> int:
-        """Index a text body under a source identifier."""
+    def index_text(
+        self,
+        text: str,
+        source: str,
+        title: str = "",
+        *,
+        chat_id: str | None = None,
+    ) -> int:
+        """Index a text body under a source identifier (strictly scoped to `chat_id` when given)."""
         clean_text = text.strip()
         if not clean_text:
             return 0
@@ -187,22 +225,27 @@ class LocalRAG:
         if not chunks:
             return 0
 
+        cid = str(chat_id or "").strip()
+        stored_source = _scoped_source(source, cid)
+        doc_title = (title or source).strip()
         embeddings = self._embed(chunks)
 
         with sqlite3.connect(self.db_path) as conn:
-            # Delete old doc + FTS entries if re-indexing
-            old_ids = [r[0] for r in conn.execute("SELECT id FROM documents WHERE source = ?", (source,)).fetchall()]
+            # Delete old doc + FTS entries if re-indexing within the same scope
+            old_ids = [
+                r[0]
+                for r in conn.execute("SELECT id FROM documents WHERE source = ?", (stored_source,)).fetchall()
+            ]
             if old_ids and getattr(self, "_has_fts5", False):
                 for oid in old_ids:
                     conn.execute("DELETE FROM chunks_fts WHERE CAST(doc_id AS INTEGER) = ?", (oid,))
-            conn.execute("DELETE FROM documents WHERE source = ?", (source,))
+            conn.execute("DELETE FROM documents WHERE source = ?", (stored_source,))
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT INTO documents (source, title, char_count, created_at) VALUES (?, ?, ?, ?)",
-                (source, title or source, len(clean_text), time.time()),
+                "INSERT INTO documents (source, title, char_count, created_at, chat_id) VALUES (?, ?, ?, ?, ?)",
+                (stored_source, doc_title, len(clean_text), time.time(), cid),
             )
             doc_id = cursor.lastrowid
-            doc_title = title or source
 
             for idx, (chunk, emb) in enumerate(zip(chunks, embeddings)):
                 emb_blob = array.array("f", emb).tobytes()
@@ -223,6 +266,8 @@ class LocalRAG:
         self,
         file_path: str | Path,
         allowed_roots: list[Path] | None = None,
+        *,
+        chat_id: str | None = None,
     ) -> int:
         """Read and index a single document file after sensitive-path validation."""
         from core.integration.security import validate_safe_read_path
@@ -233,13 +278,15 @@ class LocalRAG:
             text = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return 0
-        return self.index_text(text, source=str(p), title=p.name)
+        return self.index_text(text, source=str(p), title=p.name, chat_id=chat_id)
 
     def index_directory(
         self,
         dir_path: str | Path,
         extensions: tuple = (".md", ".txt"),
         allowed_roots: list[Path] | None = None,
+        *,
+        chat_id: str | None = None,
     ) -> dict[str, int]:
         """Index all matching files in a directory after path validation."""
         from core.integration.security import validate_safe_read_path
@@ -252,7 +299,7 @@ class LocalRAG:
         for ext in extensions:
             for f in root.rglob(f"*{ext}"):
                 try:
-                    c = self.index_file(f, allowed_roots=allowed_roots)
+                    c = self.index_file(f, allowed_roots=allowed_roots, chat_id=chat_id)
                 except PermissionError:
                     continue
                 if c > 0:
@@ -260,14 +307,35 @@ class LocalRAG:
                     total_chunks += c
         return {"indexed_files": indexed, "total_chunks": total_chunks}
 
-    def query(self, query_text: str, top_k: int = 3, source_prefix: str | None = None) -> list[dict]:
-        """Perform hybrid (SQLite FTS5 BM25 + semantic MiniLM vector RRF) retrieval over indexed chunks."""
+    def query(
+        self,
+        query_text: str,
+        top_k: int = 3,
+        source_prefix: str | None = None,
+        *,
+        chat_id: str | None = None,
+    ) -> list[dict]:
+        """Perform hybrid (SQLite FTS5 BM25 + semantic MiniLM vector RRF) retrieval over indexed chunks.
+
+        When `chat_id` is passed (even `""`), retrieval is strictly scoped to documents matching that `chat_id`.
+        When `chat_id` is `None`, searches across all documents in this account DB.
+        """
         q = query_text.strip()
         if not q:
             return []
 
         q_emb = self._embed([q])[0]
         q_tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9_.-]{2,}", q)]
+
+        where_parts: list[str] = []
+        where_params: list[object] = []
+        if source_prefix:
+            where_parts.append("d.source LIKE ?")
+            where_params.append(f"{source_prefix}%")
+        if chat_id is not None:
+            where_parts.append("d.chat_id = ?")
+            where_params.append(str(chat_id).strip())
+        where_sql = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
 
         results: list[dict] = []
         fts_ranks: dict[int, int] = {}
@@ -277,69 +345,58 @@ class LocalRAG:
                 fts_terms = [f'"{tok.replace(chr(34), "")}"' for tok in dict.fromkeys(q_tokens[:10])]
                 fts_query = " OR ".join(fts_terms)
                 try:
+                    fts_where = ["chunks_fts MATCH ?"]
+                    fts_params: list[object] = [fts_query]
                     if source_prefix:
-                        fts_rows = cursor.execute(
-                            """
-                            SELECT CAST(f.chunk_id AS INTEGER)
-                            FROM chunks_fts f
-                            JOIN documents d ON CAST(f.doc_id AS INTEGER) = d.id
-                            WHERE chunks_fts MATCH ? AND d.source LIKE ?
-                            ORDER BY bm25(chunks_fts)
-                            LIMIT ?
-                            """,
-                            (fts_query, f"{source_prefix}%", max(20, top_k * 5)),
-                        ).fetchall()
-                    else:
-                        fts_rows = cursor.execute(
-                            """
-                            SELECT CAST(f.chunk_id AS INTEGER)
-                            FROM chunks_fts f
-                            WHERE chunks_fts MATCH ?
-                            ORDER BY bm25(chunks_fts)
-                            LIMIT ?
-                            """,
-                            (fts_query, max(20, top_k * 5)),
-                        ).fetchall()
+                        fts_where.append("d.source LIKE ?")
+                        fts_params.append(f"{source_prefix}%")
+                    if chat_id is not None:
+                        fts_where.append("d.chat_id = ?")
+                        fts_params.append(str(chat_id).strip())
+                    fts_params.append(max(20, top_k * 5))
+                    fts_rows = cursor.execute(
+                        f"""
+                        SELECT CAST(f.chunk_id AS INTEGER)
+                        FROM chunks_fts f
+                        JOIN documents d ON CAST(f.doc_id AS INTEGER) = d.id
+                        WHERE {' AND '.join(fts_where)}
+                        ORDER BY bm25(chunks_fts)
+                        LIMIT ?
+                        """,
+                        tuple(fts_params),
+                    ).fetchall()
                     for r_idx, (cid,) in enumerate(fts_rows, start=1):
                         fts_ranks[int(cid)] = r_idx
                 except sqlite3.OperationalError:
                     fts_ranks = {}
 
-            if source_prefix:
-                cursor.execute(
-                    """
-                    SELECT c.id, c.content, c.embedding, d.source, d.title
-                    FROM chunks c
-                    JOIN documents d ON c.doc_id = d.id
-                    WHERE d.source LIKE ?
-                    """,
-                    (f"{source_prefix}%",),
-                )
-            else:
-                cursor.execute("""
-                    SELECT c.id, c.content, c.embedding, d.source, d.title
-                    FROM chunks c
-                    JOIN documents d ON c.doc_id = d.id
-                """)
+            cursor.execute(
+                f"""
+                SELECT c.id, c.content, c.embedding, d.source, d.title, d.chat_id
+                FROM chunks c
+                JOIN documents d ON c.doc_id = d.id
+                {where_sql}
+                """,
+                tuple(where_params),
+            )
             rows = cursor.fetchall()
 
-            vec_items: list[tuple[int, str, float, str, str]] = []
-            for chunk_id, content, emb_blob, source, title in rows:
+            vec_items: list[tuple[int, str, float, str, str, str]] = []
+            for chunk_id, content, emb_blob, source, title, row_chat_id in rows:
                 if not emb_blob:
                     continue
                 emb_arr = array.array("f")
                 emb_arr.frombytes(emb_blob)
                 cos_score = max(0.0, _cosine_similarity(q_emb, emb_arr.tolist()))
-                vec_items.append((int(chunk_id), content, cos_score, source, title))
+                vec_items.append((int(chunk_id), content, cos_score, source, title, str(row_chat_id or "")))
 
         vec_items.sort(key=lambda x: x[2], reverse=True)
-        vec_ranks = {cid: idx for idx, (cid, _, _, _, _) in enumerate(vec_items, start=1)}
+        vec_ranks = {cid: idx for idx, (cid, _, _, _, _, _) in enumerate(vec_items, start=1)}
 
         q_low = q.lower()
-        for cid, content, cos_score, source, title in vec_items:
+        for cid, content, cos_score, source, title, row_chat_id in vec_items:
             v_rank = vec_ranks.get(cid, 999)
             f_rank = fts_ranks.get(cid)
-            # Hybrid RRF blend normalized into [0, 1] alongside cosine similarity & exact identifier match
             rrf_vec = 1.0 / (40.0 + v_rank)
             rrf_fts = (1.0 / (40.0 + f_rank)) if f_rank is not None else 0.0
             rrf_norm = (rrf_vec + rrf_fts) / (2.0 / 41.0)
@@ -355,55 +412,76 @@ class LocalRAG:
                 "semantic_score": round(cos_score, 4),
                 "lexical_rank": f_rank,
                 "source": source,
+                "display_source": _display_source(source, row_chat_id),
+                "chat_id": row_chat_id,
                 "title": title,
             })
 
         results.sort(key=lambda x: x["score"], reverse=True)
         return results[:top_k]
 
-    def list_documents(self, source_prefix: str | None = None) -> list[dict]:
-        """List indexed documents (optionally filtered by source prefix)."""
+    def list_documents(
+        self,
+        source_prefix: str | None = None,
+        *,
+        chat_id: str | None = None,
+    ) -> list[dict]:
+        """List indexed documents (optionally filtered by source prefix and/or exact `chat_id`)."""
+        where_parts: list[str] = []
+        params: list[object] = []
+        if source_prefix:
+            where_parts.append("d.source LIKE ?")
+            params.append(f"{source_prefix}%")
+        if chat_id is not None:
+            where_parts.append("d.chat_id = ?")
+            params.append(str(chat_id).strip())
+        where_sql = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
-            if source_prefix:
-                cursor.execute(
-                    """
-                    SELECT d.source, d.title, d.char_count, d.created_at, COUNT(c.id) AS chunk_count
-                    FROM documents d
-                    LEFT JOIN chunks c ON c.doc_id = d.id
-                    WHERE d.source LIKE ?
-                    GROUP BY d.id
-                    ORDER BY d.created_at DESC
-                    """,
-                    (f"{source_prefix}%",),
-                )
-            else:
-                cursor.execute(
-                    """
-                    SELECT d.source, d.title, d.char_count, d.created_at, COUNT(c.id) AS chunk_count
-                    FROM documents d
-                    LEFT JOIN chunks c ON c.doc_id = d.id
-                    GROUP BY d.id
-                    ORDER BY d.created_at DESC
-                    """
-                )
+            cursor.execute(
+                f"""
+                SELECT d.source, d.title, d.char_count, d.created_at, d.chat_id, COUNT(c.id) AS chunk_count
+                FROM documents d
+                LEFT JOIN chunks c ON c.doc_id = d.id
+                {where_sql}
+                GROUP BY d.id
+                ORDER BY d.created_at DESC
+                """,
+                tuple(params),
+            )
             rows = cursor.fetchall()
         return [
-            {"source": s, "title": t, "char_count": c, "created_at": ts, "chunks": cnt}
-            for s, t, c, ts, cnt in rows
+            {
+                "source": s,
+                "display_source": _display_source(s, str(rcid or "")),
+                "title": t,
+                "char_count": c,
+                "created_at": ts,
+                "chat_id": str(rcid or ""),
+                "chunks": cnt,
+            }
+            for s, t, c, ts, rcid, cnt in rows
         ]
 
-    def delete_document(self, source: str) -> bool:
-        """Delete an indexed document and its chunks by source identifier."""
+    def delete_document(self, source: str, *, chat_id: str | None = None) -> bool:
+        """Delete an indexed document and its chunks by source/title (optionally scoped to `chat_id`)."""
         clean = str(source or "").strip()
         if not clean:
             return False
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("PRAGMA foreign_keys = ON")
-            rows = conn.execute(
-                "SELECT id FROM documents WHERE source = ? OR title = ?",
-                (clean, clean),
-            ).fetchall()
+            if chat_id is not None:
+                cid = str(chat_id).strip()
+                scoped = _scoped_source(clean, cid)
+                rows = conn.execute(
+                    "SELECT id FROM documents WHERE (source = ? OR source = ? OR title = ?) AND chat_id = ?",
+                    (clean, scoped, clean, cid),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id FROM documents WHERE source = ? OR title = ?",
+                    (clean, clean),
+                ).fetchall()
             if not rows:
                 return False
             for (doc_id,) in rows:
@@ -414,12 +492,34 @@ class LocalRAG:
             conn.commit()
         return True
 
-    def status(self) -> dict[str, int]:
-        """Return counts of indexed documents and chunks."""
+    def delete_chat_documents(self, chat_id: str) -> int:
+        """Delete all documents belonging strictly to `chat_id`."""
+        cid = str(chat_id or "").strip()
+        if not cid:
+            return 0
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            rows = conn.execute("SELECT id FROM documents WHERE chat_id = ?", (cid,)).fetchall()
+            for (doc_id,) in rows:
+                if getattr(self, "_has_fts5", False):
+                    conn.execute("DELETE FROM chunks_fts WHERE CAST(doc_id AS INTEGER) = ?", (doc_id,))
+                conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
+                conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+            conn.commit()
+        return len(rows)
+
+    def status(self, *, chat_id: str | None = None) -> dict[str, int]:
+        """Return counts of indexed documents and chunks (optionally scoped to `chat_id`)."""
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
-            cursor.execute("SELECT COUNT(*) FROM documents")
-            docs = cursor.fetchone()[0]
-            cursor.execute("SELECT COUNT(*) FROM chunks")
-            chunks = cursor.fetchone()[0]
+            if chat_id is not None:
+                cid = str(chat_id).strip()
+                docs = cursor.execute("SELECT COUNT(*) FROM documents WHERE chat_id = ?", (cid,)).fetchone()[0]
+                chunks = cursor.execute(
+                    "SELECT COUNT(*) FROM chunks c JOIN documents d ON c.doc_id = d.id WHERE d.chat_id = ?",
+                    (cid,),
+                ).fetchone()[0]
+            else:
+                docs = cursor.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+                chunks = cursor.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
         return {"documents": docs, "chunks": chunks}

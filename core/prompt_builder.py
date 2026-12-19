@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime as _dt
+from pathlib import Path
 import re
 from typing import Any
 
@@ -143,6 +144,32 @@ def build_llm_prompt(
 
     if memory_context:
         parts.append("Relevant memory:\n" + memory_context)
+
+    # ChatGPT-style automatic retrieval strictly from documents attached to the active chat.
+    acct_paths = getattr(baxx, "account_paths", None)
+    cur_trace = getattr(baxx, "_current_trace", None)
+    rag_chat_id = str(cur_trace.get("chat_id") or "") if isinstance(cur_trace, dict) else ""
+    if not rag_chat_id and getattr(baxx, "_in_web_ui", False) and isinstance(getattr(baxx, "_web_chat_meta", None), dict):
+        rag_chat_id = str(baxx._web_chat_meta.get("chat_id") or "")
+    if rag_chat_id and acct_paths is not None and getattr(acct_paths, "rag_db", None):
+        try:
+            from tools.rag import LocalRAG
+            rag_db_path = Path(acct_paths.rag_db)
+            if rag_db_path.is_file():
+                rag = LocalRAG(db_path=rag_db_path)
+                if rag.status(chat_id=rag_chat_id).get("documents", 0) > 0:
+                    hits = rag.query(user_input or "", top_k=3, chat_id=rag_chat_id)
+                    if hits:
+                        rag_lines = [
+                            f"- [{h['title']}]: {' '.join(str(h['content']).split())[:360]}"
+                            for h in hits
+                        ]
+                        parts.append(
+                            "Attached documents in this chat (ground answers in these excerpts when relevant):\n"
+                            + "\n".join(rag_lines)[:1200]
+                        )
+        except Exception:
+            pass
 
     adp = getattr(baxx, "adaptive", None)
     if adp is not None:

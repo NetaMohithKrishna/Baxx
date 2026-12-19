@@ -61,6 +61,16 @@ def handle_knowledge_chat_get(handler: Any, app: Any, path: str) -> bool:
     if path == "/api/rag":
         from tools.rag import LocalRAG
 
+        qs = parse_qs(urlparse(handler.path).query)
+        scope = (qs.get("scope") or ["chat"])[0].strip().lower()
+        req_chat_id = (qs.get("chat_id") or [""])[0].strip()
+        active_chat_id = ""
+        try:
+            active_chat_id = str(app.chats.get_active_chat().get("id") or "")
+        except Exception:
+            active_chat_id = ""
+        effective_chat_id = None if scope == "all" else (req_chat_id or active_chat_id)
+
         allowed, reason = handler._check_ui_gate("rag", "rag_query", "ui")
         rag = LocalRAG(db_path=app.account_paths.rag_db)
         active = app.accounts.get_active()
@@ -68,16 +78,20 @@ def handle_knowledge_chat_get(handler: Any, app: Any, path: str) -> bool:
             handler._send_json({
                 "enabled": False,
                 "reason": reason,
-                "status": rag.status(),
+                "status": rag.status(chat_id=effective_chat_id),
                 "active_account_id": active.id,
+                "active_chat_id": req_chat_id or active_chat_id,
+                "scope": scope,
                 "documents": [],
             })
             return True
         handler._send_json({
             "enabled": True,
-            "status": rag.status(),
+            "status": rag.status(chat_id=effective_chat_id),
             "active_account_id": active.id,
-            "documents": rag.list_documents(),
+            "active_chat_id": req_chat_id or active_chat_id,
+            "scope": scope,
+            "documents": rag.list_documents(chat_id=effective_chat_id),
         })
         return True
 
@@ -378,6 +392,11 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         if not deleted:
             handler._send_json({"error": f"Chat {cid!r} not found."}, HTTPStatus.NOT_FOUND)
             return True
+        try:
+            from tools.rag import LocalRAG
+            LocalRAG(db_path=app.account_paths.rag_db).delete_chat_documents(cid)
+        except Exception:
+            pass
         active = cs.get_active_chat()
         if hasattr(app.baxx, "sync_conversation_from_chat"):
             app.baxx.sync_conversation_from_chat(active.get("messages") or [])
@@ -521,10 +540,24 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
             handler._send_json({"error": f"RAG tool is not enabled for this account ({reason})."}, HTTPStatus.FORBIDDEN)
             return True
         rag = LocalRAG(db_path=app.account_paths.rag_db)
+        scope = str(data.get("scope") or "chat").strip().lower()
+        raw_chat_id = str(data.get("chat_id") or "").strip()
+        if not raw_chat_id and scope != "all":
+            try:
+                raw_chat_id = str(app.chats.get_active_chat().get("id") or "")
+            except Exception:
+                raw_chat_id = ""
+        list_chat_id = None if scope == "all" else raw_chat_id
         directory = str(data.get("directory") or "").strip()
         if directory:
-            res = rag.index_directory(directory)
-            handler._send_json({"ok": True, **res, "documents": rag.list_documents(), "status": rag.status()})
+            res = rag.index_directory(directory, chat_id=raw_chat_id if scope != "all" else None)
+            handler._send_json({
+                "ok": True,
+                **res,
+                "active_chat_id": raw_chat_id,
+                "documents": rag.list_documents(chat_id=list_chat_id),
+                "status": rag.status(chat_id=list_chat_id),
+            })
             return True
         title = str(data.get("title") or "").strip()
         text = str(data.get("text") or "")
@@ -532,14 +565,17 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
             handler._send_json({"error": "Provide both document title and text (or directory)."}, HTTPStatus.BAD_REQUEST)
             return True
         safe_name = Path(title.replace("\\", "/")).name
-        chunks = rag.index_text(text=text, source=safe_name, title=title)
+        chunks = rag.index_text(text=text, source=safe_name, title=title, chat_id=raw_chat_id)
         app.notify_change()
         handler._send_json({
             "ok": True,
             "source": safe_name,
+            "storage_source": f"chat:{raw_chat_id}::{safe_name}" if raw_chat_id else safe_name,
+            "display_source": safe_name,
+            "chat_id": raw_chat_id,
             "chunks": chunks,
-            "documents": rag.list_documents(),
-            "status": rag.status(),
+            "documents": rag.list_documents(chat_id=list_chat_id),
+            "status": rag.status(chat_id=list_chat_id),
         })
         return True
 
@@ -567,16 +603,27 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         if not extracted.strip():
             handler._send_json({"error": "No readable text found in uploaded file."}, HTTPStatus.BAD_REQUEST)
             return True
+        scope = str(data.get("scope") or "chat").strip().lower()
+        raw_chat_id = str(data.get("chat_id") or "").strip()
+        if not raw_chat_id and scope != "all":
+            try:
+                raw_chat_id = str(app.chats.get_active_chat().get("id") or "")
+            except Exception:
+                raw_chat_id = ""
+        list_chat_id = None if scope == "all" else raw_chat_id
         safe_name = Path(filename.replace("\\", "/")).name or "upload.txt"
         rag = LocalRAG(db_path=app.account_paths.rag_db)
-        chunks = rag.index_text(text=extracted, source=safe_name, title=safe_name)
+        chunks = rag.index_text(text=extracted, source=safe_name, title=safe_name, chat_id=raw_chat_id)
         app.notify_change()
         handler._send_json({
             "ok": True,
             "source": safe_name,
+            "storage_source": f"chat:{raw_chat_id}::{safe_name}" if raw_chat_id else safe_name,
+            "display_source": safe_name,
+            "chat_id": raw_chat_id,
             "chunks": chunks,
-            "documents": rag.list_documents(),
-            "status": rag.status(),
+            "documents": rag.list_documents(chat_id=list_chat_id),
+            "status": rag.status(chat_id=list_chat_id),
         })
         return True
 
@@ -591,10 +638,24 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         if not source:
             handler._send_json({"error": "Document source/title is required."}, HTTPStatus.BAD_REQUEST)
             return True
+        scope = str(data.get("scope") or "chat").strip().lower()
+        raw_chat_id = str(data.get("chat_id") or "").strip()
+        if not raw_chat_id and scope != "all" and not source.startswith("chat:"):
+            try:
+                raw_chat_id = str(app.chats.get_active_chat().get("id") or "")
+            except Exception:
+                raw_chat_id = ""
+        del_chat_id = None if (scope == "all" and source.startswith("chat:")) else (raw_chat_id if raw_chat_id else None)
+        list_chat_id = None if scope == "all" else (raw_chat_id or None)
         rag = LocalRAG(db_path=app.account_paths.rag_db)
-        deleted = rag.delete_document(source)
+        deleted = rag.delete_document(source, chat_id=del_chat_id)
         app.notify_change()
-        handler._send_json({"ok": True, "deleted": deleted, "status": rag.status(), "documents": rag.list_documents()})
+        handler._send_json({
+            "ok": True,
+            "deleted": deleted,
+            "status": rag.status(chat_id=list_chat_id),
+            "documents": rag.list_documents(chat_id=list_chat_id),
+        })
         return True
 
     if path == "/api/rag/query":
@@ -609,9 +670,23 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         if not query:
             handler._send_json({"error": "Query cannot be empty."}, HTTPStatus.BAD_REQUEST)
             return True
+        scope = str(data.get("scope") or "chat").strip().lower()
+        raw_chat_id = str(data.get("chat_id") or "").strip()
+        if not raw_chat_id and scope != "all":
+            try:
+                raw_chat_id = str(app.chats.get_active_chat().get("id") or "")
+            except Exception:
+                raw_chat_id = ""
+        query_chat_id = None if scope == "all" else raw_chat_id
         top_k = max(1, min(10, int(data.get("top_k") or 4)))
-        results = rag.query(query, top_k=top_k)
-        handler._send_json({"ok": True, "query": query, "results": results})
+        results = rag.query(query, top_k=top_k, chat_id=query_chat_id)
+        handler._send_json({
+            "ok": True,
+            "query": query,
+            "scope": scope,
+            "chat_id": raw_chat_id,
+            "results": results,
+        })
         return True
 
     if path == "/api/research":
