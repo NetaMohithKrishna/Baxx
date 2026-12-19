@@ -1485,7 +1485,11 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     patch("core.agents.decomposer.TaskDecomposer.decompose", return_value=fake_todo),
                     patch("core.agents.agent_executor.AgentExecutor.run", return_value=fake_exec),
                     patch("shutil.which", return_value=None),
-                    patch.dict(os.environ, {"BAXX_AGENT_WORKSPACE": str(ws)}, clear=False),
+                    patch.dict(
+                        os.environ,
+                        {"BAXX_AGENT_WORKSPACE": str(ws), "ANDROID_HOME": "", "ANDROID_SDK_ROOT": ""},
+                        clear=False,
+                    ),
                     contextlib.redirect_stdout(buf_mob),
                 ):
                     b._handle_coding_task("create an app that can work in android phone")
