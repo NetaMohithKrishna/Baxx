@@ -2321,17 +2321,69 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                     # 2. Automatic ChatGPT-style prompt grounding strictly from active chat docs
                     b._in_web_ui = True
                     b._web_chat_meta = {"chat_id": "chat_beta", "chat_title": "Beta"}
+                    b.conversation.add_user("fadsfa")
+                    b.conversation.add_assistant("Random string reply")
+                    b._current_trace = {}
                     prompt_beta = build_llm_prompt(b, "What is the sonar frequency?")
-                    self.assertIn("Attached documents in this chat", prompt_beta)
+                    self.assertIn("[ATTACHED DOCUMENT CONTENT", prompt_beta)
                     self.assertIn("99", prompt_beta)
+                    self.assertGreater(b._current_trace["context_breakdown"]["rag_chars"], 0)
+
+                    # Generic overview prompt pulls ordered chunk 0, suppresses unrelated history, and skips "No attached file" note
+                    b._current_trace = {}
+                    prompt_ov = build_llm_prompt(b, "analyse the given attached file")
+                    self.assertIn("part 1", prompt_ov)
+                    self.assertIn("submarine sonar", prompt_ov)
+                    self.assertNotIn("fadsfa", prompt_ov)
+                    self.assertNotIn("No attached file content", prompt_ov)
+                    self.assertFalse(b._current_trace["context_breakdown"]["history_included"])
+
+                    # Prompt-scoped attachment: _turn_attached_docs grounds ONLY the named doc and sets turn_attached=True
+                    rag.index_text("Gamma orbital laser wavelength is 532nm.", source="other.txt", title="other.txt", chat_id="chat_beta")
+                    captured_steps = []
+                    orig_trace_step = getattr(b, "_trace_step", None)
+                    b._trace_step = lambda kind, source, msg, **kw: captured_steps.append((kind, kw.get("details") or {}))
+                    try:
+                        b._turn_attached_docs = ["spec.txt"]
+                        b._current_trace = {}
+                        prompt_scoped = build_llm_prompt(b, "Summarize this")
+                        self.assertIn("submarine sonar", prompt_scoped)
+                        self.assertNotIn("orbital laser", prompt_scoped)
+                        rag_steps = [d for k, d in captured_steps if k == "rag"]
+                        self.assertTrue(rag_steps and rag_steps[-1].get("turn_attached") is True)
+                        self.assertEqual(rag_steps[-1].get("docs"), ["spec.txt"])
+                    finally:
+                        b._turn_attached_docs = None
+                        if orig_trace_step is None:
+                            delattr(b, "_trace_step")
+                        else:
+                            b._trace_step = orig_trace_step
+
+                    # Subsequent unrelated turn with no _turn_attached_docs must NOT blindly pull earlier chat docs
+                    b._current_trace = {}
+                    prompt_unrelated = build_llm_prompt(b, "open browser")
+                    self.assertNotIn("[ATTACHED DOCUMENT CONTENT", prompt_unrelated)
+                    self.assertNotIn("submarine sonar", prompt_unrelated)
+                    self.assertNotIn("orbital laser", prompt_unrelated)
 
                     b._web_chat_meta = {"chat_id": "chat_other", "chat_title": "Other"}
+                    b._current_trace = {}
                     prompt_other = build_llm_prompt(b, "What is the sonar frequency?")
-                    self.assertNotIn("Attached documents in this chat", prompt_other)
+                    self.assertNotIn("[ATTACHED DOCUMENT CONTENT", prompt_other)
                     self.assertNotIn("submarine sonar", prompt_other)
 
                     # 3. HTTP endpoints enforce chat_id scoping + UI ships attach button & floating Notes window
                     app = BaxxUIApp(baxx=b)
+                    # ChatStore persists user_attachments ("attached_docs") strictly on the user message entry
+                    saved_chat = app.chats.append_turn(
+                        "Summarize this doc",
+                        "Here is the summary.",
+                        user_attachments=["spec.txt"],
+                    )
+                    user_msgs = [m for m in saved_chat.get("messages", []) if m.get("who") == "user"]
+                    self.assertEqual(user_msgs[-1].get("attached_docs"), ["spec.txt"])
+                    baxx_msgs = [m for m in saved_chat.get("messages", []) if m.get("who") == "baxx"]
+                    self.assertNotIn("attached_docs", baxx_msgs[-1])
                     srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app))
                     th = threading.Thread(target=srv.serve_forever, daemon=True)
                     th.start()
@@ -2384,6 +2436,325 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
                         srv.server_close()
                 finally:
                     b.shutdown()
+
+    def test_nl_browser_routing_visible_search_and_rag_echo_strip(self):
+        """NL browser requests launch Comet-Lite / AI browser profile, visible search respects watch_mode, and leaked RAG headers are stripped."""
+        from types import SimpleNamespace
+        from core.browser import BrowserProfileManager
+        from core.browser_agent import (
+            extract_comet_lite_target,
+            is_interactive_browser_goal,
+            is_open_browser_request,
+        )
+        from core.turn_handler import _strip_leaked_prompt_directives, _try_open_browser_route
+
+        # 1. Open-browser requests
+        self.assertTrue(is_open_browser_request("open browser"))
+        self.assertTrue(is_open_browser_request("launch firefox"))
+        self.assertFalse(is_open_browser_request("open https://example.com"))
+        self.assertFalse(is_open_browser_request("search eve online through browser"))
+
+        # 2. Comet-Lite target extraction (with and without explicit URL)
+        self.assertEqual(
+            extract_comet_lite_target("open https://example.com and search for rust tools"),
+            ("https://example.com", "open https://example.com and search for rust tools"),
+        )
+        t_eve = extract_comet_lite_target("search eve online popular corporations through browser")
+        self.assertIsNotNone(t_eve)
+        self.assertIn("duckduckgo.com", t_eve[0])
+        self.assertIn("eve+online+popular+corporations", t_eve[0])
+        self.assertTrue(is_interactive_browser_goal("show me an example from internet through browser"))
+        self.assertIsNone(extract_comet_lite_target("browse https://example.com"))
+        self.assertIsNone(extract_comet_lite_target("browse baby song"))
+
+        # 3. _try_open_browser_route opens the isolated AI browser profile directly
+        called = []
+        fake_bm = SimpleNamespace(
+            open_url_in_ai_profile=lambda u: (called.append(u), {"ok": True, "url": u})[1],
+        )
+        fake_baxx = SimpleNamespace(browser_manager=fake_bm)
+        req = SimpleNamespace(route="llm")
+        handled, out = _try_open_browser_route(fake_baxx, "open browser", req)
+        self.assertTrue(handled)
+        self.assertEqual(req.route, "browser_open")
+        self.assertEqual(called, ["https://duckduckgo.com/"])
+        self.assertIn("Opened Baxx AI browser", out)
+
+        # 4. search_via_browser honors watch_mode="visible" when DISPLAY is present
+        with tempfile.TemporaryDirectory() as tmp:
+            bm = BrowserProfileManager(profile_dir=Path(tmp) / "bp")
+            bm.set_watch_mode("visible")
+            seen_headless = []
+            with mock.patch.dict(os.environ, {"DISPLAY": ":0"}), \
+                 mock.patch.object(bm, "_require_ready_browser", return_value=None), \
+                 mock.patch.object(bm, "_is_profile_locked", return_value=False), \
+                 mock.patch.object(bm, "_get_automated_engine", return_value="firefox"), \
+                 mock.patch.object(bm, "_load_effective_storage_state", return_value=None), \
+                 mock.patch.object(
+                     bm,
+                     "_run_with_browser",
+                     side_effect=lambda fn, *, headless=True: (seen_headless.append(headless), {"ok": True, "results": []})[1],
+                 ):
+                bm.search_via_browser("eve online")
+            self.assertEqual(seen_headless, [False])
+
+        # 5. Strip accidentally echoed RAG header directive
+        leaked = (
+            "Here is the answer.\n\n"
+            "[ATTACHED DOCUMENT CONTENT — ALREADY PROVIDED BELOW]\n"
+            "The user HAS attached the document(s) below in this chat. Do NOT ask the user to paste."
+        )
+        self.assertEqual(_strip_leaked_prompt_directives(leaked), "Here is the answer.")
+
+    def test_audit_bug_fixes_regression_bundle(self):
+        """Regression tests for coding_agent fallback fence, trace route update, ascii_art word strip, self-query, SQLi memory guard, year-filtered Wikipedia, and math cleanup."""
+        from types import SimpleNamespace
+        from core.agents.direct_backend import DirectCodeBackend
+        from core.facts import is_self_analysis_query
+        from core.integration.tool_gate import ToolGate
+        from core.mcp.intent_router import match_builtin_mcp_intent
+        from core.research.web import WebSearchProvider
+        from core.turn_handler import (
+            _clean_plain_math_latex,
+            _finalize_turn_trace,
+            remember_entry,
+        )
+
+        # 1. Self-analysis query catches 'it' phrasing
+        self.assertTrue(is_self_analysis_query("What is Baxx, how was it built, and which GitHub repo does it belong to?"))
+
+        # 2. ascii_art strips 'the word ' wrapper
+        fake_mgr = SimpleNamespace(
+            call_tool=lambda *a, **k: None,
+            _is_server_in_cycle=lambda *a, **k: True,
+            resolve_tool=lambda key: ("ascii_art", "text2art"),
+            get_server=lambda name: SimpleNamespace(
+                enabled=True,
+                tools=[SimpleNamespace(name="text2art")],
+            ),
+        )
+        fake_im = SimpleNamespace(is_integrated=lambda name: True)
+        fake_cr = SimpleNamespace(is_enabled=lambda cap: True)
+        fake_pol = SimpleNamespace(resolve=lambda *a, **k: "allow")
+        art_match = match_builtin_mcp_intent("Generate ASCII art banner for the word HI", fake_mgr, fake_im, fake_cr, fake_pol)
+        self.assertEqual(art_match, ("ascii_art", "text2art", {"text": "HI"}))
+
+        # 3. DirectCodeBackend uses default_registry() so local:baxx-local-qwen2.5-7b is always registered
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"BAXX_PROVIDERS_DIR": tmp}):
+                db = DirectCodeBackend()
+                reg = db._get_resolver().registry
+                self.assertIn("local", {p.name for p in reg.list()})
+
+        # 4. ToolGate safely handles non-callable confirm_interactive bool without TypeError
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            gate = ToolGate(
+                permissions_path=ws / "perm.json",
+                audit_path=ws / "audit.jsonl",
+                mode="enforce",
+            )
+            gate.check_activation = lambda *a, **k: (True, "ok")
+            gate.check_permission = lambda *a, **k: (True, "ok")
+            gate.policy.resolve = lambda *a, **k: "ask"
+            gate.policy.confirm_interactive = False
+            ok, reason = gate.check("demo_ask", detail="test")
+            self.assertFalse(ok)
+            self.assertEqual(reason, "policy:confirmation-denied")
+
+        # 5. _finalize_turn_trace updates route to request.route (not stuck on initial 'llm')
+        fake_baxx = SimpleNamespace(_current_trace={"route": "llm", "steps": []}, runtime=None)
+        fake_req = SimpleNamespace(route="browser_open", summary=lambda: {}, print_summary=lambda: None)
+        with mock.patch("core.turn_handler.telemetry.finish_request"):
+            _finalize_turn_trace(fake_baxx, fake_req, False, None)
+        self.assertEqual(fake_baxx._current_trace["route"], "browser_open")
+
+        # 6. remember_entry refuses SQLi / script injection payloads
+        mem_calls = []
+        fake_mem_baxx = SimpleNamespace(
+            _extract_memory_payload=lambda t: t.replace("Remember ", ""),
+            memory=SimpleNamespace(remember=lambda *a, **k: mem_calls.append(a) or True),
+            last_memory_write=None,
+        )
+        out_sqli = remember_entry(fake_mem_baxx, "Remember my goal is '; DROP TABLE documents; --")
+        self.assertIn("Refused", out_sqli)
+        self.assertEqual(mem_calls, [])
+
+        # 7. _clean_plain_math_latex strips \text{...} and ^{...}
+        cleaned = _clean_plain_math_latex(r"Result: 2^{10} = 1024, \text{Error: Division by zero}")
+        self.assertIn("2^10", cleaned)
+        self.assertNotIn(r"\text{", cleaned)
+
+        # 8. Wikipedia relevance rejects 2026 article for 2030 query
+        self.assertFalse(
+            WebSearchProvider._wikipedia_results_are_relevant(
+                "Who won the 2030 FIFA World Cup final",
+                [{"title": "2026 FIFA World Cup final", "body": "The 2026 FIFA World Cup final..."}],
+            )
+        )
+
+    def test_typed_pydantic_contracts_turn_decision_mcp_and_browser(self):
+        """TurnDecision, MCPToolCallContract, and BrowserPlanContract enforce typed boundaries."""
+        from pydantic import ValidationError
+        from core.browser_agent import _parse_planner_json
+        from core.contracts import (
+            BrowserActionContract,
+            BrowserPlanContract,
+            MCPToolCallContract,
+            TurnDecision,
+        )
+
+        # 1. TurnDecision clamps confidence, normalizes empty route, builds dispatch dict
+        td = TurnDecision(route="", intent="calculation", confidence=1.7, expression="2 + 2")
+        self.assertEqual(td.route, "llm")
+        self.assertEqual(td.confidence, 1.0)
+        self.assertEqual(td.to_dispatch_data()["expression"], "2 + 2")
+
+        # 2. MCPToolCallContract rejects control chars / empty server or tool
+        ok_mcp = MCPToolCallContract(server=" sqlite_db ", tool=" query_sql ", arguments={"db_name": "qa.db"})
+        self.assertEqual((ok_mcp.server, ok_mcp.tool), ("sqlite_db", "query_sql"))
+        with self.assertRaises(ValidationError):
+            MCPToolCallContract(server="", tool="query_sql")
+        with self.assertRaises(ValidationError):
+            MCPToolCallContract(server="sqlite_db", tool="bad\x00tool")
+
+        # 3. BrowserActionContract & _parse_planner_json drop invalid actions cleanly
+        plan = _parse_planner_json(
+            '{"done": false, "reason": "search", "actions": ['
+            '{"action": "FILL", "ref": "e1", "value": "eve online"}, '
+            '{"action": "rm_rf", "ref": "e9"}, '
+            '{"action": "click", "ref": "e2"}]}'
+        )
+        self.assertFalse(plan["done"])
+        self.assertEqual([a["action"] for a in plan["actions"]], ["fill", "click"])
+        self.assertIsInstance(BrowserPlanContract(actions=[BrowserActionContract(action="scroll", direction="down")]), BrowserPlanContract)
+
+        # 4. RouterResult & DispatchResult contracts
+        from types import SimpleNamespace
+        from core.contracts import DispatchResult, RouterResult
+        from core.dispatcher import CapabilityDispatcher
+        from core.router import Router
+
+        rr = Router().route_structured("Calculate 12 * 12")
+        self.assertIsInstance(rr, RouterResult)
+        self.assertEqual(rr.route, "calculator")
+        self.assertEqual(rr.expression, "12 * 12")
+
+        fake_disp = CapabilityDispatcher.__new__(CapabilityDispatcher)
+        fake_disp.capability_registry = SimpleNamespace(providers=lambda cap: [SimpleNamespace(tool_name="calculator")])
+        fake_disp.tool_gate = SimpleNamespace(check=lambda *a, **k: (False, "policy:deny"))
+        fake_disp.integration_manager = SimpleNamespace(record_usage=lambda **k: None)
+        dres = fake_disp.dispatch_structured(intent="calculation", route="calculator", data={"expression": "2+2"}, user_input="2+2")
+        self.assertIsInstance(dres, DispatchResult)
+        self.assertTrue(dres.dispatched)
+        self.assertTrue(dres.blocked)
+        self.assertEqual(dres.tool_name, "calculator")
+
+        # 5. Memory preserves corrupt JSON as .corrupt.bak & loads versioned entries dict
+        from core.memory import Memory
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mfile = Path(tmp) / "memory.json"
+            mfile.write_text("{corrupt json", encoding="utf-8")
+            mem = Memory(path=mfile)
+            self.assertEqual(mem.long, [])
+            self.assertTrue((Path(tmp) / "memory.json.corrupt.bak").is_file())
+
+            vfile = Path(tmp) / "vmemory.json"
+            vfile.write_text(json.dumps({"schema_version": 1, "entries": [{"text": "lang=Zig", "category": "general"}]}), encoding="utf-8")
+            mem_v = Memory(path=vfile)
+            self.assertEqual(len(mem_v.long), 1)
+            self.assertEqual(mem_v.long[0]["text"], "lang=Zig")
+
+        # 6. pyproject.toml keeps aider-chat optional under [coding] (not in core dependencies)
+        import tomllib
+        pp = tomllib.loads((Path(__file__).resolve().parent.parent / "pyproject.toml").read_text(encoding="utf-8"))
+        core_deps = "\n".join(pp["project"]["dependencies"])
+        self.assertNotIn("aider-chat", core_deps)
+        self.assertIn("coding", pp["project"]["optional-dependencies"])
+        self.assertIn("ocr", pp["project"]["optional-dependencies"])
+
+    def test_pluggable_search_and_coding_adapters(self):
+        """SearchAdapter and CodingAdapter isolate heavy backends behind narrow Pydantic contracts and are hot-swappable."""
+        from types import SimpleNamespace
+        from pydantic import ValidationError
+        from core.adapters import (
+            CodingAdapter,
+            DefaultCodingAdapter,
+            DefaultSearchAdapter,
+            SearchAdapter,
+            get_coding_adapter,
+            get_search_adapter,
+        )
+        from core.agents.intake import handle_coding_task
+        from core.contracts import (
+            CodingRequest,
+            CodingResultContract,
+            SearchRequest,
+            SearchResultContract,
+        )
+        from core.turn_handler import _handle_search_intent
+
+        # 1. Narrow Pydantic contract validation
+        with self.assertRaises(ValidationError):
+            SearchRequest(query="   ")
+        with self.assertRaises(ValidationError):
+            CodingRequest(task="   ", workspace="/tmp")
+
+        # 2. Default adapters conform to protocols and block unsafe coding workspaces without loading heavy modules
+        fake_b = SimpleNamespace(tool_gate=None, runtime=None)
+        self.assertIsInstance(get_search_adapter(fake_b), DefaultSearchAdapter)
+        self.assertIsInstance(get_coding_adapter(fake_b), DefaultCodingAdapter)
+        self.assertIsInstance(get_search_adapter(fake_b), SearchAdapter)
+        self.assertIsInstance(get_coding_adapter(fake_b), CodingAdapter)
+
+        blocked_ws = DefaultCodingAdapter(fake_b).execute(CodingRequest(task="edit x", workspace="/etc"))
+        self.assertFalse(blocked_ws.ok)
+        self.assertTrue(blocked_ws.blocked)
+        self.assertIn("unsafe coding workspace", blocked_ws.error)
+
+        # 3. Hot-swapping custom SearchAdapter works cleanly through _handle_search_intent
+        seen_search: list[SearchRequest] = []
+
+        class _FakeSearch:
+            def execute(self, req: SearchRequest) -> SearchResultContract:
+                seen_search.append(req)
+                return SearchResultContract(
+                    ok=True,
+                    answer="Mocked adapter result",
+                    sources=["https://example.org/doc"],
+                    route="custom_search",
+                )
+
+        search_b = SimpleNamespace(
+            _search_adapter=_FakeSearch(),
+            _normalize_self_research_query=lambda q: q,
+            _clean_search_query=lambda q: q,
+            _is_deep_research_request=lambda q: False,
+            _record_turn=lambda u, a: None,
+            _current_trace={"fetched_urls": []},
+            persona=None,
+        )
+        req_obj = SimpleNamespace(route="search_request")
+        with mock.patch("builtins.print"):
+            _handle_search_intent(search_b, "search python typing", req_obj)
+        self.assertEqual(len(seen_search), 1)
+        self.assertEqual(req_obj.route, "custom_search")
+        self.assertEqual(search_b._current_trace["fetched_urls"], ["https://example.org/doc"])
+
+        # 4. Hot-swapping custom CodingAdapter works cleanly through handle_coding_task
+        seen_code: list[CodingRequest] = []
+
+        class _FakeCoder:
+            def execute(self, req: CodingRequest) -> CodingResultContract:
+                seen_code.append(req)
+                return CodingResultContract(ok=True, workspace=req.workspace, output="Mocked code done", route="mcp_coder")
+
+        code_b = SimpleNamespace(_coding_adapter=_FakeCoder(), _current_trace={})
+        with mock.patch("builtins.print"):
+            handle_coding_task(code_b, "Write a Python script foo.py")
+        self.assertEqual(len(seen_code), 1)
+        self.assertEqual(code_b._current_trace.get("output"), "Mocked code done")
 
     def test_resource_priority_profiles_cli_and_ui_api(self):
         """User-selectable low/mid/high priority persists, scales runtime/browser/RAG settings, and exposes /priority + UI API."""

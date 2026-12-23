@@ -7,13 +7,37 @@ import os
 import re
 from contextlib import suppress
 from typing import Any
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import quote_plus, urlparse, urlunparse
 
 from core.browser import CaptchaChallengeError, _read_mem_available_mb
 from core.integration.security import contains_secret_or_unsafe, redact_secrets
 
 _INTERACTIVE_INTENT_RE = re.compile(
     r"\b(?:search\s+(?:for\s+|on\s+)?|fill(?:\s+in|\s+out)?|type\s+into|click|press|select|choose|filter|submit|check\s+box|navigate|log\s*in|sign\s*in|fill\s+form|interact|find\s+.+\s+on)\b",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_BROWSER_CHANNEL_RE = re.compile(
+    r"\b(?:through|via|in|using|with|from|on)\s+(?:the\s+|a\s+|your\s+|baxx(?:'s)?\s+)?(?:browser|firefox|chromium|chrome|comet[- ]?lite)\b",
+    re.IGNORECASE,
+)
+
+_BROWSER_ACTION_HINT_RE = re.compile(
+    r"\b(?:search|browse|surf|find|look\s*up|lookup|show|get|fetch|open|check|research|visit|go\s+to|explore|navigate)\b",
+    re.IGNORECASE,
+)
+
+_OPEN_BROWSER_ONLY_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:open|launch|start|run|show)\s+(?:the\s+|a\s+|your\s+|my\s+|baxx(?:'s)?\s+)?(?:ai\s+)?(?:web\s+)?(?:browser|firefox|chromium|chrome|comet[- ]?lite)(?:\s+window|\s+profile)?\s*[.!?]*\s*$",
+    re.IGNORECASE,
+)
+
+_BROWSER_QUERY_NOISE_RE = re.compile(
+    r"\b(?:please|can\s+you|could\s+you|would\s+you|show\s+me|tell\s+me|find\s+me|give\s+me|"
+    r"search\s+for|search|browse|surf|look\s*up|lookup|open\s+(?:the\s+|a\s+)?(?:browser|firefox|chromium|chrome)\s+and|"
+    r"from\s+(?:the\s+)?internet|on\s+(?:the\s+)?(?:internet|web)|"
+    r"(?:through|via|in|using|with|on)\s+(?:the\s+|a\s+|your\s+|baxx(?:'s)?\s+)?(?:browser|firefox|chromium|chrome|comet[- ]?lite)|"
+    r"autonomously|directly|live)\b",
     re.IGNORECASE,
 )
 
@@ -25,7 +49,8 @@ _PLANNER_STATIC_PREFIX = (
     'Otherwise batch up to 3 next actions: {"done": false, "reason": "...", "actions": ['
     '{"action": "fill", "ref": "e1", "value": "..."}, {"action": "click", "ref": "e2"}]}\n'
     "Allowed actions: fill, click, press_enter, select, check, scroll (direction: down|up), goto (url).\n"
-    "Rules: Use ref IDs (eN) directly. Batch fill+click together. Never invent refs not listed.\n"
+    "Rules: Use ref IDs (eN) directly. Batch fill+click together. Never invent refs not listed. "
+    "If you are on a search results page (e.g. DuckDuckGo) and haven't visited a result page yet, click a relevant result link rather than finishing on the search page.\n"
 )
 
 
@@ -39,17 +64,48 @@ def is_low_resource_or_gaming_mode(*, low_ram_mb: int = 2600) -> bool:
     return mem_mb is not None and mem_mb < low_ram_mb
 
 
-def is_interactive_browser_goal(user_input: str) -> bool:
-    """Detect prompts combining a URL with interactive multi-step browser actions."""
+def is_open_browser_request(user_input: str) -> bool:
+    """Return True when the user simply asks to open/launch the browser (no URL or search query)."""
     text = (user_input or "").strip()
-    if not text:
-        return False
-    has_url = bool(re.search(r"https?://[^\s<>'\"\)\]\},]+", text, flags=re.IGNORECASE))
-    if not has_url:
-        return False
-    if _INTERACTIVE_INTENT_RE.search(text):
-        return True
-    return bool(re.search(r"\b(?:open|go\s+to|visit)\s+https?://\S+\s+(?:and|then)\s+\w+", text, flags=re.IGNORECASE))
+    return bool(text and _OPEN_BROWSER_ONLY_RE.match(text))
+
+
+def extract_comet_lite_target(user_input: str) -> tuple[str, str] | None:
+    """Return (start_url, goal) for interactive Comet-Lite browsing, or None when not requested.
+
+    Matches either:
+    - An explicit http(s) URL paired with interactive intent, OR
+    - A natural-language request that explicitly asks to search/browse through/via/in/using a browser.
+    """
+    text = (user_input or "").strip()
+    if not text or is_open_browser_request(text):
+        return None
+    url_matches = re.findall(r"https?://[^\s<>'\"\)\]\},]+", text, flags=re.IGNORECASE)
+    if url_matches:
+        target_u = url_matches[0].rstrip(".,;:!?")
+        if _INTERACTIVE_INTENT_RE.search(text) or re.search(
+            r"\b(?:open|go\s+to|visit)\s+https?://\S+\s+(?:and|then)\s+\w+",
+            text,
+            flags=re.IGNORECASE,
+        ):
+            return target_u, text
+        return None
+
+    if _EXPLICIT_BROWSER_CHANNEL_RE.search(text) and _BROWSER_ACTION_HINT_RE.search(text):
+        cleaned = _BROWSER_QUERY_NOISE_RE.sub(" ", text)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.;:!?-'\"").strip()
+        start_url = (
+            f"https://html.duckduckgo.com/html/?q={quote_plus(cleaned)}"
+            if len(cleaned) >= 2
+            else "https://duckduckgo.com/"
+        )
+        return start_url, text
+    return None
+
+
+def is_interactive_browser_goal(user_input: str) -> bool:
+    """Detect prompts combining a URL with interactive actions, or explicit '... via/in/through browser' requests."""
+    return extract_comet_lite_target(user_input) is not None
 
 
 def _format_refs_compact(refs: list[dict[str, Any]], *, limit: int = 32) -> str:
@@ -129,24 +185,26 @@ def _parse_planner_json(raw: str) -> dict[str, Any]:
     if not isinstance(obj, dict):
         return {"done": True, "actions": [], "reason": "unparseable_planner_output"}
 
-    allowed = {"fill", "click", "press_enter", "select", "check", "scroll", "goto", "submit"}
-    clean_actions: list[dict[str, Any]] = []
-    for act in (obj.get("actions") or [])[:3]:
-        if not isinstance(act, dict):
-            continue
-        kind = str(act.get("action") or "").strip().lower()
-        if kind not in allowed:
-            continue
-        item: dict[str, Any] = {"action": kind}
-        for key in ("ref", "selector", "label", "name", "text", "value", "url", "direction"):
-            if key in act and act[key] not in (None, ""):
-                item[key] = str(act[key])[:300]
-        clean_actions.append(item)
+    from core.contracts import BrowserActionContract, BrowserPlanContract
 
+    valid_actions: list[BrowserActionContract] = []
+    for raw_act in (obj.get("actions") or [])[:3]:
+        if not isinstance(raw_act, dict):
+            continue
+        try:
+            valid_actions.append(BrowserActionContract.model_validate(raw_act))
+        except Exception:
+            continue
+
+    plan = BrowserPlanContract(
+        done=bool(obj.get("done")) or not valid_actions,
+        reason=str(obj.get("reason") or ""),
+        actions=valid_actions,
+    )
     return {
-        "done": bool(obj.get("done")) or not clean_actions,
-        "actions": clean_actions,
-        "reason": str(obj.get("reason") or "")[:160],
+        "done": plan.done,
+        "actions": [a.to_action_dict() for a in plan.actions],
+        "reason": plan.reason,
     }
 
 

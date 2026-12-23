@@ -82,7 +82,14 @@ class EvalRegressionGate:
         # 6. Optional live LLM sanity probe if runtime is already warm
         if check_live_llm and baxx is not None and getattr(baxx, "llm", None) is not None:
             try:
-                reply = str(baxx.llm.generate("Reply with only the exact word: READY", max_tokens=16, temperature=0.0) or "")
+                reply = str(
+                    baxx.llm.generate(
+                        "Question: Confirm system readiness. Reply with only the exact word: READY\nAnswer:",
+                        max_tokens=16,
+                        temperature=0.0,
+                    )
+                    or ""
+                )
                 _rec("live_llm_sanity", "ready" in reply.lower(), reply[:60])
             except Exception as exc:
                 _rec("live_llm_sanity", False, str(exc))

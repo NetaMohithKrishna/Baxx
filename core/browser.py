@@ -1193,12 +1193,18 @@ class BrowserProfileManager:
             from core.trace_store import emit_trace_step
 
             engine = self._get_automated_engine()
+            has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+            use_headless = not (getattr(self, "_watch_mode", "auto") == "visible" and has_display)
             emit_trace_step(
                 "browser",
                 "core/browser.py:BrowserProfileManager.search_via_browser",
-                f"Browser searching via {engine}: {q}",
-                why="Navigating isolated warm headless browser to search engine page",
-                details={"query": q, "url": search_url, "engine": engine},
+                f"Browser searching via {engine} ({'headless' if use_headless else 'visible'}): {q}",
+                why=(
+                    "Navigating isolated warm headless browser to search engine page"
+                    if use_headless
+                    else "Navigating visible AI browser window (watch_mode=visible) to search engine page"
+                ),
+                details={"query": q, "url": search_url, "engine": engine, "headless": use_headless},
             )
             state_before = self._load_effective_storage_state()
 
@@ -1285,7 +1291,7 @@ class BrowserProfileManager:
                     with suppress(Exception):
                         context.close()
 
-            return self._run_with_headless_browser(_task)
+            return self._run_with_browser(_task, headless=use_headless)
 
     def surf_and_extract(
         self,

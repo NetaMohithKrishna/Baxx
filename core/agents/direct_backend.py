@@ -69,12 +69,12 @@ class DirectCodeBackend(AgentBackend):
                 ChainManager,
                 ChainResolver,
                 HealthChecker,
-                ProviderRegistry,
                 QuotaTracker,
             )
+            from core.providers.registry import default_registry
 
             self._resolver = ChainResolver(
-                registry=ProviderRegistry(),
+                registry=default_registry(),
                 chains=ChainManager(),
                 quota=QuotaTracker(),
                 privacy_level=resolve_coding_privacy_level(),

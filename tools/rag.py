@@ -461,6 +461,7 @@ class LocalRAG:
         source_prefix: str | None = None,
         *,
         chat_id: str | None = None,
+        titles: list[str] | None = None,
     ) -> list[dict]:
         """Perform hybrid (SQLite FTS5 BM25 + semantic MiniLM vector RRF) retrieval over indexed chunks.
 
@@ -482,6 +483,12 @@ class LocalRAG:
         if chat_id is not None:
             where_parts.append("d.chat_id = ?")
             where_params.append(str(chat_id).strip())
+        if titles:
+            t_list = [str(t).strip() for t in titles if str(t).strip()]
+            if t_list:
+                placeholders = ",".join("?" for _ in t_list)
+                where_parts.append(f"d.title IN ({placeholders})")
+                where_params.extend(t_list)
         where_sql = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
 
         results: list[dict] = []
@@ -500,6 +507,12 @@ class LocalRAG:
                     if chat_id is not None:
                         fts_where.append("d.chat_id = ?")
                         fts_params.append(str(chat_id).strip())
+                    if titles:
+                        t_list = [str(t).strip() for t in titles if str(t).strip()]
+                        if t_list:
+                            placeholders = ",".join("?" for _ in t_list)
+                            fts_where.append(f"d.title IN ({placeholders})")
+                            fts_params.extend(t_list)
                     fts_params.append(max(20, top_k * 5))
                     fts_rows = cursor.execute(
                         f"""
@@ -654,6 +667,48 @@ class LocalRAG:
                 conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
             conn.commit()
         return len(rows)
+
+    def get_ordered_chunks(
+        self,
+        *,
+        chat_id: str,
+        limit_per_doc: int = 4,
+        titles: list[str] | None = None,
+    ) -> list[dict]:
+        """Return ordered chunks (starting from chunk_index=0) strictly scoped to `chat_id` (and optional `titles`)."""
+        cid = str(chat_id or "").strip()
+        if not cid:
+            return []
+        t_list = [str(t).strip() for t in (titles or []) if str(t).strip()]
+        with sqlite3.connect(self.db_path) as conn:
+            if t_list:
+                placeholders = ",".join("?" for _ in t_list)
+                docs = conn.execute(
+                    f"SELECT id, source, title, chat_id FROM documents WHERE chat_id = ? AND title IN ({placeholders}) ORDER BY created_at DESC",
+                    (cid, *t_list),
+                ).fetchall()
+            else:
+                docs = conn.execute(
+                    "SELECT id, source, title, chat_id FROM documents WHERE chat_id = ? ORDER BY created_at DESC",
+                    (cid,),
+                ).fetchall()
+            out: list[dict] = []
+            for doc_id, src, title, rcid in docs:
+                rows = conn.execute(
+                    "SELECT id, chunk_index, content FROM chunks WHERE doc_id = ? ORDER BY chunk_index ASC LIMIT ?",
+                    (doc_id, max(1, int(limit_per_doc))),
+                ).fetchall()
+                for chunk_id, chunk_index, content in rows:
+                    out.append({
+                        "chunk_id": int(chunk_id),
+                        "chunk_index": int(chunk_index),
+                        "content": str(content or ""),
+                        "source": str(src or ""),
+                        "display_source": _display_source(str(src or ""), str(rcid or "")),
+                        "chat_id": str(rcid or ""),
+                        "title": str(title or src or ""),
+                    })
+        return out
 
     def status(self, *, chat_id: str | None = None) -> dict[str, int]:
         """Return counts of indexed documents and chunks (optionally scoped to `chat_id`)."""

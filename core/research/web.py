@@ -359,10 +359,13 @@ class WebSearchProvider:
         terms = cls._significant_terms(query)
         if not terms:
             return False
+        query_years = re.findall(r"\b(?:19|20)\d{2}\b", query or "")
         needed = len(terms) if len(terms) <= 2 else max(2, (len(terms) * 3 + 4) // 5)
         for r in results:
             title_low = str(r.get("title") or "").lower()
             haystack = title_low + " " + str(r.get("body") or r.get("snippet") or "").lower()
+            if query_years and not any(yr in haystack for yr in query_years):
+                continue
             matched = sum(1 for term in terms if term in haystack)
             title_hits = sum(1 for term in terms if term in title_low)
             if matched >= needed and (title_hits >= 1 or matched == len(terms)):

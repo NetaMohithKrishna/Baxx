@@ -62,9 +62,10 @@ def is_self_analysis_query(text: str) -> bool:
         return False
     patterns = (
         r"\b(?:self[- ]?analysis|analyze\s+yourself|analyse\s+yourself|describe\s+yourself|about\s+yourself)\b",
-        r"\b(?:who|what)\s+(?:made|built|created|owns|developed|maintains)\s+(?:you|baxx)\b",
-        r"\bhow\s+(?:were|was|are|is)\s+(?:you|baxx)\s+(?:made|built|created|designed|developed)\b",
-        r"\b(?:which|what)\s+(?:git(?:hub)?(?:\s+repo(?:sitory)?)?|repo(?:sitory)?|source\s+code|license)\s+(?:do\s+you|does\s+baxx|is\s+baxx)\b",
+        r"^\s*what\s+is\s+baxx\b",
+        r"\b(?:who|what)\s+(?:made|built|created|owns|developed|maintains)\s+(?:you|baxx|it)\b",
+        r"\bhow\s+(?:were|was|are|is)\s+(?:you|baxx|it)\s+(?:made|built|created|designed|developed)\b",
+        r"\b(?:which|what)\s+(?:git(?:hub)?(?:\s+repo(?:sitory)?)?|repo(?:sitory)?|source\s+code|license)\s+(?:do\s+you|does\s+(?:baxx|it)|is\s+(?:baxx|it))\b",
         r"\byour\s+(?:git(?:hub)?|repo(?:sitory)?|creator|author|developer|origin|history|background|license)\b",
         r"\byour\s+(?:current\s+|latest\s+)?(?:capabilities|features|tools|limitations|weaknesses|strengths|enhancements|upgrades|architecture|status)\b",
         r"\b(?:missing|lacking)\s+in\s+any\b",

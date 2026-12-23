@@ -139,18 +139,6 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
             )
             print(f"[agent] {mobile_notice}")
 
-    from core.agents.agent_executor import AgentExecutor
-    from core.agents.decomposer import TaskDecomposer
-
-    gate = getattr(baxx, "tool_gate", None)
-    if gate is not None:
-        allowed, reason = gate.check("coding_agent", detail=user_input[:80])
-        if not allowed and getattr(gate, "mode", "enforce") == "enforce":
-            msg = f"Execution blocked: coding_agent ({reason})"
-            _record_coding_trace_output(baxx, msg)
-            print(f"Baxx: {msg}")
-            return
-
     from core.config import BASE_DIR
 
     env_ws = (os.environ.get("BAXX_AGENT_WORKSPACE") or "").strip()
@@ -174,100 +162,29 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
     else:
         workspace = os.getcwd()
 
-    ws_resolved = Path(workspace).expanduser().resolve()
-    home_resolved = Path.home().resolve()
-    if ws_resolved in (Path("/"), home_resolved) or str(ws_resolved).startswith(("/etc", "/root", "/usr", "/bin")):
-        msg = f"Execution blocked: unsafe coding workspace {ws_resolved}"
-        _record_coding_trace_output(baxx, msg)
-        print(f"Baxx: {msg}")
-        return
-
     print(f"\n[agent] workspace: {workspace}")
 
-    try:
-        if callable(getattr(baxx.runtime, "is_using_worker_model", None)) and baxx.runtime.is_using_worker_model():
-            baxx.runtime.restore_primary_model()
-        if not baxx.runtime.is_healthy():
-            print("[agent] starting 7B llama-server for task segmentation...")
-            baxx.runtime.start()
-    except Exception as exc:
-        print(f"[agent] warning: llama-server not startable: {exc}")
+    from core.adapters import get_coding_adapter
+    from core.contracts import CodingRequest
 
-    print("[agent] decomposing on 7B (with past coding lessons)...")
-    try:
-        todo = TaskDecomposer(
-            report_manager=getattr(baxx, "report_manager", None),
-        ).decompose(user_input)
-    except Exception as exc:
-        msg = f"[agent] decomposer failed: {exc}"
-        _record_coding_trace_output(baxx, msg)
-        print(msg)
-        return
-
-    print(f"[agent] plan: {len(todo.items)} item(s)")
-    try:
-        from core.trace_store import emit_trace_step
-        emit_trace_step(
-            "coding",
-            "core/agents/decomposer.py:TaskDecomposer.decompose",
-            f"Decomposed coding plan into {len(todo.items)} task(s)",
-            why="Split coding goal into ordered subtasks before execution",
-            details={"items": [{"id": it.id, "kind": it.kind.value, "files": list(getattr(it, "files", []) or [])} for it in todo.items]},
-        )
-    except Exception:
-        pass
-    for item in todo.items:
-        deps_str = f" deps={item.depends_on}" if getattr(item, "depends_on", None) else ""
-        files_str = f" files={item.files}" if getattr(item, "files", None) else ""
-        print(f"  [{item.id}] ({item.kind.value}{deps_str}{files_str}) {item.description}")
-
-    interactive = (
-        sys.stdin.isatty()
-        and not getattr(baxx, "_in_web_ui", False)
-        and getattr(baxx, "_ui_server", None) is None
-    )
-    print(f"[agent] executing (interactive={interactive})...")
-    use_low_res_worker = os.environ.get("BAXX_LOW_RESOURCE", "").strip().lower() in ("1", "true", "yes")
-    try:
-        ex = AgentExecutor(
+    adapter = get_coding_adapter(baxx)
+    res = adapter.execute(
+        CodingRequest(
+            task=user_input,
             workspace=workspace,
-            interactive=interactive,
-            max_aider_retries=2,
-            max_total_seconds=420,
-            max_workers=3 if use_low_res_worker else 1,
-            runtime=baxx.runtime,
-            use_worker_instruct=use_low_res_worker,
-            baxx=baxx,
-            report_manager=getattr(baxx, "report_manager", None),
+            backend=os.environ.get("BAXX_CODING_BACKEND", "direct").strip().lower() or "direct",
         )
-        result = ex.run(todo)
-    except Exception as exc:
-        msg = f"[agent] executor failed: {exc}"
-        _record_coding_trace_output(baxx, msg)
-        print(msg)
+    )
+    if res.blocked:
+        _record_coding_trace_output(baxx, res.output)
+        print(f"Baxx: {res.output}")
         return
-    finally:
-        if callable(getattr(baxx.runtime, "is_using_worker_model", None)) and baxx.runtime.is_using_worker_model():
-            try:
-                baxx.runtime.restore_primary_model()
-            except Exception:
-                pass
-
-    if getattr(result, "report_id", None):
-        print(f"[agent] failure report stashed: {result.report_id} (check `/report show {result.report_id}` or Debug Reports UI)")
-    try:
-        from core.trace_store import emit_trace_step
-        emit_trace_step(
-            "coding",
-            "core/agents/agent_executor.py:AgentExecutor.run",
-            f"Coding execution finished (success={result.success}, elapsed={result.elapsed_seconds:.1f}s)",
-            why="Completed coding worker steps & test verification",
-            details={"success": bool(result.success), "summary": result.summary, "report_id": getattr(result, "report_id", None)},
-        )
-    except Exception:
-        pass
+    if not res.ok and res.output.startswith("[agent]"):
+        _record_coding_trace_output(baxx, res.output)
+        print(res.output)
+        return
     print()
     prefix = f"{mobile_notice}\n\n" if mobile_notice else ""
-    final_out = f"{prefix}{result.format_human()}"
+    final_out = f"{prefix}{res.output}"
     _record_coding_trace_output(baxx, final_out)
     print(f"Baxx:\n{final_out}")

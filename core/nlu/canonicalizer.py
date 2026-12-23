@@ -55,32 +55,30 @@ class Canonicalizer:
                 normalized
             )
 
-        route, data = self.router.route(
-            raw,
-            previous_user=previous_user,
-            previous_intent=previous_intent,
-        )
-
-        intent = (
-            data.get("intent")
-            if isinstance(data, dict)
+        rr = (
+            self.router.route_structured(
+                raw,
+                previous_user=previous_user,
+                previous_intent=previous_intent,
+            )
+            if hasattr(self.router, "route_structured")
             else None
         )
-
-        confidence = (
-            float(data.get("confidence", 1.0))
-            if isinstance(data, dict)
-            else 1.0
-        )
-
-        source = (
-            data.get("source")
-            if isinstance(data, dict)
-            else None
-        )
-
-        if not source:
-            source = "hard"
+        if rr is not None:
+            route = rr.route
+            intent = rr.intent
+            confidence = rr.confidence
+            source = rr.source or "hard"
+            data = rr.model_dump()
+        else:
+            route, data = self.router.route(
+                raw,
+                previous_user=previous_user,
+                previous_intent=previous_intent,
+            )
+            intent = data.get("intent") if isinstance(data, dict) else None
+            confidence = float(data.get("confidence", 1.0)) if isinstance(data, dict) else 1.0
+            source = (data.get("source") if isinstance(data, dict) else None) or "hard"
 
         # Respect Router's _is_math() decision: symbolic equations/variables keep route="llm"
         calc_expr = ""

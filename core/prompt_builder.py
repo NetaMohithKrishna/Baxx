@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime as _dt
+import logging
 from pathlib import Path
 import re
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from core.facts import (
     build_live_capabilities_summary,
@@ -145,7 +148,36 @@ def build_llm_prompt(
     if memory_context:
         parts.append("Relevant memory:\n" + memory_context)
 
-    # ChatGPT-style automatic retrieval strictly from documents attached to the active chat.
+    # ChatGPT-style prompt-scoped document retrieval:
+    # - When docs are attached to THIS prompt (`_turn_attached_docs`), always ground strictly on those docs.
+    # - When no docs are attached to THIS prompt, only pull earlier chat RAG docs when the prompt explicitly
+    #   references a doc/file OR achieves a high-confidence semantic match (never pollute unrelated turns).
+    rag_ctx = ""
+    rag_doc_names: list[str] = []
+    rag_excerpt_count = 0
+    turn_attached_docs = [
+        str(x).strip()
+        for x in (getattr(baxx, "_turn_attached_docs", None) or [])
+        if str(x).strip()
+    ]
+    is_explicit_doc_ref = bool(
+        re.search(
+            r"\b(?:doc(?:ument)?|pdf|file|ppt(?:x)?|slides?|xlsx|spreadsheet|sheet|image|photo|screenshot|pic|diagram|chart|attachment|attached|uploaded)\b",
+            user_input or "",
+            re.IGNORECASE,
+        )
+    )
+    is_doc_overview_q = bool(
+        re.search(
+            r"\b(?:analy[sz]e|summari[sz]e|summary|overview|explain|review|read|inspect|describe|check|what(?:'s|\s+is|\s+are)|tell\s+me\s+(?:about|what))\b",
+            user_input or "",
+            re.IGNORECASE,
+        )
+        and (
+            is_explicit_doc_ref
+            or bool(turn_attached_docs and re.search(r"\b(?:this|it)\b", user_input or "", re.IGNORECASE))
+        )
+    )
     acct_paths = getattr(baxx, "account_paths", None)
     cur_trace = getattr(baxx, "_current_trace", None)
     rag_chat_id = str(cur_trace.get("chat_id") or "") if isinstance(cur_trace, dict) else ""
@@ -158,18 +190,83 @@ def build_llm_prompt(
             if rag_db_path.is_file():
                 rag = LocalRAG(db_path=rag_db_path)
                 if rag.status(chat_id=rag_chat_id).get("documents", 0) > 0:
-                    hits = rag.query(user_input or "", top_k=3, chat_id=rag_chat_id)
+                    target_titles = turn_attached_docs if turn_attached_docs else None
+                    hits: list[dict[str, Any]] = []
+                    mode_label = "hybrid_query"
+                    per_chunk_cap = 550
+                    total_cap = 2200
+
+                    if turn_attached_docs:
+                        if is_doc_overview_q:
+                            hits = rag.get_ordered_chunks(chat_id=rag_chat_id, limit_per_doc=4, titles=target_titles)
+                            mode_label = "turn_attached_overview"
+                            per_chunk_cap = 850
+                            total_cap = 2600
+                        else:
+                            hits = rag.query(user_input or "", top_k=4, chat_id=rag_chat_id, titles=target_titles)
+                            if not hits:
+                                hits = rag.get_ordered_chunks(chat_id=rag_chat_id, limit_per_doc=2, titles=target_titles)
+                            mode_label = "turn_attached_query"
+                    elif is_doc_overview_q:
+                        hits = rag.get_ordered_chunks(chat_id=rag_chat_id, limit_per_doc=4)
+                        mode_label = "overview_ordered"
+                        per_chunk_cap = 850
+                        total_cap = 2600
+                    elif is_explicit_doc_ref:
+                        hits = rag.query(user_input or "", top_k=4, chat_id=rag_chat_id)
+                        mode_label = "explicit_doc_query"
+                    else:
+                        cand_hits = rag.query(user_input or "", top_k=3, chat_id=rag_chat_id)
+                        hits = [h for h in cand_hits if float(h.get("score") or 0.0) >= 0.52]
+                        mode_label = "high_conf_query"
+
                     if hits:
-                        rag_lines = [
-                            f"- [{h['title']}]: {' '.join(str(h['content']).split())[:360]}"
-                            for h in hits
-                        ]
-                        parts.append(
-                            "Attached documents in this chat (ground answers in these excerpts when relevant):\n"
-                            + "\n".join(rag_lines)[:1200]
+                        rag_lines: list[str] = []
+                        used_chars = 0
+                        seen_names: set[str] = set()
+                        for h in hits:
+                            tname = str(h.get("title") or "document")
+                            if tname not in seen_names:
+                                seen_names.add(tname)
+                                rag_doc_names.append(tname)
+                            part_idx = f" part {int(h['chunk_index']) + 1}" if "chunk_index" in h else ""
+                            snippet = " ".join(str(h.get("content") or "").split())[:per_chunk_cap]
+                            line = f"[{tname}{part_idx}]\n{snippet}"
+                            if used_chars + len(line) > total_cap and rag_lines:
+                                break
+                            rag_lines.append(line)
+                            used_chars += len(line) + 2
+                            rag_excerpt_count += 1
+                        rag_ctx = (
+                            "[ATTACHED DOCUMENT CONTENT — ALREADY PROVIDED BELOW]\n"
+                            "The user HAS attached the document(s) below for this prompt. "
+                            "Do NOT ask the user to paste, upload, or share the document, and do NOT call it an example. "
+                            "Answer/analyze directly from these exact contents (and mention if only the excerpted portion is shown).\n\n"
+                            + "\n\n".join(rag_lines)
                         )
-        except Exception:
-            pass
+                        if is_doc_overview_q or turn_attached_docs:
+                            needs_history = False
+                        if callable(getattr(baxx, "_trace_step", None)):
+                            baxx._trace_step(
+                                "rag",
+                                "tools/rag.py:LocalRAG",
+                                f"Attached chat RAG: {', '.join(rag_doc_names)} ({rag_excerpt_count} excerpt(s), {len(rag_ctx)} chars)",
+                                why=(
+                                    "Prompt-attached document(s) loaded for this turn"
+                                    if turn_attached_docs
+                                    else ("Overview/document query pulled ordered chunks from start" if is_doc_overview_q else "Hybrid FTS5+MiniLM retrieval matched active chat documents")
+                                ),
+                                details={
+                                    "chat_id": rag_chat_id,
+                                    "docs": rag_doc_names,
+                                    "mode": mode_label,
+                                    "excerpts": rag_excerpt_count,
+                                    "chars": len(rag_ctx),
+                                    "turn_attached": bool(turn_attached_docs),
+                                },
+                            )
+        except Exception as exc:
+            logger.debug("Prompt RAG context skipped: %s", exc)
 
     adp = getattr(baxx, "adaptive", None)
     if adp is not None:
@@ -180,8 +277,8 @@ def build_llm_prompt(
             )
             if adp_ctx:
                 parts.append(adp_ctx)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Adaptive context skipped: %s", exc)
 
     has_self_manifest = False
     if is_self_analysis_query(user_input) or is_capabilities_query(user_input):
@@ -220,7 +317,7 @@ def build_llm_prompt(
             "extracted text above. Do NOT fabricate server JSON echoes, UPCs, prices, or stock counts not present above.]"
         )
 
-    if not url_ctx and (
+    if not url_ctx and not rag_ctx and (
         re.search(r"\battached\s+(?:[\w-]+\s+)?file\b", user_input or "", re.I)
         or re.search(r"(?:^|\s)\.?/(?:[\w.-]+/)+[\w.-]+|\bnonexistent_\w+", user_input or "", re.I)
     ):
@@ -243,8 +340,8 @@ def build_llm_prompt(
                 f"- Installed .gguf models on disk: {', '.join(names) if names else 'none'}\n"
                 + (f"- Hardware-recommended model tier: {rec}" if rec else "")
             )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Setup status summary skipped: %s", exc)
 
     if needs_history:
         messages = baxx.conversation.get_messages()
@@ -307,8 +404,11 @@ def build_llm_prompt(
         dm_ctx = compute_date_math(user_input)
         if dm_ctx:
             parts.append("Verified Date Calculations:\n" + dm_ctx)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Date math context skipped: %s", exc)
+
+    if rag_ctx:
+        parts.append(rag_ctx)
 
     safe_user_line = re.sub(
         r"(?im)^(\s*)(user|assistant|system)\s*:",
@@ -324,6 +424,8 @@ def build_llm_prompt(
         baxx._current_trace["context_breakdown"] = {
             "system_chars": len(system),
             "memory_chars": len(memory_context or ""),
+            "rag_chars": len(rag_ctx or ""),
+            "rag_docs": rag_doc_names,
             "url_chars": len(url_ctx or ""),
             "git_chars": len(git_ctx or ""),
             "history_included": bool(needs_history),

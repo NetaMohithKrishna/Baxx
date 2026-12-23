@@ -1006,6 +1006,7 @@ def make_handler(app: BaxxUIApp):
             msg: str,
             approved_once: set[str],
             emit: Any = None,
+            attached_docs: list[str] | None = None,
         ) -> dict[str, Any]:
             pending_approval: dict[str, Any] | None = None
             streamed_parts: list[str] = []
@@ -1113,6 +1114,7 @@ def make_handler(app: BaxxUIApp):
                     app.baxx._in_web_ui = True
                     app.baxx._suppress_chat_store = True
                     app.baxx._approved_tools_once = set(approved_once)
+                    app.baxx._turn_attached_docs = [str(x).strip() for x in (attached_docs or []) if str(x).strip()]
                     try:
                         _ac_meta = app.chats.get_active_chat()
                         app.baxx._web_chat_meta = {
@@ -1139,6 +1141,7 @@ def make_handler(app: BaxxUIApp):
                     app.baxx._in_web_ui = prev_web_ui
                     app.baxx._suppress_chat_store = prev_suppress_chat
                     app.baxx._approved_tools_once = None
+                    app.baxx._turn_attached_docs = None
                     if pol is not None and prev_confirm is not None:
                         pol.confirm_interactive = prev_confirm
                     if rt is not None and prev_rt_start is not None:
@@ -1175,6 +1178,7 @@ def make_handler(app: BaxxUIApp):
                         raw_reply or "(done)",
                         meta_text=meta_text,
                         attachments=exported_attachments,
+                        user_attachments=[str(x).strip() for x in (attached_docs or []) if str(x).strip()] or None,
                     )
                 except Exception:
                     saved_chat = None
@@ -1524,6 +1528,11 @@ def make_handler(app: BaxxUIApp):
                         for t in (data.get("approved_tools") or [])
                         if str(t).strip()
                     }
+                    attached_docs = [
+                        str(d).strip()
+                        for d in (data.get("attached_docs") or [])
+                        if str(d).strip()
+                    ][:20]
                     if path == "/api/chat/stream":
                         self._start_sse()
                         try:
@@ -1531,13 +1540,14 @@ def make_handler(app: BaxxUIApp):
                                 msg,
                                 approved_once,
                                 emit=lambda ev, obj: self._send_sse(ev, obj),
+                                attached_docs=attached_docs,
                             )
                             self._send_sse("done", payload)
                         except Exception as exc:
                             self._send_sse("error", {"error": redact_secrets(f"{type(exc).__name__}: {exc}")})
                         return
 
-                    self._send_json(self._run_chat_turn(msg, approved_once))
+                    self._send_json(self._run_chat_turn(msg, approved_once, attached_docs=attached_docs))
                     return
 
                 if path == "/api/remote/disconnect":

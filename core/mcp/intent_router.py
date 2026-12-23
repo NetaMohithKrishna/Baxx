@@ -277,7 +277,7 @@ def match_builtin_mcp_intent(
             return actions if len(actions) > 1 else actions[0]
 
     m_art = re.match(
-        r"^(?:draw|make|create|generate|render|print)\s+(?:an?\s+)?ascii(?:\s+art)?\s+(?:banner|text|art|logo|title)\s+(?:for|of|saying)\s+[\"']?([A-Za-z0-9 _.-]{1,40})[\"']?$",
+        r"^(?:draw|make|create|generate|render|print)\s+(?:an?\s+)?ascii(?:\s+art)?\s+(?:banner|text|art|logo|title)\s+(?:for|of|saying)\s+(?:(?:the\s+)?(?:word|text|string|phrase)\s+)?[\"']?([A-Za-z0-9 _.-]{1,40})[\"']?$",
         q,
         flags=re.IGNORECASE,
     )
@@ -465,23 +465,28 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
         return False, "", ""
 
     def _parse_and_validate(text_out: str) -> tuple[str, str, dict[str, Any], str]:
+        from core.contracts import MCPToolCallContract
+
         call_obj = extract_json_object(text_out)
         if not isinstance(call_obj, dict):
             return "", "", {}, "Response did not contain a valid JSON object."
-        s_name = str(call_obj.get("server") or "").strip()
-        t_name = str(call_obj.get("tool") or "").strip()
-        r_args = call_obj.get("arguments")
-        if r_args is None:
-            r_args = {}
-        if not s_name or not t_name or not isinstance(r_args, dict):
+        try:
+            contract = MCPToolCallContract.model_validate(
+                {
+                    "server": call_obj.get("server"),
+                    "tool": call_obj.get("tool"),
+                    "arguments": call_obj.get("arguments") if call_obj.get("arguments") is not None else {},
+                }
+            )
+        except Exception:
             return "", "", {}, "JSON must contain 'server', 'tool', and object 'arguments'."
-        spec = mgr.resolve_tool(f"{s_name}:{t_name}")
+        spec = mgr.resolve_tool(f"{contract.server}:{contract.tool}")
         if spec is None:
-            return "", "", {}, f"Unknown MCP tool '{s_name}:{t_name}'."
-        v_ok, clean_args, v_err = validate_tool_arguments(getattr(spec, "input_schema", None), r_args)
+            return "", "", {}, f"Unknown MCP tool '{contract.server}:{contract.tool}'."
+        v_ok, clean_args, v_err = validate_tool_arguments(getattr(spec, "input_schema", None), contract.arguments)
         if not v_ok:
             return "", "", {}, v_err
-        return s_name, t_name, clean_args, ""
+        return contract.server, contract.tool, clean_args, ""
 
     server_name, tool_name, arguments, val_err = _parse_and_validate(raw)
     if val_err:

@@ -429,6 +429,24 @@ class Router:
             )
         )
 
+    def route_structured(
+        self,
+        text: str,
+        previous_user: str = "",
+        previous_intent: str | None = None,
+    ):
+        """Return a Pydantic-validated RouterResult for `text`."""
+        from core.contracts import RouterResult
+
+        route, data = self.route(
+            text,
+            previous_user=previous_user,
+            previous_intent=previous_intent,
+        )
+        payload = dict(data) if isinstance(data, dict) else {}
+        payload["route"] = route
+        return RouterResult.model_validate(payload)
+
 
 if __name__ == "__main__":
 

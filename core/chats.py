@@ -238,6 +238,7 @@ class ChatStore:
         meta_text: str = "",
         chat_id: str | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        user_attachments: list[str] | None = None,
     ) -> dict[str, Any]:
         target_id = chat_id or self.get_active_chat()["id"]
         if target_id not in self._meta:
@@ -249,7 +250,10 @@ class ChatStore:
         clean_baxx = redact_secrets(str(assistant_text or ""))
 
         if clean_user:
-            msgs.append({"who": "user", "text": clean_user, "metaText": "", "ts": now})
+            user_entry: dict[str, Any] = {"who": "user", "text": clean_user, "metaText": "", "ts": now}
+            if user_attachments:
+                user_entry["attached_docs"] = [str(x).strip() for x in user_attachments if str(x).strip()][:20]
+            msgs.append(user_entry)
         if clean_baxx:
             baxx_entry: dict[str, Any] = {
                 "who": "baxx",

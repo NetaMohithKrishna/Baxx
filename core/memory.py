@@ -1,9 +1,13 @@
 import json
+import logging
 import re
 from collections import deque
 from pathlib import Path
 
 from core.config import MEMORY_FILE
+
+logger = logging.getLogger(__name__)
+MEMORY_SCHEMA_VERSION = 1
 
 
 class Memory:
@@ -50,12 +54,20 @@ class Memory:
 
             if isinstance(data, list):
                 return data
+            if isinstance(data, dict) and isinstance(data.get("entries"), list):
+                return list(data["entries"])
 
-        except (
-            OSError,
-            json.JSONDecodeError,
-        ):
-            pass
+        except json.JSONDecodeError as exc:
+            # Preserve corrupted memory file instead of silently overwriting it on next save
+            bak_path = path.with_suffix(path.suffix + ".corrupt.bak")
+            try:
+                if not bak_path.exists():
+                    path.replace(bak_path)
+                    logger.warning("Preserved corrupt memory file to %s (%s)", bak_path, exc)
+            except OSError:
+                logger.warning("Failed reading corrupt memory file %s: %s", path, exc)
+        except OSError as exc:
+            logger.debug("Memory read skipped (%s): %s", path, exc)
 
         return []
 

@@ -148,7 +148,12 @@ class ToolGate:
             if self.mode == "dry-run":
                 self.audit.log("tool_check", tool, "dry-run-ask", "policy:ask", detail)
                 return True, f"{a_reason}|{p_reason}|policy:ask(dry-run)"
-            confirmed = self.policy.confirm_interactive(tool, capability=capability, detail=detail)
+            confirm_fn = getattr(self.policy, "confirm_interactive", None)
+            confirmed = (
+                confirm_fn(tool, capability=capability, detail=detail)
+                if callable(confirm_fn)
+                else bool(confirm_fn)
+            )
             if not confirmed:
                 self.audit.log("tool_check", tool, "deny", "policy:confirmation-denied", detail)
                 return False, "policy:confirmation-denied"

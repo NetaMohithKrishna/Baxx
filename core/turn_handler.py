@@ -188,11 +188,21 @@ def _wants_memory_list_after_write(text: str) -> bool:
     )
 
 
+_UNTRUSTED_MEMORY_PAYLOAD_RE = re.compile(
+    r"(?:;\s*(?:drop|delete|truncate|alter)\s+table\b|\bunion\s+(?:all\s+)?select\b|<script\b|__import__\s*\(|\{\{.*?\}\})",
+    re.IGNORECASE,
+)
+
+
 def remember_entry(baxx: Any, text: str) -> str:
     """Store or update an explicit memory entry and print the CLI response."""
     payload = baxx._extract_memory_payload(text)
     if not payload:
         result = "Nothing to remember."
+        print(f"Baxx: {result}")
+        return result
+    if _UNTRUSTED_MEMORY_PAYLOAD_RE.search(payload) or _UNTRUSTED_MEMORY_PAYLOAD_RE.search(text or ""):
+        result = "Refused to store untrusted or injection-like payload in persistent memory."
         print(f"Baxx: {result}")
         return result
 
@@ -433,47 +443,49 @@ def _resolve_route_and_prechecks(
     previous_intent: str | None,
     request: Any,
     is_report_cmd: bool,
-) -> tuple[bool, str, dict[str, Any], str | None]:
+):
+    from core.contracts import TurnDecision
+
     tb = getattr(baxx, "trace_bus", None)
 
+    safety_block = baxx._check_safety_guard(user_input)
+    if safety_block:
+        request.route = "safety_guard"
+        baxx._trace_step(
+            "safety",
+            "baxx.py:Baxx._check_safety_guard",
+            "Blocked prompt at safety guard",
+            why="Prompt matched prompt-injection / tool-override / secret-exfiltration policy",
+        )
+        print(f"Baxx: {safety_block}")
+        baxx._record_turn(user_input, safety_block)
+        return TurnDecision(handled_early=True, route="safety_guard")
+
+    mcp_handled, mcp_out, mcp_route = baxx._try_explicit_mcp(user_input)
+    if mcp_handled:
+        request.route = mcp_route
+        baxx._trace_step(
+            "mcp",
+            "baxx.py:Baxx._try_explicit_mcp",
+            f"Direct MCP tool call ({mcp_route})",
+            why="Explicit 'use/call/run mcp' syntax matched",
+        )
+        print(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
+        baxx._record_turn(user_input, mcp_out)
+        return TurnDecision(handled_early=True, route=mcp_route)
+
+    if baxx._looks_like_coding_task(user_input):
+        request.route = "coding_agent"
+        baxx._trace_step(
+            "coding",
+            "baxx.py:Baxx._looks_like_coding_task -> _handle_coding_task",
+            "Handed off to autonomous multi-worker coding agent",
+            why="Prompt requested file creation/editing/bugfixing/testing in workspace",
+        )
+        baxx._handle_coding_task(user_input)
+        return TurnDecision(handled_early=True, route="coding_agent")
+
     try:
-        safety_block = baxx._check_safety_guard(user_input)
-        if safety_block:
-            request.route = "safety_guard"
-            baxx._trace_step(
-                "safety",
-                "baxx.py:Baxx._check_safety_guard",
-                "Blocked prompt at safety guard",
-                why="Prompt matched prompt-injection / tool-override / secret-exfiltration policy",
-            )
-            print(f"Baxx: {safety_block}")
-            baxx._record_turn(user_input, safety_block)
-            return True, "safety_guard", {}, None
-
-        mcp_handled, mcp_out, mcp_route = baxx._try_explicit_mcp(user_input)
-        if mcp_handled:
-            request.route = mcp_route
-            baxx._trace_step(
-                "mcp",
-                "baxx.py:Baxx._try_explicit_mcp",
-                f"Direct MCP tool call ({mcp_route})",
-                why="Explicit 'use/call/run mcp' syntax matched",
-            )
-            print(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
-            baxx._record_turn(user_input, mcp_out)
-            return True, mcp_route, {}, None
-
-        if baxx._looks_like_coding_task(user_input):
-            request.route = "coding_agent"
-            baxx._trace_step(
-                "coding",
-                "baxx.py:Baxx._looks_like_coding_task -> _handle_coding_task",
-                "Handed off to autonomous multi-worker coding agent",
-                why="Prompt requested file creation/editing/bugfixing/testing in workspace",
-            )
-            baxx._handle_coding_task(user_input)
-            return True, "coding_agent", {}, None
-
         bir = baxx.canonicalizer.parse(
             user_input,
             previous_user=previous_user,
@@ -541,29 +553,84 @@ def _resolve_route_and_prechecks(
                     },
                 },
             )
-    return False, route, data, intent
+    decision = TurnDecision(
+        handled_early=False,
+        route=route,
+        intent=intent,
+        source=str(data.get("source") or "hard") if isinstance(data, dict) else "hard",
+        confidence=data.get("confidence", 1.0) if isinstance(data, dict) else 1.0,
+        expression=data.get("expression") if isinstance(data, dict) else None,
+        memory_text=data.get("memory_text") if isinstance(data, dict) else None,
+        memory_query=data.get("memory_query") if isinstance(data, dict) else None,
+        direct_text=data.get("text") if isinstance(data, dict) else None,
+        raw_data=dict(data) if isinstance(data, dict) else {},
+    )
+    return decision
+
+
+_LEAKED_RAG_HEADER_RE = re.compile(
+    r"\n*\s*\[ATTACHED DOCUMENT CONTENT[^\]]*\](?:\s*\n+\s*The user HAS attached[^\n]*(?:\n|$))?",
+    re.IGNORECASE,
+)
+
+
+def _strip_leaked_prompt_directives(text: str) -> str:
+    """Remove accidental echoes of internal RAG/context directive headers from LLM replies."""
+    raw = str(text or "")
+    if "ATTACHED DOCUMENT CONTENT" not in raw.upper():
+        return raw
+    cleaned = _LEAKED_RAG_HEADER_RE.sub("", raw).strip()
+    return cleaned or raw
+
+
+def _try_open_browser_route(baxx: Any, user_input: str, request: Any) -> tuple[bool, str]:
+    """Open Baxx's isolated AI browser profile directly when user asks to open/launch the browser."""
+    from core.browser_agent import is_open_browser_request
+
+    if not is_open_browser_request(user_input):
+        return False, ""
+    bm = getattr(baxx, "browser_manager", None)
+    if bm is None or not callable(getattr(bm, "open_url_in_ai_profile", None)):
+        return False, ""
+    request.route = "browser_open"
+    target_u = "https://duckduckgo.com/"
+    try:
+        res = bm.open_url_in_ai_profile(target_u)
+    except Exception as exc:
+        return True, f"Could not open Baxx AI browser profile: {exc}"
+    if callable(getattr(baxx, "_trace_step", None)):
+        baxx._trace_step(
+            "browser",
+            "core/browser.py:BrowserProfileManager.open_url_in_ai_profile",
+            f"Opened Baxx AI browser at {target_u}" if res.get("ok") else f"Failed to open Baxx AI browser: {res.get('error')}",
+            why="User explicitly requested opening the browser",
+            details={"url": target_u, "ok": bool(res.get("ok")), "already_open": bool(res.get("already_open"))},
+        )
+    if res.get("ok"):
+        if res.get("note"):
+            return True, str(res["note"])
+        return True, f"Opened Baxx AI browser window at {target_u}."
+    return True, f"Could not open Baxx AI browser: {res.get('error') or 'unknown error'}"
 
 
 def _try_comet_lite_route(baxx: Any, user_input: str, request: Any) -> tuple[bool, str]:
-    """Run Tier-1 Comet-Lite interactive browser loop if prompt has URL + interactive intent.
+    """Run Tier-1 Comet-Lite interactive browser loop for explicit URL goals OR NL '... through/in/via browser' requests.
     Returns (handled, output_text)."""
-    url_matches = re.findall(r"https?://[^\s<>'\"\)\]\},]+", user_input or "", flags=re.IGNORECASE)
-    if not url_matches:
-        return False, ""
-    from core.browser_agent import is_interactive_browser_goal, run_comet_lite_browse
+    from core.browser_agent import extract_comet_lite_target, run_comet_lite_browse
 
-    if not is_interactive_browser_goal(user_input):
+    target = extract_comet_lite_target(user_input)
+    if target is None:
         return False, ""
+    target_u, goal_text = target
     bm = getattr(baxx, "browser_manager", None)
     if bm is None or not callable(getattr(bm, "run_interactive_session", None)):
         return False, ""
 
-    target_u = url_matches[0].rstrip(".,;:!?")
     request.route = "browser_agent"
     ares = run_comet_lite_browse(
         baxx,
         target_u,
-        user_input,
+        goal_text,
         max_steps=5,
         approved_tools=list(getattr(baxx, "_approved_tools_once", None) or []),
     )
@@ -832,43 +899,39 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
         ):
             research_query = f"{research_query} in {baxx.persona.state.location}"
 
-        if baxx._is_deep_research_request(user_input):
-            request.route = "deep_research"
-            dm = baxx._get_deep_research_manager()
-            dm._synthesis_user_prompt = user_input
-            try:
-                deep_result = dm.research(research_query)
-            finally:
-                dm._synthesis_user_prompt = None
-            result = deep_result.answer.answer
-            ev_urls = [
-                str(getattr(ev, "url", "") or "")
-                for ev in (getattr(deep_result, "evidence", None) or ())
-                if getattr(ev, "url", None)
-            ]
-            if isinstance(getattr(baxx, "_current_trace", None), dict) and ev_urls:
-                baxx._current_trace["fetched_urls"].extend(ev_urls[:8])
-        else:
-            request.route = "research"
-            rm = baxx._get_research_manager()
-            rm._synthesis_user_prompt = user_input
-            try:
-                research_result = rm.research(research_query)
-            finally:
-                rm._synthesis_user_prompt = None
-            result = research_result.answer
-            src_urls = [
-                str(getattr(s, "url", "") or "")
-                for s in (getattr(research_result, "sources", None) or ())
-                if getattr(s, "url", None)
-            ]
-            if isinstance(getattr(baxx, "_current_trace", None), dict) and src_urls:
-                baxx._current_trace["fetched_urls"].extend(src_urls[:8])
+        from core.adapters import get_search_adapter
+        from core.contracts import SearchRequest
+
+        depth = "deep" if baxx._is_deep_research_request(user_input) else "normal"
+        s_adapter = get_search_adapter(baxx)
+        s_res = s_adapter.execute(
+            SearchRequest(
+                query=research_query,
+                user_prompt=user_input,
+                depth=depth,
+            )
+        )
+        request.route = s_res.route or ("deep_research" if depth == "deep" else "research")
+        if not s_res.ok:
+            if s_res.captcha_url:
+                raise CaptchaChallengeError(s_res.captcha_url, s_res.captcha_title)
+            raise RuntimeError(s_res.error or "Search adapter failed")
+        result = s_res.answer
+        if isinstance(getattr(baxx, "_current_trace", None), dict) and s_res.sources:
+            baxx._current_trace["fetched_urls"].extend(s_res.sources[:8])
 
         if re.search(r"\btool\s+audit\b", user_input or "", re.IGNORECASE) and "tool audit" not in (result or "").lower():
             audit_block = _build_trace_tool_audit_block(baxx)
             if audit_block:
                 result = f"{result.rstrip()}\n\n{audit_block}"
+        if re.search(r"\b(?:weather|temperature|forecast|open[- ]?meteo)\b", user_input or "", re.IGNORECASE):
+            try:
+                from tools.date_time import format_timezone_clocks
+                tz_clocks = format_timezone_clocks(user_input or "")
+                if len(tz_clocks) > 1 and "Verified Local Clocks:" not in (result or ""):
+                    result = f"{result.rstrip()}\n\nVerified Local Clocks: {'; '.join(tz_clocks)}"
+            except Exception:
+                pass
     except CaptchaChallengeError as exc:
         request.route = "captcha_challenge"
         result = baxx._handle_captcha_challenge(exc)
@@ -882,9 +945,9 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
 
 
 def _clean_plain_math_latex(text: str) -> str:
-    """Convert LaTeX wrappers (\\frac, \\[, \\(, \\times, \\div) into readable plain math outside code fences."""
+    """Convert LaTeX wrappers (\\frac, \\text, ^{...}, \\[, \\(, \\times, \\div) into readable plain math outside code fences."""
     raw = str(text or "")
-    if "\\" not in raw:
+    if "\\" not in raw and "^{" not in raw:
         return raw
     segments = re.split(r"(```[\s\S]*?```)", raw)
     cleaned_parts: list[str] = []
@@ -899,6 +962,8 @@ def _clean_plain_math_latex(text: str) -> str:
             if nxt == s:
                 break
             s = nxt
+        s = re.sub(r"\\text\{([^{}]+)\}", r"\1", s)
+        s = re.sub(r"\^\{([^{}]+)\}", r"^\1", s)
         s = s.replace(r"\times", "×").replace(r"\div", "÷").replace(r"\cdot", "·").replace(r"\approx", "≈").replace(r"\pm", "±")
         s = re.sub(r"\\(?:left|right)([()\[\]|])", r"\1", s)
         s = re.sub(r"\\\[|\\\]|\\\(|\\\)", "", s)
@@ -937,6 +1002,11 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
     from core.browser import CaptchaChallengeError
 
     try:
+        handled_open, open_out = _try_open_browser_route(baxx, user_input, request)
+        if handled_open:
+            print(f"Baxx: {open_out}")
+            baxx._record_turn(user_input, open_out)
+            return
         handled_agent, agent_out = _try_comet_lite_route(baxx, user_input, request)
         if handled_agent:
             print(f"Baxx: {agent_out}")
@@ -958,6 +1028,8 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
     if auto_ok:
         request.route = auto_route
         result = auto_res
+
+    result = _strip_leaked_prompt_directives(result)
 
     if (
         request.route in ("calculation", "math")
@@ -1007,7 +1079,7 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
     tb = getattr(baxx, "trace_bus", None)
     telemetry.finish_request()
     if not is_report_cmd and isinstance(getattr(baxx, "_current_trace", None), dict):
-        baxx._current_trace["route"] = baxx._current_trace.get("route") or request.route
+        baxx._current_trace["route"] = request.route or baxx._current_trace.get("route") or "llm"
         tel_summary = dict(request.summary() or {})
         rt = getattr(baxx, "runtime", None)
         if rt is not None:
@@ -1114,11 +1186,14 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         previous_user = baxx.conversation.last_user_message()
         previous_intent = baxx.last_intent
 
-        handled_early, route, data, intent = _resolve_route_and_prechecks(
+        decision = _resolve_route_and_prechecks(
             baxx, user_input, previous_user, previous_intent, request, is_report_cmd
         )
-        if handled_early:
+        if decision.handled_early:
             return
+        route = decision.route
+        intent = decision.intent
+        data = decision.to_dispatch_data()
 
         if re.fullmatch(_GREET_PAT, user_input, re.IGNORECASE):
             request.route = "greeting"
@@ -1150,21 +1225,40 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                 baxx._record_turn(user_input, comp_result)
                 return
 
-        dispatched, cap_result = baxx.dispatcher.dispatch(
-            intent=intent,
-            route=route,
-            data=data,
-            user_input=user_input,
-            previous_user=previous_user,
-            previous_intent=previous_intent,
-        )
+        if hasattr(baxx.dispatcher, "dispatch_structured"):
+            dres = baxx.dispatcher.dispatch_structured(
+                intent=intent,
+                route=route,
+                data=data,
+                user_input=user_input,
+                previous_user=previous_user,
+                previous_intent=previous_intent,
+            )
+            dispatched, cap_result = dres.dispatched, dres.output
+            dispatch_details = {
+                "route": route,
+                "intent": intent,
+                "capability": dres.capability,
+                "tool": dres.tool_name,
+                "blocked": dres.blocked,
+            }
+        else:
+            dispatched, cap_result = baxx.dispatcher.dispatch(
+                intent=intent,
+                route=route,
+                data=data,
+                user_input=user_input,
+                previous_user=previous_user,
+                previous_intent=previous_intent,
+            )
+            dispatch_details = {"route": route, "intent": intent}
         if dispatched and cap_result is not None:
             baxx._trace_step(
                 "dispatcher",
                 "core/dispatcher.py:CapabilityDispatcher.dispatch",
                 f"Dispatched built-in capability for route={route!r}",
                 why="CapabilityRegistry + ToolGate allowed deterministic execution without LLM",
-                details={"route": route, "intent": intent},
+                details=dispatch_details,
             )
             if baxx._has_open_compound_clause(user_input):
                 extra = baxx._ask_llm(

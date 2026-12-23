@@ -177,8 +177,8 @@ class CapabilityDispatcher:
                             resource_name=tool,
                             priority=100,
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Capability register skipped for %s.%s: %s", tool, cap, exc)
 
                 # Ensure tool is activated in ActivationManager
                 if hasattr(self.tool_gate, "activation") and self.tool_gate.activation:
@@ -200,7 +200,7 @@ class CapabilityDispatcher:
             return INTENT_CAPABILITY_MAP[intent]
         return None
 
-    def dispatch(
+    def dispatch_structured(
         self,
         intent: str | None,
         route: str | None,
@@ -208,21 +208,18 @@ class CapabilityDispatcher:
         user_input: str,
         previous_user: str = "",
         previous_intent: str | None = None,
-    ) -> tuple[bool, str | None]:
-        """Resolve, gate, and execute a tool capability dynamically.
+    ):
+        """Resolve, gate, and execute a tool capability, returning a typed DispatchResult."""
+        from core.contracts import DispatchResult
 
-        Returns (dispatched, result):
-          - (True, result_string) if a capability successfully handled the request.
-          - (False, None) if the request should fall through to other handlers (e.g. LLM).
-        """
         capability = self.resolve_capability(intent, route)
         if not capability:
-            return False, None
+            return DispatchResult(dispatched=False, reason="no_capability")
 
         providers = self.capability_registry.providers(capability)
         if not providers:
             logger.debug("No integrated provider for capability %s", capability)
-            return False, None
+            return DispatchResult(dispatched=False, capability=capability, reason="no_provider")
 
         binding = providers[0]
         tool_name = binding.tool_name
@@ -242,7 +239,14 @@ class CapabilityDispatcher:
                 workflow="interactive",
                 success=False,
             )
-            return True, f"Execution blocked: {tool_name} ({reason})"
+            return DispatchResult(
+                dispatched=True,
+                output=f"Execution blocked: {tool_name} ({reason})",
+                capability=capability,
+                tool_name=tool_name,
+                blocked=True,
+                reason=str(reason),
+            )
 
         # Execute capability
         try:
@@ -266,16 +270,26 @@ class CapabilityDispatcher:
                     from core.trace_store import emit_trace_step
                     emit_trace_step(
                         "dispatcher",
-                        f"core/dispatcher.py:CapabilityDispatcher._execute_capability",
+                        "core/dispatcher.py:CapabilityDispatcher._execute_capability",
                         f"Executed {tool_name}.{capability} ({len(str(result))} chars)",
                         why="Capability passed ToolGate & executed deterministically",
                         details={"tool": tool_name, "capability": capability, "preview": str(result)[:160]},
                     )
-                except Exception:
-                    pass
-                return True, result
-            else:
-                return False, None
+                except Exception as exc:
+                    logger.debug("Trace step emit skipped for %s.%s: %s", tool_name, capability, exc)
+                return DispatchResult(
+                    dispatched=True,
+                    output=result,
+                    capability=capability,
+                    tool_name=tool_name,
+                    reason="ok",
+                )
+            return DispatchResult(
+                dispatched=False,
+                capability=capability,
+                tool_name=tool_name,
+                reason="unhandled_by_capability",
+            )
         except Exception:
             self.integration_manager.record_usage(
                 name=tool_name,
@@ -284,6 +298,26 @@ class CapabilityDispatcher:
                 success=False,
             )
             raise
+
+    def dispatch(
+        self,
+        intent: str | None,
+        route: str | None,
+        data: dict,
+        user_input: str,
+        previous_user: str = "",
+        previous_intent: str | None = None,
+    ) -> tuple[bool, str | None]:
+        """Backwards-compatible tuple wrapper around `dispatch_structured()`."""
+        res = self.dispatch_structured(
+            intent=intent,
+            route=route,
+            data=data,
+            user_input=user_input,
+            previous_user=previous_user,
+            previous_intent=previous_intent,
+        )
+        return res.dispatched, res.output
 
     @staticmethod
     def is_compound(user_input: str) -> bool:
@@ -314,14 +348,18 @@ class CapabilityDispatcher:
         return has_cue_1 and has_cue_2
 
     def _route_part(self, part: str) -> tuple[str | None, str, dict]:
-        """Route a compound sub-clause through Canonicalizer when attached."""
+        """Route a compound sub-clause through Canonicalizer or typed RouterResult."""
         canon = getattr(self.baxx, "canonicalizer", None)
         if canon is not None:
             bir = canon.parse(part)
             data = dict(bir.entities) if isinstance(bir.entities, dict) else {}
             data["intent"] = bir.intent
             return bir.intent, bir.route, data
-        r, d = self.baxx.router.route(part)
+        r_obj = self.baxx.router
+        if hasattr(r_obj, "route_structured"):
+            rr = r_obj.route_structured(part)
+            return rr.intent, rr.route, rr.model_dump()
+        r, d = r_obj.route(part)
         intent = d.get("intent") if isinstance(d, dict) else r
         return intent, r, d if isinstance(d, dict) else {}
 

@@ -380,10 +380,15 @@ def _cmd_models() -> None:
 
     st = setup_status()
     worker = LLMRuntime.find_worker_instruct_model()
+    installed_names = [m["name"] for m in (st.get("models_installed") or [])]
+    primary_name = next(
+        (n for n in installed_names if "7b" in n.lower() or "model" in n.lower()),
+        next((n for n in installed_names if "mmproj" not in n.lower() and "1.5b" not in n.lower() and "-vl-" not in n.lower()), "(not found)"),
+    )
     print("\n===== BAXX MODELS & ENGINE =====")
     print(f"Ready         : {st['ready']}")
     print(f"Engine        : {st['engine_path'] or '(not found)'}")
-    print(f"Primary 7B    : model.gguf")
+    print(f"Primary 7B    : {primary_name}")
     print(f"Worker Instruct: {worker.name if worker else '(not found)'}")
     print("Installed     :")
     for m in st["models_installed"]:
