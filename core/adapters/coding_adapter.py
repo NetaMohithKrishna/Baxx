@@ -103,6 +103,8 @@ class DefaultCodingAdapter:
             files_str = f" files={item.files}" if getattr(item, "files", None) else ""
             print(f"  [{item.id}] ({item.kind.value}{deps_str}{files_str}) {item.description}")
 
+        from core.installer.guard import autonomous_turn_guard
+
         interactive = (
             sys.stdin.isatty()
             and not getattr(self.baxx, "_in_web_ui", False)
@@ -111,18 +113,19 @@ class DefaultCodingAdapter:
         print(f"[agent] executing (interactive={interactive})...")
         use_low_res_worker = os.environ.get("BAXX_LOW_RESOURCE", "").strip().lower() in ("1", "true", "yes")
         try:
-            ex = AgentExecutor(
-                workspace=request.workspace,
-                interactive=interactive,
-                max_aider_retries=2,
-                max_total_seconds=420,
-                max_workers=3 if use_low_res_worker else 1,
-                runtime=rt,
-                use_worker_instruct=use_low_res_worker,
-                baxx=self.baxx,
-                report_manager=getattr(self.baxx, "report_manager", None),
-            )
-            result = ex.run(todo)
+            with autonomous_turn_guard():
+                ex = AgentExecutor(
+                    workspace=request.workspace,
+                    interactive=interactive,
+                    max_aider_retries=2,
+                    max_total_seconds=420,
+                    max_workers=3 if use_low_res_worker else 1,
+                    runtime=rt,
+                    use_worker_instruct=use_low_res_worker,
+                    baxx=self.baxx,
+                    report_manager=getattr(self.baxx, "report_manager", None),
+                )
+                result = ex.run(todo)
         except Exception as exc:
             return CodingResultContract(
                 ok=False,

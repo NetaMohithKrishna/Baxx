@@ -1,5 +1,6 @@
 import ast
 import operator
+import re
 
 
 _ALLOWED_OPERATORS = {
@@ -124,6 +125,50 @@ def format_result(value):
         return f"{value:.12g}"
 
     return str(value)
+
+
+_EXPR_CANDIDATE_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])(?:\(*\s*\d+(?:\.\d+)?\s*\)*)(?:\s*(?:[+\-*/^%])\s*(?:\(*\s*\d+(?:\.\d+)?\s*\)*))+"
+)
+
+
+def precompute_prompt_expressions(text: str, *, max_items: int = 4) -> list[str]:
+    """Deterministically evaluate arithmetic sub-expressions in a prompt using IEEE-754 float64.
+
+    Prevents small local models from guessing wrong float32 or multi-step math in prose.
+    """
+    raw = str(text or "")
+    if not raw or not re.search(r"[+\-*/^%]", raw):
+        return []
+    # Skip simple ISO dates like 2026-12-19
+    cleaned = re.sub(r"\b\d{4}-\d{1,2}-\d{1,2}\b", " ", raw)
+    seen: set[str] = set()
+    out: list[str] = []
+    for m in _EXPR_CANDIDATE_RE.finditer(cleaned):
+        expr = re.sub(r"\s+", " ", m.group(0)).strip(" ,.;:!?")
+        if not expr or expr in seen:
+            continue
+        # Skip single-hyphen ranges without spaces if they look like words/dates (e.g. "1-3") only when tiny
+        if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{2,4}", expr):
+            continue
+        seen.add(expr)
+        norm_expr = expr.replace("^", "**")
+        try:
+            val = calculate(norm_expr)
+            if isinstance(val, float) and not val.is_integer():
+                exact_str = repr(val)
+                rounded_str = f"{val:.12g}"
+                if exact_str != rounded_str:
+                    out.append(f"{expr} = {exact_str} (exact IEEE-754 float64; rounded: {rounded_str})")
+                else:
+                    out.append(f"{expr} = {rounded_str}")
+            else:
+                out.append(f"{expr} = {format_result(val)}")
+        except CalculatorError as exc:
+            out.append(f"{expr} -> Error: {exc}")
+        if len(out) >= max_items:
+            break
+    return out
 
 
 def test_calculator():

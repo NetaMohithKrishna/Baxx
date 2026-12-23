@@ -1511,8 +1511,14 @@ class BrowserProfileManager:
                 loc, target_desc = self._resolve_target_locator(page, step)
                 val = str(step.get("value") or "")
                 if loc is not None:
-                    loc.fill(val)
-                    executed.append({"action": "fill", "target": target_desc})
+                    try:
+                        loc.fill(val)
+                        executed.append({"action": "fill", "target": target_desc})
+                    except Exception as exc:
+                        if "not an <input>" in str(exc) or "not editable" in str(exc).lower():
+                            executed.append({"action": "fill_skipped", "target": target_desc, "reason": "non_editable_element"})
+                        else:
+                            raise
             elif act == "select":
                 loc, target_desc = self._resolve_target_locator(page, step)
                 val = str(step.get("value") or "")

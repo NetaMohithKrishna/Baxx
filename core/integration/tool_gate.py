@@ -190,3 +190,56 @@ class ToolGate:
         wrapper._baxx_gate_wrapped = True
         self._wrapped_count += 1
         return wrapper
+
+
+def authorize_tool_access(
+    gate: Optional[ToolGate],
+    tool: str,
+    *,
+    capability: Optional[str] = None,
+    detail: str = "",
+    side_effect_level: Optional[str] = None,
+    human_confirmed: bool = False,
+    ui_direct_action: bool = False,
+) -> tuple[bool, str]:
+    """Single canonical fail-closed choke point for all ToolGate authorization checks.
+
+    Centralizes activation, integration permission, policy evaluation, safe `confirm_interactive`
+    handling (callable or bool), UI direct-action semantics, and human-only `install` locking.
+    """
+    if side_effect_level == "install" and not human_confirmed:
+        if gate is not None and getattr(gate, "audit", None) is not None:
+            gate.audit.log("tool_check", tool, "deny", "install:human-confirmation-required", detail)
+        return False, "install:human-confirmation-required"
+
+    if gate is None:
+        return True, "no-gate"
+
+    mode = str(getattr(gate, "mode", "enforce") or "enforce").lower()
+    if mode == "off":
+        return True, "off"
+
+    if ui_direct_action:
+        if mode != "enforce":
+            return True, f"mode:{mode}"
+        a_ok, a_reason = gate.check_activation(tool)
+        if not a_ok:
+            gate.audit.log("tool_check", tool, "deny", a_reason, detail)
+            return False, a_reason
+        p_ok, p_reason = gate.check_permission(tool)
+        if not p_ok:
+            gate.audit.log("tool_check", tool, "deny", p_reason, detail)
+            return False, p_reason
+        pol = gate.policy.resolve(tool, capability=capability) if getattr(gate, "policy", None) is not None else "allow"
+        if pol == "deny":
+            gate.audit.log("tool_check", tool, "deny", "policy:deny", detail)
+            return False, "policy:deny"
+        if pol == "ask":
+            gate.audit.log("tool_check", tool, "allow", "ui:direct_action", detail)
+            return True, "ui:direct_action"
+        return True, "policy:allow"
+
+    allowed, reason = gate.check(tool, capability=capability, detail=detail)
+    if not allowed and mode == "enforce":
+        return False, str(reason)
+    return True, str(reason)

@@ -926,8 +926,13 @@ class RepoInstaller:
         integration_manager: Any,
         mcp_manager: Any = None,
         permission_policy: Any = None,
+        *,
+        human_confirmed: bool = True,
     ) -> dict[str, Any]:
         """Install verified staged repo into installed_tools/, keeping it LOCKED until permission is granted."""
+        from .guard import assert_human_install_allowed
+
+        assert_human_install_allowed("repo_verify_install", human_confirmed=human_confirmed)
         clean_id = re.sub(r"[^A-Za-z0-9_-]", "", staging_id or "")
         stage_path = (self.staging_dir / clean_id).resolve()
         if not stage_path.is_dir():

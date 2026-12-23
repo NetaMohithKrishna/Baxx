@@ -193,15 +193,15 @@ def build_llm_prompt(
                     target_titles = turn_attached_docs if turn_attached_docs else None
                     hits: list[dict[str, Any]] = []
                     mode_label = "hybrid_query"
-                    per_chunk_cap = 550
-                    total_cap = 2200
+                    per_chunk_cap = 500
+                    total_cap = 1800
 
                     if turn_attached_docs:
                         if is_doc_overview_q:
                             hits = rag.get_ordered_chunks(chat_id=rag_chat_id, limit_per_doc=4, titles=target_titles)
                             mode_label = "turn_attached_overview"
-                            per_chunk_cap = 850
-                            total_cap = 2600
+                            per_chunk_cap = 750
+                            total_cap = 2200
                         else:
                             hits = rag.query(user_input or "", top_k=4, chat_id=rag_chat_id, titles=target_titles)
                             if not hits:
@@ -210,8 +210,8 @@ def build_llm_prompt(
                     elif is_doc_overview_q:
                         hits = rag.get_ordered_chunks(chat_id=rag_chat_id, limit_per_doc=4)
                         mode_label = "overview_ordered"
-                        per_chunk_cap = 850
-                        total_cap = 2600
+                        per_chunk_cap = 750
+                        total_cap = 2200
                     elif is_explicit_doc_ref:
                         hits = rag.query(user_input or "", top_k=4, chat_id=rag_chat_id)
                         mode_label = "explicit_doc_query"
@@ -238,10 +238,8 @@ def build_llm_prompt(
                             used_chars += len(line) + 2
                             rag_excerpt_count += 1
                         rag_ctx = (
-                            "[ATTACHED DOCUMENT CONTENT — ALREADY PROVIDED BELOW]\n"
-                            "The user HAS attached the document(s) below for this prompt. "
-                            "Do NOT ask the user to paste, upload, or share the document, and do NOT call it an example. "
-                            "Answer/analyze directly from these exact contents (and mention if only the excerpted portion is shown).\n\n"
+                            "[ATTACHED DOCUMENT CONTENT]\n"
+                            "Answer directly from these excerpts (do not echo this header or ask the user to paste the file):\n\n"
                             + "\n\n".join(rag_lines)
                         )
                         if is_doc_overview_q or turn_attached_docs:
@@ -398,14 +396,29 @@ def build_llm_prompt(
             "[Clarification Rule: This prompt is brief or ambiguous. If the intended target is not unmistakably clear from the immediately preceding message, ask 1 crisp clarifying question in this reply instead of guessing.]"
         )
 
-    # Inject deterministic date-math context when compound reasoning prompts fall back to LLM
+    # Inject deterministic date-math, timezone offset, and calculator context when prompts fall back to LLM
     try:
-        from tools.date_time import compute_date_math
+        from tools.date_time import compute_date_math, format_timezone_clocks, format_timezone_offset_diff
         dm_ctx = compute_date_math(user_input)
         if dm_ctx:
             parts.append("Verified Date Calculations:\n" + dm_ctx)
+        tz_clocks = format_timezone_clocks(user_input)
+        if len(tz_clocks) > 1:
+            tz_diff = format_timezone_offset_diff(user_input)
+            parts.append("Verified Timezone Clocks:\n" + "; ".join(tz_clocks) + (f"\n{tz_diff}" if tz_diff else ""))
     except Exception as exc:
         logger.debug("Date math context skipped: %s", exc)
+
+    try:
+        from tools.calculator import precompute_prompt_expressions
+        calc_lines = precompute_prompt_expressions(user_input)
+        if calc_lines:
+            parts.append(
+                "Verified Calculator Results (use these exact IEEE-754 float64 values/errors verbatim):\n"
+                + "\n".join(f"- {ln}" for ln in calc_lines)
+            )
+    except Exception as exc:
+        logger.debug("Calculator precompute skipped: %s", exc)
 
     if rag_ctx:
         parts.append(rag_ctx)

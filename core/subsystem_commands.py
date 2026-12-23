@@ -91,8 +91,10 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         "/rag": "rag",
     }
     tool_name = tool_mappings.get(cmd)
-    if tool_name and hasattr(baxx, "tool_gate") and baxx.tool_gate:
-        allowed, reason = baxx.tool_gate.check(tool_name)
+    if tool_name and getattr(baxx, "tool_gate", None):
+        from core.integration.tool_gate import authorize_tool_access
+
+        allowed, reason = authorize_tool_access(baxx.tool_gate, tool_name)
         if not allowed:
             print(f"Baxx: Execution blocked: {tool_name} ({reason})")
             return True

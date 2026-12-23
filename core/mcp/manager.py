@@ -507,9 +507,11 @@ class MCPManager:
             )
 
         if tool_gate is not None:
+            from core.integration.tool_gate import authorize_tool_access
+
             detail = f"{tool_name}({', '.join(sorted((arguments or {}).keys()))})"
-            allowed, reason = tool_gate.check(baxx_tool, capability=capability, detail=detail)
-            if not allowed and getattr(tool_gate, "mode", "enforce") == "enforce":
+            allowed, reason = authorize_tool_access(tool_gate, baxx_tool, capability=capability, detail=detail)
+            if not allowed:
                 if integration_manager is not None:
                     try:
                         integration_manager.record_usage(

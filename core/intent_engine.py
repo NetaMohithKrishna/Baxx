@@ -447,6 +447,9 @@ def _hard_intent(
     if any(
         clean.startswith(phrase)
         for phrase in memory_recall_phrases
+    ) or re.match(
+        r"^(?:list|show|display|print)(?:\s+me)?\s+(?:all\s+|my\s+)?(?:(?:stored|saved|persistent|active)\s+)?memor(?:y|ies)\b",
+        clean,
     ):
         return IntentResult(
             "memory_recall",

@@ -225,12 +225,21 @@ class Baxx:
         self._activation_manager = self.activation_manager
         self._integration_manager = self.integration_manager
 
+        from core.tool_hub import ToolHub
+        self.tool_hub = ToolHub(
+            integration_manager=self.integration_manager,
+            capability_registry=self.capability_registry,
+            activation_manager=self.activation_manager,
+            tool_gate=self.tool_gate,
+        )
+
         self.dispatcher = CapabilityDispatcher(
             baxx=self,
             capability_registry=self.capability_registry,
             integration_manager=self.integration_manager,
             tool_gate=self.tool_gate,
             builtin_tools=GENERAL_TOOLS if acct.general_only else None,
+            tool_hub=self.tool_hub,
         )
 
         self.mcp_manager = MCPManager(config_path=paths.mcp_servers_file)

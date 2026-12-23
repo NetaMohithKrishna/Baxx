@@ -2756,6 +2756,225 @@ class TestAuditAndCuriosityFixes(unittest.TestCase):
         self.assertEqual(len(seen_code), 1)
         self.assertEqual(code_b._current_trace.get("output"), "Mocked code done")
 
+    def test_tool_hub_unified_spec_domain_filter_and_fail_closed_gate(self):
+        """ToolHub provides O(1) indexed ToolSpec registration, domain filtering, and fail-closed install locking."""
+        from types import SimpleNamespace
+        from core.tool_hub import ToolExecutionError, ToolHub, ToolSpec
+
+        usage_log: list[tuple[str, bool]] = []
+        fake_im = SimpleNamespace(
+            record_usage=lambda *, name, capability, workflow, success: usage_log.append((name, success)),
+        )
+        fake_gate = SimpleNamespace(
+            mode="enforce",
+            check=lambda name, capability=None, detail="": (name != "blocked_tool", "policy:deny" if name == "blocked_tool" else "ok"),
+        )
+        hub = ToolHub(integration_manager=fake_im, tool_gate=fake_gate)
+
+        hub.register_tool(
+            ToolSpec(name="calc", domain="math", capabilities=("calculation",), side_effect_level="read", priority=100),
+            sync_legacy=False,
+        )
+        hub.register_tool(
+            ToolSpec(name="repo_installer", domain="system", capabilities=("install_repo",), side_effect_level="install", source="repo"),
+            sync_legacy=False,
+        )
+        hub.register_tool(
+            ToolSpec(name="blocked_tool", domain="system", capabilities=("danger",), side_effect_level="exec"),
+            sync_legacy=False,
+        )
+        hub.register_tool(
+            ToolSpec(name="disabled_tool", domain="math", capabilities=("old_calc",), enabled=False),
+            sync_legacy=False,
+        )
+
+        # 1. O(1) lookup, domain filter, and enabled_only filtering
+        self.assertEqual([s.name for s in hub.list_for_domain("math")], ["calc"])
+        self.assertEqual([s.name for s in hub.providers("calculation")], ["calc"])
+        self.assertEqual(hub.select_for_prompt(domain="math", max_tools=1)[0].name, "calc")
+        self.assertEqual(hub.snapshot()["total"], 4)
+        self.assertEqual(hub.snapshot()["enabled"], 3)
+
+        # 2. Install tools are hard-locked against autonomous LLM calls
+        with self.assertRaises(ToolExecutionError) as ctx:
+            hub.execute("repo_installer", lambda: "installed")
+        self.assertIn("human-confirmation-required", str(ctx.exception))
+        self.assertEqual(hub.execute("repo_installer", lambda: "installed", human_confirmed=True), "installed")
+
+        # 3. Disabled and ToolGate-denied tools fail closed and record usage evidence
+        with self.assertRaises(ToolExecutionError):
+            hub.execute("disabled_tool", lambda: 1)
+        with self.assertRaises(ToolExecutionError):
+            hub.execute("blocked_tool", lambda: 1)
+        self.assertEqual(hub.execute("calc", lambda x, y: x + y, 3, 4, capability="calculation"), 7)
+        self.assertIn(("repo_installer", False), usage_log)
+        self.assertIn(("repo_installer", True), usage_log)
+        self.assertIn(("blocked_tool", False), usage_log)
+        self.assertIn(("calc", True), usage_log)
+
+    def test_deterministic_calc_float64_tz_offset_and_rag_directive_strip(self):
+        """Pre-computed IEEE-754 float64 math, exact UTC offset diffs, and compact RAG echo stripping prevent 7B hallucinations."""
+        from datetime import datetime, timezone
+        from core.prompt_builder import build_llm_prompt
+        from core.turn_handler import _strip_leaked_prompt_directives
+        from tools.calculator import precompute_prompt_expressions
+        from tools.date_time import format_timezone_offset_diff
+        from types import SimpleNamespace
+
+        # 1. Exact IEEE-754 float64 + division-by-zero pre-computation (L1.4_calc_errors)
+        calc_hits = precompute_prompt_expressions(
+            "Evaluate (300 * 2) / (15 - 15) and 0.1 + 0.2. Show division-by-zero and exact IEEE-754 float."
+        )
+        joined_calc = "\n".join(calc_hits)
+        self.assertIn("Division by zero", joined_calc)
+        self.assertIn("0.30000000000000004", joined_calc)
+
+        # 2. Exact JST vs IST offset (3h 30m, NOT 5h 30m) (L5.1_multi_tz_weather)
+        fixed_now = datetime(2026, 12, 19, 17, 30, 0, tzinfo=timezone.utc)
+        tz_diff = format_timezone_offset_diff(
+            "Get current temperature in Tokyo (JST) and Chennai (IST).",
+            now=fixed_now,
+        )
+        self.assertIn("3h 30m", tz_diff)
+        self.assertNotIn("5h 30m", tz_diff)
+
+        # 3. build_llm_prompt injects Verified Calculator Results & Timezone Offset
+        fake_b = SimpleNamespace(
+            conversation=SimpleNamespace(get_messages=lambda: []),
+            memory=SimpleNamespace(build_context=lambda *a, **k: ""),
+            persona=None,
+            account_paths=None,
+            _current_trace={},
+            _gather_self_git_history=lambda q: "",
+            _gather_url_context=lambda q: ("", []),
+            _trace_step=lambda *a, **k: None,
+            adaptive=None,
+        )
+        built = build_llm_prompt(
+            fake_b,
+            "Evaluate 0.1 + 0.2 and give time in Tokyo (JST) and Chennai (IST).",
+        )
+        self.assertIn("Verified Calculator Results", built)
+        self.assertIn("0.30000000000000004", built)
+        self.assertIn("3h 30m", built)
+
+        # 4. Leaked compact RAG header/instruction stripped cleanly
+        leaked = "Summary text.\n\n[ATTACHED DOCUMENT CONTENT]\nAnswer directly from these excerpts (do not echo this header):"
+        self.assertEqual(_strip_leaked_prompt_directives(leaked), "Summary text.")
+
+    def test_repo_installer_hard_locked_against_autonomous_turns(self):
+        """RepoInstaller.verify_and_install and install_mcp_pack hard-fail inside autonomous LLM/search/coding turns."""
+        from core.installer.catalog import install_mcp_pack
+        from core.installer.guard import (
+            assert_human_install_allowed,
+            autonomous_turn_guard,
+            in_autonomous_turn,
+        )
+        from core.installer.repo_installer import RepoInstaller
+
+        self.assertFalse(in_autonomous_turn())
+        assert_human_install_allowed("unit_test", human_confirmed=True)
+
+        with self.assertRaises(PermissionError):
+            assert_human_install_allowed("unit_test", human_confirmed=False)
+
+        with autonomous_turn_guard():
+            self.assertTrue(in_autonomous_turn())
+            with self.assertRaises(PermissionError) as ctx1:
+                assert_human_install_allowed("unit_test", human_confirmed=True)
+            self.assertIn("human-only initiation", str(ctx1.exception))
+
+            with tempfile.TemporaryDirectory() as tmp:
+                ri = RepoInstaller(staging_dir=Path(tmp) / "stage", install_dir=Path(tmp) / "inst")
+                with self.assertRaises(PermissionError):
+                    ri.verify_and_install("fake_id", {}, None, human_confirmed=True)
+            with self.assertRaises(PermissionError):
+                install_mcp_pack("ascii_art", mcp_manager=object(), human_confirmed=True)
+
+        self.assertFalse(in_autonomous_turn())
+
+    def test_authorize_tool_access_single_choke_point(self):
+        """authorize_tool_access centralizes ToolGate enforce, install lock, UI direct action, and bool confirm_interactive."""
+        from types import SimpleNamespace
+        from core.integration.tool_gate import ToolGate, authorize_tool_access
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            gate = ToolGate(
+                permissions_path=ws / "perm.json",
+                audit_path=ws / "audit.jsonl",
+                mode="enforce",
+            )
+            gate.check_activation = lambda *a, **k: (True, "ok")
+            gate.check_permission = lambda *a, **k: (True, "ok")
+
+            # 1. Install lock fails closed without human confirmation
+            ok, reason = authorize_tool_access(gate, "repo_x", side_effect_level="install", human_confirmed=False)
+            self.assertFalse(ok)
+            self.assertEqual(reason, "install:human-confirmation-required")
+
+            # 2. Non-callable confirm_interactive=False fails closed cleanly without TypeError
+            gate.policy.resolve = lambda *a, **k: "ask"
+            gate.policy.confirm_interactive = False
+            ok, reason = authorize_tool_access(gate, "coding_agent", detail="test")
+            self.assertFalse(ok)
+            self.assertEqual(reason, "policy:confirmation-denied")
+
+            # 3. UI direct action allows 'ask' without CLI prompt, still blocks 'deny'
+            ok_ui, r_ui = authorize_tool_access(gate, "rag", capability="rag_index", ui_direct_action=True)
+            self.assertTrue(ok_ui)
+            self.assertEqual(r_ui, "ui:direct_action")
+            gate.policy.resolve = lambda *a, **k: "deny"
+            ok_d, r_d = authorize_tool_access(gate, "rag", capability="rag_index", ui_direct_action=True)
+            self.assertFalse(ok_d)
+            self.assertEqual(r_d, "policy:deny")
+
+            # 4. mode='off' short-circuits cleanly
+            off_gate = SimpleNamespace(mode="off")
+            self.assertEqual(authorize_tool_access(off_gate, "any_tool"), (True, "off"))
+
+    def test_benchmark_20_offline_and_loop_guard(self):
+        """20-task benchmark harness runs cleanly offline and LoopGuard enforces max_steps/duplicates/timeout."""
+        from core.training.benchmark_20 import LoopGuard, run_benchmark_20
+
+        rep = run_benchmark_20(live_llm=False)
+        self.assertEqual(rep["total_count"], 20)
+        self.assertEqual(rep["passed_count"], 20, msg=f"Offline failures: {[r for r in rep['results'] if not r['passed']]}")
+
+        lg = LoopGuard(max_steps=2, timeout_s=5.0)
+        self.assertEqual(lg.check("a"), (True, "ok"))
+        self.assertEqual(lg.check("a"), (False, "duplicate_call_detected"))
+        self.assertEqual(lg.check("b"), (True, "ok"))
+        self.assertEqual(lg.check("c"), (False, "max_steps_exceeded"))
+
+    def test_memory_recall_ddg_serp_click_and_self_tool_query(self):
+        """Natural list-memory queries hit memory_recall, DDG SERP clicks first result directly, and 'is X used in you' hits self-manifest."""
+        from core.browser_agent import plan_browser_step_local
+        from core.facts import is_self_analysis_query
+        from core.nlu.canonicalizer import Canonicalizer
+
+        canon = Canonicalizer()
+        for q in ("List all stored memories", "Show all memories", "Show me my saved memories"):
+            bir = canon.parse(q)
+            self.assertEqual(bir.route, "memory_recall", msg=q)
+            self.assertEqual(bir.intent, "memory_recall", msg=q)
+
+        self.assertTrue(is_self_analysis_query("is searxng is used in you?"))
+        self.assertTrue(is_self_analysis_query("is playwright installed in baxx"))
+
+        snap = {
+            "url": "https://html.duckduckgo.com/html/?q=rust+async",
+            "title": "rust async at DuckDuckGo",
+            "refs": [
+                {"ref": "e1", "tag": "input", "label": "Search"},
+                {"ref": "e2", "tag": "a", "href": "https://duckduckgo.com/about", "label": "About"},
+                {"ref": "e3", "tag": "a", "href": "https://tokio.rs/", "label": "Tokio"},
+            ],
+        }
+        plan = plan_browser_step_local(None, "search rust async in browser", 1, snap, [])
+        self.assertFalse(plan["done"])
+        self.assertEqual(plan["actions"], [{"action": "click", "ref": "e3"}])
+
     def test_resource_priority_profiles_cli_and_ui_api(self):
         """User-selectable low/mid/high priority persists, scales runtime/browser/RAG settings, and exposes /priority + UI API."""
         from http.server import ThreadingHTTPServer

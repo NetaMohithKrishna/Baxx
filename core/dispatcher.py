@@ -132,28 +132,50 @@ class CapabilityDispatcher:
         integration_manager: IntegrationManager,
         tool_gate: ToolGate,
         builtin_tools: tuple[str, ...] | None = None,
+        tool_hub: Any = None,
     ) -> None:
         self.baxx = baxx
         self.capability_registry = capability_registry
         self.integration_manager = integration_manager
         self.tool_gate = tool_gate
         self._builtin_tools = builtin_tools
+        self.tool_hub = tool_hub
         self._bootstrap_builtins()
 
     def _bootstrap_builtins(self) -> None:
-        """Idempotently bootstrap built-in tool capabilities in the registry."""
-        tools_caps = {
-            "calculator": ["calculation"],
-            "date_time": ["date_time"],
-            "facts": ["factual_question"],
-            "memory": ["memory_recall", "memory_write", "memory_delete"],
-            "obsidian": ["obsidian_read", "obsidian_write", "obsidian_list"],
-            "rag": ["rag_query", "rag_index"],
-            "coding_agent": ["coding_agent"],
+        """Idempotently bootstrap built-in tool capabilities through ToolHub when available."""
+        from core.tool_hub import ToolSpec
+
+        builtin_meta: dict[str, tuple[str, str, list[str]]] = {
+            "calculator": ("math", "read", ["calculation"]),
+            "date_time": ("time", "read", ["date_time"]),
+            "facts": ("knowledge", "read", ["factual_question"]),
+            "memory": ("memory", "write", ["memory_recall", "memory_write", "memory_delete"]),
+            "obsidian": ("notes", "write", ["obsidian_read", "obsidian_write", "obsidian_list"]),
+            "rag": ("knowledge", "write", ["rag_query", "rag_index"]),
+            "coding_agent": ("coding", "exec", ["coding_agent"]),
         }
         if self._builtin_tools is not None:
             allowed_set = set(self._builtin_tools)
-            tools_caps = {t: caps for t, caps in tools_caps.items() if t in allowed_set}
+            builtin_meta = {t: m for t, m in builtin_meta.items() if t in allowed_set}
+
+        if self.tool_hub is not None:
+            for tool, (domain, effect, caps) in builtin_meta.items():
+                self.tool_hub.register_tool(
+                    ToolSpec(
+                        name=tool,
+                        domain=domain,
+                        side_effect_level=effect,  # type: ignore[arg-type]
+                        source="builtin",
+                        capabilities=tuple(caps),
+                        description=f"Built-in {tool} tool",
+                        priority=100,
+                    ),
+                    sync_legacy=True,
+                )
+            return
+
+        tools_caps = {t: caps for t, (_, _, caps) in builtin_meta.items()}
         for tool, caps in tools_caps.items():
             try:
                 # Ensure tool is in INTEGRATED state in IntegrationRegistry
@@ -224,7 +246,60 @@ class CapabilityDispatcher:
         binding = providers[0]
         tool_name = binding.tool_name
 
-        # Enforce ToolGate check (validates activation, integration state & permissions)
+        # Preferred path: single fail-closed ToolHub choke point (access check + usage tracking).
+        if getattr(self, "tool_hub", None) is not None:
+            from core.tool_hub import ToolExecutionError
+
+            try:
+                result = self.tool_hub.execute(
+                    tool_name,
+                    lambda: self._execute_capability(
+                        capability=capability,
+                        tool_name=tool_name,
+                        data=data,
+                        user_input=user_input,
+                        previous_user=previous_user,
+                        previous_intent=previous_intent,
+                    ),
+                    capability=capability,
+                    workflow="interactive",
+                )
+            except ToolExecutionError as exc:
+                return DispatchResult(
+                    dispatched=True,
+                    output=str(exc),
+                    capability=capability,
+                    tool_name=tool_name,
+                    blocked=True,
+                    reason=str(exc),
+                )
+            if result is not None:
+                try:
+                    from core.trace_store import emit_trace_step
+                    emit_trace_step(
+                        "dispatcher",
+                        "core/dispatcher.py:CapabilityDispatcher._execute_capability",
+                        f"Executed {tool_name}.{capability} ({len(str(result))} chars)",
+                        why="Capability passed ToolHub fail-closed gate & executed deterministically",
+                        details={"tool": tool_name, "capability": capability, "preview": str(result)[:160]},
+                    )
+                except Exception as exc:
+                    logger.debug("Trace step emit skipped for %s.%s: %s", tool_name, capability, exc)
+                return DispatchResult(
+                    dispatched=True,
+                    output=result,
+                    capability=capability,
+                    tool_name=tool_name,
+                    reason="ok",
+                )
+            return DispatchResult(
+                dispatched=False,
+                capability=capability,
+                tool_name=tool_name,
+                reason="unhandled_by_capability",
+            )
+
+        # Fallback path when CapabilityDispatcher is constructed standalone without ToolHub.
         allowed, reason = self.tool_gate.check(tool_name, capability=capability)
         if not allowed:
             logger.warning(

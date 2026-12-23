@@ -77,6 +77,27 @@ def format_timezone_clocks(text: str, *, now: datetime | None = None) -> list[st
     return out
 
 
+def format_timezone_offset_diff(text: str, *, now: datetime | None = None) -> str:
+    """Return exact deterministic UTC offset difference between the first two requested timezones."""
+    zones = extract_requested_timezones(text)
+    if len(zones) < 2:
+        return ""
+    base_utc = (now if (now and now.tzinfo is not None) else datetime.now().astimezone()).astimezone(ZoneInfo("UTC"))
+    z1, z2 = zones[0], zones[1]
+    off1 = base_utc.astimezone(ZoneInfo(z1)).utcoffset()
+    off2 = base_utc.astimezone(ZoneInfo(z2)).utcoffset()
+    if off1 is None or off2 is None:
+        return ""
+    diff_min = int((off1 - off2).total_seconds() // 60)
+    abs_min = abs(diff_min)
+    hrs, mins = divmod(abs_min, 60)
+    span = f"{hrs}h {mins}m" if mins else f"{hrs}h"
+    if diff_min == 0:
+        return f"Exact Offset: {z1} and {z2} are at the same UTC offset."
+    rel = "ahead of" if diff_min > 0 else "behind"
+    return f"Exact Offset: {z1} is {span} {rel} {z2}."
+
+
 def get_time():
     return datetime.now().strftime("%I:%M:%S %p")
 

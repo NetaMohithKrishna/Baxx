@@ -771,7 +771,9 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
             reg_rec = app.im.registry.get("research") if app.im else None
             explicit_pol = app.pol.tools.get("research") if app.pol else None
             if reg_rec is not None:
-                allowed, reason = app.gate.check("research", detail=query[:80])
+                from core.integration.tool_gate import authorize_tool_access
+
+                allowed, reason = authorize_tool_access(app.gate, "research", detail=query[:80])
                 if not allowed:
                     handler._send_json(
                         {"error": f"Research blocked by permissions: {reason}"},

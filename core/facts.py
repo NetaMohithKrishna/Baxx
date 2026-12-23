@@ -71,6 +71,7 @@ def is_self_analysis_query(text: str) -> bool:
         r"\b(?:missing|lacking)\s+in\s+any\b",
         r"\bwhat\s+(?:can|could)\s+(?:you|baxx)\s+(?:improve|upgrade|add|not\s+do|do\s+right\s+now)\b",
         r"\bwhat\s+(?:features|tools|capabilities|integrations)\s+(?:do\s+you\s+have|are\s+(?:active|installed|enabled|built))\b",
+        r"\b(?:is|are|does)\s+[a-z0-9_.-]+(?:\s+(?:is|are))?\s+(?:used|enabled|installed|included|built|supported)\s+(?:in|into|by)\s+(?:you|baxx)\b",
         r"\bare\s+you\s+(?:updated|up\s+to\s+date)\b",
     )
     return any(_re.search(pat, lower) for pat in patterns)

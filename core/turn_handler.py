@@ -382,35 +382,35 @@ def _handle_builtin_slash_command(baxx: Any, user_input: str, request: Any) -> b
             handled_legacy = True
         elif low == "/memory" or low.startswith("/memory "):
             request.route = "command"
-            if hasattr(baxx, "tool_gate") and baxx.tool_gate:
-                allowed, reason = baxx.tool_gate.check("memory")
-                if not allowed:
-                    print(f"Baxx: Execution blocked: memory ({reason})")
-                    if isinstance(getattr(baxx, "_current_trace", None), dict):
-                        baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
-                    return True
+            from core.integration.tool_gate import authorize_tool_access
+            allowed, reason = authorize_tool_access(getattr(baxx, "tool_gate", None), "memory")
+            if not allowed:
+                print(f"Baxx: Execution blocked: memory ({reason})")
+                if isinstance(getattr(baxx, "_current_trace", None), dict):
+                    baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
+                return True
             baxx._show_memory()
             handled_legacy = True
         elif low.startswith("/remember "):
             request.route = "command"
-            if hasattr(baxx, "tool_gate") and baxx.tool_gate:
-                allowed, reason = baxx.tool_gate.check("memory")
-                if not allowed:
-                    print(f"Baxx: Execution blocked: memory ({reason})")
-                    if isinstance(getattr(baxx, "_current_trace", None), dict):
-                        baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
-                    return True
+            from core.integration.tool_gate import authorize_tool_access
+            allowed, reason = authorize_tool_access(getattr(baxx, "tool_gate", None), "memory")
+            if not allowed:
+                print(f"Baxx: Execution blocked: memory ({reason})")
+                if isinstance(getattr(baxx, "_current_trace", None), dict):
+                    baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
+                return True
             baxx._remember(user_input[len("/remember "):])
             handled_legacy = True
         elif low.startswith("/forget "):
             request.route = "command"
-            if hasattr(baxx, "tool_gate") and baxx.tool_gate:
-                allowed, reason = baxx.tool_gate.check("memory")
-                if not allowed:
-                    print(f"Baxx: Execution blocked: memory ({reason})")
-                    if isinstance(getattr(baxx, "_current_trace", None), dict):
-                        baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
-                    return True
+            from core.integration.tool_gate import authorize_tool_access
+            allowed, reason = authorize_tool_access(getattr(baxx, "tool_gate", None), "memory")
+            if not allowed:
+                print(f"Baxx: Execution blocked: memory ({reason})")
+                if isinstance(getattr(baxx, "_current_trace", None), dict):
+                    baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
+                return True
             baxx._forget(user_input[len("/forget "):])
             handled_legacy = True
         elif low in ("/clear-short", "/clear"):
@@ -569,7 +569,7 @@ def _resolve_route_and_prechecks(
 
 
 _LEAKED_RAG_HEADER_RE = re.compile(
-    r"\n*\s*\[ATTACHED DOCUMENT CONTENT[^\]]*\](?:\s*\n+\s*The user HAS attached[^\n]*(?:\n|$))?",
+    r"\n*\s*\[ATTACHED DOCUMENT CONTENT[^\]]*\](?:\s*\n+\s*(?:The user HAS attached|Answer directly from these excerpts)[^\n]*(?:\n|$))?",
     re.IGNORECASE,
 )
 
@@ -577,9 +577,11 @@ _LEAKED_RAG_HEADER_RE = re.compile(
 def _strip_leaked_prompt_directives(text: str) -> str:
     """Remove accidental echoes of internal RAG/context directive headers from LLM replies."""
     raw = str(text or "")
-    if "ATTACHED DOCUMENT CONTENT" not in raw.upper():
+    if "ATTACHED DOCUMENT CONTENT" not in raw.upper() and "ANSWER DIRECTLY FROM THESE EXCERPTS" not in raw.upper():
         return raw
-    cleaned = _LEAKED_RAG_HEADER_RE.sub("", raw).strip()
+    cleaned = _LEAKED_RAG_HEADER_RE.sub("", raw)
+    cleaned = re.sub(r"\n*\s*Answer directly from these excerpts[^\n]*(?:\n|$)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = cleaned.strip()
     return cleaned or raw
 
 
@@ -858,67 +860,69 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
             return
 
     from core.browser import CaptchaChallengeError
+    from core.installer.guard import autonomous_turn_guard
 
     try:
-        handled_agent, agent_out = _try_comet_lite_route(baxx, user_input, request)
-        if handled_agent:
-            print(f"Baxx: {agent_out}")
-            baxx._record_turn(user_input, agent_out)
-            return
+        with autonomous_turn_guard():
+            handled_agent, agent_out = _try_comet_lite_route(baxx, user_input, request)
+            if handled_agent:
+                print(f"Baxx: {agent_out}")
+                baxx._record_turn(user_input, agent_out)
+                return
 
-        url_matches = re.findall(r"https?://[^\s<>'\"\)\]\},]+", user_input or "", flags=re.IGNORECASE)
-        if url_matches:
-            bm = getattr(baxx, "browser_manager", None)
-            target_u = url_matches[0].rstrip(".,;:!?")
-            if re.search(r"\b(?:browse|surf|open)\b", user_input or "", re.IGNORECASE):
-                if bm is not None and callable(getattr(bm, "surf_and_extract", None)):
-                    request.route = "browser_surf"
-                    sres = bm.surf_and_extract(target_u, query=user_input, max_pages=3)
-                    if sres.get("captcha_blocked"):
-                        raise CaptchaChallengeError(str(sres.get("url") or target_u), str(sres.get("title") or ""))
-                    pages = [
-                        p for p in (sres.get("pages") or [])
-                        if len(str(p.get("text") or "").strip()) >= 60
-                    ]
-                    if pages:
-                        result = baxx._synthesize_browser_pages(user_input, pages)
-                        visited = [str(p.get("url") or "") for p in pages if p.get("url")]
-                        if isinstance(getattr(baxx, "_current_trace", None), dict) and visited:
-                            baxx._current_trace["fetched_urls"].extend(visited[:8])
-                        print(f"Baxx: {result}")
-                        baxx._record_turn(user_input, result)
-                        return
+            url_matches = re.findall(r"https?://[^\s<>'\"\)\]\},]+", user_input or "", flags=re.IGNORECASE)
+            if url_matches:
+                bm = getattr(baxx, "browser_manager", None)
+                target_u = url_matches[0].rstrip(".,;:!?")
+                if re.search(r"\b(?:browse|surf|open)\b", user_input or "", re.IGNORECASE):
+                    if bm is not None and callable(getattr(bm, "surf_and_extract", None)):
+                        request.route = "browser_surf"
+                        sres = bm.surf_and_extract(target_u, query=user_input, max_pages=3)
+                        if sres.get("captcha_blocked"):
+                            raise CaptchaChallengeError(str(sres.get("url") or target_u), str(sres.get("title") or ""))
+                        pages = [
+                            p for p in (sres.get("pages") or [])
+                            if len(str(p.get("text") or "").strip()) >= 60
+                        ]
+                        if pages:
+                            result = baxx._synthesize_browser_pages(user_input, pages)
+                            visited = [str(p.get("url") or "") for p in pages if p.get("url")]
+                            if isinstance(getattr(baxx, "_current_trace", None), dict) and visited:
+                                baxx._current_trace["fetched_urls"].extend(visited[:8])
+                            print(f"Baxx: {result}")
+                            baxx._record_turn(user_input, result)
+                            return
 
-        normalized = baxx._normalize_self_research_query(user_input)
-        research_query = normalized if normalized != user_input else baxx._clean_search_query(user_input)
-        if (
-            re.search(r"\b(?:weather|forecast|temperature)\b", research_query, re.I)
-            and not re.search(r"\b(?:in|for|at)\s+[A-Za-z]", research_query, re.I)
-            and getattr(baxx, "persona", None)
-            and baxx.persona.state.location
-        ):
-            research_query = f"{research_query} in {baxx.persona.state.location}"
+            normalized = baxx._normalize_self_research_query(user_input)
+            research_query = normalized if normalized != user_input else baxx._clean_search_query(user_input)
+            if (
+                re.search(r"\b(?:weather|forecast|temperature)\b", research_query, re.I)
+                and not re.search(r"\b(?:in|for|at)\s+[A-Za-z]", research_query, re.I)
+                and getattr(baxx, "persona", None)
+                and baxx.persona.state.location
+            ):
+                research_query = f"{research_query} in {baxx.persona.state.location}"
 
-        from core.adapters import get_search_adapter
-        from core.contracts import SearchRequest
+            from core.adapters import get_search_adapter
+            from core.contracts import SearchRequest
 
-        depth = "deep" if baxx._is_deep_research_request(user_input) else "normal"
-        s_adapter = get_search_adapter(baxx)
-        s_res = s_adapter.execute(
-            SearchRequest(
-                query=research_query,
-                user_prompt=user_input,
-                depth=depth,
+            depth = "deep" if baxx._is_deep_research_request(user_input) else "normal"
+            s_adapter = get_search_adapter(baxx)
+            s_res = s_adapter.execute(
+                SearchRequest(
+                    query=research_query,
+                    user_prompt=user_input,
+                    depth=depth,
+                )
             )
-        )
-        request.route = s_res.route or ("deep_research" if depth == "deep" else "research")
-        if not s_res.ok:
-            if s_res.captcha_url:
-                raise CaptchaChallengeError(s_res.captcha_url, s_res.captcha_title)
-            raise RuntimeError(s_res.error or "Search adapter failed")
-        result = s_res.answer
-        if isinstance(getattr(baxx, "_current_trace", None), dict) and s_res.sources:
-            baxx._current_trace["fetched_urls"].extend(s_res.sources[:8])
+            request.route = s_res.route or ("deep_research" if depth == "deep" else "research")
+            if not s_res.ok:
+                if s_res.captcha_url:
+                    raise CaptchaChallengeError(s_res.captcha_url, s_res.captcha_title)
+                raise RuntimeError(s_res.error or "Search adapter failed")
+            result = s_res.answer
+            if isinstance(getattr(baxx, "_current_trace", None), dict) and s_res.sources:
+                baxx._current_trace["fetched_urls"].extend(s_res.sources[:8])
 
         if re.search(r"\btool\s+audit\b", user_input or "", re.IGNORECASE) and "tool audit" not in (result or "").lower():
             audit_block = _build_trace_tool_audit_block(baxx)
@@ -926,10 +930,14 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
                 result = f"{result.rstrip()}\n\n{audit_block}"
         if re.search(r"\b(?:weather|temperature|forecast|open[- ]?meteo)\b", user_input or "", re.IGNORECASE):
             try:
-                from tools.date_time import format_timezone_clocks
+                from tools.date_time import format_timezone_clocks, format_timezone_offset_diff
                 tz_clocks = format_timezone_clocks(user_input or "")
                 if len(tz_clocks) > 1 and "Verified Local Clocks:" not in (result or ""):
-                    result = f"{result.rstrip()}\n\nVerified Local Clocks: {'; '.join(tz_clocks)}"
+                    tz_diff = format_timezone_offset_diff(user_input or "")
+                    suffix = f"\n\nVerified Local Clocks: {'; '.join(tz_clocks)}"
+                    if tz_diff:
+                        suffix += f"\n{tz_diff}"
+                    result = f"{result.rstrip()}{suffix}"
             except Exception:
                 pass
     except CaptchaChallengeError as exc:
@@ -1000,19 +1008,21 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
         return
 
     from core.browser import CaptchaChallengeError
+    from core.installer.guard import autonomous_turn_guard
 
     try:
-        handled_open, open_out = _try_open_browser_route(baxx, user_input, request)
-        if handled_open:
-            print(f"Baxx: {open_out}")
-            baxx._record_turn(user_input, open_out)
-            return
-        handled_agent, agent_out = _try_comet_lite_route(baxx, user_input, request)
-        if handled_agent:
-            print(f"Baxx: {agent_out}")
-            baxx._record_turn(user_input, agent_out)
-            return
-        result = baxx._ask_llm(user_input, request, intent=intent)
+        with autonomous_turn_guard():
+            handled_open, open_out = _try_open_browser_route(baxx, user_input, request)
+            if handled_open:
+                print(f"Baxx: {open_out}")
+                baxx._record_turn(user_input, open_out)
+                return
+            handled_agent, agent_out = _try_comet_lite_route(baxx, user_input, request)
+            if handled_agent:
+                print(f"Baxx: {agent_out}")
+                baxx._record_turn(user_input, agent_out)
+                return
+            result = baxx._ask_llm(user_input, request, intent=intent)
     except CaptchaChallengeError as exc:
         request.route = "captcha_challenge"
         result = baxx._handle_captcha_challenge(exc)

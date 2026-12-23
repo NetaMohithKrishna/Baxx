@@ -870,24 +870,15 @@ def make_handler(app: BaxxUIApp):
 
         def _check_ui_gate(self, tool: str, capability: str, detail: str = "") -> tuple[bool, str]:
             """Gate check for explicit user-triggered Web UI endpoints (never prompts CLI stdin)."""
-            if app.gate is None or getattr(app.gate, "mode", "enforce") != "enforce":
-                return True, "no-gate"
-            a_ok, a_reason = app.gate.check_activation(tool)
-            if not a_ok:
-                app.gate.audit.log("tool_check", tool, "deny", a_reason, detail)
-                return False, a_reason
-            p_ok, p_reason = app.gate.check_permission(tool)
-            if not p_ok:
-                app.gate.audit.log("tool_check", tool, "deny", p_reason, detail)
-                return False, p_reason
-            pol = app.pol.resolve(tool, capability=capability) if app.pol is not None else "allow"
-            if pol == "deny":
-                app.gate.audit.log("tool_check", tool, "deny", "policy:deny", detail)
-                return False, "policy:deny"
-            if pol == "ask":
-                app.gate.audit.log("tool_check", tool, "allow", "ui:direct_action", detail)
-                return True, "ui:direct_action"
-            return True, "policy:allow"
+            from core.integration.tool_gate import authorize_tool_access
+
+            return authorize_tool_access(
+                app.gate,
+                tool,
+                capability=capability,
+                detail=detail,
+                ui_direct_action=True,
+            )
 
         def _is_remote_authenticated(self) -> bool:
             if not app.remote_enabled or not app.remote_token:

@@ -432,8 +432,12 @@ def install_mcp_pack(
     data_root: Path | None = None,
     auto_approve: bool = False,
     discover: bool = True,
+    human_confirmed: bool = True,
 ) -> dict[str, Any]:
     """Register a ready-to-connect MCP server pack cleanly (locked by default)."""
+    from .guard import assert_human_install_allowed
+
+    assert_human_install_allowed("mcp_pack_install", human_confirmed=human_confirmed)
     pack = get_mcp_pack(pack_id)
     if not pack:
         raise KeyError(f"Unknown MCP pack: {pack_id!r}")

@@ -237,6 +237,31 @@ def plan_browser_step_local(
 ) -> dict[str, Any]:
     """Generate the next batched DOM-ref step using ONLY the local LLM."""
     cur_u = str(snap.get("url") or "")
+    # On DuckDuckGo search results pages (?q=...), click the first real external result link
+    # instead of wasting a step or re-submitting the search button.
+    parsed_cur = urlparse(cur_u)
+    if (
+        step_idx == 1
+        and "duckduckgo.com" in (parsed_cur.netloc or "").lower()
+        and "q=" in (parsed_cur.query or "")
+    ):
+        for ref_item in (snap.get("refs") or []):
+            if not isinstance(ref_item, dict):
+                continue
+            if str(ref_item.get("tag") or "").lower() != "a":
+                continue
+            href = str(ref_item.get("href") or "").strip()
+            ref_id = str(ref_item.get("ref") or "").strip()
+            if not ref_id or not href.startswith(("http://", "https://")):
+                continue
+            if "duckduckgo.com" in urlparse(href).netloc.lower():
+                continue
+            return {
+                "done": False,
+                "reason": "click_first_search_result",
+                "actions": [{"action": "click", "ref": ref_id}],
+            }
+
     title = str(snap.get("title") or "")
     heading = str(snap.get("heading") or "")
     refs_str = _format_refs_compact(snap.get("refs") or [], limit=32)

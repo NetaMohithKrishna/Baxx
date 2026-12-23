@@ -97,6 +97,7 @@ def handle_security_tools_post(handler: Any, app: Any, path: str, data: dict[str
             integration_manager=app.im,
             mcp_manager=app.mcp,
             permission_policy=app.pol,
+            human_confirmed=True,
         )
         handler._send_json(res)
         return True
@@ -118,6 +119,7 @@ def handle_security_tools_post(handler: Any, app: Any, path: str, data: dict[str
             repo_installer=app.installer,
             data_root=app.account_paths.root,
             auto_approve=False,
+            human_confirmed=True,
         )
         handler._send_json(res)
         return True
