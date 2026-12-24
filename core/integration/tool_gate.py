@@ -9,6 +9,9 @@ Rollout modes (env var BAXX_TOOL_GATE):
 from __future__ import annotations
 
 import functools
+import hashlib
+import hmac
+import json
 import logging
 import os
 from pathlib import Path
@@ -198,6 +201,53 @@ class ToolGate:
             return True, "policy:ask-approved"
         self.audit.log("tool_check", tool, "allow", "policy:allow", detail)
         return True, "policy:allow"
+
+    @staticmethod
+    def compute_action_hash(
+        tool: str,
+        capability: Optional[str] = None,
+        payload: Any = None,
+    ) -> str:
+        """Compute canonical SHA-256 hash binding an approval to exact (tool, capability, payload)."""
+        canonical = json.dumps(
+            {
+                "tool": str(tool or ""),
+                "capability": str(capability or ""),
+                "payload": payload,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def authorize_mutation(
+        self,
+        tool: str,
+        *,
+        capability: Optional[str] = None,
+        payload: Any = None,
+        approved_hash: Optional[str] = None,
+        detail: str = "",
+    ) -> tuple[bool, str, str]:
+        """Authorize an external mutation bound to the exact SHA-256 action hash."""
+        action_hash = self.compute_action_hash(tool, capability=capability, payload=payload)
+        if approved_hash is not None:
+            if not isinstance(approved_hash, str) or not hmac.compare_digest(approved_hash, action_hash):
+                self.audit.log(
+                    "tool_check",
+                    tool,
+                    "deny",
+                    "policy:action-hash-mismatch",
+                    f"{detail} expected={action_hash[:12]}",
+                )
+                return False, "policy:action-hash-mismatch", action_hash
+        allowed, reason = self.authorize_policy(
+            tool,
+            capability=capability,
+            detail=f"{detail} [hash={action_hash[:12]}]" if detail else f"[hash={action_hash[:12]}]",
+        )
+        return allowed, reason, action_hash
 
     # -- invocation ---------------------------------------------------------
 

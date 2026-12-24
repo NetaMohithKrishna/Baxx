@@ -60,3 +60,28 @@ def test_browser_surf_enforces_tool_gate(tmp_path: Path):
     with pytest.raises(PermissionError, match="blocked by ToolGate"):
         bm.surf_and_extract("https://example.com")
     gate.policy.resolve.assert_called_with("browser", capability=None)
+
+
+def test_action_hash_binding_blocks_parameter_swap():
+    gate = _make_gate("allow")
+    h1 = ToolGate.compute_action_hash("api:github", capability="write", payload={"b": 2, "a": 1})
+    h2 = ToolGate.compute_action_hash("api:github", capability="write", payload={"a": 1, "b": 2})
+    assert h1 == h2 and len(h1) == 64
+
+    # Exact match succeeds.
+    ok, reason, got_hash = gate.authorize_mutation(
+        "api:github",
+        capability="write",
+        payload={"a": 1, "b": 2},
+        approved_hash=h1,
+    )
+    assert ok is True and reason == "policy:allow" and got_hash == h1
+
+    # Tampered payload after approval fails closed.
+    ok_bad, reason_bad, _ = gate.authorize_mutation(
+        "api:github",
+        capability="write",
+        payload={"a": 1, "b": 999},
+        approved_hash=h1,
+    )
+    assert ok_bad is False and reason_bad == "policy:action-hash-mismatch"
