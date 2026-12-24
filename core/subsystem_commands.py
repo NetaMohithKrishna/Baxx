@@ -1,6 +1,10 @@
 """CLI dispatcher for subsystems not wired into baxx.py's main handler.
 Single-line hook in baxx.handle() → this. Nothing else changes."""
 from __future__ import annotations
+
+import logging
+
+logger = logging.getLogger(__name__)
 import json
 import os
 from pathlib import Path
@@ -80,8 +84,8 @@ def handle_subsystem_command(baxx, user_input: str) -> bool:
         )
         handlers["/providers"] = _cmd_providers
         handlers["/chains"] = _cmd_chains
-    except Exception:
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+        logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
     fn = handlers.get(cmd)
     if fn is None:
         return False
@@ -659,8 +663,8 @@ def _cmd_mcp(baxx, rest: str):
         if act:
             try:
                 act.deactivate(f"mcp:{arg_str}")
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
         print(f"  Denied & deactivated MCP server {arg_str!r}.")
     elif action == "disconnect":
         if not arg_str:
@@ -748,11 +752,11 @@ def _stop_ui_browser(baxx) -> None:
         try:
             proc.terminate()
             proc.wait(timeout=3)
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
             try:
                 proc.kill()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
         baxx._ui_browser_proc = None
 
 
@@ -769,8 +773,8 @@ def launch_ai_profile_ui(baxx, srv, url: str) -> tuple[bool, str]:
         bm = BrowserProfileManager(secret_vault=getattr(baxx, "secret_vault", None))
         try:
             baxx.browser_manager = bm
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+            logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
     tok = ui_app.enable_ai_profile_lock() if ui_app is not None else None
     proc, target_desc, err = bm.open_web_ui(url, launch_token=tok)
     if proc is None:
@@ -782,8 +786,8 @@ def launch_ai_profile_ui(baxx, srv, url: str) -> tuple[bool, str]:
     _stop_ui_browser(baxx)
     try:
         baxx._ui_browser_proc = proc
-    except Exception:
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+        logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
     return True, target_desc or "ai-profile"
 
 
@@ -793,11 +797,11 @@ def _stop_ui_tunnel(baxx) -> None:
         try:
             proc.terminate()
             proc.wait(timeout=3)
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
             try:
                 proc.kill()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
         baxx._ui_tunnel_proc = None
         baxx._ui_remote_url = None
 
@@ -834,8 +838,8 @@ def _cmd_ui(baxx, rest):
                 try:
                     ui_app._closed.set()
                     ui_app.notify_change()
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                    logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
             try:
                 srv.shutdown()
                 srv.server_close()
@@ -882,8 +886,8 @@ def _cmd_ui(baxx, rest):
             try:
                 existing.shutdown()
                 existing.server_close()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
             baxx._ui_server = None
             baxx._ui_url = None
         else:
@@ -1499,8 +1503,8 @@ def _cmd_vault(baxx, rest: str):
         if callable(fn):
             try:
                 fn("vault", "core/subsystem_commands.py:_cmd_vault", f"/vault {action_name}: {summary}")
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
 
     def _print_vault_lock_hint(st: dict) -> None:
         if not st.get("initialized"):
@@ -2102,8 +2106,8 @@ def _cmd_train(baxx, rest: str):
                 pending_pairs = int(fstats.get("training_pairs") or 0)
                 if pending_pairs > 0:
                     print(f"  Note: {pending_pairs} training pair(s) ready in {fstats.get('dataset_file')}; run `/train prepare` to export train.jsonl / val.jsonl.")
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/subsystem_commands.py: %s", exc)
     print()
 
 

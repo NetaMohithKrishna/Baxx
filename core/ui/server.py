@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import contextlib
 import hashlib
 import io
@@ -263,8 +267,8 @@ class BaxxUIApp:
                     if line.startswith("MemAvailable:"):
                         kb = int(line.split()[1])
                         return max(0, kb // 1024)
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
         return 4096
 
     def _wait_for_ram(
@@ -289,8 +293,8 @@ class BaxxUIApp:
             if rm is not None and callable(getattr(rm, "release_idle", None)):
                 try:
                     rm.release_idle()
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                    logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
                 avail = self.available_ram_mb()
                 if avail >= min_free_mb:
                     return True
@@ -343,8 +347,8 @@ class BaxxUIApp:
                                 res = rm.registry.get(b.resource_name)
                                 if res is not None and not getattr(res, "running", False):
                                     est += int(getattr(getattr(res, "spec", None), "memory_estimate_mb", 0) or 0)
-                            except Exception:
-                                pass
+                            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                                logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
                 min_floor = int(os.environ.get("BAXX_MIN_FREE_RAM_MB", "128"))
                 need_mb = est if est > 0 else min_floor
 
@@ -465,8 +469,8 @@ class BaxxUIApp:
                         mt = 0
                     h_notes.update(f"{rel}:{mt}|".encode("utf-8", errors="ignore"))
                 notes_sig = f"{n_cnt}:{h_notes.hexdigest()[:12]}"
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+            logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
 
         rag_sig = "0:0"
         try:
@@ -476,15 +480,15 @@ class BaxxUIApp:
                     row = conn.execute("SELECT COUNT(*), COALESCE(MAX(created_at), 0) FROM documents").fetchone()
                     if row:
                         rag_sig = f"{row[0]}:{row[1]}"
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+            logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
 
         vault_sig = "0:0:0"
         try:
             vst = self.secret_vault.status()
             vault_sig = f"{int(vst.get('initialized', False))}:{int(vst.get('unlocked', False))}:{vst.get('entries_count', 0)}"
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+            logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
 
         apis_sig = "0"
         try:
@@ -493,8 +497,8 @@ class BaxxUIApp:
             for a in alist:
                 h_api.update(f"{a['name']}:{int(a['enabled'])}:{int(a['credential_ready'])}:{a['rpd_used']}|".encode("utf-8"))
             apis_sig = f"{len(alist)}:{h_api.hexdigest()[:12]}"
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+            logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
 
         browser_sig = "0"
         try:
@@ -502,8 +506,8 @@ class BaxxUIApp:
             if ff_db.is_file():
                 st_b = ff_db.stat()
                 browser_sig = f"{st_b.st_mtime_ns}:{st_b.st_size}"
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+            logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
 
         return {
             "ok": True,
@@ -541,13 +545,13 @@ class BaxxUIApp:
         if getattr(self.baxx, "secret_vault", None) is not None:
             try:
                 self.baxx.secret_vault.lock()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
         for v in self._account_vaults.values():
             try:
                 v.lock()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
         self.revoke_all_remote_sessions()
         self.revoke_all_ai_profile_sessions()
         srv = self.httpd
@@ -559,17 +563,17 @@ class BaxxUIApp:
                 try:
                     tproc.terminate()
                     tproc.wait(timeout=3)
-                except Exception:
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
                     try:
                         tproc.kill()
-                    except Exception:
-                        pass
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                        logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
             try:
                 if srv is not None:
                     srv.shutdown()
                     srv.server_close()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
             if b is not None:
                 try:
                     b._ui_server = None
@@ -577,8 +581,8 @@ class BaxxUIApp:
                     b._ui_keep = False
                     b._ui_tunnel_proc = None
                     b._ui_remote_url = None
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                    logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
 
         threading.Thread(target=_stop, daemon=True).start()
 
@@ -683,8 +687,8 @@ class BaxxUIApp:
             if self.baxx is not None:
                 try:
                     self.baxx.chat_store = cs
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                    logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
         return cs
 
     @property
@@ -834,7 +838,7 @@ def make_handler(app: BaxxUIApp):
                 c.load(raw_cookie)
                 morsel = c.get(cookie_name)
                 return morsel.value if morsel else ""
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
                 return ""
 
         def _extract_remote_cookie_sid(self) -> str:
@@ -1112,7 +1116,7 @@ def make_handler(app: BaxxUIApp):
                             "chat_id": str(_ac_meta.get("id") or ""),
                             "chat_title": str(_ac_meta.get("title") or "New Chat"),
                         }
-                    except Exception:
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
                         app.baxx._web_chat_meta = None
                     if pol is not None and prev_confirm is not None:
                         pol.confirm_interactive = _web_confirm
@@ -1161,7 +1165,7 @@ def make_handler(app: BaxxUIApp):
                         raw_reply or "",
                         user_prompt=msg,
                     )
-                except Exception:
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
                     exported_attachments = []
                 try:
                     saved_chat = app.chats.append_turn(
@@ -1171,7 +1175,7 @@ def make_handler(app: BaxxUIApp):
                         attachments=exported_attachments,
                         user_attachments=[str(x).strip() for x in (attached_docs or []) if str(x).strip()] or None,
                     )
-                except Exception:
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
                     saved_chat = None
             pop_browser_ap = getattr(app.baxx, "_pending_browser_approval", None)
             if pop_browser_ap is not None:
@@ -1196,7 +1200,7 @@ def make_handler(app: BaxxUIApp):
                     if pending_approval is not None and saved_trace_id and chat_id_key:
                         app._pending_approval_traces[chat_id_key] = str(saved_trace_id)
                     app.trace_bus.notify_saved(saved_trace_id)
-                except Exception:
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
                     saved_trace_id = None
             pop_curiosity = getattr(app.baxx, "_pending_curiosity_popup", None)
             if pop_curiosity is not None:
@@ -1680,7 +1684,7 @@ def _wait_tunnel_dns_ready(tunnel_url: str, *, timeout: float = 12.0) -> bool:
                     data = json.loads(resp.read().decode("utf-8", errors="replace"))
                 if int(data.get("Status", -1)) == 0 and data.get("Answer"):
                     return True
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
                 continue
         time.sleep(1.5)
     return False
@@ -1726,8 +1730,8 @@ def _launch_cloudflared_once(
                     registered[0] = True
                     if found_url:
                         done_ev.set()
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+            logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
         finally:
             if proc.poll() is not None:
                 done_ev.set()
@@ -1740,8 +1744,8 @@ def _launch_cloudflared_once(
     if not found_url:
         try:
             proc.terminate()
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+            logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
         return None, None, False, "tunnel URL not emitted within wait window"
     if not registered[0]:
         return proc, found_url[0], False, "edge connection still registering"
@@ -1767,8 +1771,8 @@ def start_quick_tunnel(
             try:
                 proc.terminate()
                 proc.wait(timeout=2)
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
         proc2, url2, reg2, err2 = _launch_cloudflared_once(
             bin_path, port, protocol="http2", wait_seconds=per_try_wait,
         )
@@ -1777,8 +1781,8 @@ def start_quick_tunnel(
         elif proc2 is not None and not url:
             try:
                 proc2.terminate()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
 
     if not url:
         return None, None, err or "tunnel startup failed"
@@ -1847,8 +1851,8 @@ def start_ui_server(
         try:
             from core.nlu.reranker import warmup_reranker
             warmup_reranker(background=True, quiet=True)
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+            logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
         t = threading.Thread(target=httpd.serve_forever, daemon=True)
         t.start()
         return httpd, url
@@ -1907,11 +1911,11 @@ if __name__ == "__main__":
                 try:
                     tproc.terminate()
                     tproc.wait(timeout=3)
-                except Exception:
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError):
                     try:
                         tproc.kill()
-                    except Exception:
-                        pass
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
+                        logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
             srv.shutdown()
             srv.server_close()
     else:

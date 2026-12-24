@@ -1,9 +1,5 @@
 {
   "files": {
-    "baxx.py": {
-      "silent_pass": 17,
-      "unnamed": 21
-    },
     "core/adaptive/continuity.py": {
       "silent_pass": 1,
       "unnamed": 1
@@ -108,10 +104,6 @@
       "silent_pass": 0,
       "unnamed": 2
     },
-    "core/subsystem_commands.py": {
-      "silent_pass": 10,
-      "unnamed": 12
-    },
     "core/terminal_popup.py": {
       "silent_pass": 3,
       "unnamed": 5
@@ -140,10 +132,6 @@
       "silent_pass": 1,
       "unnamed": 1
     },
-    "core/ui/server.py": {
-      "silent_pass": 20,
-      "unnamed": 28
-    },
     "core/vault.py": {
       "silent_pass": 2,
       "unnamed": 3
@@ -167,6 +155,6 @@
     "core/mcp/manager.py",
     "core/turn_handler.py"
   ],
-  "max_total_silent_pass": 98,
-  "max_total_unnamed": 156
+  "max_total_silent_pass": 51,
+  "max_total_unnamed": 95
 }
