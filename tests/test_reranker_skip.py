@@ -27,4 +27,6 @@ def test_should_rerank_skips_tiny_and_formatting_prompts():
 
 def test_should_rerank_keeps_real_ambiguous_unknown_prompts():
     ie = object.__new__(IntentEngine)
-    assert ie._should_rerank("can you help me understand how these two systems interact together", "unknown") is True
+    assert ie._should_rerank("can you explain how these two systems interact together", "unknown") is True
+    assert ie._should_rerank("tell me the difference between A and B", "unknown") is True
+    assert ie._should_rerank("just an ordinary random sentence without cues", "unknown") is False

@@ -1373,10 +1373,8 @@ class IntentEngine:
         if semantic_intent == "unknown" and len(s.split()) <= 4:
             return False
 
-        # Unknown is the clearest case for a secondary semantic check.
-        if semantic_intent == "unknown":
-            return True
-
+        # Only load/run the MiniLM reranker when the prompt actually has an
+        # ambiguity/comparison cue (stops cold loads on ordinary unknown turns).
         ambiguity_cues = (
             "difference between",
             "difference among",

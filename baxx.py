@@ -913,9 +913,23 @@ class Baxx:
         reply = strip_json_fences_if_strict(user_input, reply)
         _trace = getattr(self, "_current_trace", None) or {}
         _exec_tools = tuple(str(t) for t in (_trace.get("mcp_calls") or []))
+        _mcp_mgr = getattr(self, "mcp_manager", None)
+        _mcp_connected = 0
+        _mcp_total = 0
+        if _mcp_mgr is not None and callable(getattr(_mcp_mgr, "list_servers", None)):
+            _srvs = _mcp_mgr.list_servers()
+            _mcp_total = len(_srvs)
+            _mcp_connected = sum(1 for _s in _srvs if _mcp_mgr.is_connected(getattr(_s, "name", "")))
         _bundle = FactsBundle(
             source="runtime_state",
-            facts={"privacy_level": os.environ.get("BAXX_PRIVACY_LEVEL", "local_only")},
+            source_kind="runtime_state",
+            facts={
+                "privacy_level": os.environ.get("BAXX_PRIVACY_LEVEL", "local_only"),
+                "mcp_connected": _mcp_connected,
+                "mcp_total": _mcp_total,
+                "tool_gate_mode": str(getattr(getattr(self, "tool_gate", None), "mode", "enforce")),
+                "fetched_urls_count": len(_trace.get("fetched_urls") or []),
+            },
             tool_calls=_exec_tools,
         )
         reply, _guard_violations = enforce_synthesis_guard(reply, _bundle)
