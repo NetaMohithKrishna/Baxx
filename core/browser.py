@@ -1049,6 +1049,36 @@ class BrowserProfileManager:
         hay = (title + " " + text[:1500]).lower()
         return any(m in hay for m in _CAPTCHA_MARKERS)
 
+    def surf_and_extract_result(
+        self,
+        url: str,
+        *,
+        query: str = "",
+        max_pages: int = 3,
+        timeout_ms: int = 18000,
+        use_storage_state: bool = False,
+    ):
+        """Typed ToolResult wrapper around `surf_and_extract()` with retryable & gate classification."""
+        from core.result import ToolResult
+
+        try:
+            data = self.surf_and_extract(
+                url,
+                query=query,
+                max_pages=max_pages,
+                timeout_ms=timeout_ms,
+                use_storage_state=use_storage_state,
+            )
+            return ToolResult.success(data, gate_decision="allow")
+        except PermissionError as exc:
+            return ToolResult.failure("POLICY_DENIED", str(exc), retryable=False, gate_decision="deny")
+        except ValueError as exc:
+            return ToolResult.failure("INVALID_ARGS", str(exc), retryable=False)
+        except TimeoutError as exc:
+            return ToolResult.failure("TIMEOUT", str(exc), retryable=True)
+        except (RuntimeError, OSError) as exc:
+            return ToolResult.failure("BROWSER_ERROR", str(exc), retryable=True)
+
     def fetch_rendered(
         self,
         url: str,

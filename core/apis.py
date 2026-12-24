@@ -610,6 +610,43 @@ class WebAPIManager:
             return False, f"locked/missing vault://{spec.vault_entry}" + (f" or {spec.api_key_env}" if spec.api_key_env else "")
         return False, f"missing env:{spec.api_key_env}" if spec.api_key_env else "missing key"
 
+    def call_result(
+        self,
+        name: str,
+        endpoint_or_url: str = "",
+        *,
+        params: dict[str, Any] | None = None,
+        method: str = "GET",
+        json_body: dict[str, Any] | None = None,
+        timeout: float = 12.0,
+    ):
+        """Typed ToolResult wrapper around `call()` with retryable & gate classification."""
+        from core.result import ToolResult
+
+        try:
+            data = self.call(
+                name,
+                endpoint_or_url,
+                params=params,
+                method=method,
+                json_body=json_body,
+                timeout=timeout,
+            )
+            return ToolResult.success(data, gate_decision="allow")
+        except PermissionError as exc:
+            return ToolResult.failure("POLICY_DENIED", str(exc), retryable=False, gate_decision="deny")
+        except KeyError as exc:
+            return ToolResult.failure("UNKNOWN_API", str(exc), retryable=False)
+        except ValueError as exc:
+            return ToolResult.failure("INVALID_ARGS", str(exc), retryable=False)
+        except TimeoutError as exc:
+            return ToolResult.failure("TIMEOUT", str(exc), retryable=True)
+        except HTTPError as exc:
+            retryable = exc.code >= 500 or exc.code == 429
+            return ToolResult.failure(f"HTTP_{exc.code}", str(exc), retryable=retryable)
+        except (URLError, OSError) as exc:
+            return ToolResult.failure("NETWORK_ERROR", str(exc), retryable=True)
+
     def list_apis(self) -> list[dict[str, Any]]:
         with self._lock:
             out: list[dict[str, Any]] = []

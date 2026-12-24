@@ -482,6 +482,36 @@ class MCPManager:
                 return t
         return None
 
+    def call_tool_result(
+        self,
+        server_name: str,
+        tool_name: str,
+        arguments: dict[str, Any] | None = None,
+        *,
+        tool_gate: Any = None,
+    ):
+        """Typed ToolResult wrapper around `call_tool()` with retryable & gate classification."""
+        from core.result import ToolResult
+
+        try:
+            data = self.call_tool(
+                server_name,
+                tool_name,
+                arguments or {},
+                tool_gate=tool_gate,
+            )
+            return ToolResult.success(data, gate_decision="allow")
+        except PermissionError as exc:
+            return ToolResult.failure("POLICY_DENIED", str(exc), retryable=False, gate_decision="deny")
+        except KeyError as exc:
+            return ToolResult.failure("UNKNOWN_TOOL", str(exc), retryable=False)
+        except ValueError as exc:
+            return ToolResult.failure("INVALID_ARGS", str(exc), retryable=False)
+        except TimeoutError as exc:
+            return ToolResult.failure("TIMEOUT", str(exc), retryable=True)
+        except (RuntimeError, OSError) as exc:
+            return ToolResult.failure("MCP_ERROR", str(exc), retryable=True)
+
     def call_tool(
         self,
         server_name: str,
