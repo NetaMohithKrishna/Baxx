@@ -61,3 +61,32 @@ def test_task_state_max_retries_exceeded_on_changing_errors(tmp_path: Path):
     s, ok, msg = st.run_next_step(lambda _s, _v: "x", lambda _s, _o: (False, "err B"))
     assert s is not None and ok is False and s.status == "blocked"
     assert "max_retries_exceeded" in msg
+
+
+def test_task_state_scope_mismatch_refused_and_workspace_rebind(tmp_path: Path):
+    import pytest
+    from core.task_state import TaskStateScopeError
+
+    sp = tmp_path / "scoped.json"
+    st = TaskState(
+        sp,
+        goal="scoped",
+        scope={"account_id": "account_1", "privacy_level": "local_only", "workspace_root": "/ws/a"},
+    )
+    st.save()
+
+    with pytest.raises(TaskStateScopeError, match="account_id"):
+        TaskState.load(sp, expected_scope={"account_id": "account_2", "privacy_level": "local_only", "workspace_root": "/ws/a"})
+
+    with pytest.raises(TaskStateScopeError, match="privacy_level"):
+        TaskState.load(sp, expected_scope={"account_id": "account_1", "privacy_level": "any", "workspace_root": "/ws/a"})
+
+    with pytest.raises(TaskStateScopeError, match="workspace_root"):
+        TaskState.load(sp, expected_scope={"account_id": "account_1", "privacy_level": "local_only", "workspace_root": "/ws/b"})
+
+    rebound = TaskState.load(
+        sp,
+        expected_scope={"account_id": "account_1", "privacy_level": "local_only", "workspace_root": "/ws/b"},
+        allow_workspace_rebind=True,
+    )
+    assert rebound.goal == "scoped"

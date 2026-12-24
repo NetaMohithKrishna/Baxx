@@ -262,16 +262,38 @@ class AgentExecutor:
         """Initialize or resume atomic TaskState checkpointing when checkpoint_dir is set."""
         if self.checkpoint_dir is None or self.dry_run:
             return None
-        from core.task_state import TaskState
+        from core.task_state import TaskState, TaskStateScopeError
 
+        ap = getattr(self.baxx, "account_paths", None) if self.baxx is not None else None
+        cur_scope = {
+            "account_id": str(getattr(ap, "account_id", "") or "account_1"),
+            "workspace_root": str(self.workspace),
+            "privacy_level": str(os.environ.get("BAXX_PRIVACY_LEVEL", "local_only")),
+        }
         state_path = self.checkpoint_dir / "task_state.json"
         if state_path.is_file():
             try:
-                ts = TaskState.load(state_path, artifacts_dir=self.checkpoint_dir / "artifacts")
+                ts = TaskState.load(
+                    state_path,
+                    artifacts_dir=self.checkpoint_dir / "artifacts",
+                    expected_scope=cur_scope,
+                )
+            except TaskStateScopeError:
+                raise
             except (OSError, ValueError, KeyError, TypeError):
-                ts = TaskState(state_path, goal=todo_list.source_prompt, artifacts_dir=self.checkpoint_dir / "artifacts")
+                ts = TaskState(
+                    state_path,
+                    goal=todo_list.source_prompt,
+                    artifacts_dir=self.checkpoint_dir / "artifacts",
+                    scope=cur_scope,
+                )
         else:
-            ts = TaskState(state_path, goal=todo_list.source_prompt, artifacts_dir=self.checkpoint_dir / "artifacts")
+            ts = TaskState(
+                state_path,
+                goal=todo_list.source_prompt,
+                artifacts_dir=self.checkpoint_dir / "artifacts",
+                scope=cur_scope,
+            )
 
         existing_ids = {s.step_id: s for s in ts.steps}
         for it in todo_list.items:

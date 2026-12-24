@@ -298,7 +298,7 @@ def _cmd_agents(baxx, rest):
         test_command=test_cmd,
         interactive=False,
         max_aider_retries=2,
-        max_workers=3 if use_low_res else 1,
+        max_workers=1,
         runtime=getattr(baxx, "runtime", None),
         use_worker_instruct=use_low_res,
         baxx=baxx,

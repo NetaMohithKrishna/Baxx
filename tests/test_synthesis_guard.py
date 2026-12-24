@@ -83,12 +83,18 @@ def test_strip_json_fences_if_strict():
 
     raw = '```json\n{"ok": true, "count": 3}\n```'
     assert strip_json_fences_if_strict("return strictly valid JSON: {}", raw) == '{"ok": true, "count": 3}'
-    # Leaves normal prose/code requests untouched.
+    assert strip_json_fences_if_strict("output valid json", raw) == '{"ok": true, "count": 3}'
+    assert strip_json_fences_if_strict("reply as JSON", raw) == '{"ok": true, "count": 3}'
+    # Leaves invalid JSON and normal prose requests untouched.
+    assert strip_json_fences_if_strict("return JSON", "```json\n{bad\n```") == "```json\n{bad\n```"
     assert strip_json_fences_if_strict("explain JSON format", raw) == raw
 
 
 def test_validate_catches_ungrounded_live_weather_and_meeting_claims():
     bundle = FactsBundle(source="runtime_state", facts={"privacy_level": "local_only"}, tool_calls=())
-    reply = "- Today's weather is clear and sunny.\n- User has an upcoming meeting at 3 PM."
+    reply = "- Today's weather is perfect for outdoor activities.\n- User has an upcoming meeting at 3 PM."
     ok, viol = validate_synthesis_output(reply, bundle)
     assert not ok and "ungrounded_live_weather_or_calendar_claim" in viol
+    # Conditional/hypothetical phrasing must not false-positive.
+    hypo = "If the weather were sunny, we could go outside. Imagine a meeting at 3 PM."
+    assert validate_synthesis_output(hypo, bundle)[0] is True

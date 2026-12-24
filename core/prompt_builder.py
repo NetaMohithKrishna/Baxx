@@ -333,7 +333,13 @@ def build_llm_prompt(
             logger.debug("Prompt RAG context skipped: %s", exc)
 
     adp = getattr(baxx, "adaptive", None)
-    if adp is not None:
+    _meta_or_hygiene_prompt = bool(re.search(
+        r"\b(?:training_pairs(?:\.jsonl)?|lora|do\s+not\s+export|redact|privacy[\s_]*level|tool\s*gate|policy|opt[- ]?out)\b",
+        user_input or "",
+        re.IGNORECASE,
+    ))
+    _curiosity_ok_intent = str(intent or "").lower() in ("", "general_chat", "greeting", "unknown")
+    if adp is not None and _curiosity_ok_intent and not _meta_or_hygiene_prompt:
         try:
             adp_ctx = adp.before_prompt(
                 user_input,

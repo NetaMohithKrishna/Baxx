@@ -47,9 +47,8 @@ _PRIVACY_ANY_CLAIM_RE = re.compile(
 
 _UNGROUNDED_LIVE_CLAIM_RE = re.compile(
     r"\b(?:"
-    r"today'?s\s+weather\s+is\s+(?:clear|sunny|cloudy|rainy|warm|cold|\d+)"
-    r"|you\s+have\s+an\s+upcoming\s+meeting\s+at\s+\d"
-    r"|user\s+has\s+an\s+upcoming\s+meeting\s+at\s+\d"
+    r"(?:today(?:'s)?\s+weather|weather\s+(?:today|outside|forecast))\s+(?:is|will\s+be|looks)\b"
+    r"|(?:you\s+have|user\s+has)\s+an\s+upcoming\s+meeting\s+at\s+\d"
     r")",
     re.IGNORECASE,
 )
@@ -132,8 +131,13 @@ _JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.IGNORECASE
 
 
 def strip_json_fences_if_strict(user_input: str, reply: str) -> str:
-    """When user requests strictly valid JSON (L04), unwrap ```json fences if body parses."""
-    if not re.search(r"\bstrictly\s+valid\s+json\b|\braw\s+json\s+only\b|\bjson\s+only\b", user_input or "", re.IGNORECASE):
+    """When user explicitly asks for JSON output (L04), unwrap ```json fences only if body parses."""
+    if not re.search(
+        r"\b(?:strictly\s+)?valid\s+json\b|\braw\s+json\s+only\b|\bjson\s+only\b"
+        r"|\b(?:return|output|reply\s+(?:with|in|as)|format\s+as)\s+json\b|\bas\s+json\b",
+        user_input or "",
+        re.IGNORECASE,
+    ):
         return reply
     m = _JSON_FENCE_RE.match(reply or "")
     if not m:

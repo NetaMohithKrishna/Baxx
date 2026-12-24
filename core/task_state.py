@@ -90,6 +90,10 @@ def _error_hash(err: str) -> str:
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:12]
 
 
+class TaskStateScopeError(ValueError):
+    """Raised when resuming a TaskState checkpoint from an incompatible scope."""
+
+
 class TaskState:
     """Atomic, resumable task queue with verifier-gated bounded retries."""
 
@@ -144,14 +148,42 @@ class TaskState:
         os.replace(tmp, self.state_path)
 
     @classmethod
-    def load(cls, state_path: str | Path, *, artifacts_dir: str | Path | None = None) -> "TaskState":
+    def load(
+        cls,
+        state_path: str | Path,
+        *,
+        artifacts_dir: str | Path | None = None,
+        expected_scope: dict[str, str] | None = None,
+        allow_workspace_rebind: bool = False,
+    ) -> "TaskState":
         p = Path(state_path)
         data = json.loads(p.read_text(encoding="utf-8"))
+        saved_scope = data.get("scope") if isinstance(data.get("scope"), dict) else {}
+        if expected_scope:
+            for key in ("account_id", "privacy_level"):
+                exp_val = expected_scope.get(key)
+                sav_val = saved_scope.get(key)
+                if exp_val is not None and sav_val is not None and str(exp_val) != str(sav_val):
+                    raise TaskStateScopeError(
+                        f"TaskState scope mismatch on {key}: saved={sav_val!r} != expected={exp_val!r}"
+                    )
+            exp_ws = expected_scope.get("workspace_root")
+            sav_ws = saved_scope.get("workspace_root")
+            if (
+                not allow_workspace_rebind
+                and exp_ws is not None
+                and sav_ws is not None
+                and str(exp_ws) != str(sav_ws)
+            ):
+                raise TaskStateScopeError(
+                    f"TaskState workspace_root mismatch: saved={sav_ws!r} != expected={exp_ws!r} "
+                    "(pass allow_workspace_rebind=True to rebind)"
+                )
         st = cls(
             p,
             goal=str(data.get("goal") or ""),
             artifacts_dir=artifacts_dir,
-            scope=(data.get("scope") if isinstance(data.get("scope"), dict) else {}),
+            scope=saved_scope,
         )
         st.cursor = int(data.get("cursor") or 0)
         st.artifact_index = list(data.get("artifact_index") or [])

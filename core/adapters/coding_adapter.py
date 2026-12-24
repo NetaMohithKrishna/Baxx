@@ -121,7 +121,7 @@ class DefaultCodingAdapter:
                     interactive=interactive,
                     max_aider_retries=2,
                     max_total_seconds=420,
-                    max_workers=3 if use_low_res_worker else 1,
+                    max_workers=1,
                     runtime=rt,
                     use_worker_instruct=use_low_res_worker,
                     baxx=self.baxx,
