@@ -92,3 +92,5 @@ data/installed_tools/
 data/providers/audit.jsonl
 data/providers/quota.json
 data/providers/health.json
+data/activation/
+data/integrations/registry.json

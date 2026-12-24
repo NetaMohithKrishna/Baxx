@@ -83,6 +83,21 @@ def main() -> int:
         except (OSError, json.JSONDecodeError):
             mcp_cnt = 0
     print(f"MCP configs  : {mcp_cnt}")
+
+    trace_idx = ROOT / "data" / "traces" / "trace_index.jsonl"
+    anomalies = 0
+    if trace_idx.is_file():
+        for line in trace_idx.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                rec = json.loads(s)
+                if float(rec.get("duration_ms") or 0.0) > 3_600_000.0:
+                    anomalies += 1
+            except (json.JSONDecodeError, ValueError, TypeError):
+                continue
+    print(f"Trace >1h    : {anomalies}")
     print("===================")
     return 0
 
