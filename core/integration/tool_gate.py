@@ -150,9 +150,9 @@ class ToolGate:
                 return True, f"{a_reason}|{p_reason}|policy:ask(dry-run)"
             confirm_fn = getattr(self.policy, "confirm_interactive", None)
             confirmed = (
-                confirm_fn(tool, capability=capability, detail=detail)
+                bool(confirm_fn(tool, capability=capability, detail=detail))
                 if callable(confirm_fn)
-                else bool(confirm_fn)
+                else False
             )
             if not confirmed:
                 self.audit.log("tool_check", tool, "deny", "policy:confirmation-denied", detail)
@@ -162,6 +162,42 @@ class ToolGate:
 
         self.audit.log("tool_check", tool, "allow", f"{a_reason}|{p_reason}", detail)
         return True, f"{a_reason}|{p_reason}"
+
+    def authorize_policy(
+        self,
+        tool: str,
+        *,
+        capability: Optional[str] = None,
+        detail: str = "",
+    ) -> tuple[bool, str]:
+        """Policy-only ToolGate check for built-in capability boundaries (e.g. `api:*`, `browser`).
+
+        Evaluates PermissionPolicy + fail-closed `confirm_interactive` + audit logging
+        without tripping unregistered-tool denials in ActivationRegistry/IntegrationRegistry.
+        """
+        if self.mode == "off":
+            return True, "off"
+        pol = self.policy.resolve(tool, capability=capability)
+        if pol == "deny":
+            self.audit.log("tool_check", tool, "deny", "policy:deny", detail)
+            return False, "policy:deny"
+        if pol == "ask":
+            if self.mode == "dry-run":
+                self.audit.log("tool_check", tool, "dry-run-ask", "policy:ask", detail)
+                return True, "policy:ask(dry-run)"
+            confirm_fn = getattr(self.policy, "confirm_interactive", None)
+            confirmed = (
+                bool(confirm_fn(tool, capability=capability, detail=detail))
+                if callable(confirm_fn)
+                else False
+            )
+            if not confirmed:
+                self.audit.log("tool_check", tool, "deny", "policy:confirmation-denied", detail)
+                return False, "policy:confirmation-denied"
+            self.audit.log("tool_check", tool, "allow_confirmed", "policy:ask-approved", detail)
+            return True, "policy:ask-approved"
+        self.audit.log("tool_check", tool, "allow", "policy:allow", detail)
+        return True, "policy:allow"
 
     # -- invocation ---------------------------------------------------------
 

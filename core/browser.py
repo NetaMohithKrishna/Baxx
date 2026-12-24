@@ -180,9 +180,11 @@ class BrowserProfileManager:
         profile_dir: str | Path | None = None,
         *,
         secret_vault: Any = None,
+        tool_gate: Any = None,
     ) -> None:
         env_dir = os.environ.get("BAXX_BROWSER_PROFILE_DIR", "").strip()
         self.profile_dir = Path(profile_dir) if profile_dir else (Path(env_dir) if env_dir else DEFAULT_BROWSER_PROFILE_DIR)
+        self.tool_gate = tool_gate
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         try:
             self.profile_dir.chmod(0o700)
@@ -1305,6 +1307,13 @@ class BrowserProfileManager:
         from urllib.parse import urljoin
 
         start_url = validate_public_url(url)
+        if self.tool_gate is not None and callable(getattr(self.tool_gate, "authorize_policy", None)):
+            allowed, reason = self.tool_gate.authorize_policy(
+                "browser",
+                detail=f"surf_and_extract {start_url}",
+            )
+            if not allowed and getattr(self.tool_gate, "mode", "enforce") == "enforce":
+                raise PermissionError(f"Browser surf blocked by ToolGate: {reason}")
         q_terms = {t for t in re.findall(r"[A-Za-z0-9_]{3,}", (query or "").lower())}
         with self._lock:
             self._require_ready_browser()

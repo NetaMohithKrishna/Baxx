@@ -240,7 +240,42 @@ class HybridResearchClient:
                     captcha_hits.append({"url": source.get("url", ""), "title": raw_ttl})
                     upgraded_rows.append((idx, source, None))
                     continue
-                if (page is None or len(raw_txt) < 40) and browser_tries < 2:
+                if (page is None or len(raw_txt) < 40) and browser_tries < 1:
+                    src_url = str(source.get("url", "") or "")
+                    src_low = src_url.lower()
+                    page_ct = str(getattr(page, "content_type", "") or "").lower() if page is not None else ""
+                    page_status = int(getattr(page, "status_code", 0) or 0) if page is not None else 0
+                    _bot_markers = (
+                        "just a moment", "attention required", "access denied",
+                        "enable cookies", "verify you are human", "cloudflare", "captcha",
+                    )
+                    _hay = f"{raw_ttl} {raw_txt}".lower()
+                    if page_status in (401, 403, 429, 451) or (
+                        len(raw_txt) < 2000 and any(m in _hay for m in _bot_markers)
+                    ):
+                        emit_trace_step(
+                            "http_fetch",
+                            "core/research/hybrid_client.py",
+                            f"Skipped Playwright escalation for auth/bot-wall URL {src_url}",
+                            why=f"HTTP status={page_status} or challenge marker detected",
+                            details={"url": src_url, "status_code": page_status},
+                        )
+                        upgraded_rows.append((idx, source, page))
+                        continue
+                    if (
+                        any(src_low.split("?", 1)[0].endswith(ext) for ext in (".pdf", ".zip", ".tar", ".gz", ".tgz", ".sh", ".exe", ".bin", ".dmg"))
+                        or "/pdf/" in src_low
+                        or (page_ct and not any(t in page_ct for t in ("html", "xml", "text/plain")))
+                    ):
+                        emit_trace_step(
+                            "http_fetch",
+                            "core/research/hybrid_client.py",
+                            f"Skipped Playwright escalation for non-HTML URL {src_url}",
+                            why="PDF/binary/non-HTML URL cannot be rendered as a JS webpage",
+                            details={"url": src_url, "content_type": page_ct},
+                        )
+                        upgraded_rows.append((idx, source, page))
+                        continue
                     browser_tries += 1
                     emit_trace_step(
                         "http_fetch",

@@ -480,7 +480,8 @@ class ParallelCodingWorkerTests(unittest.TestCase):
         from core.subsystem_commands import handle_subsystem_command
         from core.ui.server import start_ui_server
 
-        html_text = (Path(__file__).resolve().parent.parent / "core" / "ui" / "static" / "index.html").read_text(encoding="utf-8")
+        static_dir = Path(__file__).resolve().parent.parent / "core" / "ui" / "static"
+        html_text = (static_dir / "index.html").read_text(encoding="utf-8") + "\n" + (static_dir / "app.js").read_text(encoding="utf-8")
         self.assertIn("privacy-level-select", html_text)
         self.assertIn("coding_execution", html_text)
         self.assertIn("Coding Execution Failures", html_text)

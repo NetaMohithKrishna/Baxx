@@ -1,0 +1,28 @@
+category: vision
+version: 1
+trust_tier: offline
+default_enabled: true
+side_effect: read
+requires_approval: false
+allow_network: false
+description: Local image OCR (tesseract) and Qwen2.5-VL visual understanding adapter.
+sandbox:
+  runner: none
+  unshare_net: true
+  ro_mounts: []
+  rw_mounts: []
+preflight:
+  check_imports: []
+  check_binaries:
+    - tesseract
+  env_required: []
+adapter:
+  kind: builtin
+  entrypoint: core.media.vision:describe_image_with_vision
+tools:
+  - name: vision
+    capabilities:
+      - vision_describe
+      - ocr_extract
+    description: Offline OCR and local Vision-Language image analyzer.
+    priority: 75

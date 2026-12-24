@@ -22,7 +22,7 @@ class Planner:
         self,
         endpoint: str | None = None,
         model: str = "Qwen2.5-1.5B-Instruct-Q4_K_M",
-        schema_path: str | Path = "core/planner/schema.json",
+        schema_path: str | Path = Path(__file__).resolve().parent / "schema.json",
         validator: PlannerValidator | None = None,
         timeout: float = 120.0,
     ) -> None:

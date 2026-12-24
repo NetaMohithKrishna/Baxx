@@ -194,9 +194,12 @@ def extract_html_markdown(raw_html: str) -> tuple[str, str]:
         return "", ""
 
     target_html = raw_html
-    if len(raw_html) >= 1200:
+    if len(raw_html) >= 1200 and re.search(r"<(?:html|body|article|main|div|p|section)\b", raw_html, re.IGNORECASE):
         try:
+            import logging
             import trafilatura
+            for _lg_name in ("trafilatura", "trafilatura.core", "trafilatura.external", "trafilatura.utils", "readability"):
+                logging.getLogger(_lg_name).setLevel(logging.CRITICAL)
             extracted_html = trafilatura.extract(
                 raw_html,
                 output_format="html",

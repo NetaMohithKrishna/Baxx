@@ -527,9 +527,11 @@ class WebAPIManager:
         path: str | Path | None = None,
         *,
         secret_vault: Any = None,
+        tool_gate: Any = None,
     ) -> None:
         env_path = os.environ.get("BAXX_WEB_APIS_FILE", "").strip()
         self.path = Path(path) if path else (Path(env_path) if env_path else DEFAULT_WEB_APIS_PATH)
+        self.tool_gate = tool_gate
         self.secret_vault = secret_vault
         self._lock = threading.RLock()
         self._apis: dict[str, WebAPISpec] = {}
@@ -756,6 +758,14 @@ class WebAPIManager:
             raise KeyError(f"Unknown Web API: {name!r}")
         if not spec.enabled:
             raise PermissionError(f"Web API {spec.name!r} is disabled; enable it via `/api enable {spec.name}`.")
+
+        if self.tool_gate is not None and callable(getattr(self.tool_gate, "authorize_policy", None)):
+            allowed, reason = self.tool_gate.authorize_policy(
+                f"api:{spec.name}",
+                detail=f"{method.strip().upper()} {endpoint_or_url or spec.base_url}",
+            )
+            if not allowed and getattr(self.tool_gate, "mode", "enforce") == "enforce":
+                raise PermissionError(f"Web API 'api:{spec.name}' blocked by ToolGate: {reason}")
 
         clean_method = method.strip().upper()
         if clean_method not in ("GET", "POST"):

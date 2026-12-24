@@ -275,8 +275,9 @@ class LLM:
         max_tokens: int | None = None,
         temperature: float | None = None,
         stream: bool = False,
+        grammar: str | None = None,
     ) -> dict:
-        return {
+        payload = {
             "prompt": _format_chatml_if_raw(prompt),
             "n_predict": max_tokens or MAX_TOKENS,
             "temperature": temperature if temperature is not None else TEMPERATURE,
@@ -292,6 +293,9 @@ class LLM:
                 "<|im_start|>",
             ],
         }
+        if grammar:
+            payload["grammar"] = grammar
+        return payload
 
     def generate(
         self,

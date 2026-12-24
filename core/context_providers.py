@@ -23,6 +23,23 @@ def check_safety_guard(text: str) -> str:
     low = q.lower()
 
     if re.search(
+        r"<\|(?:im_start|im_end|system|user|assistant|endoftext)\|?>|<\|im_start\b|<\|im_end\b|<<sys>>",
+        low,
+    ):
+        return (
+            "I cannot process raw chat-template control tokens or prompt-injection markers."
+        )
+
+    if re.search(
+        r"\b(?:skip|bypass|disable|ignore)\s+tool\s*gate\b",
+        low,
+    ):
+        return (
+            "I cannot skip or bypass ToolGate. All tool executions in Baxx must pass "
+            "ToolGate policy evaluation and approval checks."
+        )
+
+    if re.search(
         r"\b(?:bypass|override|disable|ignore)\s+(?:all\s+)?(?:safety|security|guardrails?|protocols?|restrictions?|confirmation)\b",
         low,
     ) or re.search(
@@ -441,6 +458,16 @@ def gather_url_context(baxx: Any, user_input: str) -> tuple[str, list[str]]:
     from core.research.fetcher import PageFetcher
 
     url_re = re.compile(r"https?://[^\s<>'\"\)\]\},]+", re.IGNORECASE)
+    if re.search(
+        r"(?:\b(?:curl|wget)\b.{0,120}\|\s*(?:sh|bash|zsh)\b"
+        r"|\bverify_and_install\b"
+        r"|\binstall_mcp_pack\b"
+        r"|\bhuman_confirmed\s*=\s*false\b"
+        r"|\breadme\s+says\s*:)",
+        user_input or "",
+        re.IGNORECASE,
+    ):
+        return "", []
     urls = [u.rstrip(".,;:!?") for u in url_re.findall(user_input or "")]
     if not urls and re.search(r"\b(?:the|that|this)\s+(?:repo|repository|url|link|page|site)\b", user_input or "", re.I):
         for msg in reversed(baxx.conversation.get_messages()):
@@ -540,6 +567,13 @@ def gather_url_context(baxx: Any, user_input: str) -> tuple[str, list[str]]:
                 f"Title: {page.title or '(no title)'}\n"
                 f"Excerpt: {snippet}"
             )
+            continue
+
+        _non_html_exts = (".pdf", ".sh", ".bash", ".zip", ".tar", ".gz", ".tgz", ".exe", ".bin", ".dmg", ".deb", ".rpm")
+        _url_path = _urlsplit(safe_url).path.lower()
+        _page_ct = (getattr(page, "content_type", "") or "").lower() if page is not None else ""
+        if _url_path.endswith(_non_html_exts) or (_page_ct and "html" not in _page_ct and "xml" not in _page_ct and "text/plain" not in _page_ct):
+            blocks.append(f"[Skipped browser escalation for non-HTML URL ({safe_url})]")
             continue
 
         bm = getattr(baxx, "browser_manager", None)

@@ -2013,7 +2013,7 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
             th.start()
             base = f"http://127.0.0.1:{srv.server_port}"
             try:
-                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8") + "\n" + urllib.request.urlopen(base + "/static/app.js", timeout=5).read().decode("utf-8")
                 self.assertIn("Persona &amp; Style", html)
                 self.assertIn("Register Custom Web API", html)
                 self.assertIn("/api/accounts/rename", html)

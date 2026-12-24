@@ -36,7 +36,7 @@ INTENT_CAPABILITY_MAP: dict[str, str] = {
 }
 
 _STOPWORDS = {
-    "what", "did", "you", "save", "saved", "about", "tell", "remember",
+    "what", "did", "you", "save", "saved", "about", "tell", "remember", "recall",
     "memory", "memories", "persistent", "have", "has", "from", "that", "this", "with", "your",
     "mine", "my", "the", "for", "does", "and", "are", "is",
     "information", "info", "all", "everything", "stored", "data",
@@ -238,13 +238,16 @@ class CapabilityDispatcher:
         if not capability:
             return DispatchResult(dispatched=False, reason="no_capability")
 
-        providers = self.capability_registry.providers(capability)
-        if not providers:
-            logger.debug("No integrated provider for capability %s", capability)
-            return DispatchResult(dispatched=False, capability=capability, reason="no_provider")
-
-        binding = providers[0]
-        tool_name = binding.tool_name
+        hub = getattr(self, "tool_hub", None)
+        hub_providers = hub.providers(capability) if hub is not None else []
+        if hub_providers:
+            tool_name = hub_providers[0].name
+        else:
+            providers = self.capability_registry.providers(capability)
+            if not providers:
+                logger.debug("No integrated provider for capability %s", capability)
+                return DispatchResult(dispatched=False, capability=capability, reason="no_provider")
+            tool_name = providers[0].tool_name
 
         # Preferred path: single fail-closed ToolHub choke point (access check + usage tracking).
         if getattr(self, "tool_hub", None) is not None:
@@ -365,7 +368,8 @@ class CapabilityDispatcher:
                 tool_name=tool_name,
                 reason="unhandled_by_capability",
             )
-        except Exception:
+        except Exception as exc:
+            logger.debug("Dispatch execution failed for %s.%s: %s", tool_name, capability, exc)
             self.integration_manager.record_usage(
                 name=tool_name,
                 capability=capability,
@@ -493,12 +497,16 @@ class CapabilityDispatcher:
         last_result: str | None = None
 
         for cap in capabilities:
-            providers = self.capability_registry.providers(cap)
-            if not providers:
-                logger.warning("No provider for planned capability %s", cap)
-                continue
-
-            tool_name = providers[0].tool_name
+            hub = getattr(self, "tool_hub", None)
+            hub_providers = hub.providers(cap) if hub is not None else []
+            if hub_providers:
+                tool_name = hub_providers[0].name
+            else:
+                providers = self.capability_registry.providers(cap)
+                if not providers:
+                    logger.warning("No provider for planned capability %s", cap)
+                    continue
+                tool_name = providers[0].tool_name
             allowed, reason = self.tool_gate.check(tool_name)
             if not allowed:
                 self.integration_manager.record_usage(
@@ -656,7 +664,8 @@ class CapabilityDispatcher:
                 if cs is not None:
                     try:
                         cur_chat_id = str(cs.get_active_chat().get("id") or "")
-                    except Exception:
+                    except Exception as exc:
+                        logger.debug("Could not resolve active chat id for RAG: %s", exc)
                         cur_chat_id = ""
             if capability == "rag_query":
                 q = data.get("query") or user_input

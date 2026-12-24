@@ -158,6 +158,23 @@ class ToolHub:
     def get(self, name: str) -> ToolSpec | None:
         return self._specs.get(name)
 
+    def has_tool(self, name: str) -> bool:
+        """Return True if a tool with `name` is currently indexed in ToolHub."""
+        return name in self._specs
+
+    def unregister_tool(self, name: str) -> ToolSpec | None:
+        """Remove a tool from ToolHub and clean its domain and capability indexes."""
+        spec = self._specs.pop(name, None)
+        if spec is None:
+            return None
+        self._unindex(spec)
+        if spec.domain in self._by_domain and not self._by_domain[spec.domain]:
+            del self._by_domain[spec.domain]
+        for cap in spec.capabilities:
+            if cap in self._by_capability and not self._by_capability[cap]:
+                del self._by_capability[cap]
+        return spec
+
     def list_all(self, *, enabled_only: bool = True) -> list[ToolSpec]:
         vals = self._specs.values()
         return [s for s in vals if s.enabled] if enabled_only else list(vals)

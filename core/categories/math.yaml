@@ -1,0 +1,26 @@
+category: math
+version: 1
+trust_tier: offline
+default_enabled: true
+side_effect: read
+requires_approval: false
+allow_network: false
+description: Deterministic offline calculation and expression evaluation.
+sandbox:
+  runner: none
+  unshare_net: true
+  ro_mounts: []
+  rw_mounts: []
+preflight:
+  check_imports: []
+  check_binaries: []
+  env_required: []
+adapter:
+  kind: builtin
+  entrypoint: tools.calculator:calculate
+tools:
+  - name: calculator
+    capabilities:
+      - calculation
+    description: Exact deterministic math expression evaluator.
+    priority: 100

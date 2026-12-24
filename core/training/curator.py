@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from core.integration.security import contains_secret_or_unsafe, redact_secrets
+from core.training.hygiene import check_training_hygiene
 
 _COLAB_7B_TEMPLATE = '''"""Portable QLoRA 7B fine-tuning script (run on 16GB+ GPU e.g. Colab T4/L4)."""
 # Requirements: pip install -U torch transformers datasets peft trl bitsandbytes
@@ -50,22 +50,17 @@ print("Saved LoRA adapter to", OUT_DIR, "- convert with llama.cpp convert_lora_t
 '''
 
 
-def _safe_pair(user_txt: str, assistant_txt: str, source: str) -> dict[str, Any] | None:
-    u = redact_secrets((user_txt or "").strip())
-    a = redact_secrets((assistant_txt or "").strip())
-    if len(u) < 3 or len(a) < 8:
-        return None
-    bad_u, _ = contains_secret_or_unsafe(u)
-    bad_a, _ = contains_secret_or_unsafe(a)
-    if bad_u or bad_a:
-        return None
+def _safe_pair(user_txt: str, assistant_txt: str, source: str) -> tuple[dict[str, Any] | None, str]:
+    ok, reason, u, a = check_training_hygiene(user_txt, assistant_txt)
+    if not ok:
+        return None, reason
     return {
         "messages": [
             {"role": "user", "content": u[:2000]},
             {"role": "assistant", "content": a[:3000]},
         ],
         "source": source,
-    }
+    }, "ok"
 
 
 class TrainingDatasetCurator:
@@ -94,12 +89,19 @@ class TrainingDatasetCurator:
     ) -> dict[str, Any]:
         seen_prompts: set[str] = set()
         examples: list[dict[str, Any]] = []
+        rejected: dict[str, int] = {}
 
-        def _add(item: dict[str, Any] | None) -> None:
+        def _reject(reason: str) -> None:
+            rejected[reason] = rejected.get(reason, 0) + 1
+
+        def _add(pair_result: tuple[dict[str, Any] | None, str]) -> None:
+            item, reason = pair_result
             if item is None:
+                _reject(reason)
                 return
             key = item["messages"][0]["content"].strip().lower()
             if key in seen_prompts:
+                _reject("duplicate")
                 return
             seen_prompts.add(key)
             examples.append(item)
@@ -205,6 +207,8 @@ class TrainingDatasetCurator:
             "total_examples": len(examples),
             "train_count": len(train_rows),
             "val_count": len(val_rows),
+            "rejected_count": sum(rejected.values()),
+            "rejected_by_reason": rejected,
             "sources": sorted({r["source"].split(":")[0] for r in examples}),
             "train_file": str(self.train_path),
             "val_file": str(self.val_path),

@@ -693,6 +693,102 @@ class RepoInstallerAndUITests(unittest.TestCase):
                     with self.assertRaises(MCPError):
                         c.initialize()
 
+    def test_install_paths_default_offline_and_mcp_filesystem_pinned(self):
+        from core.installer.catalog import _build_pack_config, get_mcp_pack
+        from core.installer.guard import autonomous_turn_guard
+        from core.installer.repo_installer import RepoInstaller, classify_trust_tier
+        from core.mcp.client import build_bwrap_command
+
+        # 1. Default MCPServerConfig and build_bwrap_command disable network egress
+        default_cfg = MCPServerConfig(name="default_install", command=[sys.executable, "-c", "pass"])
+        self.assertFalse(default_cfg.allow_network)
+        default_argv = build_bwrap_command(default_cfg.command)
+        self.assertIn("--unshare-net", default_argv)
+        self.assertIn("--unshare-pid", default_argv)
+
+        # 2. Local/offline MCP packs never get network egress and always unshare network
+        repo_root = Path(__file__).resolve().parents[2]
+        for pack_id in ("math_solver", "sqlite_db", "code_intel", "mcp_filesystem_npx"):
+            pack = get_mcp_pack(pack_id)
+            self.assertIsNotNone(pack, f"Missing catalog pack: {pack_id}")
+            self.assertFalse(pack["allow_network"], f"{pack_id} must default to allow_network=False")
+            with tempfile.TemporaryDirectory() as tmp:
+                ws = Path(tmp)
+                (ws / "docs").mkdir()
+                base = repo_root if pack.get("kind") != "npx" else ws
+                with mock.patch("core.installer.catalog.shutil.which", return_value="/usr/bin/npx"):
+                    cfg = _build_pack_config(pack, base, enabled=False)
+                self.assertFalse(cfg.allow_network)
+                argv = build_bwrap_command(cfg.command, allow_network=cfg.allow_network, extra_ro_dirs=cfg.ro_paths)
+                self.assertIn("--unshare-net", argv)
+
+        # 3. mcp_filesystem_npx is pinned, offline, and never exposes repo root
+        fs_pack = get_mcp_pack("mcp_filesystem_npx")
+        self.assertRegex(fs_pack["package"], r"^@modelcontextprotocol/server-filesystem@\d+\.\d+\.\d+$")
+        self.assertNotEqual(fs_pack["ro_subpath"], ".")
+        servers_path = Path(__file__).resolve().parents[2] / "data" / "mcp" / "servers.json"
+        if servers_path.is_file():
+            raw = json.loads(servers_path.read_text(encoding="utf-8"))
+            fs_srv = next((s for s in raw.get("servers", []) if s.get("name") == "mcp_filesystem_npx"), None)
+            if fs_srv is not None:
+                self.assertFalse(fs_srv["enabled"])
+                self.assertFalse(fs_srv["allow_network"])
+                self.assertIn("--offline", fs_srv["command"])
+                self.assertNotIn("-y", fs_srv["command"])
+                self.assertTrue(any(str(t).startswith("@modelcontextprotocol/server-filesystem@") for t in fs_srv["command"]))
+                repo_root = str(Path(__file__).resolve().parents[2])
+                self.assertNotIn(repo_root, fs_srv.get("ro_paths", []))
+
+        # 4. Autonomous turns cannot invoke install paths and clean repos stay offline-tier
+        self.assertEqual(classify_trust_tier([], allow_network=False)["trust_tier"], "offline_ro")
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            inst = RepoInstaller(staging_dir=ws / "staging", install_dir=ws / "installed", audit_path=ws / "audit.jsonl")
+            with autonomous_turn_guard():
+                with self.assertRaises(PermissionError):
+                    inst.verify_and_install("demo_stage", {}, None, human_confirmed=True)
+
+    def test_probe_tool_io_profiles_filters_noise_and_skips_unsafe(self):
+        from types import SimpleNamespace
+        from core.installer.repo_installer import RepoInstaller
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            inst = RepoInstaller(staging_dir=ws / "staging", install_dir=ws / "installed", audit_path=ws / "audit.jsonl")
+            tools = [
+                SimpleNamespace(
+                    name="text2art",
+                    input_schema={"properties": {"text": {"type": "string"}, "__detailed_return": {"type": "string"}}, "required": ["text"]},
+                ),
+                SimpleNamespace(
+                    name="delete_everything",
+                    input_schema={"properties": {"name": {"type": "string"}}, "required": ["name"]},
+                ),
+                SimpleNamespace(
+                    name="cli_art",
+                    input_schema={"properties": {"args": {"type": "string"}}, "required": []},
+                ),
+            ]
+            called = []
+
+            class FakeClient:
+                def call_tool(self, tname, args):
+                    called.append((tname, args))
+                    return SimpleNamespace(ok=True, text="### TEST ###", error="")
+
+            profiles = inst.probe_tool_io_profiles(tools, FakeClient(), sample_input="test")
+            self.assertEqual(called, [("text2art", {"text": "test"})])
+            self.assertEqual(profiles[0]["name"], "text2art")
+            self.assertTrue(profiles[0]["ok"])
+            self.assertEqual(profiles[0]["inputs"], ["text"])
+            self.assertNotIn("__detailed_return", profiles[0]["inputs"])
+            self.assertEqual(profiles[0]["output_type"], "str")
+            self.assertIn("### TEST ###", profiles[0]["output_preview"])
+            by_name = {p["name"]: p for p in profiles}
+            self.assertFalse(by_name["delete_everything"]["probed"])
+            self.assertEqual(by_name["delete_everything"]["status"], "untested_side_effect_risk")
+            self.assertFalse(by_name["cli_art"]["probed"])
+
     def test_runtime_gracefully_handles_missing_llama_server_until_start(self):
         from core.runtime import LLMRuntime, RuntimeErrorBaxx
 

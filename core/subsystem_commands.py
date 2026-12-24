@@ -378,6 +378,17 @@ def _cmd_tools(baxx, rest):
 
     print()
     print(f"  Gate mode : {gate_mode}")
+    cats = getattr(baxx, "categories", None) or {}
+    if cats:
+        print()
+        print("=== TOOL CATEGORIES ===")
+        for cname, rec in sorted(cats.items()):
+            icon = "✓" if rec.status == "ready" else ("~" if rec.status == "degraded" else "🔒")
+            print(
+                f"  {icon} {cname:<16s} status={rec.status:<11s} "
+                f"tier={rec.spec.trust_tier:<19s} effect={rec.spec.side_effect:<7s} "
+                f"reason={rec.reason}"
+            )
     print()
 
 

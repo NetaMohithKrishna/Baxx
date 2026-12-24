@@ -43,7 +43,7 @@ class PlannerValidator:
 
     def __init__(
         self,
-        schema_path: str | Path = "core/planner/schema.json",
+        schema_path: str | Path = Path(__file__).resolve().parent / "schema.json",
         capability_registry: CapabilityRegistry | None = None,
     ) -> None:
         self.schema_path = Path(schema_path)

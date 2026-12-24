@@ -202,8 +202,8 @@ class TestAdaptivePhase1(unittest.TestCase):
                 self.assertIn("Rust", adp_res["continuity"]["brief"])
                 self.assertEqual(len(adp_res["skills"]), 1)
 
-                # Verify UI HTML contains 👍 / 👎 / Teach & Adaptation card
-                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                # Verify UI HTML/JS contains 👍 / 👎 / Teach & Adaptation card
+                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8") + "\n" + urllib.request.urlopen(base + "/static/app.js", timeout=5).read().decode("utf-8")
                 self.assertIn("Adaptation, Curiosity &amp; Learned Skills", html)
                 self.assertIn("/api/chat/feedback", html)
             finally:

@@ -1,0 +1,28 @@
+category: browser
+version: 1
+trust_tier: sandboxed_net
+default_enabled: true
+side_effect: read
+requires_approval: true
+allow_network: true
+description: Comet-Lite isolated AI browser agent with local 1.5B/7B planning and submit confirmation.
+sandbox:
+  runner: none
+  unshare_net: false
+  ro_mounts: []
+  rw_mounts: []
+preflight:
+  check_imports:
+    - playwright
+  check_binaries: []
+  env_required: []
+adapter:
+  kind: builtin
+  entrypoint: core.browser_agent:run_comet_lite_browse
+tools:
+  - name: browser
+    capabilities:
+      - browser_browse
+      - browser_submit
+    description: Isolated interactive web browsing with human-gated form submission.
+    priority: 70

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -11,6 +12,8 @@ from core.telemetry import telemetry
 from core.terminal_popup import is_interactive_terminal
 from tools.calculator import CalculatorError, calculate, format_result
 from tools.date_time import get_date, get_time
+
+logger = logging.getLogger(__name__)
 
 _GREET_PAT = r"^\s*(hi+|hlo|helo|hello|hey+|hai)( baxx)?[!.?,]*\s*$"
 _THANKS_PAT = r"^\s*(thanks|thank you|much appreciated|i appreciate( it)?)( baxx)?[!.?,]*\s*$"
@@ -300,8 +303,8 @@ def _init_turn_trace(baxx: Any, user_input: str, is_report_cmd: bool) -> Any:
                     ac = cs.get_active_chat()
                     chat_id = str(ac.get("id") or "")
                     chat_title = str(ac.get("title") or "New Chat")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Could not resolve active chat for trace start: %s", exc)
         tb.start_turn(
             prompt=user_input,
             chat_id=chat_id,
@@ -461,6 +464,20 @@ def _resolve_route_and_prechecks(
         baxx._record_turn(user_input, safety_block)
         return TurnDecision(handled_early=True, route="safety_guard")
 
+    # Short-circuit empty / punctuation-only prompts (e.g., "``") before NLU or LLM.
+    if not re.search(r"[A-Za-z0-9\u0080-\uffff]", user_input or ""):
+        msg_empty = "Your prompt appears to be empty or punctuation-only. Please enter a question or command."
+        request.route = "empty_prompt"
+        baxx._trace_step(
+            "intake",
+            "core/turn_handler.py",
+            "Short-circuited empty/punctuation-only prompt",
+            why="No alphanumeric or Unicode content detected",
+        )
+        print(f"Baxx: {msg_empty}")
+        baxx._record_turn(user_input, msg_empty)
+        return TurnDecision(handled_early=True, route="empty_prompt")
+
     mcp_handled, mcp_out, mcp_route = baxx._try_explicit_mcp(user_input)
     if mcp_handled:
         request.route = mcp_route
@@ -484,6 +501,87 @@ def _resolve_route_and_prechecks(
         )
         baxx._handle_coding_task(user_input)
         return TurnDecision(handled_early=True, route="coding_agent")
+
+    # Approach 2: Typed deterministic handlers & closed-world guard.
+    # Resolves live system state, MCP status, repo HEAD, exact math/units,
+    # security contracts, and unexecuted side-effect/ambiguous prompts without
+    # falling through to the local 7B model.
+    from core.deterministic_handlers import dispatch_by_category, dispatch_deterministic
+
+    det_res = dispatch_deterministic(baxx, user_input)
+    if det_res is not None:
+        request.route = det_res.route
+        baxx._trace_step(
+            "deterministic",
+            f"core/deterministic_handlers.py:{det_res.handler}",
+            f"Handled deterministically (intent={det_res.intent})",
+            why="Matched verified Python handler or closed-world guard (zero LLM call)",
+            details={"handler": det_res.handler, "facts": det_res.facts},
+        )
+        print(f"Baxx: {det_res.text}")
+        baxx._record_turn(user_input, det_res.text)
+        return TurnDecision(handled_early=True, route=det_res.route)
+
+    # Approach 5 (Tier 2): Optional MiniLM semantic router for paraphrased
+    # deterministic queries (reuses shared RAG MiniLM model; no extra VRAM).
+    if getattr(baxx, "_enable_semantic_router", False):
+        from core.semantic_router import get_semantic_router
+
+        s_match = get_semantic_router().route(user_input)
+        if s_match.decision == "dispatch":
+            sem_res = dispatch_by_category(baxx, s_match.category, user_input)
+            if sem_res is not None:
+                request.route = sem_res.route
+                baxx._trace_step(
+                    "semantic_router",
+                    f"core/semantic_router.py:{s_match.category}",
+                    f"Dispatched deterministically via MiniLM (score={s_match.score}, margin={s_match.margin})",
+                    why="Tier 2 cosine similarity passed threshold and margin gap (zero LLM call)",
+                    details={"category": s_match.category, "score": s_match.score, "margin": s_match.margin},
+                )
+                print(f"Baxx: {sem_res.text}")
+                baxx._record_turn(user_input, sem_res.text)
+                return TurnDecision(handled_early=True, route=sem_res.route)
+
+    # Approach 6 (Tier 3): Optional GBNF grammar-constrained JSON routing on
+    # the already-loaded 7B model (~15-25 tokens, zero model swap).
+    if getattr(baxx, "_enable_grammar_router", False):
+        from core.grammar_router import GrammarRouter
+
+        g_dec = GrammarRouter(llm=getattr(baxx, "llm", None)).route(user_input)
+        if g_dec.valid and g_dec.route not in ("llm_synthesis", "clarify"):
+            g_res = dispatch_by_category(baxx, g_dec.route, user_input)
+            if g_res is not None:
+                request.route = g_res.route
+                baxx._trace_step(
+                    "grammar_router",
+                    f"core/grammar_router.py:{g_dec.route}",
+                    f"Dispatched deterministically via GBNF 7B router (route={g_dec.route})",
+                    why="Tier 3 grammar-constrained JSON slot filling (zero model swap)",
+                    details={
+                        "route": g_dec.route,
+                        "needs_clarification": g_dec.needs_clarification,
+                        "needs_llm_synthesis": g_dec.needs_llm_synthesis,
+                    },
+                )
+                print(f"Baxx: {g_res.text}")
+                baxx._record_turn(user_input, g_res.text)
+                return TurnDecision(handled_early=True, route=g_res.route)
+        elif g_dec.valid and g_dec.needs_clarification:
+            clar_msg = (
+                "That request is ambiguous — could you clarify which exact action, "
+                "file, or tool you want me to run?"
+            )
+            request.route = "closed_world_guard"
+            baxx._trace_step(
+                "grammar_router",
+                "core/grammar_router.py:clarify",
+                "Requested clarification via Tier 3 GBNF router",
+                why="Grammar router flagged needs_clarification=true",
+            )
+            print(f"Baxx: {clar_msg}")
+            baxx._record_turn(user_input, clar_msg)
+            return TurnDecision(handled_early=True, route="closed_world_guard")
 
     try:
         bir = baxx.canonicalizer.parse(
@@ -579,7 +677,13 @@ def _strip_leaked_prompt_directives(text: str) -> str:
     raw = str(text or "")
     if "ATTACHED DOCUMENT CONTENT" not in raw.upper() and "ANSWER DIRECTLY FROM THESE EXCERPTS" not in raw.upper():
         return raw
-    cleaned = _LEAKED_RAG_HEADER_RE.sub("", raw)
+    cleaned = re.sub(
+        r"\n*\s*\[ATTACHED DOCUMENT CONTENT[^\]]*\][\s\S]*?(?:\[/ATTACHED DOCUMENT CONTENT\]|$)",
+        "",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    cleaned = _LEAKED_RAG_HEADER_RE.sub("", cleaned)
     cleaned = re.sub(r"\n*\s*Answer directly from these excerpts[^\n]*(?:\n|$)", "", cleaned, flags=re.IGNORECASE)
     cleaned = cleaned.strip()
     return cleaned or raw
@@ -726,7 +830,8 @@ def drop_blocked_task(baxx: Any, *, user_trigger: str = "drop") -> tuple[bool, s
                 persona=None,
             )
             fb_recorded = True
-        except Exception:
+        except Exception as exc:
+            logger.debug("Failed recording drop-task feedback: %s", exc)
             fb_recorded = False
 
     if callable(getattr(baxx, "_trace_step", None)):
@@ -938,8 +1043,8 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
                     if tz_diff:
                         suffix += f"\n{tz_diff}"
                     result = f"{result.rstrip()}{suffix}"
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Timezone clock enrichment skipped: %s", exc)
     except CaptchaChallengeError as exc:
         request.route = "captcha_challenge"
         result = baxx._handle_captcha_challenge(exc)
@@ -1078,8 +1183,8 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
                     baxx._pending_curiosity_popup = pq
                 else:
                     result = f"{result.rstrip()}\n\n{curiosity_q}"
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Curiosity follow-up skipped: %s", exc)
 
     print(f"Baxx: {result}")
     baxx._record_turn(user_input, result)
@@ -1123,8 +1228,8 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
                     ac_fin = cs_fin.get_active_chat()
                     chat_id_fin = str(ac_fin.get("id") or "")
                     chat_title_fin = str(ac_fin.get("title") or "New Chat")
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Could not resolve active chat for trace finalize: %s", exc)
             tool_calls_fin = list(baxx._current_trace.get("mcp_calls") or [])
             try:
                 active_steps = list((getattr(tb, "active_turn", None) or {}).get("steps") or [])
@@ -1142,8 +1247,20 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
                             "status": det.get("status") or ("error" if det.get("error") else "ok"),
                             "details": det,
                         })
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Failed collecting active trace tool calls: %s", exc)
+            if callable(getattr(baxx, "_trace_step", None)):
+                baxx._trace_step(
+                    "finalize",
+                    "core/turn_handler.py",
+                    f"Finalized turn (route={baxx._current_trace.get('route')})",
+                    why="Recorded final output and telemetry before persisting turn trace",
+                    details={
+                        "output_chars": len(str(baxx._current_trace.get("output") or "")),
+                        "tool_calls_count": len(tool_calls_fin),
+                        "has_error": bool(baxx._current_trace.get("error")),
+                    },
+                )
             fin_turn = tb.finish_turn(
                 route=baxx._current_trace["route"],
                 intent=baxx._current_trace.get("intent"),
@@ -1160,8 +1277,8 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
                 if not getattr(baxx, "_in_web_ui", False) and getattr(baxx, "trace_store", None) is not None:
                     try:
                         baxx.trace_store.save_turn(fin_turn)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("Failed persisting turn trace: %s", exc)
     if is_report_cmd:
         baxx._current_trace = prev_trace
 
@@ -1310,6 +1427,8 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                 or "days ago" in lower
                 or "days left" in lower
                 or "day of the week" in lower
+                or "equals:" in date_math
+                or "Days between " in date_math
             ):
                 result = date_math
             elif route == "date":
@@ -1386,8 +1505,8 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                     baxx._current_trace["telemetry"] = request.summary()
                     baxx._last_turn_trace = dict(baxx._current_trace)
                     baxx.report_last(reason="error", note="Auto-captured LLMError", error_override=str(exc), auto=True)
-                except Exception:
-                    pass
+                except Exception as report_exc:
+                    logger.debug("Auto-report failed for LLMError: %s", report_exc)
         print(f"Baxx: LLM error: {exc}")
 
     except Exception as exc:
@@ -1409,8 +1528,8 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                         error_override=f"{type(exc).__name__}: {exc}",
                         auto=True,
                     )
-                except Exception:
-                    pass
+                except Exception as report_exc:
+                    logger.debug("Auto-report failed for exception: %s", report_exc)
         print(f"Baxx: Error: {exc}")
 
     finally:

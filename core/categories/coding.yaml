@@ -1,0 +1,27 @@
+category: coding
+version: 1
+trust_tier: offline
+default_enabled: true
+side_effect: exec
+requires_approval: true
+allow_network: false
+description: Isolated autonomous coding adapter (DirectCodeBackend default; optional aider CLI subprocess).
+sandbox:
+  runner: none
+  unshare_net: true
+  ro_mounts: []
+  rw_mounts: []
+preflight:
+  check_imports: []
+  check_binaries: []
+  env_required: []
+adapter:
+  kind: builtin
+  entrypoint: core.adapters.coding_adapter:CodingAdapter
+tools:
+  - name: coding_agent
+    capabilities:
+      - coding
+      - autonomous_coding
+    description: Human-gated workspace-scoped autonomous coding agent.
+    priority: 80

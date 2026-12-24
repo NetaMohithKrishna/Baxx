@@ -233,6 +233,16 @@ class Baxx:
             tool_gate=self.tool_gate,
         )
 
+        from core.category_loader import BUILTIN_CATEGORIES_DIR, CategoryValidationError, load_categories
+        _cat_dirs = (BUILTIN_CATEGORIES_DIR, paths.data_dir / "categories") if hasattr(paths, "data_dir") else (BUILTIN_CATEGORIES_DIR,)
+        try:
+            self.categories = load_categories(manifest_dirs=_cat_dirs, tool_hub=self.tool_hub)
+        except (OSError, CategoryValidationError) as exc:
+            import logging as _logging
+
+            _logging.getLogger(__name__).warning("Category loader skipped due to manifest error: %s", exc)
+            self.categories = {}
+
         self.dispatcher = CapabilityDispatcher(
             baxx=self,
             capability_registry=self.capability_registry,
@@ -287,8 +297,16 @@ class Baxx:
             else paths.browser_profile_dir
         )
         self.secret_vault = SecretVault(path=vault_path, obsidian_dir=paths.vault_dir)
-        self.web_api_manager = WebAPIManager(path=web_apis_path, secret_vault=self.secret_vault)
-        self.browser_manager = BrowserProfileManager(profile_dir=browser_dir, secret_vault=self.secret_vault)
+        self.web_api_manager = WebAPIManager(
+            path=web_apis_path,
+            secret_vault=self.secret_vault,
+            tool_gate=self.tool_gate,
+        )
+        self.browser_manager = BrowserProfileManager(
+            profile_dir=browser_dir,
+            secret_vault=self.secret_vault,
+            tool_gate=self.tool_gate,
+        )
         if getattr(self, "mcp_manager", None) is not None:
             self.mcp_manager.secret_vault = self.secret_vault
         from core.trace_store import TraceDocumentStore
@@ -817,16 +835,25 @@ class Baxx:
         # it starts only for a real LLM request.
         self.runtime.start()
 
-        # Code-generating intents need far more than chat.
-        # The 48-token hardcoded limit truncated any code response
-        # at ~35 English words (e.g. the notepad app cut off mid-function).
-        # MAX_TOKENS (256) is the chat default; code intents get 512
-        # for headroom on full apps / explanations.
+        # Intent-scaled token budgets: keep everyday chat snappy while preserving
+        # generous headroom for long/complex coding, analysis, and multi-step prompts.
         _intent = (intent or "").lower()
-        if _intent in ("coding", "explanation", "comparison"):
-            _mt = 2048
+        _INTENT_MAX_TOKENS = {
+            "coding": 2048,
+            "explanation": 1024,
+            "comparison": 1024,
+        }
+        _looks_long_task = bool(re.search(
+            r"\b(?:full|complete|detailed|comprehensive|step[- ]by[- ]step|end[- ]to[- ]end|entire|all\s+\d+)\b",
+            user_input or "",
+            re.IGNORECASE,
+        ))
+        if _intent in _INTENT_MAX_TOKENS:
+            _mt = _INTENT_MAX_TOKENS[_intent]
+        elif _looks_long_task or len(user_input or "") > 320:
+            _mt = 1536
         else:
-            _mt = max(MAX_TOKENS, 1536)
+            _mt = max(MAX_TOKENS, 512)
 
         _is_creative = (
             _intent in ("general_chat", "unknown", "feedback", "greeting", "")
@@ -838,12 +865,37 @@ class Baxx:
         )
         _temp = 0.6 if _is_creative else None
 
+        _gen_before = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
         reply = self.llm.generate(
             prompt,
             telemetry_request=telemetry_request,
             max_tokens=_mt,
             temperature=_temp,
         )
+        _gen_after = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
+        _gen_delta = _gen_after - _gen_before
+        if _mt > 0 and _gen_delta >= _mt and "reply \"continue\"" not in (reply or "").lower():
+            reply = (reply or "").rstrip() + '\n\n[Output reached token cap — reply "continue" for more.]'
+        # Approach 7: fast post-generation grounding guard against hallucinated
+        # side effects, contradicted privacy_level, and bogus MCP acronyms.
+        from core.synthesis_guard import FactsBundle, enforce_synthesis_guard
+
+        _trace = getattr(self, "_current_trace", None) or {}
+        _exec_tools = tuple(str(t) for t in (_trace.get("mcp_calls") or []))
+        _bundle = FactsBundle(
+            source="runtime_state",
+            facts={"privacy_level": os.environ.get("BAXX_PRIVACY_LEVEL", "local_only")},
+            tool_calls=_exec_tools,
+        )
+        reply, _guard_violations = enforce_synthesis_guard(reply, _bundle)
+        if _guard_violations:
+            self._trace_step(
+                "synthesis_guard",
+                "core/synthesis_guard.py:enforce_synthesis_guard",
+                f"Replaced ungrounded LLM reply ({', '.join(_guard_violations)})",
+                why="Post-generation check blocked hallucinated state/side effect",
+                details={"violations": _guard_violations},
+            )
         pm = getattr(self, "persona", None)
         if pm is not None:
             from core.persona import clean_reply_style

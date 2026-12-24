@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from contextlib import suppress
@@ -11,6 +12,8 @@ from urllib.parse import quote_plus, urlparse, urlunparse
 
 from core.browser import CaptchaChallengeError, _read_mem_available_mb
 from core.integration.security import contains_secret_or_unsafe, redact_secrets
+
+logger = logging.getLogger(__name__)
 
 _INTERACTIVE_INTENT_RE = re.compile(
     r"\b(?:search\s+(?:for\s+|on\s+)?|fill(?:\s+in|\s+out)?|type\s+into|click|press|select|choose|filter|submit|check\s+box|navigate|log\s*in|sign\s*in|fill\s+form|interact|find\s+.+\s+on)\b",
@@ -193,7 +196,8 @@ def _parse_planner_json(raw: str) -> dict[str, Any]:
             continue
         try:
             valid_actions.append(BrowserActionContract.model_validate(raw_act))
-        except Exception:
+        except Exception as exc:
+            logger.debug("Skipping invalid browser action from planner: %s", exc)
             continue
 
     plan = BrowserPlanContract(
@@ -289,7 +293,8 @@ def _strip_url_query(url: str) -> str:
     try:
         p = urlparse(url)
         return urlunparse((p.scheme, p.netloc, p.path, "", "", ""))
-    except Exception:
+    except Exception as exc:
+        logger.debug("URL query strip failed for %s: %s", url, exc)
         return url
 
 
@@ -343,13 +348,32 @@ def _check_submit_permission(baxx: Any, url: str, approved_tools: list[str] | No
             res = str(pol.resolve("browser_submit", capability="browser_submit") or "").lower()
             if res == "allow":
                 return True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("browser_submit policy resolve failed: %s", exc)
     return False
 
 
-def _synthesize_clean_result(baxx: Any, goal: str, clean_pages: list[dict[str, Any]], meta: dict[str, Any]) -> str:
+def _synthesize_clean_result(
+    baxx: Any,
+    goal: str,
+    clean_pages: list[dict[str, Any]],
+    meta: dict[str, Any],
+    *,
+    cards: list[str] | tuple[str, ...] | None = None,
+    chat_id: str = "",
+) -> str:
     """Synthesize clean redacted pages; stay strictly local unless post-scrape cloud eligibility is explicitly enabled."""
+    from core.browser_cards import format_cards_for_prompt
+
+    card_block = format_cards_for_prompt(cards)
+    effective_goal = f"{goal}\n\n{card_block}" if card_block else goal
+
+    task_ctx = getattr(baxx, "browser_task_context", None)
+    if task_ctx is not None and chat_id and callable(getattr(task_ctx, "format_for_prompt", None)):
+        prior_block = task_ctx.format_for_prompt(chat_id)
+        if prior_block:
+            effective_goal = f"{effective_goal}\n\n{prior_block}"
+
     llm = getattr(baxx, "llm", None)
     has_chain = hasattr(llm, "chain") if llm is not None else False
     prev_chain = getattr(llm, "chain", None) if has_chain else None
@@ -358,8 +382,11 @@ def _synthesize_clean_result(baxx: Any, goal: str, clean_pages: list[dict[str, A
     try:
         synth_fn = getattr(baxx, "_synthesize_browser_pages", None)
         if callable(synth_fn):
-            return str(synth_fn(goal, clean_pages) or "")
+            return str(synth_fn(effective_goal, clean_pages) or "")
         lines = [f"Browser summary for: {goal}", ""]
+        if card_block:
+            lines.append(card_block)
+            lines.append("")
         for idx, pg in enumerate(clean_pages, start=1):
             lines.append(f"- {pg.get('title') or pg.get('url')} [S{idx}]: {str(pg.get('text') or '')[:260]}")
         return "\n".join(lines)
@@ -377,6 +404,8 @@ def run_comet_lite_browse(
     headless: bool | None = None,
     allow_submit: bool | None = None,
     approved_tools: list[str] | None = None,
+    cards: list[str] | tuple[str, ...] | None = None,
+    chat_id: str = "",
 ) -> dict[str, Any]:
     """Run Tier-1 Comet-Lite interactive browsing:
     - 100% local LLM during navigation (never leaks raw DOM to cloud)
@@ -406,7 +435,8 @@ def run_comet_lite_browse(
                         why="Using full-VRAM 1.5B action planner for 3+ interactive steps",
                         details={"max_steps": steps_budget, "low_resource_mode": low_res_mode},
                     )
-        except Exception:
+        except Exception as exc:
+            logger.debug("Failed switching to 1.5B browser worker: %s", exc)
             swapped_to_1_5b = False
 
     effective_submit = bool(allow_submit) if allow_submit is not None else _check_submit_permission(
@@ -483,10 +513,28 @@ def run_comet_lite_browse(
             "privacy_meta": privacy_meta,
         }
 
-    answer = _synthesize_clean_result(baxx, goal, clean_pages, privacy_meta)
+    resolved_chat_id = str(chat_id or "").strip()
+    if not resolved_chat_id:
+        wcm = getattr(baxx, "_web_chat_meta", None)
+        if isinstance(wcm, dict):
+            resolved_chat_id = str(wcm.get("chat_id") or "").strip()
+
+    answer = _synthesize_clean_result(
+        baxx,
+        goal,
+        clean_pages,
+        privacy_meta,
+        cards=cards,
+        chat_id=resolved_chat_id,
+    )
+    task_ctx = getattr(baxx, "browser_task_context", None)
+    if task_ctx is not None and resolved_chat_id and callable(getattr(task_ctx, "record_pages", None)):
+        task_ctx.record_pages(resolved_chat_id, clean_pages)
     return {
         **res,
         "answer": answer,
         "clean_pages": clean_pages,
         "privacy_meta": privacy_meta,
+        "cards_applied": list(cards or ()),
+        "chat_id": resolved_chat_id,
     }

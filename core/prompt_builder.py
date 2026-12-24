@@ -26,6 +26,72 @@ _FOLLOWUP_MARKERS = (
 )
 
 
+_FOLLOWUP_ANAPHORA_RE = re.compile(
+    r"\b(?:it|that|this|them|those|above|previous|prior|again|instead|continue|expand|elaborate|shorter|longer)\b"
+    r"|\bwho\s+am\s+i\b|\bwhat\s+did\s+we\b"
+    r"|\bthe\s+same\s+(?:thing|one|file|query|topic|question|output)\b"
+    r"|^\s*(?:also|and|now|then|why|what\s+about|how\s+about|more\s+detail)\b",
+    re.IGNORECASE,
+)
+
+_CODE_QUOTE_EDIT_BYPASS_RE = re.compile(
+    r"\b(?:quote|verbatim|exact\s+(?:text|line|json)|fix\s+line|line\s+\d+|patch|refactor|that\s+(?:code|json|snippet|error|output))\b",
+    re.IGNORECASE,
+)
+
+
+def should_include_history(
+    user_input: str,
+    previous_user_text: str = "",
+    *,
+    intent: str = "",
+) -> bool:
+    """Regression guard against cross-topic history bleed (L07->L08, M13->M14, R12->R13)."""
+    q = (user_input or "").strip()
+    if not q:
+        return False
+    if intent == "follow_up":
+        return True
+    if _CODE_QUOTE_EDIT_BYPASS_RE.search(q):
+        return True
+    if _FOLLOWUP_ANAPHORA_RE.search(q):
+        return True
+    # Lexical overlap fallback for pronoun-free continuations.
+    stop = {"the", "and", "for", "with", "that", "this", "from", "are", "was", "your", "about", "what", "how"}
+    q_toks = {t for t in re.findall(r"[a-z0-9_]{3,}", q.lower()) if t not in stop}
+    p_toks = {t for t in re.findall(r"[a-z0-9_]{3,}", (previous_user_text or "").lower()) if t not in stop}
+    if q_toks and p_toks:
+        overlap = len(q_toks & p_toks) / min(len(q_toks), len(p_toks))
+        if overlap >= 0.4:
+            return True
+    return False
+
+
+def clip_history_messages(
+    messages: list[Any],
+    *,
+    max_messages: int = 4,
+    max_total_chars: int = 900,
+    max_assistant_chars: int = 180,
+) -> list[dict[str, str]]:
+    """Apply hard turn + char budget and clip verbose assistant prose."""
+    tail = list(messages or [])[-max(1, int(max_messages)) :]
+    selected: list[dict[str, str]] = []
+    used = 0
+    for msg in reversed(tail):
+        role = str(msg.get("role") if isinstance(msg, dict) else getattr(msg, "role", "user") or "user")
+        content = str(msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", "") or "")
+        if role == "assistant" and len(content) > max_assistant_chars:
+            content = content[:max_assistant_chars].rstrip() + "…"
+        cost = len(content)
+        if selected and used + cost > max_total_chars:
+            break
+        selected.append({"role": role, "content": content})
+        used += cost
+    selected.reverse()
+    return selected
+
+
 def build_llm_prompt(
     baxx: Any,
     user_input: str,
@@ -287,7 +353,10 @@ def build_llm_prompt(
             + "\n[Self-Analysis Grounding Rule: Base any self-analysis strictly on this verified live runtime manifest. "
             "Hardware Facts ONLY covers ESP32/LoRa/STM32 (never claim general PC CPU/RAM specs). "
             "Do NOT say you lack user customization, external data storage, MCP tools, SecretVault, Web APIs, "
-            "AI Browser Profile, or LoRA training — they are listed above.]"
+            "AI Browser Profile, or LoRA training — they are listed above. "
+            "ToolGate Approval Contract: when policy=='ask' and confirm_interactive is None or non-callable, "
+            "ToolGate fails closed and denies the call (policy:confirmation-denied). "
+            "Never claim a file was created/deleted or list Obsidian notes unless a tool actually returned them.]"
         )
 
     git_ctx = baxx._gather_self_git_history(user_input)
@@ -344,7 +413,20 @@ def build_llm_prompt(
     if needs_history:
         messages = baxx.conversation.get_messages()
         if len(messages) >= 2:
-            history_msgs = messages[-8:]
+            raw_prev_user = messages[-2]
+            raw_prev_user_text = (
+                raw_prev_user.get("content", "")
+                if isinstance(raw_prev_user, dict)
+                else raw_prev_user.content
+            )
+            if not should_include_history(user_input, raw_prev_user_text, intent=str(intent or "")):
+                history_msgs = []
+                needs_history = False
+            else:
+                history_msgs = clip_history_messages(messages, max_messages=4, max_total_chars=900, max_assistant_chars=180)
+        else:
+            history_msgs = []
+        if len(history_msgs) >= 2:
             previous_user = history_msgs[-2]
             previous_user_text = (
                 previous_user.get("content", "")

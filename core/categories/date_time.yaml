@@ -1,0 +1,26 @@
+category: date_time
+version: 1
+trust_tier: offline
+default_enabled: true
+side_effect: read
+requires_approval: false
+allow_network: false
+description: Deterministic offline date, time, date arithmetic, and timezone offset tools.
+sandbox:
+  runner: none
+  unshare_net: true
+  ro_mounts: []
+  rw_mounts: []
+preflight:
+  check_imports: []
+  check_binaries: []
+  env_required: []
+adapter:
+  kind: builtin
+  entrypoint: tools.date_time:get_time
+tools:
+  - name: date_time
+    capabilities:
+      - date_time
+    description: Local date, time, date math, and exact UTC offset calculator.
+    priority: 100

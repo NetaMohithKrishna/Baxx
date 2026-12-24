@@ -195,17 +195,17 @@ MCP_SERVER_PACKS: tuple[dict[str, Any], ...] = (
     {
         "id": "mcp_filesystem_npx",
         "name": "mcp_filesystem_npx",
-        "title": "Official MCP Filesystem Server (npx)",
+        "title": "Official MCP Filesystem Server (npx, pinned offline)",
         "category": "code",
         "kind": "npx",
-        "package": "@modelcontextprotocol/server-filesystem",
-        "ro_subpath": ".",
+        "package": "@modelcontextprotocol/server-filesystem@2.5.0",
+        "ro_subpath": "docs",
         "repo_url": "https://github.com/modelcontextprotocol/servers",
-        "description": "Upstream Node MCP server for read-only workspace inspection via npx.",
-        "trust_tier": "network",
-        "trust_label": "Needs Internet Access (npx)",
-        "allow_network": True,
-        "tags": ["mcp", "npx", "filesystem", "files", "code", "official"],
+        "description": "Upstream Node MCP server for pinned offline read-only docs inspection via npx (prefer built-in code_intel).",
+        "trust_tier": "offline",
+        "trust_label": "Offline Only (pinned npx --offline)",
+        "allow_network": False,
+        "tags": ["mcp", "npx", "filesystem", "files", "docs", "official"],
         "tools_preview": ["read_file", "list_directory", "search_files"],
     },
     {
@@ -386,12 +386,13 @@ def _build_pack_config(
             target_arg = str((root / str(pack.get("ro_subpath") or ".")).resolve())
         pkg = str(pack["package"])
         bin_name = str(pack.get("bin_name") or "").strip()
+        npx_flag = "--offline" if not pack.get("allow_network", False) else "-y"
         if pack.get("omit_path_arg"):
-            command = [npx_bin, "-y", "--package", pkg, bin_name] if bin_name else [npx_bin, "-y", pkg]
+            command = [npx_bin, npx_flag, "--package", pkg, bin_name] if bin_name else [npx_bin, npx_flag, pkg]
         elif bin_name:
-            command = [npx_bin, "-y", "--package", pkg, bin_name, target_arg]
+            command = [npx_bin, npx_flag, "--package", pkg, bin_name, target_arg]
         else:
-            command = [npx_bin, "-y", pkg, target_arg]
+            command = [npx_bin, npx_flag, pkg, target_arg]
         npm_cache = (cache_dir or Path(os.environ.get("BAXX_NPM_CACHE") or (Path(tempfile.gettempdir()) / "baxx_npm_cache"))).resolve()
         npm_cache.mkdir(parents=True, exist_ok=True)
         try:
@@ -419,6 +420,50 @@ def _build_pack_config(
     )
 
 
+def check_npx_offline_cache(package: str, cache_dir: Path | None = None) -> tuple[bool, str]:
+    """Check whether a pinned npx package exists in the local npm cache.
+
+    Returns `(present, message_or_hint)` so offline `--offline` MCP packs fail
+    loudly with an explicit setup command instead of looking like a silent hang.
+    """
+    pkg_raw = str(package or "").strip()
+    # Strip trailing @version (handling scoped @scope/name@version)
+    if pkg_raw.startswith("@"):
+        parts = pkg_raw.split("@")
+        pkg_name = f"@{parts[1]}" if len(parts) >= 2 else pkg_raw
+    else:
+        pkg_name = pkg_raw.split("@", 1)[0]
+
+    candidates: list[Path] = []
+    if cache_dir is not None:
+        candidates.append(Path(cache_dir))
+    env_cache = os.environ.get("BAXX_NPM_CACHE")
+    if env_cache:
+        candidates.append(Path(env_cache))
+    candidates.append(Path(tempfile.gettempdir()) / "baxx_npm_cache")
+    candidates.append(Path.home() / ".npm")
+
+    for base in candidates:
+        npx_dir = base / "_npx"
+        if not npx_dir.is_dir():
+            continue
+        try:
+            for entry in npx_dir.iterdir():
+                pkg_json = entry / "node_modules" / pkg_name / "package.json"
+                if pkg_json.is_file():
+                    return True, str(pkg_json)
+        except OSError:
+            continue
+
+    target_cache = str(candidates[0].resolve())
+    hint = (
+        f"Offline npx package {pkg_raw!r} is not cached in {target_cache}. "
+        f"Pre-populate it once with: npm --cache {target_cache} exec -- {pkg_raw} --help "
+        "(or use the built-in offline `code_intel` MCP server instead)."
+    )
+    return False, hint
+
+
 def install_mcp_pack(
     pack_id: str,
     *,
@@ -443,6 +488,11 @@ def install_mcp_pack(
         raise KeyError(f"Unknown MCP pack: {pack_id!r}")
     if mcp_manager is None:
         raise RuntimeError("MCPManager is required to install MCP packs.")
+
+    if pack.get("kind") == "npx" and not pack.get("allow_network", False):
+        from core.category_loader import validate_pack_with_category
+
+        validate_pack_with_category(pack)
 
     root = Path(base_dir).resolve() if base_dir is not None else BASE_DIR
     baxx_tool = f"mcp:{pack['name']}"
@@ -510,6 +560,14 @@ def install_mcp_pack(
         }
         repo_installer.save_manifest(manifest)
 
+    offline_cache_ready: bool | None = None
+    offline_cache_hint = ""
+    if pack.get("kind") == "npx" and not pack.get("allow_network", False):
+        cache_dir = (root / "npm_cache") if base_dir is not None else None
+        offline_cache_ready, info = check_npx_offline_cache(str(pack.get("package") or ""), cache_dir=cache_dir)
+        if not offline_cache_ready:
+            offline_cache_hint = info
+
     return {
         "pack_id": pack["id"],
         "tool": baxx_tool,
@@ -519,4 +577,6 @@ def install_mcp_pack(
         "capabilities": caps,
         "trust_tier": pack.get("trust_tier", "offline_ro"),
         "trust_label": pack.get("trust_label", "Offline & Read-Only"),
+        "offline_cache_ready": offline_cache_ready,
+        "offline_cache_hint": offline_cache_hint,
     }

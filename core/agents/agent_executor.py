@@ -116,6 +116,7 @@ class AgentExecutor:
         report_manager: Any = None,
         cloud_code_fetcher: Any = None,
         lessons_store: Any = None,
+        checkpoint_dir: str | Path | None = None,
     ):
         self.workspace = Path(workspace).resolve()
         if not self.workspace.is_dir():
@@ -140,6 +141,8 @@ class AgentExecutor:
         self.report_manager = report_manager
         self.cloud_code_fetcher = cloud_code_fetcher
         self.lessons_store = lessons_store
+        self.checkpoint_dir = Path(checkpoint_dir) if checkpoint_dir else None
+        self.task_state: Any = None
         self._file_locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
         self._rt_lock = threading.Lock()
@@ -255,6 +258,78 @@ class AgentExecutor:
             except Exception as exc:
                 logger.debug("Primary 7B restore skipped: %s", exc)
 
+    def _init_task_state(self, todo_list: TodoList) -> Any:
+        """Initialize or resume atomic TaskState checkpointing when checkpoint_dir is set."""
+        if self.checkpoint_dir is None or self.dry_run:
+            return None
+        from core.task_state import TaskState
+
+        state_path = self.checkpoint_dir / "task_state.json"
+        if state_path.is_file():
+            try:
+                ts = TaskState.load(state_path, artifacts_dir=self.checkpoint_dir / "artifacts")
+            except (OSError, ValueError, KeyError, TypeError):
+                ts = TaskState(state_path, goal=todo_list.source_prompt, artifacts_dir=self.checkpoint_dir / "artifacts")
+        else:
+            ts = TaskState(state_path, goal=todo_list.source_prompt, artifacts_dir=self.checkpoint_dir / "artifacts")
+
+        existing_ids = {s.step_id: s for s in ts.steps}
+        for it in todo_list.items:
+            sid = str(it.id)
+            if sid in existing_ids:
+                if existing_ids[sid].status == "done" and it.status == TodoStatus.PENDING:
+                    it.status = TodoStatus.DONE
+            else:
+                ts.add_step(sid, str(it.description), max_retries=max(1, int(self.max_aider_retries or 2)))
+        ts.save()
+        self.task_state = ts
+        return ts
+
+    def _checkpoint_wave(self, wave: list[TodoItem]) -> None:
+        ts = getattr(self, "task_state", None)
+        if ts is None:
+            return
+        by_sid = {s.step_id: s for s in ts.steps}
+        for it in wave:
+            step = by_sid.get(str(it.id))
+            if step is None:
+                continue
+            if it.status == TodoStatus.DONE:
+                step.status = "done"
+            elif it.status == TodoStatus.SKIPPED:
+                step.status = "done"
+            elif it.status == TodoStatus.NEEDS_USER:
+                step.status = "blocked"
+            elif it.status == TodoStatus.FAILED:
+                step.status = "failed"
+            else:
+                step.status = "pending"
+            step.updated_at = time.time()
+            detail = str(getattr(it, "final_output", "") or getattr(it, "error", "") or "")
+            if len(detail) > 200:
+                ref = ts.record_artifact(f"item_{it.id}", detail, tag=f"{it.status}: {str(it.description)[:60]}")
+                if ref.artifact_id not in step.artifact_ids:
+                    step.artifact_ids.append(ref.artifact_id)
+        ts.save()
+
+    @staticmethod
+    def continue_coding_output(
+        generate_fn: Any,
+        prompt: str,
+        *,
+        fmt: str = "markdown",
+        max_continuations: int = 3,
+    ) -> Any:
+        """Bounded continuation-anchor helper for long coding/markdown outputs."""
+        from core.continuation import generate_with_continuation
+
+        return generate_with_continuation(
+            generate_fn,
+            prompt,
+            fmt=fmt,
+            max_continuations=max_continuations,
+        )
+
     def run(self, todo_list: TodoList) -> ExecutionResult:
         if not todo_list.items:
             raise ValueError("TodoList has no items")
@@ -266,6 +341,7 @@ class AgentExecutor:
         from .decomposer import TaskDecomposer as _TD
         self._excluded_plan_files = _TD._extract_excluded_files(todo_list.source_prompt)
         self._active_plan_files = self._collect_plan_filenames(todo_list)
+        self._init_task_state(todo_list)
         switched_worker = self._maybe_enter_worker_instruct(todo_list)
         deps_map = self._build_dependency_map(todo_list.items)
         by_id = {it.id: it for it in todo_list.items}
@@ -305,6 +381,8 @@ class AgentExecutor:
                     logger.info("Executing parallel coding wave (%d items)", len(wave))
                     with ThreadPoolExecutor(max_workers=len(wave)) as pool:
                         list(pool.map(self._execute_item, wave))
+
+                self._checkpoint_wave(wave)
 
                 for it in wave:
                     if it.status == TodoStatus.NEEDS_USER and self.interactive:

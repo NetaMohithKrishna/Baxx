@@ -305,6 +305,12 @@ class Router:
         # --------------------------------------------------
         # Memory recall
         # --------------------------------------------------
+        if re.match(r"^\s*recall\s+.+\s+from\s+(?:persistent\s+|long[- ]?term\s+)?memor(?:y|ies)\s*\??\s*$", lower):
+            return "memory_recall", {
+                "intent": "memory_recall",
+                "source": "hard",
+                "confidence": 0.99,
+            }
         if intent == "memory_recall":
             return "memory_recall", {
                 "intent": intent,

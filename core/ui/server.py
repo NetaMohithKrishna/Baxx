@@ -1266,6 +1266,26 @@ def make_handler(app: BaxxUIApp):
                     self.end_headers()
                     return
 
+                if path in ("/static/styles.css", "/static/app.js"):
+                    static_map = {
+                        "/static/styles.css": ("styles.css", "text/css; charset=utf-8"),
+                        "/static/app.js": ("app.js", "application/javascript; charset=utf-8"),
+                    }
+                    fname, ctype = static_map[path]
+                    asset_path = STATIC_INDEX.parent / fname
+                    if not asset_path.is_file():
+                        self._send_json({"error": "Static asset missing"}, HTTPStatus.NOT_FOUND)
+                        return
+                    body = asset_path.read_bytes()
+                    self.send_response(HTTPStatus.OK)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self._send_security_headers()
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
                 if path in ("/", "/index.html", "/inspector"):
                     if self._is_remote_request() and not self._is_remote_authenticated():
                         qs = parse_qs(parsed.query)

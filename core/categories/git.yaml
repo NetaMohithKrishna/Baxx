@@ -1,0 +1,31 @@
+category: git
+version: 1
+trust_tier: offline
+default_enabled: true
+side_effect: read
+requires_approval: false
+allow_network: false
+description: Built-in offline AST symbol inspection, code search, and read-only git status/history (code_intel).
+sandbox:
+  runner: bwrap
+  unshare_net: true
+  ro_mounts:
+    - docs
+  rw_mounts: []
+preflight:
+  check_imports: []
+  check_binaries:
+    - git
+  env_required: []
+adapter:
+  kind: mcp_stdio
+  entrypoint: tools.mcp_servers.code_intel_mcp
+tools:
+  - name: code_intel
+    capabilities:
+      - "mcp:code_intel:git_status"
+      - "mcp:code_intel:git_log"
+      - "mcp:code_intel:search_code"
+      - "mcp:code_intel:list_symbols"
+    description: Offline read-only git and repository intelligence MCP server.
+    priority: 85

@@ -1,0 +1,204 @@
+{
+  "files": {
+    "baxx.py": {
+      "silent_pass": 17,
+      "unnamed": 21
+    },
+    "core/adaptive/continuity.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "core/adaptive/curiosity.py": {
+      "silent_pass": 2,
+      "unnamed": 3
+    },
+    "core/agents/agent_executor.py": {
+      "silent_pass": 1,
+      "unnamed": 3
+    },
+    "core/agents/aider_backend.py": {
+      "silent_pass": 2,
+      "unnamed": 2
+    },
+    "core/agents/decomposer.py": {
+      "silent_pass": 0,
+      "unnamed": 1
+    },
+    "core/agents/direct_backend.py": {
+      "silent_pass": 2,
+      "unnamed": 3
+    },
+    "core/agents/intake.py": {
+      "silent_pass": 0,
+      "unnamed": 1
+    },
+    "core/agents/miniswe_backend.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "core/api_directory.py": {
+      "silent_pass": 0,
+      "unnamed": 1
+    },
+    "core/apis.py": {
+      "silent_pass": 7,
+      "unnamed": 34
+    },
+    "core/browser.py": {
+      "silent_pass": 3,
+      "unnamed": 11
+    },
+    "core/compute/backends/pytorch.py": {
+      "silent_pass": 3,
+      "unnamed": 4
+    },
+    "core/compute/capabilities.py": {
+      "silent_pass": 2,
+      "unnamed": 3
+    },
+    "core/context_providers.py": {
+      "silent_pass": 6,
+      "unnamed": 7
+    },
+    "core/facts.py": {
+      "silent_pass": 9,
+      "unnamed": 11
+    },
+    "core/installer/repo_installer.py": {
+      "silent_pass": 4,
+      "unnamed": 8
+    },
+    "core/integration/security.py": {
+      "silent_pass": 1,
+      "unnamed": 2
+    },
+    "core/intent_engine.py": {
+      "silent_pass": 1,
+      "unnamed": 3
+    },
+    "core/llm.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "core/mcp/intent_router.py": {
+      "silent_pass": 2,
+      "unnamed": 3
+    },
+    "core/media/vision.py": {
+      "silent_pass": 4,
+      "unnamed": 5
+    },
+    "core/nlu/duckling_layer.py": {
+      "silent_pass": 0,
+      "unnamed": 1
+    },
+    "core/persona.py": {
+      "silent_pass": 3,
+      "unnamed": 3
+    },
+    "core/planner/planner.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "core/providers/quota.py": {
+      "silent_pass": 0,
+      "unnamed": 1
+    },
+    "core/repl.py": {
+      "silent_pass": 6,
+      "unnamed": 6
+    },
+    "core/reports.py": {
+      "silent_pass": 2,
+      "unnamed": 3
+    },
+    "core/research/deep_research.py": {
+      "silent_pass": 0,
+      "unnamed": 1
+    },
+    "core/research/fetcher.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "core/research/ranker.py": {
+      "silent_pass": 0,
+      "unnamed": 3
+    },
+    "core/research/web.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "core/resources/llama.py": {
+      "silent_pass": 0,
+      "unnamed": 4
+    },
+    "core/resources/manager.py": {
+      "silent_pass": 0,
+      "unnamed": 2
+    },
+    "core/runtime.py": {
+      "silent_pass": 0,
+      "unnamed": 2
+    },
+    "core/subsystem_commands.py": {
+      "silent_pass": 10,
+      "unnamed": 12
+    },
+    "core/terminal_popup.py": {
+      "silent_pass": 3,
+      "unnamed": 5
+    },
+    "core/tool_hub.py": {
+      "silent_pass": 0,
+      "unnamed": 1
+    },
+    "core/trace_store.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "core/training/lora_runner.py": {
+      "silent_pass": 1,
+      "unnamed": 3
+    },
+    "core/ui/routes_knowledge_chat.py": {
+      "silent_pass": 1,
+      "unnamed": 7
+    },
+    "core/ui/routes_security_tools.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "core/ui/routes_workbench.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "core/ui/server.py": {
+      "silent_pass": 20,
+      "unnamed": 28
+    },
+    "core/vault.py": {
+      "silent_pass": 2,
+      "unnamed": 3
+    },
+    "tools/date_time.py": {
+      "silent_pass": 0,
+      "unnamed": 1
+    },
+    "tools/mcp_servers/github_mcp.py": {
+      "silent_pass": 1,
+      "unnamed": 1
+    },
+    "tools/rag.py": {
+      "silent_pass": 1,
+      "unnamed": 3
+    }
+  },
+  "hot_modules_zero_silent": [
+    "core/browser_agent.py",
+    "core/dispatcher.py",
+    "core/mcp/manager.py",
+    "core/turn_handler.py"
+  ],
+  "max_total_silent_pass": 125,
+  "max_total_unnamed": 225
+}

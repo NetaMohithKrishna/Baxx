@@ -80,6 +80,10 @@ def format_timezone_clocks(text: str, *, now: datetime | None = None) -> list[st
 def format_timezone_offset_diff(text: str, *, now: datetime | None = None) -> str:
     """Return exact deterministic UTC offset difference between the first two requested timezones."""
     zones = extract_requested_timezones(text)
+    if len(zones) >= 3 and "UTC" in zones and re.search(r"\butc\s+offset\b", text or "", re.IGNORECASE):
+        non_utc = [z for z in zones if z != "UTC"]
+        if len(non_utc) >= 2:
+            zones = non_utc
     if len(zones) < 2:
         return ""
     base_utc = (now if (now and now.tzinfo is not None) else datetime.now().astimezone()).astimezone(ZoneInfo("UTC"))
@@ -149,6 +153,54 @@ def compute_date_math(user_input: str, *, now: datetime | None = None) -> str | 
     else:
         cur = datetime.now()
     parts: list[str] = []
+
+    # Explicit time conversion: "if it is 12:12 IST on 2026-12-24, what time is it in UTC and America/New_York?"
+    m_conv = re.search(
+        r"\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?\s*([A-Za-z_]+/[A-Za-z0-9_+-]+|IST|JST|UTC|GMT|EST|EDT|PST|PDT|BST)\b",
+        q,
+        re.IGNORECASE,
+    )
+    if m_conv and re.search(r"\b(?:what\s+time\s+is\s+it\s+in|convert|in\s+[A-Za-z_/]+)\b", low):
+        hh = int(m_conv.group(1))
+        mm = int(m_conv.group(2))
+        ss = int(m_conv.group(3) or 0)
+        ampm = (m_conv.group(4) or "").lower()
+        src_tok = m_conv.group(5)
+        if ampm == "pm" and hh < 12:
+            hh += 12
+        elif ampm == "am" and hh == 12:
+            hh = 0
+        src_tz_name = _TZ_ALIASES.get(src_tok.lower(), src_tok)
+        try:
+            src_tz = ZoneInfo(src_tz_name)
+            anchor_d = _parse_anchor_date(q) or cur.date()
+            src_dt = datetime(anchor_d.year, anchor_d.month, anchor_d.day, hh, mm, ss, tzinfo=src_tz)
+            targets = [z for z in tz_list if z != src_tz_name]
+            if targets:
+                conv_lines = [
+                    f"{src_dt.strftime('%Y-%m-%d %H:%M %Z')} ({src_tz_name}) equals:"
+                ]
+                for tgt in targets:
+                    dt_t = src_dt.astimezone(ZoneInfo(tgt))
+                    conv_lines.append(f"- {tgt}: {dt_t.strftime('%Y-%m-%d %H:%M %Z')}")
+                parts.append("\n".join(conv_lines))
+        except (ValueError, KeyError, OSError):
+            pass
+
+    # Explicit date difference: "how many days are between 2026-01-01 and 2026-12-24?"
+    m_between = re.search(
+        r"\bbetween\s+(\d{4}-\d{2}-\d{2})\s+and\s+(\d{4}-\d{2}-\d{2})\b",
+        q,
+        re.IGNORECASE,
+    )
+    if m_between:
+        try:
+            d1 = datetime.strptime(m_between.group(1), "%Y-%m-%d").date()
+            d2 = datetime.strptime(m_between.group(2), "%Y-%m-%d").date()
+            diff_days = abs((d2 - d1).days)
+            parts.append(f"Days between {d1.isoformat()} and {d2.isoformat()}: {diff_days} days")
+        except ValueError:
+            pass
 
     if re.search(
         r"\b(?:current|today'?s)\s+(?:date(?:\s+and\s+time)?|time)\b|\btoday\b|\b(?:date|time|weekday)\s+(?:and\s+(?:weekday|time)\s+)?in\s+",

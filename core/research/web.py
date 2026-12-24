@@ -318,6 +318,9 @@ class WebSearchProvider:
             return []
 
         out: list[dict] = []
+        if not isinstance(data, dict) or int(data.get("total_count") or 0) == 0 or not data.get("items"):
+            logger.debug("GitHub repo search returned empty payload for %r", q)
+            return []
         for repo in (data.get("items") or [])[:limit]:
             if not isinstance(repo, dict):
                 continue

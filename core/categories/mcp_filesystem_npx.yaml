@@ -1,0 +1,30 @@
+category: filesystem
+version: 1
+trust_tier: offline
+default_enabled: false
+side_effect: read
+requires_approval: true
+allow_network: false
+description: Pinned offline read-only docs inspection via npx (disabled by default; prefer built-in code_intel).
+sandbox:
+  runner: bwrap
+  unshare_net: true
+  ro_mounts:
+    - docs
+  rw_mounts: []
+preflight:
+  check_imports: []
+  check_binaries:
+    - npx
+  env_required: []
+adapter:
+  kind: mcp_stdio
+  package: "@modelcontextprotocol/server-filesystem@2.5.0"
+tools:
+  - name: mcp_filesystem_npx
+    capabilities:
+      - "mcp:mcp_filesystem_npx:read_file"
+      - "mcp:mcp_filesystem_npx:list_directory"
+      - "mcp:mcp_filesystem_npx:search_files"
+    description: Read-only docs filesystem MCP server (pinned offline).
+    priority: 40

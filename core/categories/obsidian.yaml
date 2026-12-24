@@ -1,0 +1,28 @@
+category: obsidian
+version: 1
+trust_tier: offline
+default_enabled: true
+side_effect: write
+requires_approval: false
+allow_network: false
+description: Local per-account Markdown/Obsidian notes vault (isolated from host files).
+sandbox:
+  runner: none
+  unshare_net: true
+  ro_mounts: []
+  rw_mounts: []
+preflight:
+  check_imports: []
+  check_binaries: []
+  env_required: []
+adapter:
+  kind: builtin
+  entrypoint: tools.obsidian:ObsidianVault
+tools:
+  - name: obsidian
+    capabilities:
+      - obsidian_read
+      - obsidian_write
+      - obsidian_list
+    description: Read, write, and list local Markdown notes in the active account vault.
+    priority: 90

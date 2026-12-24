@@ -64,7 +64,8 @@ class MCPManager:
                 for td in tlist:
                     try:
                         parsed.append(MCPToolSpec.from_dict(td))
-                    except Exception:
+                    except Exception as exc:
+                        logger.debug("Skipping invalid cached MCP tool spec for %s: %s", sname, exc)
                         continue
                 self._tools_cache[sname] = parsed
 
@@ -252,8 +253,8 @@ class MCPManager:
         if client is not None:
             try:
                 client.close()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Error closing MCP client %s: %s", name, exc)
 
     def close_all(self) -> None:
         for name in list(self._clients.keys()):
@@ -363,8 +364,8 @@ class MCPManager:
                         resource_name=baxx_tool,
                         priority=50,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Capability register skipped for %s.%s: %s", baxx_tool, t.capability, exc)
 
         if activation_manager is not None:
             if hasattr(activation_manager, "is_active") and not activation_manager.is_active(baxx_tool):
@@ -407,13 +408,14 @@ class MCPManager:
                                 resource_name=baxx_tool,
                                 priority=50,
                             )
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.debug("Capability restore skipped for %s.%s: %s", baxx_tool, t.capability, exc)
             if activation_manager is not None and caps:
                 try:
                     if not activation_manager.is_active(baxx_tool):
                         activation_manager.activate_tool(baxx_tool, caps)
-                except Exception:
+                except Exception as exc:
+                    logger.debug("Activation restore failed for %s: %s", baxx_tool, exc)
                     continue
             restored.append(baxx_tool)
         return restored
@@ -520,8 +522,8 @@ class MCPManager:
                             workflow="mcp",
                             success=False,
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("record_usage failed on blocked MCP call %s: %s", baxx_tool, exc)
                 return MCPCallResult(
                     ok=False,
                     server_name=server_name,
@@ -556,8 +558,8 @@ class MCPManager:
                     workflow="mcp",
                     success=bool(res.ok),
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("record_usage failed after MCP call %s: %s", baxx_tool, exc)
 
         return res
 

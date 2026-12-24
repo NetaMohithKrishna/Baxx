@@ -195,7 +195,7 @@ class TestTrainingPhase2(unittest.TestCase):
                     run_res,
                 )
 
-                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8")
+                html = urllib.request.urlopen(base + "/", timeout=5).read().decode("utf-8") + "\n" + urllib.request.urlopen(base + "/static/app.js", timeout=5).read().decode("utf-8")
                 self.assertIn("Offline Eval Gate &amp; LoRA Weight Training", html)
                 self.assertIn("/api/training/eval", html)
                 self.assertIn("/api/training/run", html)

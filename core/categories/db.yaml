@@ -1,0 +1,29 @@
+category: db
+version: 1
+trust_tier: offline
+default_enabled: true
+side_effect: write
+requires_approval: false
+allow_network: false
+description: Built-in offline SQLite database MCP server scoped to per-account database storage.
+sandbox:
+  runner: bwrap
+  unshare_net: true
+  ro_mounts: []
+  rw_mounts: []
+preflight:
+  check_imports:
+    - sqlite3
+  check_binaries: []
+  env_required: []
+adapter:
+  kind: mcp_stdio
+  entrypoint: tools.mcp_servers.sqlite_db_mcp
+tools:
+  - name: sqlite_db
+    capabilities:
+      - "mcp:sqlite_db:list_tables"
+      - "mcp:sqlite_db:query"
+      - "mcp:sqlite_db:execute"
+    description: Built-in offline parameterized SQLite MCP server.
+    priority: 85

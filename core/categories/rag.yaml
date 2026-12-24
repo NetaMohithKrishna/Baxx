@@ -1,0 +1,27 @@
+category: rag
+version: 1
+trust_tier: offline
+default_enabled: true
+side_effect: write
+requires_approval: false
+allow_network: false
+description: Local chat-scoped and account-isolated document RAG indexing and retrieval.
+sandbox:
+  runner: none
+  unshare_net: true
+  ro_mounts: []
+  rw_mounts: []
+preflight:
+  check_imports: []
+  check_binaries: []
+  env_required: []
+adapter:
+  kind: builtin
+  entrypoint: tools.rag:LocalRAG
+tools:
+  - name: rag
+    capabilities:
+      - rag_query
+      - rag_index
+    description: Index and query uploaded documents isolated per account and chat.
+    priority: 90

@@ -1,0 +1,27 @@
+category: search
+version: 1
+trust_tier: sandboxed_net
+default_enabled: true
+side_effect: read
+requires_approval: false
+allow_network: true
+description: Pluggable web search adapter (SearXNG, DuckDuckGo, and keyed Web APIs) with SSRF guards.
+sandbox:
+  runner: none
+  unshare_net: false
+  ro_mounts: []
+  rw_mounts: []
+preflight:
+  check_imports: []
+  check_binaries: []
+  env_required: []
+adapter:
+  kind: builtin
+  entrypoint: core.adapters.search_adapter:SearchAdapter
+tools:
+  - name: web_search
+    capabilities:
+      - web_search
+      - web_research
+    description: SSRF-guarded web search and extraction adapter.
+    priority: 80

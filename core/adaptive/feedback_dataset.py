@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from pathlib import Path
 from typing import Any
 
-from core.integration.security import contains_secret_or_unsafe, redact_secrets
+from core.integration.security import redact_secrets
+from core.training.hygiene import check_training_hygiene
+
+logger = logging.getLogger(__name__)
 
 
 class FeedbackDatasetStore:
@@ -47,9 +51,11 @@ class FeedbackDatasetStore:
         if not clean_prompt or not clean_output:
             raise ValueError("Both prompt and output are required for feedback.")
 
-        bad_p, r_p = contains_secret_or_unsafe(clean_prompt)
-        bad_c, r_c = contains_secret_or_unsafe(clean_corr or clean_output)
-        safe_for_training = not bad_p and not bad_c
+        target_for_check = clean_corr if (kind == "correct" and clean_corr) else clean_output
+        safe_for_training, hygiene_reason, clean_prompt, target_for_check = check_training_hygiene(
+            clean_prompt,
+            target_for_check,
+        )
 
         entry = {
             "timestamp": time.time(),
@@ -61,6 +67,7 @@ class FeedbackDatasetStore:
             "corrected_output": clean_corr[:3000],
             "note": clean_note,
             "safe_for_training": safe_for_training,
+            "hygiene_reason": hygiene_reason,
         }
         with self.feedback_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -71,11 +78,10 @@ class FeedbackDatasetStore:
 
         saved_pair = False
         if safe_for_training and (kind == "up" or (kind == "correct" and clean_corr)):
-            target_reply = clean_corr if (kind == "correct" and clean_corr) else clean_output
             pair = {
                 "messages": [
                     {"role": "user", "content": clean_prompt[:2000]},
-                    {"role": "assistant", "content": target_reply[:3000]},
+                    {"role": "assistant", "content": target_for_check[:3000]},
                 ],
                 "source": f"feedback:{kind}",
                 "timestamp": entry["timestamp"],
@@ -97,14 +103,15 @@ class FeedbackDatasetStore:
                     persona.add_learned_preference(f"Avoid: {clean_note[:100]}")
                 elif kind == "up" and clean_note:
                     persona.add_learned_preference(f"Keep doing: {clean_note[:100]}")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Persona feedback update skipped: %s", exc)
 
         return {
             "ok": True,
             "rating": kind,
             "saved_training_pair": saved_pair,
             "safe_for_training": safe_for_training,
+            "hygiene_reason": hygiene_reason,
             "stats": self.stats(),
         }
 
