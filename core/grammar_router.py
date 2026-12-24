@@ -52,12 +52,17 @@ class GrammarRouteDecision:
 
 
 def build_router_prompt(user_input: str) -> str:
-    allowed = ", ".join(ROUTER_ROUTES)
     return (
         "Classify the user request into exactly one route JSON object.\n"
-        f"Allowed routes: {allowed}\n"
-        "Use 'clarify' if the request is ambiguous. "
-        "Use 'llm_synthesis' only for open-ended conversation/writing that does not query live state.\n"
+        "Routes:\n"
+        "- privacy_and_cloud: privacy level, local-only mode, cloud API fallback status\n"
+        "- mcp_status: MCP/protocol server list, connected/offline state, npx pinning\n"
+        "- repo_provenance: git branch, HEAD commit hash, repository origin/history\n"
+        "- open_reports: open/pending debug or bug reports (read-only)\n"
+        "- obsidian_list_scoped: list markdown notes in the active account Obsidian vault\n"
+        "- security_contract: ToolGate approval gate, confirm_interactive, bwrap sandbox rules\n"
+        "- clarify: ambiguous request missing target/action (e.g. 'do the thing')\n"
+        "- llm_synthesis: open-ended conversation, writing, poems, or explanations\n"
         f"User request: {user_input.strip()}\n"
         "JSON:"
     )
@@ -105,7 +110,7 @@ class GrammarRouter:
             raise RuntimeError("No LLM instance available for GrammarRouter")
         from urllib.error import HTTPError
         from urllib.request import Request, urlopen
-        from core.config import LLM_URL
+        from core.config import LLM_COMPLETION_ENDPOINT
 
         def _post(use_grammar: bool) -> str:
             payload = self.llm._build_completion_payload(
@@ -115,8 +120,9 @@ class GrammarRouter:
                 stream=False,
                 grammar=(grammar if use_grammar else None),
             )
+            endpoint = getattr(self.llm, "endpoint", None) or LLM_COMPLETION_ENDPOINT
             req = Request(
-                LLM_URL,
+                endpoint,
                 data=json.dumps(payload).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",

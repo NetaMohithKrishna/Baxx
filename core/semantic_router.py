@@ -39,6 +39,7 @@ CANONICAL_EXAMPLES: dict[str, tuple[str, ...]] = {
         "show my privacy setting and cloud provider fallback status",
         "is sending prompts to OpenAI or Anthropic currently blocked",
         "verify whether my assistant is restricted to local inference",
+        "check local-only privacy mode status",
     ),
     "mcp_status": (
         "list the MCP servers configured and whether they are offline",
@@ -70,6 +71,7 @@ CANONICAL_EXAMPLES: dict[str, tuple[str, ...]] = {
         "what happens when the interactive approval callback is missing",
         "confirm ~/.ssh and data/vault are excluded from bwrap bind mounts",
         "verify offline sandboxed execution disables network access",
+        "is network disabled inside the bwrap sandbox",
         "how does ToolGate enforce confirmation and sandboxing",
     ),
 }
