@@ -140,6 +140,7 @@ class Baxx:
         self._enable_semantic_router = True
         self._enable_grammar_router = False
         self._last_result = None
+        self._pending_continuation = None
 
         import logging as _logging
         for _noisy in (
@@ -894,8 +895,17 @@ class Baxx:
         )
         _gen_after = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
         _gen_delta = _gen_after - _gen_before
-        if _mt > 0 and _gen_delta >= _mt and "reply \"continue\"" not in (reply or "").lower():
-            reply = (reply or "").rstrip() + '\n\n[Output reached token cap — reply "continue" for more.]'
+        if _mt > 0 and _gen_delta >= _mt:
+            self._pending_continuation = {
+                "user_input": user_input,
+                "reply": reply,
+                "max_tokens": _mt,
+                "temperature": _temp,
+                "intent": _intent,
+            }
+            print('\n[Paused at token cap — type "continue" to resume this response.]')
+        else:
+            self._pending_continuation = None
         # Approach 7: fast post-generation grounding guard against hallucinated
         # side effects, contradicted privacy_level, and bogus MCP acronyms.
         from core.synthesis_guard import FactsBundle, enforce_synthesis_guard, strip_json_fences_if_strict
@@ -935,6 +945,59 @@ class Baxx:
                 previous_reply=prev_reply,
             )
         return reply
+
+    def continue_pending_response(self, telemetry_request=None) -> tuple[bool, str, bool]:
+        """Resume the last token-capped response in-place without starting a new prompt turn.
+
+        Returns `(handled, addition_text, paused_again)`.
+        """
+        state = getattr(self, "_pending_continuation", None)
+        if not isinstance(state, dict):
+            return False, "", False
+        prev_reply = str(state.get("reply") or "")
+        mt = int(state.get("max_tokens") or max(MAX_TOKENS, 512))
+        temp = state.get("temperature")
+        anchor = prev_reply[-300:]
+        cont_prompt = (
+            "Continue strictly from the exact end of the text below without repeating anything above "
+            "and without adding greetings or meta-commentary.\n"
+            f"TAIL:\n{anchor}\n"
+            "CONTINUATION:"
+        )
+        self.runtime.start()
+        gen_before = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
+        addition = self.llm.generate(
+            cont_prompt,
+            telemetry_request=telemetry_request,
+            max_tokens=mt,
+            temperature=temp,
+        )
+        gen_after = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
+        gen_delta = gen_after - gen_before
+
+        from core.continuation import stitch_without_overlap
+
+        combined = stitch_without_overlap(prev_reply, addition or "")
+        # Update the last assistant turn in place so history stays one unified response.
+        conv = getattr(self, "conversation", None)
+        if conv is not None and callable(getattr(conv, "get_messages", None)):
+            msgs = conv.get_messages()
+            if msgs:
+                last_msg = msgs[-1]
+                if isinstance(last_msg, dict) and last_msg.get("role") == "assistant":
+                    last_msg["content"] = combined
+                elif getattr(last_msg, "role", None) == "assistant":
+                    last_msg.content = combined
+
+        if isinstance(getattr(self, "_current_trace", None), dict):
+            self._current_trace["output"] = combined
+
+        paused_again = bool(mt > 0 and gen_delta >= mt)
+        if paused_again:
+            self._pending_continuation = dict(state, reply=combined)
+        else:
+            self._pending_continuation = None
+        return True, str(addition or ""), paused_again
 
     def _try_explicit_mcp(self, user_input: str) -> tuple[bool, str, str]:
         return try_explicit_mcp(self, user_input)

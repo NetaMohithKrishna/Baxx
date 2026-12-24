@@ -478,6 +478,27 @@ def _resolve_route_and_prechecks(
         baxx._record_turn(user_input, msg_empty)
         return TurnDecision(handled_early=True, route="empty_prompt")
 
+    # Interactive in-place continuation: resume a paused token-capped response
+    # without recording "continue" as a separate standalone prompt in history.
+    if getattr(baxx, "_pending_continuation", None) is not None:
+        if re.match(r"^\s*(?:continue|keep\s+going|go\s+on|more)\s*[.!]?\s*$", user_input or "", re.IGNORECASE):
+            handled_c, addition, paused_again = baxx.continue_pending_response(telemetry_request=request)
+            if handled_c:
+                request.route = "continuation"
+                baxx._trace_step(
+                    "continuation",
+                    "baxx.py:Baxx.continue_pending_response",
+                    f"Continued paused response in-place ({len(addition)} chars)",
+                    why="User interactively resumed token-capped response without starting a new prompt",
+                    details={"paused_again": paused_again, "addition_chars": len(addition)},
+                )
+                print(f"Baxx: {addition}")
+                if paused_again:
+                    print('\n[Paused at token cap — type "continue" to resume this response.]')
+                return TurnDecision(handled_early=True, route="continuation")
+        else:
+            baxx._pending_continuation = None
+
     mcp_handled, mcp_out, mcp_route = baxx._try_explicit_mcp(user_input)
     if mcp_handled:
         request.route = mcp_route

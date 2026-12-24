@@ -16,7 +16,38 @@ def test_baxx_intent_max_tokens_and_truncation_cue():
     assert '"coding": 2048' in src
     assert "_looks_long_task" in src
     assert "_gen_delta >= _mt" in src
-    assert '[Output reached token cap — reply "continue" for more.]' in src
+    assert '_pending_continuation' in src
+    assert '[Paused at token cap — type "continue" to resume this response.]' in src
+    assert 'def continue_pending_response(' in src
+
+
+def test_inplace_continuation_does_not_create_new_prompt():
+    from types import SimpleNamespace
+    from baxx import Baxx
+
+    b = object.__new__(Baxx)
+    b._pending_continuation = {
+        "user_input": "give 100 more tools",
+        "reply": "1. Alpha\n2. Be",
+        "max_tokens": 64,
+        "temperature": None,
+        "intent": "unknown",
+    }
+    msgs = [
+        {"role": "user", "content": "give 100 more tools"},
+        {"role": "assistant", "content": "1. Alpha\n2. Be"},
+    ]
+    b.conversation = SimpleNamespace(get_messages=lambda: msgs)
+    b.runtime = SimpleNamespace(start=lambda: None)
+    b.llm = SimpleNamespace(generate=lambda *_a, **_k: "Be\n3. Gamma")
+    b._current_trace = {}
+
+    handled, addition, paused = b.continue_pending_response(telemetry_request=SimpleNamespace(generated_tokens=10))
+    assert handled is True and paused is False and addition == "Be\n3. Gamma"
+    # Same single prompt exchange updated in place (no extra "continue" turn!).
+    assert len(msgs) == 2
+    assert msgs[-1]["content"] == "1. Alpha\n2. Be\n3. Gamma"
+    assert b._pending_continuation is None
 
 
 def test_hybrid_client_bot_wall_skip_and_single_browser_try():
