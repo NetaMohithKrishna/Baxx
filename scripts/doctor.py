@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Single-command <2s health check for Baxx local runtime."""
+
+from __future__ import annotations
+
+import json
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+
+def _check_port(host: str, port: int, timeout: float = 0.3) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _git_head() -> str:
+    try:
+        p = subprocess.run(
+            ["git", "-C", str(ROOT), "log", "-1", "--format=%h (%ad) %s", "--date=short"],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        return p.stdout.strip() if p.returncode == 0 else "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def _check_hf_minilm_cache() -> bool:
+    hub = Path.home() / ".cache" / "huggingface" / "hub"
+    return any(hub.glob("models--sentence-transformers--all-MiniLM-L6-v2*")) if hub.is_dir() else False
+
+
+def main() -> int:
+    print("=== BAXX DOCTOR ===")
+    print(f"Python       : {sys.version.split()[0]}")
+    print(f"Git HEAD     : {_git_head()}")
+
+    try:
+        from core.setup_wizard import cloud_fallback_status
+        st = cloud_fallback_status()
+        print(f"Privacy      : {st.get('privacy_level')} (cloud_fallback={'allowed' if st.get('allowed') else 'blocked'})")
+    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+        print(f"Privacy      : ERROR ({exc})")
+
+    hf_ok = _check_hf_minilm_cache()
+    print(f"MiniLM cache : {'OK' if hf_ok else 'MISSING (run SentenceTransformer download once)'}")
+
+    port_up = _check_port("127.0.0.1", 8080)
+    print(f"Port 8080    : {'LISTENING (llama-server up)' if port_up else 'FREE (stopped)'}")
+
+    reports_file = ROOT / "data" / "reports.jsonl"
+    open_reports = 0
+    if reports_file.is_file():
+        for line in reports_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                rec = json.loads(s)
+                if str(rec.get("status") or "open").lower() in ("open", "new", "pending"):
+                    open_reports += 1
+            except json.JSONDecodeError:
+                continue
+    print(f"Open reports : {open_reports}")
+
+    mcp_file = ROOT / "data" / "mcp" / "servers.json"
+    mcp_cnt = 0
+    if mcp_file.is_file():
+        try:
+            data = json.loads(mcp_file.read_text(encoding="utf-8"))
+            mcp_cnt = len(data if isinstance(data, list) else (data.get("servers") or {}))
+        except (OSError, json.JSONDecodeError):
+            mcp_cnt = 0
+    print(f"MCP configs  : {mcp_cnt}")
+    print("===================")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -76,3 +76,12 @@ def test_tutorial_code_blocks_and_quotes_do_not_false_refuse():
     )
     ok, viol = validate_synthesis_output(tutorial, bundle)
     assert ok and viol == []
+
+
+def test_strip_json_fences_if_strict():
+    from core.synthesis_guard import strip_json_fences_if_strict
+
+    raw = '```json\n{"ok": true, "count": 3}\n```'
+    assert strip_json_fences_if_strict("return strictly valid JSON: {}", raw) == '{"ok": true, "count": 3}'
+    # Leaves normal prose/code requests untouched.
+    assert strip_json_fences_if_strict("explain JSON format", raw) == raw

@@ -114,3 +114,21 @@ def enforce_synthesis_guard(reply: str, bundle: FactsBundle) -> tuple[str, list[
     if ok:
         return reply, []
     return render_facts_fallback(bundle), violations
+
+
+_JSON_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.IGNORECASE | re.S)
+
+
+def strip_json_fences_if_strict(user_input: str, reply: str) -> str:
+    """When user requests strictly valid JSON (L04), unwrap ```json fences if body parses."""
+    if not re.search(r"\bstrictly\s+valid\s+json\b|\braw\s+json\s+only\b|\bjson\s+only\b", user_input or "", re.IGNORECASE):
+        return reply
+    m = _JSON_FENCE_RE.match(reply or "")
+    if not m:
+        return reply
+    inner = m.group(1).strip()
+    try:
+        json.loads(inner)
+        return inner
+    except json.JSONDecodeError:
+        return reply

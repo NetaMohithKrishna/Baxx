@@ -1302,8 +1302,13 @@ class BrowserProfileManager:
         query: str = "",
         max_pages: int = 3,
         timeout_ms: int = 18000,
+        use_storage_state: bool = False,
     ) -> dict[str, Any]:
-        """Visit a URL in headless Chromium, extract content, follow top relevant links, and pause on CAPTCHA."""
+        """Visit a URL in headless Chromium, extract content, follow top relevant links, and pause on CAPTCHA.
+
+        Defaults to an ephemeral, cookie-free browser context (`use_storage_state=False`)
+        so third-party sites never receive stored session cookies unless explicitly opted in.
+        """
         from urllib.parse import urljoin
 
         start_url = validate_public_url(url)
@@ -1326,10 +1331,10 @@ class BrowserProfileManager:
                 "browser",
                 "core/browser.py:BrowserProfileManager.surf_and_extract",
                 f"Starting multi-page {engine} browser surf at {start_url}",
-                why="Visiting target URL and scoring relevant links in isolated warm browser profile",
-                details={"start_url": start_url, "query": query, "max_pages": max_pages, "engine": engine},
+                why="Visiting target URL and scoring relevant links in isolated ephemeral browser context" if not use_storage_state else "Visiting target URL with explicit session storage_state",
+                details={"start_url": start_url, "query": query, "max_pages": max_pages, "engine": engine, "use_storage_state": bool(use_storage_state)},
             )
-            state_before = self._load_effective_storage_state()
+            state_before = self._load_effective_storage_state() if use_storage_state else None
 
             def _task(browser: Any, _eng: str) -> dict[str, Any]:
                 ctx_kw = {"storage_state": state_before} if state_before else {}

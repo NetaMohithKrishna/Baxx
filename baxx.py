@@ -882,8 +882,9 @@ class Baxx:
             reply = (reply or "").rstrip() + '\n\n[Output reached token cap — reply "continue" for more.]'
         # Approach 7: fast post-generation grounding guard against hallucinated
         # side effects, contradicted privacy_level, and bogus MCP acronyms.
-        from core.synthesis_guard import FactsBundle, enforce_synthesis_guard
+        from core.synthesis_guard import FactsBundle, enforce_synthesis_guard, strip_json_fences_if_strict
 
+        reply = strip_json_fences_if_strict(user_input, reply)
         _trace = getattr(self, "_current_trace", None) or {}
         _exec_tools = tuple(str(t) for t in (_trace.get("mcp_calls") or []))
         _bundle = FactsBundle(
@@ -1026,6 +1027,17 @@ class Baxx:
     # ==================================================
     # SHUTDOWN
     # ==================================================
+
+    def stop(self):
+        """Alias for shutdown() so scripts can safely stop llama-server and subsystems."""
+        return self.shutdown()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, _exc_type, _exc, _tb):
+        self.shutdown()
+        return False
 
     def shutdown(self):
 
