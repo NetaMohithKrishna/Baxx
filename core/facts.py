@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 FACTS = {
@@ -91,7 +94,8 @@ def _safe_count_dir_md(vault_dir: Any) -> int:
             1 for f in p.rglob("*.md")
             if not f.is_symlink() and "Credentials" not in f.relative_to(p).parts
         )
-    except Exception:
+    except (OSError, ValueError, TypeError) as exc:
+        logger.debug("Obsidian note count skipped: %s", exc)
         return 0
 
 
@@ -106,7 +110,8 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
     try:
         am = getattr(baxx, "account_manager", None)
         acct = am.get_active() if am is not None else None
-    except Exception:
+    except (AttributeError, OSError, ValueError, RuntimeError) as exc:
+        logger.debug("Active account lookup skipped: %s", exc)
         acct = None
     acct_str = f"{acct.name} ({acct.id})" if acct is not None else "Account 1"
 
@@ -118,20 +123,20 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
         from core.compute import ComputeManager, ComputeRequest, TaskKind
         plan = ComputeManager().plan(ComputeRequest(kind=TaskKind.LLM, preferred_accelerator="auto"))
         accel_str = f"{plan.accelerator.value}" + (f" ({','.join(plan.device_ids)})" if plan.device_ids else "")
-    except Exception:
-        pass
+    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+        logger.debug("Compute plan summary skipped: %s", exc)
     try:
         from core.setup_wizard import setup_status
         st = setup_status(runtime=getattr(baxx, "runtime", None))
         model_names = [str(m.get("name") or "") for m in (st.get("models_installed") or []) if m.get("name")]
-    except Exception:
-        pass
+    except (ImportError, OSError, ValueError, KeyError, RuntimeError) as exc:
+        logger.debug("Setup status summary skipped: %s", exc)
     try:
         lm = getattr(baxx, "lora_manager", None)
         if lm is not None:
             active_lora = lm.get_active_adapter() or ""
-    except Exception:
-        pass
+    except (AttributeError, OSError, ValueError, RuntimeError) as exc:
+        logger.debug("LoRA adapter lookup skipped: %s", exc)
 
     # Integrated tools & policies
     permitted_tools: list[str] = []
@@ -143,8 +148,8 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
         for rec in recs:
             p = pol.resolve(rec.name) if pol is not None else "allow"
             (blocked_tools if p == "deny" else permitted_tools).append(f"{rec.name}({p})")
-    except Exception:
-        pass
+    except (AttributeError, OSError, ValueError, RuntimeError) as exc:
+        logger.debug("Tool policy summary skipped: %s", exc)
 
     # MCP servers
     mcp_summary: list[str] = []
@@ -154,8 +159,8 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
             for srv in mcp.list_servers():
                 state = "connected" if mcp.is_connected(srv.name) else ("enabled" if srv.enabled else "disabled")
                 mcp_summary.append(f"{srv.name}[{state}]")
-    except Exception:
-        pass
+    except (AttributeError, OSError, ValueError, RuntimeError) as exc:
+        logger.debug("MCP summary skipped: %s", exc)
 
     # Web APIs & SecretVault & Browser
     api_names: list[str] = []
@@ -163,8 +168,8 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
         wam = getattr(baxx, "web_api_manager", None)
         if wam is not None:
             api_names = [str(a.get("name") or "") for a in wam.list_apis() if a.get("enabled", True) and a.get("name")]
-    except Exception:
-        pass
+    except (AttributeError, OSError, ValueError, KeyError, RuntimeError) as exc:
+        logger.debug("Web API summary skipped: %s", exc)
 
     vault_state = "unknown"
     try:
@@ -172,8 +177,8 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
         if sv is not None:
             vst = sv.status()
             vault_state = "unlocked" if vst.get("unlocked") else ("locked" if vst.get("initialized") else "uninitialized")
-    except Exception:
-        pass
+    except (AttributeError, OSError, ValueError, KeyError, RuntimeError) as exc:
+        logger.debug("Vault status summary skipped: %s", exc)
 
     # RAG + Obsidian
     rag_docs, rag_chunks = 0, 0
@@ -184,8 +189,8 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
             rst = LocalRAG(db_path=ap.rag_db).status()
             rag_docs = int(rst.get("documents", 0))
             rag_chunks = int(rst.get("chunks", 0))
-    except Exception:
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, RuntimeError) as exc:
+        logger.debug("RAG status summary skipped: %s", exc)
     notes_count = _safe_count_dir_md(getattr(getattr(baxx, "account_paths", None), "vault_dir", None))
 
     # Adaptive + Training
@@ -197,8 +202,8 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
             skills_count = len(astat.get("skills") or [])
             pairs_count = int((astat.get("dataset") or {}).get("training_pairs") or 0)
             curiosity_on = bool((astat.get("curiosity") or {}).get("enabled", True))
-    except Exception:
-        pass
+    except (AttributeError, OSError, ValueError, KeyError, RuntimeError) as exc:
+        logger.debug("Adaptive status summary skipped: %s", exc)
 
     lora_label = active_lora.rsplit("/", 1)[-1] if active_lora else "none"
     live_lines = [

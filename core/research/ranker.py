@@ -279,7 +279,7 @@ class SourceRanker:
     def _domain(url: str) -> str:
         try:
             host = urlparse(url).netloc.lower()
-        except Exception:
+        except (ValueError, TypeError, AttributeError):
             return ""
 
         if host.startswith("www."):
@@ -357,7 +357,7 @@ class SourceRanker:
                 for item in GITHUB_OFFICIAL_REPOS
             }
 
-        except Exception:
+        except (ValueError, TypeError, AttributeError):
             return False
 
     @staticmethod
@@ -377,7 +377,7 @@ class SourceRanker:
                     f"{parsed.netloc.lower()}"
                     f"{parsed.path.rstrip('/')}"
                 )
-            except Exception:
+            except (ValueError, TypeError, AttributeError):
                 canonical = result.url.strip().lower()
 
             if canonical in seen:

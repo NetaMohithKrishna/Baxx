@@ -98,7 +98,7 @@ class DeepResearchManager:
                 parsed.path.rstrip("/"),
             )
 
-        except Exception:
+        except (ValueError, TypeError, AttributeError):
             return (
                 url.strip().lower(),
             )

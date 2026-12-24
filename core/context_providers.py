@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json as _json
+import logging
 import re
 import subprocess as _sp
 from typing import Any
 from urllib.parse import urlsplit as _urlsplit
+
+logger = logging.getLogger(__name__)
 
 from core.config import APP_NAME, APP_VERSION, BASE_DIR
 from core.router import Router
@@ -286,8 +289,8 @@ def extract_verified_tool_facts(baxx: Any, user_input: str) -> list[str]:
                         why="Prompt requested calendar offset/weekday/timezone date alongside other tasks",
                         details={"tool": "date_time", "result": dm},
                     )
-        except Exception:
-            pass
+        except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            logger.debug("Inline date_time enrichment skipped: %s", exc)
 
     wm = getattr(baxx, "web_api_manager", None)
     _tz_areas = {
@@ -319,8 +322,8 @@ def extract_verified_tool_facts(baxx: Any, user_input: str) -> list[str]:
                         "Verified Live Web API Results (report these exact real results/errors; NEVER simulate JSON or mock responses):\n"
                         + "\n".join(lines)
                     )
-        except Exception:
-            pass
+        except (ImportError, OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+            logger.debug("Timezone enrichment skipped: %s", exc)
 
     return blocks
 
@@ -342,8 +345,8 @@ def handle_captcha_challenge(baxx: Any, exc: Any) -> str:
             res = bm.open_captcha_in_ai_profile(url)
             if res.get("ok"):
                 opened_msg = "\nI opened this page in your isolated BAXX AI PROFILE browser window."
-        except Exception:
-            pass
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            logger.debug("Browser open fallback skipped: %s", exc)
     hdr = f" ({title})" if title else ""
     return (
         f"Human verification required at {url or 'the target website'}{hdr}."
@@ -391,8 +394,8 @@ def synthesize_browser_pages(baxx: Any, query_or_url: str, pages: list[dict]) ->
         ans = synth.synthesize(query_or_url, evidence)
         if ans and getattr(ans, "answer", None):
             return ans.answer
-    except Exception:
-        pass
+    except (ImportError, OSError, ValueError, KeyError, RuntimeError) as exc:
+        logger.debug("Direct answer lookup skipped: %s", exc)
 
     lines = [f"Browser summary for: {query_or_url}", ""]
     for ev in evidence:
@@ -447,7 +450,8 @@ def gather_self_git_history(user_input: str) -> str:
             lines.append(f"- Latest git commit on disk: {latest}")
         lines.append("- Instruction: Report ONLY these verified local facts; never invent older years or releases.")
         return "Verified local Baxx repository history:\n" + "\n".join(lines)
-    except Exception:
+    except (OSError, _sp.SubprocessError, ValueError, TypeError) as exc:
+        logger.debug("Local git history lookup skipped: %s", exc)
         return ""
 
 
@@ -517,8 +521,8 @@ def gather_url_context(baxx: Any, user_input: str) -> tuple[str, list[str]]:
                         c_date = ((top.get("commit") or {}).get("author") or {}).get("date") or ""
                         c_msg = (((top.get("commit") or {}).get("message") or "").splitlines() or [""])[0]
                         commits_info = f"\n- Latest commit: {str(top.get('sha') or '')[:7]} on {c_date} — {c_msg[:120]}"
-                except Exception:
-                    pass
+                except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+                    logger.debug("GitHub latest commit fetch skipped: %s", exc)
                 fetched_ok.append(safe_url)
                 blocks.append(
                     f"Live GitHub repository metadata ({safe_url}):\n"
@@ -532,8 +536,8 @@ def gather_url_context(baxx: Any, user_input: str) -> tuple[str, list[str]]:
                     + commits_info
                 )
                 continue
-            except Exception:
-                pass
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
+                logger.debug("GitHub repo metadata fetch skipped: %s", exc)
 
         page = None
         fetch_err: Exception | None = None

@@ -209,8 +209,9 @@ def extract_html_markdown(raw_html: str) -> tuple[str, str]:
             )
             if extracted_html and len(extracted_html.strip()) >= 120:
                 target_html = extracted_html
-        except Exception:
-            pass
+        except (ImportError, OSError, ValueError, TypeError, RuntimeError):
+            # trafilatura is optional; fall back to stdlib HTML parser
+            target_html = raw_html
 
     parser = _HTMLMarkdownExtractor()
     parser.feed(target_html)

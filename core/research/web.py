@@ -67,8 +67,8 @@ def _installed_text_engines() -> set[str] | None:
         txt = ENGINES.get("text")
         if isinstance(txt, dict):
             return {str(k).lower() for k in txt.keys()}
-    except Exception:
-        pass
+    except (OSError, ValueError, RuntimeError, TypeError) as exc:
+        logger.debug("Optional enabled-API lookup skipped: %s", exc)
     return None
 
 

@@ -56,14 +56,6 @@
       "silent_pass": 2,
       "unnamed": 3
     },
-    "core/context_providers.py": {
-      "silent_pass": 6,
-      "unnamed": 7
-    },
-    "core/facts.py": {
-      "silent_pass": 9,
-      "unnamed": 11
-    },
     "core/installer/repo_installer.py": {
       "silent_pass": 4,
       "unnamed": 8
@@ -111,22 +103,6 @@
     "core/reports.py": {
       "silent_pass": 2,
       "unnamed": 3
-    },
-    "core/research/deep_research.py": {
-      "silent_pass": 0,
-      "unnamed": 1
-    },
-    "core/research/fetcher.py": {
-      "silent_pass": 1,
-      "unnamed": 1
-    },
-    "core/research/ranker.py": {
-      "silent_pass": 0,
-      "unnamed": 3
-    },
-    "core/research/web.py": {
-      "silent_pass": 1,
-      "unnamed": 1
     },
     "core/resources/llama.py": {
       "silent_pass": 0,
@@ -199,6 +175,6 @@
     "core/mcp/manager.py",
     "core/turn_handler.py"
   ],
-  "max_total_silent_pass": 125,
-  "max_total_unnamed": 225
+  "max_total_silent_pass": 108,
+  "max_total_unnamed": 201
 }
