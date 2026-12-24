@@ -109,7 +109,7 @@ class AgentExecutor:
         tester: TestRunner | None = None,
         chain_coding: str = "coding",
         chain_fix: str = "fix",
-        max_workers: int = 3,
+        max_workers: int = 1,
         runtime: Any = None,
         use_worker_instruct: bool = True,
         baxx: Any = None,

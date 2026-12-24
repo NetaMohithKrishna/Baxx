@@ -271,6 +271,11 @@ class LLMRuntime:
 
         print("Compute plan:", compute_plan.summary())
 
+        if not getattr(self, "_atexit_registered", False):
+            import atexit
+            atexit.register(self.stop)
+            self._atexit_registered = True
+
         print("Starting local LLM runtime...")
 
         start_time = time.perf_counter()

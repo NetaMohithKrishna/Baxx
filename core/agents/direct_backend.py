@@ -156,6 +156,40 @@ class DirectCodeBackend(AgentBackend):
         content = (msg.get("content") or "").strip()
         if not content:
             raise ValueError("LLM returned empty content")
+        # Bounded 1-shot tail-anchor continuation when a coding response hits max_tokens.
+        if choices[0].get("finish_reason") == "length":
+            from core.continuation import stitch_without_overlap
+
+            cont_payload = dict(payload)
+            cont_payload["messages"] = list(payload.get("messages") or []) + [
+                {"role": "assistant", "content": content},
+                {
+                    "role": "user",
+                    "content": (
+                        "Continue strictly from the exact end of your previous response "
+                        "without repeating any text above. Close any open code fences cleanly.\n"
+                        f"TAIL:\n{content[-250:]}"
+                    ),
+                },
+            ]
+            cont_req = urllib.request.Request(
+                url,
+                data=json.dumps(cont_payload).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {api_key}",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(cont_req, timeout=timeout) as resp:
+                    cont_obj = json.loads(resp.read().decode("utf-8", errors="replace"))
+                cont_choices = cont_obj.get("choices") or []
+                cont_txt = ((cont_choices[0].get("message") or {}).get("content") or "").strip() if cont_choices else ""
+                if cont_txt:
+                    content = stitch_without_overlap(content, cont_txt)
+            except (OSError, ValueError, KeyError, IndexError):
+                pass
         return content
 
     @staticmethod

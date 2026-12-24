@@ -100,6 +100,7 @@ class TaskState:
         goal: str = "",
         steps: list[TaskStep] | None = None,
         artifacts_dir: str | Path | None = None,
+        scope: dict[str, str] | None = None,
     ) -> None:
         self.state_path = Path(state_path)
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
@@ -108,6 +109,7 @@ class TaskState:
         self.artifacts = ArtifactStore(artifacts_dir or (self.state_path.parent / "artifacts"))
         self.cursor: int = 0
         self.artifact_index: list[dict[str, Any]] = []
+        self.scope: dict[str, str] = dict(scope or {})
 
     def add_step(self, step_id: str, description: str, *, max_retries: int = 2) -> TaskStep:
         step = TaskStep(step_id=step_id, description=description, max_retries=max(0, int(max_retries)))
@@ -131,6 +133,7 @@ class TaskState:
     def save(self) -> None:
         payload = {
             "goal": self.goal,
+            "scope": self.scope,
             "cursor": self.cursor,
             "steps": [asdict(s) for s in self.steps],
             "artifact_index": self.artifact_index,
@@ -144,7 +147,12 @@ class TaskState:
     def load(cls, state_path: str | Path, *, artifacts_dir: str | Path | None = None) -> "TaskState":
         p = Path(state_path)
         data = json.loads(p.read_text(encoding="utf-8"))
-        st = cls(p, goal=str(data.get("goal") or ""), artifacts_dir=artifacts_dir)
+        st = cls(
+            p,
+            goal=str(data.get("goal") or ""),
+            artifacts_dir=artifacts_dir,
+            scope=(data.get("scope") if isinstance(data.get("scope"), dict) else {}),
+        )
         st.cursor = int(data.get("cursor") or 0)
         st.artifact_index = list(data.get("artifact_index") or [])
         st.steps = [TaskStep(**row) for row in (data.get("steps") or [])]
@@ -154,6 +162,7 @@ class TaskState:
         """Minimal O(1) snapshot safe to inject into a single-step prompt."""
         return {
             "goal": self.goal,
+            "scope": self.scope,
             "done": [s.step_id for s in self.steps if s.status == "done"],
             "blocked": [s.step_id for s in self.steps if s.status == "blocked"],
             "pending": [s.step_id for s in self.steps if s.status == "pending"],
