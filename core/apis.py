@@ -10,6 +10,7 @@ either an environment variable (`api_key_env`) or an authenticated
 from __future__ import annotations
 
 import gzip
+import logging
 import json
 import os
 import re
@@ -20,6 +21,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
+
+logger = logging.getLogger(__name__)
 from urllib.parse import quote, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -553,7 +556,7 @@ class WebAPIManager:
             try:
                 spec = WebAPISpec.from_dict(entry)
                 self._apis[spec.name] = spec
-            except Exception:
+            except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
                 continue
 
     def _save(self) -> None:
@@ -721,7 +724,7 @@ class WebAPIManager:
                     description=f"Auto-linked from SecretVault entry `{clean_name}`.",
                     enabled=True,
                 )
-            except Exception:
+            except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
                 return None
         return None
 
@@ -1022,7 +1025,7 @@ class WebAPIManager:
                         ),
                         "source": "finnhub_api",
                     })
-            except Exception:
+            except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
                 continue
         return out
 
@@ -1056,8 +1059,8 @@ class WebAPIManager:
                             out.append({"title": t, "href": u, "body": b[:600], "source": "searxng_api"})
                     if len(out) >= max_results:
                         return out[:max_results]
-            except Exception:
-                pass
+            except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError) as exc:
+                logger.debug("Web API fallback skipped: %s", exc)
 
         for api_name in ("brave_search", "tavily", "serper", "exa"):
             spec = self.get_api(api_name)
@@ -1081,7 +1084,7 @@ class WebAPIManager:
                     out.extend(self._extract_generic_search_items(res.get("data"), "exa_api"))
                 if len(out) >= max_results:
                     return out[:max_results]
-            except Exception:
+            except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
                 continue
 
         # Also query any custom user-registered search/research APIs
@@ -1110,7 +1113,7 @@ class WebAPIManager:
                 out.extend(items)
                 if len(out) >= max_results:
                     return out[:max_results]
-            except Exception:
+            except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
                 continue
 
         return out[:max_results]
@@ -1212,8 +1215,8 @@ class WebAPIManager:
                                 from tools.calculator import calculate, format_result
                                 temp_f = format_result(calculate(f"({float(temp_c)} * 9 / 5) + 32"))
                                 temp_str = f"{temp_str} ({temp_f}°F)"
-                            except Exception:
-                                pass
+                            except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError) as exc:
+                                logger.debug("Web API fallback skipped: %s", exc)
                         local_time_raw = cur.get("time")
                         local_time_human = str(local_time_raw or "")
                         try:
@@ -1229,8 +1232,8 @@ class WebAPIManager:
                             extra_clocks = format_timezone_clocks(q)
                             if len(extra_clocks) > 1:
                                 local_time_human += " | Verified Local Clocks (report exact date, weekday, and clock time for each): " + "; ".join(extra_clocks)
-                        except Exception:
-                            pass
+                        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError) as exc:
+                            logger.debug("Web API fallback skipped: %s", exc)
                         out.append({
                             "title": f"Live Weather for {pname} (Open-Meteo)",
                             "href": f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,wind_speed_10m,precipitation&timezone=auto",
@@ -1243,8 +1246,8 @@ class WebAPIManager:
                             ),
                             "source": "open_meteo_api",
                         })
-                    except Exception:
-                        pass
+                    except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError) as exc:
+                        logger.debug("Web API fallback skipped: %s", exc)
 
         # 2. ArXiv Research Papers API
         if re.search(r"\b(?:arxiv|preprints?)\b", low) or re.search(r"\bfind\s+(?:\d+\s+)?(?:recent\s+)?papers\b", low):
@@ -1326,8 +1329,8 @@ class WebAPIManager:
                                 }]
                             arxiv_hits = exact_matches
                         out.extend(arxiv_hits[:max_results])
-                    except Exception:
-                        pass
+                    except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError) as exc:
+                        logger.debug("Web API fallback skipped: %s", exc)
 
         # 3. GitHub Public REST API (direct owner/repo OR repo + open issues/PRs search)
         q_gh = re.sub(r"(?:site:\S+|https?://\S+)", " ", q, flags=re.IGNORECASE)
@@ -1381,7 +1384,7 @@ class WebAPIManager:
                                         f"#{it.get('number')} ({'PR' if it.get('pull_request') else 'Issue'}): {it.get('title')} ({it.get('html_url')})"
                                         for it in idata[:5] if isinstance(it, dict)
                                     ]
-                                except Exception:
+                                except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
                                     issue_lines = []
 
                             meta_bits = [
@@ -1441,8 +1444,8 @@ class WebAPIManager:
                                     ]
                                     if ilines:
                                         extra = " Open issues/PRs: " + "; ".join(ilines)
-                                except Exception:
-                                    pass
+                                except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError) as exc:
+                                    logger.debug("Web API fallback skipped: %s", exc)
                             if full and hurl:
                                 out.append({
                                     "title": f"{full} (GitHub, {lang}, {stars}★)",
@@ -1450,8 +1453,8 @@ class WebAPIManager:
                                     "body": f"Primary language: {lang}. {desc}.{extra}".strip(),
                                     "source": "github_api",
                                 })
-                    except Exception:
-                        pass
+                    except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError) as exc:
+                        logger.debug("Web API fallback skipped: %s", exc)
 
         # 4+. Additional zero-key built-in APIs (dev, scholarly, currency, reference, science)
         if not out:
@@ -1517,7 +1520,7 @@ class WebAPIManager:
                 "body": f"{summ}. License: {lic}. Requires Python: {req_py}.",
                 "source": "pypi_api",
             }]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_npm_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1545,7 +1548,7 @@ class WebAPIManager:
                 "body": f"{str(d.get('description') or '')[:300]}. License: {d.get('license') or 'unspecified'}.",
                 "source": "npm_api",
             }]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_huggingface_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1574,7 +1577,7 @@ class WebAPIManager:
                     "source": "huggingface_hub_api",
                 })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_hacker_news_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1601,7 +1604,7 @@ class WebAPIManager:
                         "source": "hacker_news_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_stackexchange_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1627,7 +1630,7 @@ class WebAPIManager:
                         "source": "stackexchange_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_openalex_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1653,7 +1656,7 @@ class WebAPIManager:
                         "source": "openalex_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_pubmed_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1685,7 +1688,7 @@ class WebAPIManager:
                         "source": "pubmed_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_frankfurter_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1728,7 +1731,7 @@ class WebAPIManager:
                 "body": f"Date: {date_label}. Rate: 1 {base_c} = {rate} {quote_c}{conv_note}.",
                 "source": "frankfurter_api",
             }]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_dictionary_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1758,7 +1761,7 @@ class WebAPIManager:
                 "body": f"Phonetic: {entry.get('phonetic') or '-'}. " + " | ".join(defs[:4]),
                 "source": "dictionary_api",
             }]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_rest_countries_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1784,7 +1787,7 @@ class WebAPIManager:
                 "body": f"Capital: {caps}. Region: {c.get('region') or '-'}. Population: {c.get('population', '-')}. Currencies: {currs}. Languages: {langs}.",
                 "source": "rest_countries_api",
             }]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_open_library_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1813,7 +1816,7 @@ class WebAPIManager:
                         "source": "open_library_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_usgs_earthquakes_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1839,7 +1842,7 @@ class WebAPIManager:
                         "source": "usgs_earthquakes_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_crates_io_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1866,7 +1869,7 @@ class WebAPIManager:
                         "source": "crates_io_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_osv_cve_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1902,7 +1905,7 @@ class WebAPIManager:
                 "body": str(v.get("summary") or v.get("details") or "")[:360],
                 "source": "osv_cve_api",
             } for v in vulns[:max_results] if isinstance(v, dict) and v.get("id")]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_crossref_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1932,7 +1935,7 @@ class WebAPIManager:
                         "source": "crossref_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_semantic_scholar_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1952,7 +1955,7 @@ class WebAPIManager:
                 "body": f"Year: {p.get('year') or 'n.d.'}, Citations: {p.get('citationCount', 0)}.",
                 "source": "semantic_scholar_api",
             } for p in rows[:max_results] if isinstance(p, dict) and p.get("title")]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_wayback_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -1979,7 +1982,7 @@ class WebAPIManager:
                 "body": f"Available: True, Timestamp: {snap.get('timestamp')}, Status: {snap.get('status')}.",
                 "source": "wayback_machine_api",
             }]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_reddit_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -2006,7 +2009,7 @@ class WebAPIManager:
                         "source": "reddit_json_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_coingecko_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -2037,7 +2040,7 @@ class WebAPIManager:
                         "source": "coingecko_api",
                     })
             return out
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_nominatim_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -2084,7 +2087,7 @@ class WebAPIManager:
                 "body": f"Latitude: {r.get('lat')}, Longitude: {r.get('lon')}, Type: {r.get('type') or '-'}.",
                 "source": "nominatim_osm_api",
             } for r in rows[:max_results] if isinstance(r, dict) and r.get("lat")]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def _query_spaceflight_news_if_relevant(self, q: str, max_results: int = 5) -> list[dict[str, str]]:
@@ -2107,7 +2110,7 @@ class WebAPIManager:
                 "body": f"Published: {str(a.get('published_at') or '')[:10]}. {str(a.get('summary') or '')[:260]}",
                 "source": "spaceflight_news_api",
             } for a in rows[:max_results] if isinstance(a, dict) and a.get("title")]
-        except Exception:
+        except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, json.JSONDecodeError):
             return []
 
     def search_directory(self, query: str = "", category: str = "") -> list[dict[str, Any]]:

@@ -40,14 +40,6 @@
       "silent_pass": 0,
       "unnamed": 1
     },
-    "core/apis.py": {
-      "silent_pass": 7,
-      "unnamed": 34
-    },
-    "core/browser.py": {
-      "silent_pass": 3,
-      "unnamed": 11
-    },
     "core/compute/backends/pytorch.py": {
       "silent_pass": 3,
       "unnamed": 4
@@ -175,6 +167,6 @@
     "core/mcp/manager.py",
     "core/turn_handler.py"
   ],
-  "max_total_silent_pass": 108,
-  "max_total_unnamed": 201
+  "max_total_silent_pass": 98,
+  "max_total_unnamed": 156
 }

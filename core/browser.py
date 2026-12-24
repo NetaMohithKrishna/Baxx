@@ -16,7 +16,10 @@ Design & security guarantees:
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 import re
 import shutil
 import sqlite3
@@ -102,7 +105,7 @@ def _read_mem_available_mb() -> int | None:
                 if line.startswith("MemAvailable:"):
                     kb = int(line.split()[1])
                     return max(0, kb // 1024)
-    except Exception:
+    except (OSError, ValueError, TypeError):
         return None
     return None
 
@@ -521,8 +524,8 @@ class BrowserProfileManager:
                     return True, f"resource_mode_{rm_prof['mode']}"
                 if rm_prof.get("browser_headless") is False:
                     return False, f"resource_mode_{rm_prof['mode']}"
-        except Exception:
-            pass
+        except (ImportError, OSError, ValueError, KeyError, RuntimeError) as exc:
+            logger.debug("Resource mode check skipped: %s", exc)
         mem_mb = _read_mem_available_mb()
         if mem_mb is not None and mem_mb < low_ram_mb:
             return True, f"low_ram_{mem_mb}mb"
@@ -727,7 +730,8 @@ class BrowserProfileManager:
                             if br is None or (hasattr(br, "is_connected") and not br.is_connected()):
                                 try:
                                     br = mgr._launch_engine_browser(pw, active_engine, headless=True)
-                                except Exception:
+                                except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                                    logger.debug("Warm browser launch failed for %s: %s", active_engine, exc)
                                     if active_engine == "firefox":
                                         active_engine = "chromium"
                                         mgr._fallback_engine = "chromium"
@@ -930,18 +934,20 @@ class BrowserProfileManager:
                 while time.monotonic() < deadline and not page.is_closed():
                     try:
                         state_snap = context.storage_state()
-                    except Exception:
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        logger.debug("Browser storage_state snapshot ended: %s", exc)
                         break
                     time.sleep(0.5)
                 if state_snap is None:
                     try:
                         state_snap = context.storage_state()
-                    except Exception:
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        logger.debug("Final browser storage_state snapshot skipped: %s", exc)
                         state_snap = None
                 try:
                     browser.close()
-                except Exception:
-                    pass
+                except (OSError, RuntimeError) as exc:
+                    logger.debug("Browser close ignored: %s", exc)
 
             if state_snap and self.secret_vault is not None and self.secret_vault.is_unlocked():
                 self._save_storage_state_to_vault(state_snap)
@@ -1033,8 +1039,8 @@ class BrowserProfileManager:
                 if md and len(md) >= min(40, len(plain_txt)):
                     snap["markdown"] = md[:5000]
                     snap["text"] = md[:5000]
-            except Exception:
-                pass
+            except (ImportError, OSError, ValueError, RuntimeError) as exc:
+                logger.debug("HTML->Markdown upgrade skipped: %s", exc)
         snap["dom_hash"] = BrowserProfileManager._compute_dom_hash(snap)
         return snap
 
@@ -1265,7 +1271,7 @@ class BrowserProfileManager:
                                 href = unquote(uddg)
                         try:
                             safe = validate_public_url(href)
-                        except Exception:
+                        except (PermissionError, ValueError):
                             continue
                         key = safe.lower().rstrip("/")
                         if key in seen:
@@ -1356,7 +1362,7 @@ class BrowserProfileManager:
                         visited.add(norm_cur)
                         try:
                             safe_cur = validate_public_url(cur)
-                        except Exception:
+                        except (PermissionError, ValueError):
                             continue
                         page.goto(safe_cur, wait_until="domcontentloaded", timeout=timeout_ms)
                         with suppress(Exception):
@@ -1411,7 +1417,7 @@ class BrowserProfileManager:
                             cand_u = urljoin(final_u, raw_href)
                             try:
                                 safe_cand = validate_public_url(cand_u)
-                            except Exception:
+                            except (PermissionError, ValueError):
                                 continue
                             if safe_cand.lower().rstrip("/") in visited or safe_cand in queue:
                                 continue
@@ -1451,7 +1457,8 @@ class BrowserProfileManager:
             try:
                 browser = self._launch_engine_browser(p, engine, headless=False)
                 active_engine = engine
-            except Exception:
+            except (OSError, RuntimeError, ValueError, TimeoutError) as exc:
+                logger.debug("Playwright engine %s launch failed: %s", engine, exc)
                 if engine == "firefox":
                     active_engine = "chromium"
                     self._fallback_engine = "chromium"
