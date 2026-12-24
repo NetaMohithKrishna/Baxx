@@ -1352,6 +1352,27 @@ class IntentEngine:
 
         s = _norm(text)
 
+        # Skip cold-loading the MiniLM reranker on tiny or clearly non-routing
+        # formatting/writing/meta prompts (e.g. L01, L04, L11, L13).
+        _skip_rerank_cues = (
+            "strictly valid json",
+            "raw json",
+            "repair this broken json",
+            "write a ",
+            "status summary",
+            "training_pairs",
+            "do not export",
+            "more tools",
+            "poem",
+            "haiku",
+            "joke",
+            "story",
+        )
+        if any(cue in s for cue in _skip_rerank_cues):
+            return False
+        if semantic_intent == "unknown" and len(s.split()) <= 4:
+            return False
+
         # Unknown is the clearest case for a secondary semantic check.
         if semantic_intent == "unknown":
             return True

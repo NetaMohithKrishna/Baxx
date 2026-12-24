@@ -45,6 +45,15 @@ _PRIVACY_ANY_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 
+_UNGROUNDED_LIVE_CLAIM_RE = re.compile(
+    r"\b(?:"
+    r"today'?s\s+weather\s+is\s+(?:clear|sunny|cloudy|rainy|warm|cold|\d+)"
+    r"|you\s+have\s+an\s+upcoming\s+meeting\s+at\s+\d"
+    r"|user\s+has\s+an\s+upcoming\s+meeting\s+at\s+\d"
+    r")",
+    re.IGNORECASE,
+)
+
 
 def build_synthesis_prompt(user_input: str, bundle: FactsBundle) -> str:
     """Build a strict synthesis-only prompt separating Python truth from 7B voice."""
@@ -94,6 +103,9 @@ def validate_synthesis_output(reply: str, bundle: FactsBundle) -> tuple[bool, li
 
     if _BAD_MCP_ACRONYM_RE.search(unquoted):
         violations.append("fabricated_mcp_acronym")
+
+    if not bundle.tool_calls and _UNGROUNDED_LIVE_CLAIM_RE.search(unquoted):
+        violations.append("ungrounded_live_weather_or_calendar_claim")
 
     return (len(violations) == 0), violations
 
