@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import shutil
 import sys
 import textwrap
@@ -18,7 +22,7 @@ def is_interactive_terminal(baxx: Any = None) -> bool:
         return False
     try:
         return bool(sys.stdin.isatty() and sys.stdout.isatty())
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
         return False
 
 
@@ -29,8 +33,8 @@ def _flush_stale_input() -> None:
 
         if sys.stdin.isatty():
             termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
-    except Exception:
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+        logger.debug("Fallback skipped in core/terminal_popup.py: %s", exc)
 
 
 def _render_popup_box(
@@ -46,7 +50,7 @@ def _render_popup_box(
     use_color = False
     try:
         use_color = bool(sys.stdout.isatty())
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
         use_color = False
 
     color_code = ""
@@ -198,8 +202,8 @@ def _handle_captcha_popup(baxx: Any, cap: dict[str, Any], reader: Callable[[str]
         if bm is not None and callable(getattr(bm, "complete_captcha_session", None)):
             try:
                 bm.complete_captcha_session()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/terminal_popup.py: %s", exc)
         if last_prompt:
             print()
             baxx.handle(last_prompt)
@@ -207,8 +211,8 @@ def _handle_captcha_popup(baxx: Any, cap: dict[str, Any], reader: Callable[[str]
         if bm is not None and callable(getattr(bm, "complete_captcha_session", None)):
             try:
                 bm.complete_captcha_session()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/terminal_popup.py: %s", exc)
 
 
 def _handle_curiosity_popup(baxx: Any, item: dict[str, Any], reader: Callable[[str], str]) -> None:

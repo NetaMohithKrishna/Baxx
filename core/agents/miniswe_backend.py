@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import os
 import shutil
 import signal
@@ -107,8 +111,8 @@ class MiniSWEBackend(AgentBackend):
                         output=diagnosis,
                         data={"fallback": True, "provider": entry.provider.name, "model": entry.model.id},
                     )
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/agents/miniswe_backend.py: %s", exc)
 
         return AgentResult(
             ok=True,

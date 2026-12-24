@@ -151,7 +151,7 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
     if env_ws:
         try:
             env_is_external = not Path(env_ws).expanduser().resolve().is_relative_to(BASE_DIR.resolve())
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             env_is_external = False
     if m_ws_hint and not env_is_external and (BASE_DIR / m_ws_hint.group(1)).is_dir():
         workspace = str((BASE_DIR / m_ws_hint.group(1)).resolve())

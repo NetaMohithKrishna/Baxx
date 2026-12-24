@@ -1315,7 +1315,7 @@ def _build_semantic_router():
             routes=routes,
             auto_sync="local",
         )
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
         return None
 
 
@@ -1507,7 +1507,7 @@ class IntentEngine:
         else:
             try:
                 result = router(user_input)
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 result = None
             semantic_intent = (
                 "unknown" if result is None else result.name
@@ -1566,7 +1566,7 @@ class IntentEngine:
                             confidence=best_score,
                         )
 
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 # Reranker is optional. Fall back to the
                 # existing semantic result if unavailable.
                 pass

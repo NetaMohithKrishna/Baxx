@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import os
 from http import HTTPStatus
 from pathlib import Path
@@ -143,8 +147,8 @@ def handle_security_tools_post(handler: Any, app: Any, path: str, data: dict[str
                 for cap in caps:
                     try:
                         app.cr.register(capability=cap, tool_name=tool, resource_name=tool, priority=100)
-                    except Exception:
-                        pass
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                        logger.debug("Fallback skipped in core/ui/routes_security_tools.py: %s", exc)
             if app.am is not None and not app.am.is_active(tool):
                 app.am.activate_tool(tool, caps)
         res = app.installer.grant_permission(

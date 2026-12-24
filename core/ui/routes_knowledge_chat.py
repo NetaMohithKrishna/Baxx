@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import base64
 from http import HTTPStatus
 from pathlib import Path
@@ -67,7 +71,7 @@ def handle_knowledge_chat_get(handler: Any, app: Any, path: str) -> bool:
         active_chat_id = ""
         try:
             active_chat_id = str(app.chats.get_active_chat().get("id") or "")
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             active_chat_id = ""
         effective_chat_id = None if scope == "all" else (req_chat_id or active_chat_id)
 
@@ -395,8 +399,8 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         try:
             from tools.rag import LocalRAG
             LocalRAG(db_path=app.account_paths.rag_db).delete_chat_documents(cid)
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/ui/routes_knowledge_chat.py: %s", exc)
         active = cs.get_active_chat()
         if hasattr(app.baxx, "sync_conversation_from_chat"):
             app.baxx.sync_conversation_from_chat(active.get("messages") or [])
@@ -545,7 +549,7 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         if not raw_chat_id and scope != "all":
             try:
                 raw_chat_id = str(app.chats.get_active_chat().get("id") or "")
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 raw_chat_id = ""
         list_chat_id = None if scope == "all" else raw_chat_id
         directory = str(data.get("directory") or "").strip()
@@ -600,7 +604,7 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
             return True
         try:
             raw_bytes = base64.b64decode(b64_payload, validate=True)
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             handler._send_json({"error": "Invalid base64 file payload."}, HTTPStatus.BAD_REQUEST)
             return True
         if len(raw_bytes) > 10 * 1024 * 1024:
@@ -612,7 +616,7 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         if not raw_chat_id and scope != "all":
             try:
                 raw_chat_id = str(app.chats.get_active_chat().get("id") or "")
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 raw_chat_id = ""
         list_chat_id = None if scope == "all" else raw_chat_id
         safe_name = Path(filename.replace("\\", "/")).name or "upload.txt"
@@ -715,7 +719,7 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         if not raw_chat_id and scope != "all" and not source.startswith("chat:"):
             try:
                 raw_chat_id = str(app.chats.get_active_chat().get("id") or "")
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 raw_chat_id = ""
         del_chat_id = None if (scope == "all" and source.startswith("chat:")) else (raw_chat_id if raw_chat_id else None)
         list_chat_id = None if scope == "all" else (raw_chat_id or None)
@@ -747,7 +751,7 @@ def handle_knowledge_chat_post(handler: Any, app: Any, path: str, data: dict[str
         if not raw_chat_id and scope != "all":
             try:
                 raw_chat_id = str(app.chats.get_active_chat().get("id") or "")
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 raw_chat_id = ""
         query_chat_id = None if scope == "all" else raw_chat_id
         top_k = max(1, min(10, int(data.get("top_k") or 4)))

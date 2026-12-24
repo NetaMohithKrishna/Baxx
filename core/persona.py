@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json
 import os
 import re
@@ -278,8 +282,8 @@ class PersonaManager:
                 if memory is not None:
                     try:
                         memory.remember(f"User's name is {cand}", category="identity")
-                    except Exception:
-                        pass
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                        logger.debug("Fallback skipped in core/persona.py: %s", exc)
 
         # 2. Location extraction: "i live in Kurnool", "i am from Kurnool, India"
         m_loc = re.search(
@@ -297,8 +301,8 @@ class PersonaManager:
                 if memory is not None:
                     try:
                         memory.remember(f"User lives in {loc}", category="identity")
-                    except Exception:
-                        pass
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                        logger.debug("Fallback skipped in core/persona.py: %s", exc)
 
         # 3. Expressiveness & tone feedback cues
         if re.search(r"\b(?:be\s+more|sound\s+more|talk\s+more)\s+(?:human|warm|friendly|caring|kind)\b", low):
@@ -362,8 +366,8 @@ class PersonaManager:
                 if memory is not None:
                     try:
                         memory.remember(f"User preference: {pref_txt}", category="preference")
-                    except Exception:
-                        pass
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                        logger.debug("Fallback skipped in core/persona.py: %s", exc)
 
         if changed:
             self._save()

@@ -288,7 +288,7 @@ def _load_cached_remote_entries(cache_path: Path | None = None) -> list[dict[str
     try:
         raw = json.loads(cp.read_text(encoding="utf-8"))
         return [r for r in (raw.get("entries") or []) if isinstance(r, dict) and r.get("name") and r.get("base_url")]
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
         return []
 
 

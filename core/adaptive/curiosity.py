@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json
 import re
 import time
@@ -167,7 +171,7 @@ def _flatten_memory_text(memory: Any) -> str:
         return ""
     try:
         cur = memory.current() or {}
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
         return ""
     parts: list[str] = []
     for bucket in ("long", "short"):
@@ -409,8 +413,8 @@ class CuriosityEngine:
                 if hasattr(memory, "forget"):
                     memory.forget(f"[{t_clean}]")
                 memory.remember(f"[{t_clean}] {summary}", category="curiosity")
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/adaptive/curiosity.py: %s", exc)
 
         if (
             t_clean in _PERSONA_STYLE_TOPICS
@@ -427,8 +431,8 @@ class CuriosityEngine:
                         if not str(p).lower().startswith(prefix)
                     ]
                 persona.add_learned_preference(f"{t_clean}: {summary[:100]}")
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/adaptive/curiosity.py: %s", exc)
 
     def set_enabled(self, enabled: bool) -> dict[str, Any]:
         self.enabled = bool(enabled)

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import base64
 import json
 import mimetypes
@@ -132,22 +136,22 @@ def ocr_image_file(image_path: str | Path) -> str:
             )
             if res.returncode == 0:
                 return (res.stdout or "").strip()
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/media/vision.py: %s", exc)
     try:
         import pytesseract  # type: ignore
         from PIL import Image
         return str(pytesseract.image_to_string(Image.open(p)) or "").strip()
-    except Exception:
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+        logger.debug("Fallback skipped in core/media/vision.py: %s", exc)
     try:
         from rapidocr_onnxruntime import RapidOCR  # type: ignore
         engine = RapidOCR()
         result, _ = engine(str(p))
         if result:
             return "\n".join(str(item[1]).strip() for item in result if len(item) >= 2 and item[1]).strip()
-    except Exception:
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+        logger.debug("Fallback skipped in core/media/vision.py: %s", exc)
     return ""
 
 
@@ -166,7 +170,7 @@ def render_pdf_pages_to_png(pdf_bytes: bytes, *, max_pages: int = 8, dpi: int = 
             timeout=60,
             check=False,
         )
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
         tmp_dir.cleanup()
         return None, []
     pages = sorted(Path(tmp_dir.name).glob("page-*.png"))
@@ -255,5 +259,5 @@ def describe_image_with_vision(
         if swapped and runtime is not None and hasattr(runtime, "restore_primary_model"):
             try:
                 runtime.restore_primary_model()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/media/vision.py: %s", exc)

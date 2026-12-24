@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json
 import os
 import urllib.error
@@ -65,8 +69,8 @@ class Planner:
         try:
             with urllib.request.urlopen("http://127.0.0.1:18080/v1/models", timeout=0.3):
                 return "http://127.0.0.1:18080/v1/chat/completions"
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/planner/planner.py: %s", exc)
         return f"{LLM_SERVER_URL}/v1/chat/completions"
 
     def _system_prompt(self) -> str:

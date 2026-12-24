@@ -1,3 +1,6 @@
+import logging
+
+logger = logging.getLogger(__name__)
 import json
 import os
 import signal
@@ -154,8 +157,8 @@ class LLM:
                 )
                 try:
                     resolver.quota.record(entry.provider.name)
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                    logger.debug("Fallback skipped in core/llm.py: %s", exc)
                 return result
             except Exception as exc:
                 last_error = exc

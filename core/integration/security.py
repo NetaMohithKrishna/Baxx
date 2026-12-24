@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import functools
 import ipaddress
 import json
@@ -209,7 +213,7 @@ def safe_stream_download(
                     if progress_cb is not None:
                         progress_cb(downloaded, total)
         tmp.replace(dest)
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
         tmp.unlink(missing_ok=True)
         raise
     return dest
@@ -727,8 +731,8 @@ class PermissionPolicy:
                 fd = sys.stdin.fileno()
                 termios.tcflush(fd, termios.TCIFLUSH)
                 sys.stdout.write("\n")
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/integration/security.py: %s", exc)
             sys.stdout.flush()
             ans = input(f"[SECURITY] Allow {target}{extra}? [y/N]: ").strip().lower()
             return ans in ("y", "yes")

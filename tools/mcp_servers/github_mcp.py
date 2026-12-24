@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import base64
 import json
 import os
@@ -124,8 +128,8 @@ def _github_request(
         err_body = ""
         try:
             err_body = exc.read(1024).decode("utf-8", errors="replace")
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in tools/mcp_servers/github_mcp.py: %s", exc)
         detail = _redact_token(err_body or exc.reason)
         raise RuntimeError(f"GitHub HTTP {exc.code}: {detail}") from exc
     except URLError as exc:

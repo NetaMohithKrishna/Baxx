@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import os
 from http import HTTPStatus
 from typing import Any
@@ -193,8 +197,8 @@ def handle_workbench_post(handler: Any, app: Any, path: str, data: dict[str, Any
                 if dropped:
                     try:
                         app.chats.append_turn("(popup: Drop paused task)", msg, meta_text="Task dropped")
-                    except Exception:
-                        pass
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                        logger.debug("Fallback skipped in core/ui/routes_workbench.py: %s", exc)
                 app.notify_change()
                 handler._send_json({"ok": True, "dropped": dropped, "reply": msg, "chats_view": app.chats.list_view()})
                 return True

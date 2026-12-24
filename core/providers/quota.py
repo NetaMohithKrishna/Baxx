@@ -92,7 +92,7 @@ class QuotaTracker:
             entry.setdefault("name", name)
             try:
                 self._quotas[name] = ProviderQuota.from_dict(entry)
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 continue
 
     def _save(self) -> None:

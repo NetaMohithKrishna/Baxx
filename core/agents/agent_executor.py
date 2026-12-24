@@ -737,7 +737,7 @@ class AgentExecutor:
         for chain_name in (self.chain_fix, "reasoning", self.chain_coding):
             try:
                 resolution = resolver.resolve(chain_name)
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 continue
             for entry in resolution.entries:
                 if entry.provider.api_key_env is None:
@@ -797,8 +797,8 @@ class AgentExecutor:
             if content and content.strip():
                 try:
                     resolver.quota.record(entry.provider.name)
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                    logger.debug("Fallback skipped in core/agents/agent_executor.py: %s", exc)
                 self._record_cloud_usage(entry.provider.name, entry.model.id)
                 item.record_attempt("cloud_api_code", content[:600], "ok")
                 return content.strip()
@@ -1551,7 +1551,7 @@ class AgentExecutor:
             try:
                 src = p.read_text(encoding="utf-8", errors="replace")
                 tree = ast.parse(src)
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 continue
             sigs: list[str] = []
             for node in tree.body:

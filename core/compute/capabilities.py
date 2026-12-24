@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import importlib.util
 import shutil
 import subprocess
@@ -171,7 +175,7 @@ class CapabilityDetector:
 
         try:
             import torch
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             return []
 
         devices: list[DeviceInfo] = []
@@ -188,8 +192,8 @@ class CapabilityDetector:
                             name=f"Intel XPU {index}",
                         )
                     )
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/compute/capabilities.py: %s", exc)
 
         try:
             mps = getattr(torch.backends, "mps", None)
@@ -202,8 +206,8 @@ class CapabilityDetector:
                         name="Apple Metal (MPS)",
                     )
                 )
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/compute/capabilities.py: %s", exc)
 
         return devices
 

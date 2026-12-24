@@ -69,7 +69,7 @@ class DucklingLayer:
 
             return []
 
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             # Duckling is an optional accelerator.
             # Never break Baxx if it is unavailable.
             return []

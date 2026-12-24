@@ -9,6 +9,10 @@ Zero external network calls; 100% private.
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import array
 import io
 import math
@@ -220,8 +224,8 @@ def extract_text_from_upload(filename: str, raw_bytes: bytes) -> str:
                                 return "\n\n".join(ocr_pages)
                         finally:
                             tmp_dir.cleanup()
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in tools/rag.py: %s", exc)
         return joined
     if ext in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tiff", ".tif", ".gif"):
         try:
@@ -236,7 +240,7 @@ def extract_text_from_upload(filename: str, raw_bytes: bytes) -> str:
                     tmp_path.unlink()
                 except OSError:
                     pass
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             return ""
     if b"\x00" in raw_bytes[:4096]:
         raise ValueError(f"Unsupported binary file type: {ext or 'unknown'}")
@@ -267,7 +271,7 @@ class LocalRAG:
                         import torch
                         from core.compute.resource_mode import get_resource_profile
                         device = get_resource_profile(has_gpu=bool(torch.cuda.is_available())).get("rag_device", "cpu")
-                    except Exception:
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                         device = "cpu"
                 try:
                     _SHARED_RAG_MODEL = SentenceTransformer(

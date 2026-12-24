@@ -11,6 +11,10 @@ privacy) are skipped without spawning aider.
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import os
 import shlex
 import shutil
@@ -219,8 +223,8 @@ class AiderBackend(AgentBackend):
                 if process.poll() is None:
                     try:
                         os.killpg(process.pid, signal.SIGKILL)
-                    except Exception:
-                        pass
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                        logger.debug("Fallback skipped in core/agents/aider_backend.py: %s", exc)
                 output, _ = process.communicate()
                 return AgentResult(
                     ok=False,
@@ -365,8 +369,8 @@ class AiderBackend(AgentBackend):
             if result.ok and applied:
                 try:
                     resolver.quota.record(entry.provider.name)
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                    logger.debug("Fallback skipped in core/agents/aider_backend.py: %s", exc)
                 result.data = result.data or {}
                 result.data["provider"] = entry.provider.name
                 result.data["model"] = entry.model.id

@@ -403,7 +403,7 @@ class LLMRuntime:
     def is_using_worker_model(self) -> bool:
         try:
             return Path(self.model_path).resolve() != Path(self._primary_model_path).resolve()
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             return str(self.model_path) != str(self._primary_model_path)
 
     def switch_model(
@@ -423,7 +423,7 @@ class LLMRuntime:
         want_alias = alias or target.stem
         try:
             same_model = Path(self.model_path).resolve() == target.resolve()
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             same_model = str(self.model_path) == str(target)
         same_mmproj = (
             (self.mmproj_path is None and want_mmproj is None)

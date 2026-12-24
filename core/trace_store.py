@@ -8,6 +8,10 @@ chat name, timestamp, version/git build, and account/profile metadata.
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json
 import os
 import platform
@@ -77,8 +81,8 @@ def get_version_info() -> dict[str, str]:
                         commit = val
                     else:
                         branch = val
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/trace_store.py: %s", exc)
     return {
         "app_name": APP_NAME,
         "app_version": APP_VERSION,

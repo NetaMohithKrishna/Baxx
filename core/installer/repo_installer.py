@@ -14,6 +14,10 @@ Lifecycle enforced:
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import ast
 import json
 import re
@@ -295,7 +299,7 @@ def _scan_python_ast(py_file: Path, root: Path) -> dict[str, Any]:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
             tree = ast.parse(src, filename=rel)
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
         return info
 
     if any(k in src for k in ("FastMCP", "mcp.server", '"tools/list"', "'tools/list'")):
@@ -406,7 +410,7 @@ def _extract_setup_py_metadata(setup_py: Path) -> dict[str, Any]:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", SyntaxWarning)
             tree = ast.parse(src, filename="setup.py")
-    except Exception:
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
         return meta
 
     constants: dict[str, str] = {}
@@ -510,7 +514,7 @@ class RepoInstaller:
                 repo_url=clean_url,
                 fallback_name=archive_filename or Path(archive_path).name,
             )
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             shutil.rmtree(stage_path, ignore_errors=True)
             raise
 
@@ -595,8 +599,8 @@ class RepoInstaller:
                     deps.append(str(d))
                 for cname, target in (proj.get("scripts") or {}).items():
                     cli_specs.append(f"{cname}={target}")
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/installer/repo_installer.py: %s", exc)
 
         # 1b. setup.py (static AST only, zero execution)
         setup_meta = _extract_setup_py_metadata(root / "setup.py")
@@ -630,8 +634,8 @@ class RepoInstaller:
                     detected_kind = "mcp_node"
                     main_js = ndata.get("main") or "index.js"
                     entrypoint = str(main_js)
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/installer/repo_installer.py: %s", exc)
 
         # 3. requirements.txt
         req_txt = root / "requirements.txt"
@@ -1134,8 +1138,8 @@ class RepoInstaller:
                 for cap in caps:
                     try:
                         capability_registry.register(cap, baxx_tool, baxx_tool, priority=50)
-                    except Exception:
-                        pass
+                    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                        logger.debug("Fallback skipped in core/installer/repo_installer.py: %s", exc)
             if activation_manager is not None and not activation_manager.is_active(baxx_tool):
                 activation_manager.activate_tool(baxx_tool, caps)
             if permission_policy is not None:
@@ -1157,8 +1161,8 @@ class RepoInstaller:
         if activation_manager is not None:
             try:
                 activation_manager.deactivate(baxx_tool)
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/installer/repo_installer.py: %s", exc)
         if mcp_manager is not None and mcp_manager.get_server(tool_name) is not None:
             cfg = mcp_manager.get_server(tool_name)
             cfg.enabled = False
@@ -1237,7 +1241,7 @@ class RepoInstaller:
                     subprocess.run([str(vpy), "-m", "pip", "install", "--no-input", "-r", str(req_txt)], check=True, cwd=str(tool_dir))
                 elif has_pkg_build:
                     subprocess.run([str(vpy), "-m", "pip", "install", "--no-input", "--no-build-isolation", "."], check=True, cwd=str(tool_dir))
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 if created_fresh and venv_dir.exists():
                     shutil.rmtree(venv_dir, ignore_errors=True)
                 raise

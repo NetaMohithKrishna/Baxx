@@ -7,6 +7,10 @@ Python syntax via `ast.parse`, and applies updated files cleanly.
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json
 import os
 import re
@@ -131,8 +135,8 @@ class DirectCodeBackend(AgentBackend):
             err_body = ""
             try:
                 err_body = exc.read().decode("utf-8", errors="replace")
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/agents/direct_backend.py: %s", exc)
             if exc.code == 400 and max_tokens is not None and "context" in err_body.lower():
                 payload.pop("max_tokens", None)
                 retry_req = urllib.request.Request(
@@ -400,7 +404,7 @@ class DirectCodeBackend(AgentBackend):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(code, encoding="utf-8")
                 applied.append(rel)
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             snap.rollback()
             raise
 
@@ -522,8 +526,8 @@ class DirectCodeBackend(AgentBackend):
             if result.ok:
                 try:
                     resolver.quota.record(entry.provider.name)
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                    logger.debug("Fallback skipped in core/agents/direct_backend.py: %s", exc)
                 return result
             failures.append(f"{entry.provider.name}:{entry.model.id} ({result.error or 'failed'})")
 

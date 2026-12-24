@@ -145,7 +145,7 @@ class TaskDecomposer:
                 from .lessons import CodingLessonsStore
                 store = self.lessons_store or CodingLessonsStore(report_manager=self.report_manager)
                 txt = store.format_for_prompt(task, limit=3, max_chars=420)
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 txt = ""
         return f"\n{txt}\n" if txt else ""
 

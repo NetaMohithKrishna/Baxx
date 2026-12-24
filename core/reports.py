@@ -10,6 +10,10 @@ or unwanted behavior:
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json
 import os
 import platform
@@ -80,7 +84,7 @@ def build_debug_snapshot(
     if rt is not None:
         try:
             rt_running = bool(rt.is_healthy()) if hasattr(rt, "is_healthy") else bool(getattr(rt, "_process", None))
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             rt_running = False
 
     gate = getattr(baxx, "tool_gate", None)
@@ -102,8 +106,8 @@ def build_debug_snapshot(
                     "policy": pol.resolve(rec.name) if pol else "unknown",
                     "capabilities": list(rec.capabilities or []),
                 })
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/reports.py: %s", exc)
 
     mcp_state: list[dict[str, Any]] = []
     if mcp_mgr is not None:
@@ -116,8 +120,8 @@ def build_debug_snapshot(
                     "allow_network": bool(srv.allow_network),
                     "tools": [t.name for t in mcp_mgr.all_tools(srv.name)],
                 })
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/reports.py: %s", exc)
 
     audit_tail: list[Any] = []
     acct_paths = getattr(baxx, "account_paths", None)

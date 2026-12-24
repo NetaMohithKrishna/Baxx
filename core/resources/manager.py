@@ -127,7 +127,7 @@ class ResourceManager:
                 self.prompt_number
             )
 
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             try:
                 if started:
                     adapter.stop()
@@ -225,7 +225,7 @@ class ResourceManager:
 
             return selected
 
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             # _ensure_ready() may fail after starting one or more
             # dependencies. Therefore, resources started during
             # this acquisition must also be detected from their

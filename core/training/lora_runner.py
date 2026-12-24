@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import importlib
 import json
 import subprocess
@@ -28,7 +32,7 @@ def detect_training_readiness() -> dict[str, Any]:
                 )
                 importlib.import_module(mod)
             pkgs[mod] = True
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             pkgs[mod] = False
 
     vram_gb = 0.0
@@ -39,8 +43,8 @@ def detect_training_readiness() -> dict[str, Any]:
             cuda_ok = bool(torch.cuda.is_available())
             if cuda_ok:
                 vram_gb = round(torch.cuda.get_device_properties(0).total_memory / (1024 ** 3), 2)
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/training/lora_runner.py: %s", exc)
 
     converter = BASE_DIR.parent / "llama.cpp" / "convert_lora_to_gguf.py"
     local_1_5b_possible = all(pkgs.get(k) for k in ("torch", "transformers", "datasets", "peft", "trl", "bitsandbytes"))
@@ -191,7 +195,7 @@ class LoraPipelineManager:
         if self.state_path.is_file():
             try:
                 prev = str(json.loads(self.state_path.read_text(encoding="utf-8")).get("previous_adapter") or "")
-            except Exception:
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
                 prev = ""
         target = prev if (prev and Path(prev).is_file() and prev != self.get_active_adapter()) else ""
         self._write_state(target, previous_path="")

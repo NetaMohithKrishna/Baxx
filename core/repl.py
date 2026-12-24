@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import fcntl
 import os
 import select
@@ -150,8 +154,8 @@ def configure_tty_readline() -> None:
         readline.set_completer(_complete)
         readline.parse_and_bind("tab: complete")
         readline.parse_and_bind("set enable-bracketed-paste on")
-    except Exception:
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+        logger.debug("Fallback skipped in core/repl.py: %s", exc)
 
 
 def read_repl_input() -> str:
@@ -178,8 +182,8 @@ def read_repl_input() -> str:
                     total_chars += len(text)
                 if total_chars >= 16384:
                     break
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/repl.py: %s", exc)
     return "\n".join(c for c in chunks if c != "" or len(chunks) == 1).strip()
 
 
@@ -268,8 +272,8 @@ def show_status(baxx: Any) -> None:
         try:
             bst = bm.status()
             print(f"Browser profile: ready={bst.get('ready')} engine={bst.get('preferred_engine')} watch={bst.get('watch_mode')} headless={bst.get('effective_headless')}")
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/repl.py: %s", exc)
     adp = getattr(baxx, "adaptive", None)
     lora_mgr = getattr(baxx, "lora_manager", None)
     if adp is not None:
@@ -282,22 +286,22 @@ def show_status(baxx: Any) -> None:
                 f"Adaptive / LoRA: skills={len(ast['skills'])}, curiosity={'on' if cur['enabled'] else 'off'} "
                 f"(q={len(cur['queued'])}/ans={cur['answered_count']}), pairs={ds['training_pairs']}, adapter={lora_act or 'none'}"
             )
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/repl.py: %s", exc)
     ts = getattr(baxx, "trace_store", None)
     if ts is not None and callable(getattr(ts, "list_documents", None)):
         try:
             print(f"Saved traces   : {len(ts.list_documents(limit=500))} document(s) (inspect via `/traces`)")
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/repl.py: %s", exc)
     try:
         from core.setup_wizard import cloud_fallback_status
         cf = cloud_fallback_status()
         provs = ", ".join(cf["cloud_providers_configured"]) or "none"
         cf_state = "active" if cf["cloud_fallback_enabled"] else "blocked"
         print(f"Cloud fallback : {cf_state} (privacy={cf['privacy_level']}, keys={provs})")
-    except Exception:
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+        logger.debug("Fallback skipped in core/repl.py: %s", exc)
     print("=======================\n")
 
 

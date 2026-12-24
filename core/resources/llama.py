@@ -49,7 +49,7 @@ class LlamaRouterAdapter:
                 timeout=1.5,
             ) as response:
                 return response.status == 200
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             return False
 
     def start(self) -> None:
@@ -385,7 +385,7 @@ class LlamaModelAdapter:
 
         try:
             status = self._status()
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             return
 
         if status not in {
@@ -403,7 +403,7 @@ class LlamaModelAdapter:
                     "model": self.model_id,
                 },
             )
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             return
 
     def is_ready(self) -> bool:
@@ -418,5 +418,5 @@ class LlamaModelAdapter:
                     "sleeping",
                 }
             )
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             return False

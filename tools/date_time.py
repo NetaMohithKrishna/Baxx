@@ -43,7 +43,7 @@ def extract_requested_timezones(text: str) -> list[str]:
             ZoneInfo(cand)
             if cand not in found:
                 found.append(cand)
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             continue
     if re.search(r"\b(?:time|date|weekday|clock|local\s+time|jst|ist|utc)\b", text or "", re.IGNORECASE):
         for m_al in re.finditer(

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json
 import re
 import time
@@ -81,8 +85,8 @@ class EpisodeDistiller:
         if persona is not None and interests and hasattr(persona, "add_learned_preference"):
             try:
                 persona.add_learned_preference("Focus areas: " + ", ".join(interests[:5]))
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/adaptive/continuity.py: %s", exc)
 
         self._rebuild_context_md()
         return {"ok": True, "distilled": True, **episode}

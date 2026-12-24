@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import json as _json
 import re
 from pathlib import Path
@@ -478,7 +482,7 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
                     "arguments": call_obj.get("arguments") if call_obj.get("arguments") is not None else {},
                 }
             )
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             return "", "", {}, "JSON must contain 'server', 'tool', and object 'arguments'."
         spec = mgr.resolve_tool(f"{contract.server}:{contract.tool}")
         if spec is None:
@@ -504,8 +508,8 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
             ).strip()
             if repaired and not repaired.upper().startswith("NONE") and "{" in repaired:
                 server_name, tool_name, arguments, val_err = _parse_and_validate(repaired)
-        except Exception:
-            pass
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+            logger.debug("Fallback skipped in core/mcp/intent_router.py: %s", exc)
 
     if val_err or not server_name or not tool_name:
         return False, "", ""
@@ -526,8 +530,8 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
             why="JSON tool call passed schema & argument validation",
             details={"server": server_name, "tool": tool_name, "arg_keys": sorted(arguments.keys())},
         )
-    except Exception:
-        pass
+    except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+        logger.debug("Fallback skipped in core/mcp/intent_router.py: %s", exc)
 
     if telemetry_request is not None:
         count = getattr(telemetry_request, "_mcp_calls", 0)

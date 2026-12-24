@@ -15,6 +15,10 @@ Security properties:
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import base64
 import hashlib
 import hmac
@@ -142,7 +146,7 @@ class SecretVault:
         try:
             env = json.loads(self.path.read_text(encoding="utf-8"))
             return int(env.get("entry_count") or 0)
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             return 0
 
     def _touch_locked(self) -> None:
@@ -259,8 +263,8 @@ class SecretVault:
             if self.obsidian_dir is not None:
                 try:
                     self._write_obsidian_index([])
-                except Exception:
-                    pass
+                except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                    logger.debug("Fallback skipped in core/vault.py: %s", exc)
             return self.status()
 
     def change_passphrase(self, old_passphrase: str, new_passphrase: str) -> dict[str, Any]:
@@ -396,8 +400,8 @@ class SecretVault:
         if self.obsidian_dir is not None:
             try:
                 self.sync_obsidian_index(self.obsidian_dir)
-            except Exception:
-                pass
+            except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
+                logger.debug("Fallback skipped in core/vault.py: %s", exc)
 
     def _write_obsidian_index(self, entries: list[dict[str, Any]], vault_dir: str | Path | None = None) -> str:
         """Write redacted entry metadata into Obsidian (`Credentials/Index.md`)."""

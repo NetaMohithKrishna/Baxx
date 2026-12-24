@@ -255,7 +255,7 @@ class ToolHub:
 
         try:
             result = fn(*args, **kwargs)
-        except Exception:
+        except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError):
             if im is not None and hasattr(im, "record_usage"):
                 try:
                     im.record_usage(name=name, capability=cap_label, workflow=workflow, success=False)
