@@ -48,8 +48,19 @@ def validate_structured_output(text: str, fmt: str = "prose") -> tuple[bool, str
         except json.JSONDecodeError as exc:
             return False, f"invalid_json: {exc.msg}"
     if fmt in ("markdown", "prose"):
-        fence_count = body.count("```")
-        if fence_count % 2 != 0:
+        in_fence = False
+        for line in body.splitlines():
+            stripped = line.lstrip()
+            if stripped.startswith("```"):
+                lang = stripped[3:].strip()
+                if in_fence:
+                    # A closing fence must not re-open with a language tag.
+                    if lang:
+                        return False, "nested_or_reopened_code_fence"
+                    in_fence = False
+                else:
+                    in_fence = True
+        if in_fence:
             return False, "unbalanced_code_fence"
         return True, "ok"
     return True, "ok"

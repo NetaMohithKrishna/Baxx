@@ -98,3 +98,11 @@ def test_validate_catches_ungrounded_live_weather_and_meeting_claims():
     # Conditional/hypothetical phrasing must not false-positive.
     hypo = "If the weather were sunny, we could go outside. Imagine a meeting at 3 PM."
     assert validate_synthesis_output(hypo, bundle)[0] is True
+
+
+def test_facts_bundle_rejects_untrusted_source_kind():
+    import pytest
+
+    bad = FactsBundle(source="scraped_html", source_kind="untrusted", facts={"x": 1})
+    with pytest.raises(ValueError, match="Untrusted FactsBundle"):
+        build_synthesis_prompt("summarize", bad)

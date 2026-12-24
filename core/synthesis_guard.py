@@ -17,12 +17,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
+TRUSTED_SOURCE_KINDS: frozenset[str] = frozenset({"runtime_state", "tool_verified", "user"})
+
+
 @dataclass(frozen=True)
 class FactsBundle:
     source: str
     facts: dict[str, Any] = field(default_factory=dict)
     tool_calls: tuple[str, ...] = ()
     persona_hint: str = ""
+    source_kind: str = "runtime_state"
 
 
 _SIDE_EFFECT_CLAIM_RE = re.compile(
@@ -56,6 +60,11 @@ _UNGROUNDED_LIVE_CLAIM_RE = re.compile(
 
 def build_synthesis_prompt(user_input: str, bundle: FactsBundle) -> str:
     """Build a strict synthesis-only prompt separating Python truth from 7B voice."""
+    if bundle.source_kind not in TRUSTED_SOURCE_KINDS:
+        raise ValueError(
+            f"Untrusted FactsBundle source_kind={bundle.source_kind!r}; "
+            f"allowed={sorted(TRUSTED_SOURCE_KINDS)}"
+        )
     facts_json = json.dumps(bundle.facts, ensure_ascii=False, indent=2)
     tools_str = ", ".join(bundle.tool_calls) if bundle.tool_calls else "none"
     persona_line = f"Tone/persona: {bundle.persona_hint}\n" if bundle.persona_hint else ""

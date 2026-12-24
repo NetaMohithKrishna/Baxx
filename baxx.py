@@ -136,6 +136,7 @@ class Baxx:
         # Tier 3 GBNF 7B router stays opt-in until verified against live llama-server.
         self._enable_semantic_router = True
         self._enable_grammar_router = False
+        self._last_result = None
 
         import logging as _logging
         for _noisy in (
@@ -696,7 +697,19 @@ class Baxx:
     # ==================================================
 
     def handle(self, user_input):
+        from core.result import ToolResult
+
         handle_turn(self, user_input)
+        tr = getattr(self, "_last_finished_trace", None) or {}
+        err = tr.get("error") if isinstance(tr, dict) else None
+        out = str(tr.get("output") or "") if isinstance(tr, dict) else ""
+        route = str(tr.get("route") or "") if isinstance(tr, dict) else ""
+        if err:
+            self._last_result = ToolResult.failure("TURN_ERROR", str(err), data={"route": route})
+        elif not out.strip():
+            self._last_result = ToolResult.success(None, code="NOOP", gate_decision=route)
+        else:
+            self._last_result = ToolResult.success(out, code="OK", gate_decision=route)
 
     # ==================================================
     # BUILD LLM PROMPT

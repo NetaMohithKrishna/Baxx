@@ -26,6 +26,8 @@ def test_validate_structured_output():
     assert validate_structured_output('{"ok":', "json")[0] is False
     assert validate_structured_output("```py\nprint(1)\n```", "markdown")[0] is True
     assert validate_structured_output("```py\nprint(1)", "markdown")[0] is False
+    ok_nested, reason_nested = validate_structured_output("```python\nx=1\n```json\n{}\n```", "markdown")
+    assert ok_nested is False and reason_nested == "nested_or_reopened_code_fence"
 
 
 def test_continuation_repairs_json_and_stops_cleanly():
