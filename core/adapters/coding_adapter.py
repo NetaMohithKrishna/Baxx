@@ -113,6 +113,8 @@ class DefaultCodingAdapter:
         print(f"[agent] executing (interactive={interactive})...")
         use_low_res_worker = os.environ.get("BAXX_LOW_RESOURCE", "").strip().lower() in ("1", "true", "yes")
         try:
+            _ap = getattr(self.baxx, "account_paths", None)
+            _ckpt_dir = (Path(_ap.data_dir) / "coding_checkpoints") if (_ap is not None and getattr(_ap, "data_dir", None)) else None
             with autonomous_turn_guard():
                 ex = AgentExecutor(
                     workspace=request.workspace,
@@ -124,6 +126,7 @@ class DefaultCodingAdapter:
                     use_worker_instruct=use_low_res_worker,
                     baxx=self.baxx,
                     report_manager=getattr(self.baxx, "report_manager", None),
+                    checkpoint_dir=_ckpt_dir,
                 )
                 result = ex.run(todo)
         except Exception as exc:

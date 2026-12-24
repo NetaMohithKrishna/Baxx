@@ -132,6 +132,10 @@ class Baxx:
         self.trace_store = None
         self._bind_account(self.account_manager.get_active().id)
         self.quiet_telemetry = False
+        # Tier 2 MiniLM semantic router is calibrated (10/12 positives, 0/8 false positives).
+        # Tier 3 GBNF 7B router stays opt-in until verified against live llama-server.
+        self._enable_semantic_router = True
+        self._enable_grammar_router = False
 
         import logging as _logging
         for _noisy in (

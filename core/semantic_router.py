@@ -25,9 +25,9 @@ from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
-HIGH_THRESHOLD = 0.72
-CLARIFY_THRESHOLD = 0.50
-MIN_MARGIN = 0.08
+HIGH_THRESHOLD = 0.55
+CLARIFY_THRESHOLD = 0.45
+MIN_MARGIN = 0.15
 
 EmbedFn = Callable[[list[str]], list[list[float]]]
 

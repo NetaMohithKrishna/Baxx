@@ -291,6 +291,8 @@ def _cmd_agents(baxx, rest):
 
     use_low_res = os.environ.get("BAXX_LOW_RESOURCE", "").strip().lower() in ("1", "true", "yes")
     todo = TaskDecomposer(report_manager=getattr(baxx, "report_manager", None)).decompose(task)
+    _ap = getattr(baxx, "account_paths", None)
+    _ckpt_dir = (Path(_ap.data_dir) / "coding_checkpoints") if (_ap is not None and getattr(_ap, "data_dir", None)) else None
     ex = AgentExecutor(
         workspace=workspace,
         test_command=test_cmd,
@@ -301,6 +303,7 @@ def _cmd_agents(baxx, rest):
         use_worker_instruct=use_low_res,
         baxx=baxx,
         report_manager=getattr(baxx, "report_manager", None),
+        checkpoint_dir=_ckpt_dir,
     )
     r = ex.run(todo)
     print()
