@@ -106,3 +106,47 @@ def test_facts_bundle_rejects_untrusted_source_kind():
     bad = FactsBundle(source="scraped_html", source_kind="untrusted", facts={"x": 1})
     with pytest.raises(ValueError, match="Untrusted FactsBundle"):
         build_synthesis_prompt("summarize", bad)
+
+
+def test_entity_level_verification_for_shas_and_notes():
+    bundle = FactsBundle(
+        source="repo_and_notes",
+        facts={
+            "verified_shas": ["1fe77ccaabbccdd"],
+            "verified_notes": ["notes/todo.md"],
+        },
+        tool_calls=("git_head", "obsidian_list"),
+    )
+
+    # Matching prefix SHA + matching note pass
+    ok, viol = validate_synthesis_output(
+        "HEAD is `1fe77cc` and your note is `todo.md`.",
+        bundle,
+    )
+    assert ok and viol == []
+
+    # Fabricated SHA fails
+    ok_sha, viol_sha = validate_synthesis_output("HEAD is `deadbee`.", bundle)
+    assert not ok_sha and any(v.startswith("unverified_commit_sha:") for v in viol_sha)
+
+    # Fabricated note name fails
+    ok_note, viol_note = validate_synthesis_output("I found `fake_secret.md`.", bundle)
+    assert not ok_note and any(v.startswith("unverified_note_ref:") for v in viol_note)
+
+    # User-supplied prompt literals, fenced code, and hypothetical lines are exempt
+    ok_user, _ = validate_synthesis_output(
+        "Commit `deadbee` was not found.",
+        bundle,
+        user_input="check commit deadbee",
+    )
+    assert ok_user is True
+
+    ok_hypo, _ = validate_synthesis_output(
+        "For example, commit `deadbee` or `example.md` would look like that.\n```txt\ncommit 9999aaa\n```",
+        bundle,
+    )
+    assert ok_hypo is True
+
+    # No allowlist -> never falsely flags unrelated turns
+    plain = FactsBundle(source="runtime_state", facts={"privacy_level": "local_only"})
+    assert validate_synthesis_output("HEAD is `deadbee` and `anything.md`.", plain)[0] is True

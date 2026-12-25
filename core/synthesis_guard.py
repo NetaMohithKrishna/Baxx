@@ -94,7 +94,74 @@ def _strip_code_and_quotes(text: str) -> str:
     return cleaned
 
 
-def validate_synthesis_output(reply: str, bundle: FactsBundle) -> tuple[bool, list[str]]:
+_HYPOTHETICAL_LINE_RE = re.compile(
+    r"\b(?:for\s+example|e\.g\.|hypothetical(?:ly)?|imagine|suppose|such\s+as|placeholder)\b",
+    re.IGNORECASE,
+)
+
+_CITED_COMMIT_SHA_RE = re.compile(
+    r"\b(?:commit|head(?:\s+(?:is|at))?)\s+`?([0-9a-f]{7,40})`?\b",
+    re.IGNORECASE,
+)
+
+_BACKTICK_MD_RE = re.compile(r"`([^`\n]{1,120}\.md)`", re.IGNORECASE)
+
+
+def _strip_hypothetical_lines(text: str) -> str:
+    return "\n".join(
+        line for line in (text or "").splitlines() if not _HYPOTHETICAL_LINE_RE.search(line)
+    )
+
+
+def _check_verified_entities(
+    unquoted: str,
+    bundle: FactsBundle,
+    user_input: str = "",
+) -> list[str]:
+    """Narrow exact-match checks for high-signal tokens when facts supply an allowlist.
+
+    Only activates when `bundle.facts` explicitly carries `verified_shas` or
+    `verified_notes` (so unrelated turns never incur false positives). Exempts
+    tokens already present in `user_input`, fenced code, quotes, and
+    hypothetical/example lines.
+    """
+    violations: list[str] = []
+    prompt_low = (user_input or "").lower()
+    active_text = _strip_hypothetical_lines(unquoted)
+
+    raw_shas = bundle.facts.get("verified_shas")
+    if isinstance(raw_shas, (list, tuple, set)) and raw_shas:
+        verified_shas = [str(s).strip().lower() for s in raw_shas if str(s).strip()]
+        for m in _CITED_COMMIT_SHA_RE.finditer(active_text):
+            sha = m.group(1).lower()
+            if sha in prompt_low:
+                continue
+            if not any(v.startswith(sha) or sha.startswith(v) for v in verified_shas):
+                violations.append(f"unverified_commit_sha:{sha}")
+                break
+
+    raw_notes = bundle.facts.get("verified_notes")
+    if isinstance(raw_notes, (list, tuple, set)) and raw_notes:
+        verified_notes = {str(n).strip().lower() for n in raw_notes if str(n).strip()}
+        verified_bases = {n.rsplit("/", 1)[-1] for n in verified_notes}
+        for m in _BACKTICK_MD_RE.finditer(active_text):
+            note = m.group(1).strip().lower()
+            base = note.rsplit("/", 1)[-1]
+            if note in prompt_low or base in prompt_low:
+                continue
+            if note not in verified_notes and base not in verified_bases:
+                violations.append(f"unverified_note_ref:{m.group(1).strip()}")
+                break
+
+    return violations
+
+
+def validate_synthesis_output(
+    reply: str,
+    bundle: FactsBundle,
+    *,
+    user_input: str = "",
+) -> tuple[bool, list[str]]:
     """Return (ok, violations) for a generated reply against verified `FactsBundle`."""
     text = (reply or "").strip()
     if not text:
@@ -115,6 +182,8 @@ def validate_synthesis_output(reply: str, bundle: FactsBundle) -> tuple[bool, li
     if not bundle.tool_calls and _UNGROUNDED_LIVE_CLAIM_RE.search(unquoted):
         violations.append("ungrounded_live_weather_or_calendar_claim")
 
+    violations.extend(_check_verified_entities(unquoted, bundle, user_input=user_input))
+
     return (len(violations) == 0), violations
 
 
@@ -128,9 +197,14 @@ def render_facts_fallback(bundle: FactsBundle) -> str:
     return "\n".join(lines)
 
 
-def enforce_synthesis_guard(reply: str, bundle: FactsBundle) -> tuple[str, list[str]]:
+def enforce_synthesis_guard(
+    reply: str,
+    bundle: FactsBundle,
+    *,
+    user_input: str = "",
+) -> tuple[str, list[str]]:
     """Validate `reply`; replace with deterministic facts if grounding fails."""
-    ok, violations = validate_synthesis_output(reply, bundle)
+    ok, violations = validate_synthesis_output(reply, bundle, user_input=user_input)
     if ok:
         return reply, []
     return render_facts_fallback(bundle), violations
