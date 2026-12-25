@@ -44,7 +44,9 @@ def _check_bulk_list_and_continuation(baxx) -> tuple[bool, str, float]:
         if isinstance(baxx.conversation.get_messages()[-1], dict)
         else getattr(baxx.conversation.get_messages()[-1], "content", "")
     )
-    if nums_before and f"{nums_before[-1] + 1}." not in last_reply and len(last_reply) <= len(first_reply):
+    if len(last_reply) <= len(first_reply):
+        return False, f"history was not updated in place (len={len(first_reply)}->{len(last_reply)})", elapsed
+    if nums_before and f"{nums_before[-1] + 1}." not in last_reply:
         return False, f"did not continue past item {nums_before[-1]}", elapsed
     return True, f"armed=True, in_place=True, len={len(first_reply)}->{len(last_reply)}", elapsed
 

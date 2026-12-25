@@ -980,18 +980,9 @@ class Baxx:
         temp = state.get("temperature")
         anchor = prev_reply[-300:]
         _nums = re.findall(r"(?m)^\s*(\d+)[.)]\s+", prev_reply)
-        _num_hint = (
-            f"Continue numbering directly at {int(_nums[-1]) + 1}. (do NOT restart at 1).\n"
-            if _nums
-            else ""
-        )
-        cont_prompt = (
-            "Continue strictly from the exact end of the text below without repeating anything above "
-            "and without adding greetings or meta-commentary.\n"
-            f"{_num_hint}"
-            f"TAIL:\n{anchor}\n"
-            "CONTINUATION:"
-        )
+        _is_bullet = bool(re.search(r"(?m)^\s*[-*]\s+", prev_reply))
+        _fmt_hint = f"Continue numbering directly at {int(_nums[-1]) + 1}. (do NOT restart at 1).\n" if _nums else ("Stay strictly in bullet-list format; no prose summaries or marketing copy.\n" if _is_bullet else "")
+        cont_prompt = f"Continue strictly from the exact end of the text below without repeating anything above and without adding greetings or meta-commentary.\n{_fmt_hint}TAIL:\n{anchor}\nCONTINUATION:"
         self.runtime.start()
         gen_before = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
         addition = self.llm.generate(
@@ -1008,7 +999,9 @@ class Baxx:
         combined = stitch_without_overlap(prev_reply, addition or "")
         # Update the last assistant turn in place so history stays one unified response.
         conv = getattr(self, "conversation", None)
-        if conv is not None and callable(getattr(conv, "get_messages", None)):
+        if conv is not None and callable(getattr(conv, "replace_last_assistant", None)):
+            conv.replace_last_assistant(combined)
+        elif conv is not None and callable(getattr(conv, "get_messages", None)):
             msgs = conv.get_messages()
             if msgs:
                 last_msg = msgs[-1]

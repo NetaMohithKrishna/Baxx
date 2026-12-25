@@ -105,3 +105,33 @@ def test_continuation_anchors_next_list_number():
     )
     assert handled is True
     assert seen_prompts and "Continue numbering directly at 21." in seen_prompts[0]
+
+
+def test_continuation_updates_real_conversation_in_place_and_locks_bullets():
+    from types import SimpleNamespace
+    from baxx import Baxx
+    from core.conversation import Conversation
+
+    conv = Conversation()
+    conv.add_user("give 100 more tools")
+    conv.add_assistant("- **Alpha:** one\n- **Beta:** two")
+
+    seen: list[str] = []
+    b = object.__new__(Baxx)
+    b.conversation = conv
+    b.runtime = SimpleNamespace(start=lambda: None)
+    b.llm = SimpleNamespace(generate=lambda prompt, *_a, **_k: (seen.append(prompt), "- **Gamma:** three")[1])
+    b._current_trace = {}
+    b._pending_continuation = {
+        "user_input": "give 100 more tools",
+        "reply": "- **Alpha:** one\n- **Beta:** two",
+        "max_tokens": 64,
+        "temperature": None,
+        "intent": "unknown",
+    }
+
+    handled, _add, _paused = b.continue_pending_response(telemetry_request=SimpleNamespace(generated_tokens=8))
+    assert handled is True
+    assert len(conv.get_messages()) == 2
+    assert "Gamma" in conv.last_assistant_message()
+    assert seen and "bullet-list format" in seen[0]

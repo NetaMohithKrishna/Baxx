@@ -171,6 +171,17 @@ class Conversation:
 
         return ""
 
+    def replace_last_assistant(self, content: str) -> bool:
+        """Update the most recent assistant message in place (used by continuation)."""
+        text = str(content).strip()
+        if not text:
+            return False
+        for message in reversed(self.messages):
+            if message.role == "assistant":
+                message.content = text
+                return True
+        return False
+
     def clear(self):
 
         self.messages.clear()
