@@ -92,6 +92,120 @@ def clip_history_messages(
     return selected
 
 
+_WINDOW_STOPWORDS: frozenset[str] = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
+    "your", "about", "what", "how", "did", "does", "have", "has", "had", "can",
+    "could", "would", "should", "will", "just", "you", "our", "earlier", "before",
+    "please", "tell", "show", "give", "make", "into", "over", "then", "also",
+})
+
+
+def _msg_role_content(msg: Any) -> tuple[str, str]:
+    if isinstance(msg, dict):
+        return str(msg.get("role") or "user"), str(msg.get("content") or "")
+    return str(getattr(msg, "role", "user") or "user"), str(getattr(msg, "content", "") or "")
+
+
+def _content_tokens(text: str) -> set[str]:
+    return {
+        t
+        for t in re.findall(r"[a-z0-9_]{3,}", (text or "").lower())
+        if t not in _WINDOW_STOPWORDS
+    }
+
+
+def build_three_tier_history(
+    messages: list[Any],
+    user_input: str = "",
+    *,
+    recent_messages: int = 4,
+    recent_total_chars: int = 900,
+    recent_assistant_chars: int = 180,
+    max_summary_chars: int = 360,
+    max_recall_turns: int = 2,
+    max_recall_chars: int = 420,
+) -> dict[str, Any]:
+    """Zero-LLM 3-tier sliding window over conversation history.
+
+    Tier 1 (`recent`): Verbatim last `recent_messages` clipped to char budget.
+    Tier 2 (`summary`): Compact 1-line topic bullets of older user turns.
+    Tier 3 (`recalled`): Relevant older user/assistant pairs matching `user_input`.
+    """
+    all_msgs = list(messages or [])
+    recent = clip_history_messages(
+        all_msgs,
+        max_messages=recent_messages,
+        max_total_chars=recent_total_chars,
+        max_assistant_chars=recent_assistant_chars,
+    )
+    if len(all_msgs) <= recent_messages:
+        return {"recent": recent, "summary": "", "recalled": []}
+
+    older = all_msgs[: len(all_msgs) - recent_messages]
+
+    # Tier 2: compact deterministic digest of older user topics (newest-first cap).
+    seen_topics: set[str] = set()
+    summary_lines: list[str] = []
+    used_sum = 0
+    for msg in older:
+        role, content = _msg_role_content(msg)
+        if role != "user":
+            continue
+        snippet = re.sub(r"\s+", " ", content).strip()
+        if not snippet:
+            continue
+        if len(snippet) > 72:
+            snippet = snippet[:72].rstrip() + "…"
+        key = snippet.lower()
+        if key in seen_topics:
+            continue
+        seen_topics.add(key)
+        bullet = f"- {snippet}"
+        if summary_lines and used_sum + len(bullet) + 1 > max_summary_chars:
+            break
+        summary_lines.append(bullet)
+        used_sum += len(bullet) + 1
+
+    # Tier 3: lexical recall of older exchanges relevant to the current query.
+    recalled: list[dict[str, str]] = []
+    q_toks = _content_tokens(user_input)
+    if q_toks and older:
+        scored_pairs: list[tuple[float, int, str, str]] = []
+        i = 0
+        while i < len(older):
+            r, c = _msg_role_content(older[i])
+            if r == "user":
+                a_text = ""
+                if i + 1 < len(older):
+                    r2, c2 = _msg_role_content(older[i + 1])
+                    if r2 == "assistant":
+                        a_text = c2
+                        i += 1
+                p_toks = _content_tokens(c + " " + a_text[:240])
+                if p_toks:
+                    hit = len(q_toks & p_toks)
+                    if hit >= 1:
+                        score = hit / max(1, len(q_toks))
+                        scored_pairs.append((score, i, c, a_text))
+            i += 1
+        scored_pairs.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        used_rec = 0
+        for _score, _idx, u_txt, a_txt in scored_pairs[:max_recall_turns]:
+            u_clip = re.sub(r"\s+", " ", u_txt).strip()[:120]
+            a_clip = re.sub(r"\s+", " ", a_txt).strip()[:160]
+            cost = len(u_clip) + len(a_clip)
+            if recalled and used_rec + cost > max_recall_chars:
+                break
+            recalled.append({"user": u_clip, "assistant": a_clip})
+            used_rec += cost
+
+    return {
+        "recent": recent,
+        "summary": "\n".join(summary_lines),
+        "recalled": recalled,
+    }
+
+
 def build_llm_prompt(
     baxx: Any,
     user_input: str,
@@ -427,11 +541,29 @@ def build_llm_prompt(
             )
             if not should_include_history(user_input, raw_prev_user_text, intent=str(intent or "")):
                 history_msgs = []
+                history_window = {"recent": [], "summary": "", "recalled": []}
                 needs_history = False
             else:
-                history_msgs = clip_history_messages(messages, max_messages=4, max_total_chars=900, max_assistant_chars=180)
+                history_window = build_three_tier_history(
+                    messages,
+                    user_input,
+                    recent_messages=4,
+                    recent_total_chars=900,
+                    recent_assistant_chars=180,
+                )
+                history_msgs = history_window["recent"]
         else:
             history_msgs = []
+            history_window = {"recent": [], "summary": "", "recalled": []}
+        if history_window.get("summary"):
+            parts.append("Earlier session topics:\n" + history_window["summary"])
+        if history_window.get("recalled"):
+            rec_lines = []
+            for pair in history_window["recalled"]:
+                rec_lines.append(f"User: {pair['user']}")
+                if pair.get("assistant"):
+                    rec_lines.append(f"Assistant: {pair['assistant']}")
+            parts.append("Recalled earlier exchanges:\n" + "\n".join(rec_lines))
         if len(history_msgs) >= 2:
             previous_user = history_msgs[-2]
             previous_user_text = (

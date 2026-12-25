@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.prompt_builder import clip_history_messages, should_include_history
+from core.prompt_builder import build_three_tier_history, clip_history_messages, should_include_history
 
 
 def test_should_include_history_blocks_cross_topic_bleed():
@@ -50,3 +50,34 @@ def test_clip_history_messages_respects_budget_and_clips_assistant():
     for m in clipped:
         if m["role"] == "assistant":
             assert len(m["content"]) <= 121  # 120 + ellipsis
+
+
+def test_build_three_tier_history_short_conversation_has_no_overhead():
+    msgs = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "hello"},
+    ]
+    w = build_three_tier_history(msgs, "what next?", recent_messages=4)
+    assert len(w["recent"]) == 2
+    assert w["summary"] == ""
+    assert w["recalled"] == []
+
+
+def test_build_three_tier_history_summarizes_and_recalls_older_turns():
+    msgs = [
+        {"role": "user", "content": "Configure bwrap sandbox without network access"},
+        {"role": "assistant", "content": "Set --unshare-net on bwrap."},
+        {"role": "user", "content": "Pick Zig for the embedded firmware"},
+        {"role": "assistant", "content": "Zig is saved as your preference."},
+        {"role": "user", "content": "List MCP servers"},
+        {"role": "assistant", "content": "All 6 are offline."},
+        {"role": "user", "content": "Check privacy level"},
+        {"role": "assistant", "content": "local_only"},
+    ]
+    w = build_three_tier_history(msgs, "what about that bwrap sandbox network rule?", recent_messages=4)
+    assert len(w["recent"]) == 4
+    assert "bwrap sandbox" in w["summary"].lower()
+    assert "zig" in w["summary"].lower()
+    assert len(w["recalled"]) >= 1
+    assert "bwrap" in w["recalled"][0]["user"].lower()
+    assert "--unshare-net" in w["recalled"][0]["assistant"].lower()
