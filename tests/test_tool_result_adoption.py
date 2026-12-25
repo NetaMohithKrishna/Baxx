@@ -105,3 +105,23 @@ def test_explicit_mcp_router_uses_call_tool_result():
     assert "gate=deny" in out
     assert "retryable=False" in out
     mgr.call_tool_result.assert_called_once()
+
+
+def test_web_api_manager_call_json_routes_through_call_result(tmp_path: Path):
+    from core.result import ToolResult
+
+    mgr = WebAPIManager(path=tmp_path / "apis.json")
+    mgr.call_result = MagicMock(
+        return_value=ToolResult.failure("HTTP_503", "service down", retryable=True)
+    )
+    assert mgr._call_json("github", "/repos/a/b") == {}
+    mgr.call_result.assert_called_once()
+
+    mgr.call_result = MagicMock(
+        return_value=ToolResult.success({"status": 200, "data": {"ok": True}}, gate_decision="allow")
+    )
+    assert mgr._call_json("github", "/repos/a/b") == {"status": 200, "data": {"ok": True}}
+
+    # Verify self.call() is only invoked inside call_result() itself.
+    src = (ROOT / "core" / "apis.py").read_text(encoding="utf-8")
+    assert src.count("self.call(") == 1

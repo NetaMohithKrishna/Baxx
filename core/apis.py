@@ -610,29 +610,23 @@ class WebAPIManager:
             return False, f"locked/missing vault://{spec.vault_entry}" + (f" or {spec.api_key_env}" if spec.api_key_env else "")
         return False, f"missing env:{spec.api_key_env}" if spec.api_key_env else "missing key"
 
+    def _call_json(self, name: str, endpoint_or_url: str = "", *, params: dict[str, Any] | None = None, method: str = "GET", json_body: dict[str, Any] | None = None, timeout: float = 12.0) -> dict[str, Any]:
+        """Internal typed-result helper: routes through `call_result()`, logs failures, returns dict."""
+        tres = self.call_result(name, endpoint_or_url, params=params, method=method, json_body=json_body, timeout=timeout)
+        if tres.ok and isinstance(tres.data, dict):
+            return tres.data
+        logger.warning("WebAPI %s failed (code=%s retryable=%s gate=%s): %s", name, tres.code, tres.retryable, tres.gate_decision, tres.error)
+        return {}
+
     def call_result(
-        self,
-        name: str,
-        endpoint_or_url: str = "",
-        *,
-        params: dict[str, Any] | None = None,
-        method: str = "GET",
-        json_body: dict[str, Any] | None = None,
-        timeout: float = 12.0,
+        self, name: str, endpoint_or_url: str = "", *,
+        params: dict[str, Any] | None = None, method: str = "GET",
+        json_body: dict[str, Any] | None = None, timeout: float = 12.0,
     ):
         """Typed ToolResult wrapper around `call()` with retryable & gate classification."""
         from core.result import ToolResult
-
         try:
-            data = self.call(
-                name,
-                endpoint_or_url,
-                params=params,
-                method=method,
-                json_body=json_body,
-                timeout=timeout,
-            )
-            return ToolResult.success(data, gate_decision="allow")
+            return ToolResult.success(self.call(name, endpoint_or_url, params=params, method=method, json_body=json_body, timeout=timeout), gate_decision="allow")
         except PermissionError as exc:
             return ToolResult.failure("POLICY_DENIED", str(exc), retryable=False, gate_decision="deny")
         except KeyError as exc:
@@ -642,8 +636,7 @@ class WebAPIManager:
         except TimeoutError as exc:
             return ToolResult.failure("TIMEOUT", str(exc), retryable=True)
         except HTTPError as exc:
-            retryable = exc.code >= 500 or exc.code == 429
-            return ToolResult.failure(f"HTTP_{exc.code}", str(exc), retryable=retryable)
+            return ToolResult.failure(f"HTTP_{exc.code}", str(exc), retryable=(exc.code >= 500 or exc.code == 429))
         except (URLError, OSError) as exc:
             return ToolResult.failure("NETWORK_ERROR", str(exc), retryable=True)
 
@@ -979,18 +972,17 @@ class WebAPIManager:
             "nominatim_osm": "/?q=Tokyo&limit=1",
             "spaceflight_news": "/articles/?limit=1",
         }.get(spec.name, "")
-        try:
-            if spec.name == "tavily":
-                res = self.call(spec.name, probe_ep, method="POST", json_body={"query": "Python", "max_results": 1})
-            elif spec.name == "serper":
-                res = self.call(spec.name, probe_ep, method="POST", json_body={"q": "Python", "num": 1})
-            elif spec.name == "exa":
-                res = self.call(spec.name, probe_ep, method="POST", json_body={"query": "Python", "numResults": 1})
-            else:
-                res = self.call(spec.name, probe_ep)
-            return {"ok": True, "api": spec.name, "status": res["status"], "credential_source": cred_src}
-        except Exception as exc:
-            return {"ok": False, "api": spec.name, "error": str(exc), "credential_source": cred_src}
+        if spec.name == "tavily":
+            tres = self.call_result(spec.name, probe_ep, method="POST", json_body={"query": "Python", "max_results": 1})
+        elif spec.name == "serper":
+            tres = self.call_result(spec.name, probe_ep, method="POST", json_body={"q": "Python", "num": 1})
+        elif spec.name == "exa":
+            tres = self.call_result(spec.name, probe_ep, method="POST", json_body={"query": "Python", "numResults": 1})
+        else:
+            tres = self.call_result(spec.name, probe_ep)
+        if tres.ok and isinstance(tres.data, dict):
+            return {"ok": True, "api": spec.name, "status": tres.data.get("status"), "credential_source": cred_src}
+        return {"ok": False, "api": spec.name, "error": tres.error, "code": tres.code, "retryable": tres.retryable, "gate_decision": tres.gate_decision, "credential_source": cred_src}
 
     @staticmethod
     def _extract_generic_search_items(payload: Any, source_tag: str) -> list[dict[str, str]]:
@@ -1048,7 +1040,7 @@ class WebAPIManager:
         out: list[dict[str, str]] = []
         for sym in symbols:
             try:
-                res = self.call("finnhub", "/quote", params={"symbol": sym})
+                res = self._call_json("finnhub", "/quote", params={"symbol": sym})
                 d = res.get("data") if isinstance(res.get("data"), dict) else {}
                 c_price = d.get("c")
                 pc_price = d.get("pc")
@@ -1108,16 +1100,16 @@ class WebAPIManager:
                 continue
             try:
                 if api_name == "brave_search":
-                    res = self.call("brave_search", "/web/search", params={"q": q, "count": max(1, min(max_results, 10))})
+                    res = self._call_json("brave_search", "/web/search", params={"q": q, "count": max(1, min(max_results, 10))})
                     out.extend(self._extract_generic_search_items(res.get("data"), "brave_api"))
                 elif api_name == "tavily":
-                    res = self.call("tavily", "/search", method="POST", json_body={"query": q, "max_results": max(1, min(max_results, 8))})
+                    res = self._call_json("tavily", "/search", method="POST", json_body={"query": q, "max_results": max(1, min(max_results, 8))})
                     out.extend(self._extract_generic_search_items(res.get("data"), "tavily_api"))
                 elif api_name == "serper":
-                    res = self.call("serper", "/search", method="POST", json_body={"q": q, "num": max(1, min(max_results, 10))})
+                    res = self._call_json("serper", "/search", method="POST", json_body={"q": q, "num": max(1, min(max_results, 10))})
                     out.extend(self._extract_generic_search_items(res.get("data"), "serper_api"))
                 elif api_name == "exa":
-                    res = self.call("exa", "/search", method="POST", json_body={"query": q, "numResults": max(1, min(max_results, 8)), "contents": {"text": True}})
+                    res = self._call_json("exa", "/search", method="POST", json_body={"query": q, "numResults": max(1, min(max_results, 8)), "contents": {"text": True}})
                     out.extend(self._extract_generic_search_items(res.get("data"), "exa_api"))
                 if len(out) >= max_results:
                     return out[:max_results]
@@ -1142,10 +1134,10 @@ class WebAPIManager:
             if not self._has_credential(spec)[0]:
                 continue
             try:
-                res = self.call(spec.name, params={"q": q})
+                res = self._call_json(spec.name, params={"q": q})
                 items = self._extract_generic_search_items(res.get("data"), f"api:{spec.name}")
                 if not items:
-                    res2 = self.call(spec.name, "/search", params={"q": q})
+                    res2 = self._call_json(spec.name, "/search", params={"q": q})
                     items = self._extract_generic_search_items(res2.get("data"), f"api:{spec.name}")
                 out.extend(items)
                 if len(out) >= max_results:
@@ -1195,7 +1187,7 @@ class WebAPIManager:
                         loc = m_q.group(1).strip()
                 if loc:
                     try:
-                        geo = self.call(
+                        geo = self._call_json(
                             "open_meteo",
                             "https://geocoding-api.open-meteo.com/v1/search",
                             params={"name": loc, "count": 1, "language": "en", "format": "json"},
@@ -1204,7 +1196,7 @@ class WebAPIManager:
                         gresults = list(gdata.get("results") or [])
                         if not gresults and "," in loc:
                             city_only, region_hint = [part.strip() for part in loc.split(",", 1)]
-                            geo2 = self.call(
+                            geo2 = self._call_json(
                                 "open_meteo",
                                 "https://geocoding-api.open-meteo.com/v1/search",
                                 params={"name": city_only, "count": 5, "language": "en", "format": "json"},
@@ -1232,7 +1224,7 @@ class WebAPIManager:
                         place = gresults[0]
                         lat, lon = place.get("latitude"), place.get("longitude")
                         pname = ", ".join(str(x) for x in (place.get("name"), place.get("admin1"), place.get("country")) if x)
-                        fc = self.call(
+                        fc = self._call_json(
                             "open_meteo",
                             "/forecast",
                             params={
@@ -1315,7 +1307,7 @@ class WebAPIManager:
                     search_q = f"all:{search_q}" if search_q else ""
                 if search_q:
                     try:
-                        res = self.call(
+                        res = self._call_json(
                             "arxiv",
                             "",
                             params={
@@ -1402,7 +1394,7 @@ class WebAPIManager:
                     wants_issues = bool(re.search(r"\b(?:issues?|pull|prs?|bug|open)\b", low))
                     for repo_pair in repo_pairs:
                         try:
-                            repo_res = self.call("github", f"/repos/{repo_pair}")
+                            repo_res = self._call_json("github", f"/repos/{repo_pair}")
                             rdata = repo_res.get("data") if isinstance(repo_res.get("data"), dict) else {}
                             desc = str(rdata.get("description") or "").strip()
                             stars = rdata.get("stargazers_count", 0)
@@ -1415,7 +1407,7 @@ class WebAPIManager:
                             issue_lines: list[str] = []
                             if wants_issues or len(repo_pairs) == 1:
                                 try:
-                                    issues_res = self.call("github", f"/repos/{repo_pair}/issues", params={"state": "open", "per_page": 5})
+                                    issues_res = self._call_json("github", f"/repos/{repo_pair}/issues", params={"state": "open", "per_page": 5})
                                     idata = issues_res.get("data") if isinstance(issues_res.get("data"), list) else []
                                     issue_lines = [
                                         f"#{it.get('number')} ({'PR' if it.get('pull_request') else 'Issue'}): {it.get('title')} ({it.get('html_url')})"
@@ -1463,7 +1455,7 @@ class WebAPIManager:
                     gh_q = re.sub(r"\b(?:look\s*up|check|search|find|on|github|repository|repo|popular|and|summarize|its|most|recent|open|issues|pull|requests|prs)\b", " ", q, flags=re.IGNORECASE)
                     gh_q = re.sub(r"\s+", " ", gh_q).strip() or "AI agent"
                     try:
-                        sres = self.call("github", "/search/repositories", params={"q": gh_q, "sort": "stars", "order": "desc", "per_page": 3})
+                        sres = self._call_json("github", "/search/repositories", params={"q": gh_q, "sort": "stars", "order": "desc", "per_page": 3})
                         items = list((sres.get("data") or {}).get("items") or []) if isinstance(sres.get("data"), dict) else []
                         for idx, repo in enumerate(items[:3]):
                             full = str(repo.get("full_name") or "").strip()
@@ -1474,7 +1466,7 @@ class WebAPIManager:
                             extra = ""
                             if idx == 0 and full and re.search(r"\b(?:issue|issues|pull\s*request|prs?)\b", low):
                                 try:
-                                    iss = self.call("github", f"/repos/{full}/issues", params={"state": "open", "per_page": 5})
+                                    iss = self._call_json("github", f"/repos/{full}/issues", params={"state": "open", "per_page": 5})
                                     ilines = [
                                         f"#{it.get('number')} ({'PR' if it.get('pull_request') else 'Issue'}): {it.get('title')}"
                                         for it in (iss.get("data") or [])[:5] if isinstance(it, dict)
@@ -1545,7 +1537,7 @@ class WebAPIManager:
         if pkg.lower() in {"package", "version", "latest", "on", "for", "python", "pip"}:
             return []
         try:
-            res = self.call("pypi", f"/{quote(pkg)}/json")
+            res = self._call_json("pypi", f"/{quote(pkg)}/json")
             info = (res.get("data") or {}).get("info") or {}
             ver = info.get("version") or "?"
             summ = str(info.get("summary") or "").strip()[:300]
@@ -1575,7 +1567,7 @@ class WebAPIManager:
         if pkg.lower() in {"package", "version", "latest", "on", "for", "node", "npm"}:
             return []
         try:
-            res = self.call("npm", f"/{quote(pkg, safe='@/')}/latest")
+            res = self._call_json("npm", f"/{quote(pkg, safe='@/')}/latest")
             d = res.get("data") if isinstance(res.get("data"), dict) else {}
             if not d.get("version"):
                 return []
@@ -1597,7 +1589,7 @@ class WebAPIManager:
         cleaned = re.sub(r"\b(?:search|find|on|hugging\s*face|hf|models?|hub|top|popular)\b", " ", q, flags=re.I)
         cleaned = re.sub(r"\s+", " ", cleaned).strip() or "qwen"
         try:
-            res = self.call("huggingface_hub", "/models", params={"search": cleaned, "sort": "downloads", "direction": -1, "limit": min(max_results, 5)})
+            res = self._call_json("huggingface_hub", "/models", params={"search": cleaned, "sort": "downloads", "direction": -1, "limit": min(max_results, 5)})
             rows = res.get("data") if isinstance(res.get("data"), list) else []
             out: list[dict[str, str]] = []
             for row in rows[:max_results]:
@@ -1626,7 +1618,7 @@ class WebAPIManager:
         cleaned = re.sub(r"\b(?:search|find|on|hacker\s*news|hackernews|hn|posts?|discussions?|latest|about)\b", " ", q, flags=re.I)
         cleaned = re.sub(r"\s+", " ", cleaned).strip() or "AI"
         try:
-            res = self.call("hacker_news", "/search", params={"query": cleaned, "hitsPerPage": min(max_results, 5), "tags": "story"})
+            res = self._call_json("hacker_news", "/search", params={"query": cleaned, "hitsPerPage": min(max_results, 5), "tags": "story"})
             hits = (res.get("data") or {}).get("hits") or []
             out: list[dict[str, str]] = []
             for h in hits[:max_results]:
@@ -1653,7 +1645,7 @@ class WebAPIManager:
         cleaned = re.sub(r"\b(?:search|find|on|stack\s*overflow|stackoverflow|stack\s*exchange|stackexchange|questions?|answers?)\b", " ", q, flags=re.I)
         cleaned = re.sub(r"\s+", " ", cleaned).strip() or "python"
         try:
-            res = self.call("stackexchange", "/search/advanced", params={"order": "desc", "sort": "relevance", "site": "stackoverflow", "q": cleaned, "pagesize": min(max_results, 5)})
+            res = self._call_json("stackexchange", "/search/advanced", params={"order": "desc", "sort": "relevance", "site": "stackoverflow", "q": cleaned, "pagesize": min(max_results, 5)})
             items = (res.get("data") or {}).get("items") or []
             out: list[dict[str, str]] = []
             for it in items[:max_results]:
@@ -1679,7 +1671,7 @@ class WebAPIManager:
         cleaned = re.sub(r"\b(?:search|find|on|openalex|scholarly\s+works?|academic\s+papers?|citation\s+count|for|about)\b", " ", q, flags=re.I)
         cleaned = re.sub(r"\s+", " ", cleaned).strip() or q
         try:
-            res = self.call("openalex", "/works", params={"search": cleaned, "per_page": min(max_results, 5)})
+            res = self._call_json("openalex", "/works", params={"search": cleaned, "per_page": min(max_results, 5)})
             works = (res.get("data") or {}).get("results") or []
             out: list[dict[str, str]] = []
             for w in works[:max_results]:
@@ -1705,11 +1697,11 @@ class WebAPIManager:
         cleaned = re.sub(r"\b(?:search|find|on|pubmed|ncbi|biomedical|clinical|papers?|stud(?:y|ies)|research|about|for)\b", " ", q, flags=re.I)
         cleaned = re.sub(r"\s+", " ", cleaned).strip() or q
         try:
-            sr = self.call("pubmed", "/esearch.fcgi", params={"db": "pubmed", "term": cleaned, "retmax": min(max_results, 5), "retmode": "json", "sort": "pub+date"})
+            sr = self._call_json("pubmed", "/esearch.fcgi", params={"db": "pubmed", "term": cleaned, "retmax": min(max_results, 5), "retmode": "json", "sort": "pub+date"})
             id_list = ((sr.get("data") or {}).get("esearchresult") or {}).get("idlist") or []
             if not id_list:
                 return []
-            sm = self.call("pubmed", "/esummary.fcgi", params={"db": "pubmed", "id": ",".join(str(x) for x in id_list), "retmode": "json"})
+            sm = self._call_json("pubmed", "/esummary.fcgi", params={"db": "pubmed", "id": ",".join(str(x) for x in id_list), "retmode": "json"})
             res_map = (sm.get("data") or {}).get("result") or {}
             out: list[dict[str, str]] = []
             for pmid in id_list[:max_results]:
@@ -1744,7 +1736,7 @@ class WebAPIManager:
             spec = self.get_api("frankfurter")
             is_er_api = bool(spec and "open.er-api.com" in (spec.base_url or ""))
             ep = f"/latest/{base_c}" if is_er_api else f"/rate/{base_c}/{quote_c}"
-            res = self.call("frankfurter", ep)
+            res = self._call_json("frankfurter", ep)
             d = res.get("data") if isinstance(res.get("data"), dict) else {}
             rate = d.get("rate")
             if rate is None and isinstance(d.get("rates"), dict):
@@ -1779,7 +1771,7 @@ class WebAPIManager:
             return []
         word = m.group(1).lower()
         try:
-            res = self.call("dictionary", f"/{quote(word)}")
+            res = self._call_json("dictionary", f"/{quote(word)}")
             rows = res.get("data") if isinstance(res.get("data"), list) else []
             if not rows or not isinstance(rows[0], dict):
                 return []
@@ -1809,7 +1801,7 @@ class WebAPIManager:
             return []
         country = m.group(1).strip(" .?!\"'")
         try:
-            res = self.call("rest_countries", f"/name/{quote(country)}", params={"fields": "name,capital,population,region,currencies,languages"})
+            res = self._call_json("rest_countries", f"/name/{quote(country)}", params={"fields": "name,capital,population,region,currencies,languages"})
             rows = res.get("data") if isinstance(res.get("data"), list) else []
             if not rows or not isinstance(rows[0], dict):
                 return []
@@ -1838,7 +1830,7 @@ class WebAPIManager:
         if not cleaned:
             return []
         try:
-            res = self.call("open_library", "/search.json", params={"q": cleaned, "limit": min(max_results, 5)})
+            res = self._call_json("open_library", "/search.json", params={"q": cleaned, "limit": min(max_results, 5)})
             docs = (res.get("data") or {}).get("docs") or []
             out: list[dict[str, str]] = []
             for d in docs[:max_results]:
@@ -1864,7 +1856,7 @@ class WebAPIManager:
             return []
         feed = "/all_hour.geojson" if re.search(r"\b(?:last\s+hour|past\s+hour|recent)\b", low) else "/significant_week.geojson"
         try:
-            res = self.call("usgs_earthquakes", feed)
+            res = self._call_json("usgs_earthquakes", feed)
             feats = (res.get("data") or {}).get("features") or []
             out: list[dict[str, str]] = []
             for f in feats[:max_results]:
@@ -1893,7 +1885,7 @@ class WebAPIManager:
         if not cleaned:
             return []
         try:
-            res = self.call("crates_io", "/crates", params={"q": cleaned, "per_page": min(max_results, 4)})
+            res = self._call_json("crates_io", "/crates", params={"q": cleaned, "per_page": min(max_results, 4)})
             rows = (res.get("data") or {}).get("crates") or []
             out: list[dict[str, str]] = []
             for c in rows[:max_results]:
@@ -1919,7 +1911,7 @@ class WebAPIManager:
         try:
             if m_cve:
                 vid = m_cve.group(1).upper()
-                res = self.call("osv_cve", f"/vulns/{vid}")
+                res = self._call_json("osv_cve", f"/vulns/{vid}")
                 d = res.get("data") if isinstance(res.get("data"), dict) else {}
                 if not d.get("id"):
                     return []
@@ -1934,7 +1926,7 @@ class WebAPIManager:
                 return []
             pkg = m_pkg.group(1).strip()
             eco = "npm" if "npm" in low else ("crates.io" if "rust" in low or "crate" in low else "PyPI")
-            res = self.call("osv_cve", "/query", method="POST", json_body={"package": {"name": pkg, "ecosystem": eco}})
+            res = self._call_json("osv_cve", "/query", method="POST", json_body={"package": {"name": pkg, "ecosystem": eco}})
             vulns = (res.get("data") or {}).get("vulns") or []
             return [{
                 "title": f"{v.get('id')} ({eco}: {pkg})",
@@ -1956,7 +1948,7 @@ class WebAPIManager:
         if not cleaned:
             return []
         try:
-            res = self.call("crossref", "/works", params={"query": cleaned, "rows": min(max_results, 4)})
+            res = self._call_json("crossref", "/works", params={"query": cleaned, "rows": min(max_results, 4)})
             items = ((res.get("data") or {}).get("message") or {}).get("items") or []
             out: list[dict[str, str]] = []
             for it in items[:max_results]:
@@ -1984,7 +1976,7 @@ class WebAPIManager:
         cleaned = re.sub(r"\b(?:search|find|on|semantic\s+scholar|semanticscholar|papers?|about|for)\b", " ", q, flags=re.I)
         cleaned = re.sub(r"\s+", " ", cleaned).strip() or q
         try:
-            res = self.call("semantic_scholar", "/paper/search", params={"query": cleaned, "limit": min(max_results, 4), "fields": "title,year,citationCount,url"})
+            res = self._call_json("semantic_scholar", "/paper/search", params={"query": cleaned, "limit": min(max_results, 4), "fields": "title,year,citationCount,url"})
             rows = (res.get("data") or {}).get("data") or []
             return [{
                 "title": f"{p.get('title')} ({p.get('year') or 'n.d.'}, {p.get('citationCount', 0)} cites)",
@@ -2004,7 +1996,7 @@ class WebAPIManager:
             return []
         target = m_u.group(0).rstrip(".,;:!?")
         try:
-            res = self.call("wayback_machine", "/available", params={"url": target})
+            res = self._call_json("wayback_machine", "/available", params={"url": target})
             snap = (((res.get("data") or {}).get("archived_snapshots") or {}).get("closest")) or {}
             if not snap.get("available"):
                 return [{
@@ -2031,7 +2023,7 @@ class WebAPIManager:
         cleaned = re.sub(r"\b(?:search|find|on|reddit|discussions?|threads?|posts?|about)\b", " ", q, flags=re.I)
         cleaned = re.sub(r"\s+", " ", cleaned).strip() or "local llm"
         try:
-            res = self.call("reddit_json", "/search.json", params={"q": cleaned, "limit": min(max_results, 5), "sort": "relevance"})
+            res = self._call_json("reddit_json", "/search.json", params={"q": cleaned, "limit": min(max_results, 5), "sort": "relevance"})
             children = (((res.get("data") or {}).get("data") or {}).get("children")) or []
             out: list[dict[str, str]] = []
             for ch in children[:max_results]:
@@ -2063,7 +2055,7 @@ class WebAPIManager:
             return []
         try:
             ids = ",".join(matched[:4])
-            res = self.call("coingecko", "/simple/price", params={"ids": ids, "vs_currencies": "usd,inr,eur"})
+            res = self._call_json("coingecko", "/simple/price", params={"ids": ids, "vs_currencies": "usd,inr,eur"})
             d = res.get("data") if isinstance(res.get("data"), dict) else {}
             out: list[dict[str, str]] = []
             for cid in matched[:4]:
@@ -2094,7 +2086,7 @@ class WebAPIManager:
             spec = self.get_api("nominatim_osm")
             use_photon = bool(spec and "photon.komoot.io" in (spec.base_url or ""))
             if use_photon:
-                res = self.call("nominatim_osm", "/", params={"q": cleaned, "limit": min(max_results, 3)})
+                res = self._call_json("nominatim_osm", "/", params={"q": cleaned, "limit": min(max_results, 3)})
                 feats = (res.get("data") or {}).get("features") if isinstance(res.get("data"), dict) else None
                 if isinstance(feats, list):
                     out_geo: list[dict[str, str]] = []
@@ -2116,7 +2108,7 @@ class WebAPIManager:
                             "source": "nominatim_osm_api",
                         })
                     return out_geo
-            res = self.call("nominatim_osm", "/search", params={"q": cleaned, "format": "json", "limit": min(max_results, 3)})
+            res = self._call_json("nominatim_osm", "/search", params={"q": cleaned, "format": "json", "limit": min(max_results, 3)})
             rows = res.get("data") if isinstance(res.get("data"), list) else []
             return [{
                 "title": f"{r.get('display_name')} (OSM)",
@@ -2139,7 +2131,7 @@ class WebAPIManager:
             params: dict[str, Any] = {"limit": min(max_results, 4)}
             if cleaned:
                 params["search"] = cleaned
-            res = self.call("spaceflight_news", "/articles/", params=params)
+            res = self._call_json("spaceflight_news", "/articles/", params=params)
             rows = (res.get("data") or {}).get("results") or []
             return [{
                 "title": f"{a.get('title')} ({a.get('news_site') or 'Spaceflight'})",
