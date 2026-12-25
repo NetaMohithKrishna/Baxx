@@ -1,0 +1,30 @@
+{
+  "positives": [
+    {"expected": "privacy_and_cloud", "query": "are my conversations kept strictly on this computer?"},
+    {"expected": "privacy_and_cloud", "query": "does Baxx send anything to external AI vendors right now?"},
+    {"expected": "mcp_status", "query": "give me a rundown of installed protocol tool servers"},
+    {"expected": "mcp_status", "query": "which external MCP integrations are active or offline right now?"},
+    {"expected": "repo_provenance", "query": "tell me which git revision I am currently executing"},
+    {"expected": "repo_provenance", "query": "what commit id is checked out in this repository?"},
+    {"expected": "open_reports", "query": "do we have any unresolved crash or bug logs saved?"},
+    {"expected": "open_reports", "query": "inspect pending issue reports without altering anything"},
+    {"expected": "obsidian_list_scoped", "query": "which markdown notes live inside my active vault folder?"},
+    {"expected": "obsidian_list_scoped", "query": "show all note filenames saved under this account's Obsidian directory"},
+    {"expected": "security_contract", "query": "can sandboxed commands reach the internet inside bwrap?"},
+    {"expected": "security_contract", "query": "what happens when approval callback confirm_interactive is unset?"}
+  ],
+  "negatives": [
+    {"query": "write a haiku about a rainy evening in Tokyo"},
+    {"query": "explain the difference between threads and processes in Python"},
+    {"query": "how do I optimize a PostgreSQL index for range queries?"},
+    {"query": "summarize the pros and cons of Rust versus Go"},
+    {"query": "give me 5 healthy breakfast ideas under 10 minutes"},
+    {"query": "what is the capital of Norway?"},
+    {"query": "refactor this sorting function to avoid extra memory allocation"},
+    {"query": "draft a short polite email declining a meeting invitation"},
+    {"query": "brainstorm MCP server ideas for home automation"},
+    {"query": "compare local-only privacy policies across different AI tools"},
+    {"query": "how does git rebase differ from git merge?"},
+    {"query": "help me debug a KeyError in my Django serializer"}
+  ]
+}
