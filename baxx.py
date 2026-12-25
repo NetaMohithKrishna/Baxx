@@ -979,9 +979,16 @@ class Baxx:
         mt = int(state.get("max_tokens") or max(MAX_TOKENS, 512))
         temp = state.get("temperature")
         anchor = prev_reply[-300:]
+        _nums = re.findall(r"(?m)^\s*(\d+)[.)]\s+", prev_reply)
+        _num_hint = (
+            f"Continue numbering directly at {int(_nums[-1]) + 1}. (do NOT restart at 1).\n"
+            if _nums
+            else ""
+        )
         cont_prompt = (
             "Continue strictly from the exact end of the text below without repeating anything above "
             "and without adding greetings or meta-commentary.\n"
+            f"{_num_hint}"
             f"TAIL:\n{anchor}\n"
             "CONTINUATION:"
         )

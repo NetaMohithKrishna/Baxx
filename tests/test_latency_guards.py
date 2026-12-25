@@ -76,3 +76,32 @@ def test_bulk_list_request_and_lazy_continuation_rule():
     src_baxx = (ROOT / "baxx.py").read_text(encoding="utf-8")
     assert "_bulk_paged = _is_bulk_list(user_input)" in src_baxx
     assert 'Paused after first batch — type "continue" to resume this response.' in src_baxx
+
+
+def test_continuation_anchors_next_list_number():
+    from types import SimpleNamespace
+    from baxx import Baxx
+
+    seen_prompts: list[str] = []
+    b = object.__new__(Baxx)
+    b._pending_continuation = {
+        "user_input": "give 100 more tools",
+        "reply": "19. Foo\n20. Bar",
+        "max_tokens": 64,
+        "temperature": None,
+        "intent": "unknown",
+    }
+    msgs = [
+        {"role": "user", "content": "give 100 more tools"},
+        {"role": "assistant", "content": "19. Foo\n20. Bar"},
+    ]
+    b.conversation = SimpleNamespace(get_messages=lambda: msgs)
+    b.runtime = SimpleNamespace(start=lambda: None)
+    b.llm = SimpleNamespace(generate=lambda prompt, *_a, **_k: (seen_prompts.append(prompt), "21. Baz")[1])
+    b._current_trace = {}
+
+    handled, _addition, _paused = b.continue_pending_response(
+        telemetry_request=SimpleNamespace(generated_tokens=10)
+    )
+    assert handled is True
+    assert seen_prompts and "Continue numbering directly at 21." in seen_prompts[0]
