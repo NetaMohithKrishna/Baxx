@@ -124,3 +124,63 @@ def test_mcp_registered_handler_routes_through_call_tool_result(tmp_path: Path):
     assert captured["tool"] == "search"
     assert captured["args"] == {"query": "hello"}
     assert isinstance(captured["gate"], _FakeGate)
+
+
+def test_mcp_registered_handler_fails_closed_without_tool_gate(tmp_path: Path):
+    mgr = _make_manager(tmp_path)
+    reg = HandlerRegistry(autoload_builtins=False)
+    mgr.sync_handler_registry(registry=reg)
+
+    class _NoGateBaxx:
+        tool_gate = None
+
+    res = reg.get("mcp:alpha:search").execute(_NoGateBaxx(), {"query": "hello"})
+    assert res.ok is False
+    assert res.code == "POLICY_DENIED"
+    assert res.gate_decision == "deny"
+
+
+def test_restore_approved_servers_quarantines_single_sync_failure(tmp_path: Path):
+    mgr = _make_manager(tmp_path)
+    reg = HandlerRegistry(autoload_builtins=False)
+
+    class _FakeIntegrations:
+        def is_integrated(self, _name: str) -> bool:
+            return True
+
+    orig_sync = mgr.sync_handler_registry
+
+    def _flaky_sync(*, registry=None, server_name=None, tool_gate=None, allow_semantic=False):
+        if server_name == "alpha":
+            raise RuntimeError("boom on alpha")
+        return orig_sync(
+            registry=registry,
+            server_name=server_name,
+            tool_gate=tool_gate,
+            allow_semantic=allow_semantic,
+        )
+
+    mgr.sync_handler_registry = _flaky_sync  # type: ignore[method-assign]
+    restored = mgr.restore_approved_servers(
+        integration_manager=_FakeIntegrations(),
+        handler_registry=reg,
+    )
+    assert "mcp:alpha" in restored
+    assert "mcp:beta" in restored
+    assert "alpha" in mgr._sync_errors
+    assert "beta" not in mgr._sync_errors
+    assert reg.get("mcp:beta:search") is not None
+
+
+def test_sync_server_only_registers_when_auto_approved(tmp_path: Path):
+    mgr = _make_manager(tmp_path)
+    reg = HandlerRegistry(autoload_builtins=False)
+
+    mgr.discover_tools = lambda name: list(mgr._tools_cache.get(name, []))  # type: ignore[method-assign]
+
+    mgr.sync_server("alpha", auto_approve=False, handler_registry=reg)
+    assert reg.get("mcp:alpha:search") is None
+
+    mgr.sync_server("alpha", auto_approve=True, handler_registry=reg)
+    assert reg.get("mcp:alpha:search") is not None
+

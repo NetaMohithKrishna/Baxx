@@ -33,6 +33,7 @@ class MCPManager:
         self._tools_cache: dict[str, list[MCPToolSpec]] = {}
         self._clients: dict[str, MCPStdioClient | MCPHttpClient] = {}
         self._vault_fingerprints: dict[str, Any] = {}
+        self._sync_errors: dict[str, str] = {}
         self._load()
 
     # ------------------------------------------------------------------
@@ -274,6 +275,8 @@ class MCPManager:
         capability_registry: Any = None,
         activation_manager: Any = None,
         auto_approve: bool = False,
+        tool_gate: Any = None,
+        handler_registry: Any = None,
     ) -> list[MCPToolSpec]:
         """Connect to MCP server, discover tools, and register with Baxx subsystems.
 
@@ -318,6 +321,13 @@ class MCPManager:
             except Exception as exc:
                 logger.debug("Activation skipped for %s: %s", baxx_tool, exc)
 
+        if auto_approve:
+            self._safe_sync_handler_registry(
+                name,
+                registry=handler_registry,
+                tool_gate=tool_gate,
+            )
+
         return tools
 
     def approve_server(
@@ -328,6 +338,8 @@ class MCPManager:
         capability_registry: Any = None,
         activation_manager: Any = None,
         permission_policy: Any = None,
+        tool_gate: Any = None,
+        handler_registry: Any = None,
     ) -> list[MCPToolSpec]:
         """Explicitly approve and activate an MCP server and set its permission policy."""
         if name not in self._servers:
@@ -374,6 +386,12 @@ class MCPManager:
         if permission_policy is not None:
             permission_policy.set_tool_policy(baxx_tool, policy, persist=True)
 
+        self._safe_sync_handler_registry(
+            name,
+            registry=handler_registry,
+            tool_gate=tool_gate,
+        )
+
         return list(tools)
 
     def restore_approved_servers(
@@ -382,6 +400,8 @@ class MCPManager:
         capability_registry: Any = None,
         activation_manager: Any = None,
         permission_policy: Any = None,
+        tool_gate: Any = None,
+        handler_registry: Any = None,
     ) -> list[str]:
         """Re-activate ONLY servers already enabled, integrated, and permitted ('ask'|'allow').
 
@@ -416,9 +436,36 @@ class MCPManager:
                         activation_manager.activate_tool(baxx_tool, caps)
                 except Exception as exc:
                     logger.debug("Activation restore failed for %s: %s", baxx_tool, exc)
+                    self._sync_errors[sname] = f"activation_failed: {exc}"
                     continue
+            self._safe_sync_handler_registry(
+                sname,
+                registry=handler_registry,
+                tool_gate=tool_gate,
+            )
             restored.append(baxx_tool)
         return restored
+
+    def _safe_sync_handler_registry(
+        self,
+        server_name: str,
+        *,
+        registry: Any = None,
+        tool_gate: Any = None,
+    ) -> int:
+        """Per-server isolated registry sync; records failure without blocking startup."""
+        try:
+            cnt = self.sync_handler_registry(
+                registry=registry,
+                server_name=server_name,
+                tool_gate=tool_gate,
+            )
+            self._sync_errors.pop(server_name, None)
+            return cnt
+        except (OSError, ValueError, TypeError, RuntimeError, TimeoutError) as exc:
+            self._sync_errors[server_name] = f"handler_sync_failed: {exc}"
+            logger.warning("HandlerRegistry sync quarantined for mcp:%s: %s", server_name, exc)
+            return 0
 
     # ------------------------------------------------------------------
     # Tool lookup & gated execution
@@ -473,8 +520,17 @@ class MCPManager:
             for tool in self._tools_cache.get(sname, []):
                 def _make_exec(_srv: str, _tl: str):
                     def _exec(baxx: Any, text_or_args: Any):
+                        from core.result import ToolResult
+
                         args = text_or_args if isinstance(text_or_args, dict) else {}
                         gate = tool_gate if tool_gate is not None else getattr(baxx, "tool_gate", None)
+                        if gate is None:
+                            return ToolResult.failure(
+                                "POLICY_DENIED",
+                                f"ToolGate is required to execute MCP handler {_srv}:{_tl}",
+                                retryable=False,
+                                gate_decision="deny",
+                            )
                         return self.call_tool_result(_srv, _tl, args, tool_gate=gate)
                     return _exec
 
