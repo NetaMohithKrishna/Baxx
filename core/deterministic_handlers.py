@@ -771,8 +771,14 @@ _HANDLERS: tuple[_HandlerFn, ...] = tuple(
 
 
 def dispatch_deterministic(baxx: Any, user_input: str) -> DeterministicResult | None:
-    """Run ordered enabled handlers from the central registry; return first match or None."""
+    """Run ordered enabled builtin deterministic handlers; return first match or None.
+
+    External (`mcp` / `plugin`) specs are tool executors, not raw-text Tier 1
+    regex handlers, so they are skipped here.
+    """
     for spec in get_registry().all_specs():
+        if spec.source != "builtin":
+            continue
         res = spec.execute(baxx, user_input)
         if res is not None:
             return res
@@ -798,7 +804,7 @@ def dispatch_by_category(baxx: Any, category: str, user_input: str) -> Determini
     if looks_multi_part_or_conceptual(user_input):
         return None
     spec = get_registry().get(category)
-    if spec is None or not spec.allow_grammar and not spec.allow_semantic:
+    if spec is None or spec.source != "builtin" or (not spec.allow_grammar and not spec.allow_semantic):
         return None
     res = spec.execute(baxx, user_input)
     if res is None and spec.fallback_prompt:

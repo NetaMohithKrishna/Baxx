@@ -20,7 +20,7 @@ _OVERRIDE_VARS = (
 
 
 @pytest.fixture(autouse=True)
-def _isolate_baxx_test_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def _isolate_baxx_test_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Redirect AccountManager primary storage and lessons store to tmp_path per test."""
     iso = tmp_path / "baxx_test_state"
     iso.mkdir(parents=True, exist_ok=True)
@@ -35,3 +35,9 @@ def _isolate_baxx_test_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr("core.reports.DEFAULT_REPORTS_PATH", iso / "reports.jsonl")
     monkeypatch.setattr("core.agents.lessons.DEFAULT_LESSONS_PATH", iso / "coding_lessons.jsonl")
     monkeypatch.setattr("core.trace_store.DEFAULT_TRACES_DIR", iso / "traces")
+    yield
+    from core.handler_registry import get_registry
+
+    reg = get_registry()
+    reg.clear(source="mcp")
+    reg.clear(source="plugin")

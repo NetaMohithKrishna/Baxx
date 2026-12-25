@@ -105,9 +105,22 @@ class MCPManager:
         existed = name in self._servers
         self._servers.pop(name, None)
         self._tools_cache.pop(name, None)
+        self._sync_errors.pop(name, None)
+        self._safe_unregister_handler_registry(name)
         if existed:
             self._save()
         return existed
+
+    def _safe_unregister_handler_registry(self, server_name: str, *, registry: Any = None) -> int:
+        from core.handler_registry import get_registry
+
+        reg = registry or get_registry()
+        removed = 0
+        for spec in reg.all_specs(include_disabled=True):
+            if spec.source == "mcp" and spec.metadata.get("server_name") == server_name:
+                if reg.unregister(spec.name):
+                    removed += 1
+        return removed
 
     def import_mcp_json(self, path_or_dict: str | Path | dict[str, Any]) -> list[MCPServerConfig]:
         """Import standard Claude Desktop / Cursor `{"mcpServers": {...}}` config."""
