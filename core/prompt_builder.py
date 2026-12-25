@@ -561,12 +561,10 @@ def build_llm_prompt(
                 history_window = {"recent": [], "summary": "", "recalled": []}
                 needs_history = False
             else:
+                from core.history_budget import history_budget_for_prompt
+
                 history_window = build_three_tier_history(
-                    messages,
-                    user_input,
-                    recent_messages=4,
-                    recent_total_chars=900,
-                    recent_assistant_chars=180,
+                    messages, user_input, **history_budget_for_prompt(user_input, str(intent or ""))
                 )
                 history_msgs = history_window["recent"]
         else:

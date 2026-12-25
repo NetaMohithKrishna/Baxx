@@ -81,3 +81,18 @@ def test_build_three_tier_history_summarizes_and_recalls_older_turns():
     assert len(w["recalled"]) >= 1
     assert "bwrap" in w["recalled"][0]["user"].lower()
     assert "--unshare-net" in w["recalled"][0]["assistant"].lower()
+
+
+def test_history_budget_scales_for_long_and_very_long_prompts():
+    from core.history_budget import history_budget_for_prompt
+
+    short_b = history_budget_for_prompt("hi, what next?")
+    long_b = history_budget_for_prompt("give me a detailed step-by-step architecture plan")
+    vlong_b = history_budget_for_prompt("x" * 950)
+
+    assert short_b["recent_messages"] == 4
+    assert long_b["recent_messages"] == 8
+    assert vlong_b["recent_messages"] == 12
+    assert short_b["recent_total_chars"] < long_b["recent_total_chars"] < vlong_b["recent_total_chars"]
+    assert short_b["max_recall_turns"] < long_b["max_recall_turns"] < vlong_b["max_recall_turns"]
+    assert history_budget_for_prompt("fix this bug", intent="coding")["recent_messages"] == 8
