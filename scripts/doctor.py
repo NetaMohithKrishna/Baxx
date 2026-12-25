@@ -125,6 +125,21 @@ def main() -> int:
             print(f"  [COLLISION] {col.kind}: {col.detail}")
     except (ImportError, ValueError, TypeError, RuntimeError) as exc:
         print(f"Handlers     : ERROR ({exc})")
+
+    try:
+        from core.plugins import inspect_plugins, plugins_enabled
+
+        en = plugins_enabled()
+        pstats = inspect_plugins()
+        bad = [s for s in pstats if s.status != "verified"]
+        print(
+            f"Plugins      : {'enabled' if en else 'disabled'} "
+            f"(found={len(pstats)}, unverified={len(bad)})"
+        )
+        for st in bad[:5]:
+            print(f"  [PLUGIN:{st.status}] {st.filename}: {st.detail}")
+    except (ImportError, OSError, ValueError, RuntimeError) as exc:
+        print(f"Plugins      : ERROR ({exc})")
     print("===================")
     return 0
 
