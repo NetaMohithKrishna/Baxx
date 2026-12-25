@@ -1,0 +1,149 @@
+/* Baxx Phase 2 UI Polish: light/dark tokens, copy buttons, tool cards, command palette */
+
+:root[data-theme="light"] {
+  --bg: #f6f7f9;
+  --bg-elev: #ffffff;
+  --panel: #ffffff;
+  --panel-2: #eceff4;
+  --border: rgba(15, 23, 42, 0.11);
+  --border-strong: rgba(15, 23, 42, 0.2);
+  --text: #111827;
+  --muted: #526071;
+  --accent: #1d4ed8;
+  --accent-2: #6d28d9;
+  --green: #0f766e;
+  --amber: #b45309;
+  --red: #b91c1c;
+  --user-bubble: #e7eefb;
+  --composer-bg: #ffffff;
+  --shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.baxx-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--muted);
+}
+.baxx-stage-pill.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.baxx-code-wrap {
+  position: relative;
+}
+.baxx-copy-code {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+  opacity: 0.85;
+}
+.baxx-copy-code:hover { opacity: 1; }
+
+.baxx-tool-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elev);
+  margin: 6px 0;
+  font-size: 0.82rem;
+}
+.baxx-tool-card > summary {
+  cursor: pointer;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  list-style: none;
+  font-weight: 600;
+}
+.baxx-tool-card > pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+  font-size: 0.76rem;
+}
+
+.baxx-continuation-bar {
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+}
+
+.baxx-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: none;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  z-index: 9999;
+}
+.baxx-palette-backdrop.open { display: flex; }
+.baxx-palette {
+  width: min(520px, 92vw);
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.baxx-palette input {
+  width: 100%;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  padding: 12px 14px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.baxx-palette-list {
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 6px;
+}
+.baxx-palette-item {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.baxx-palette-item:hover,
+.baxx-palette-item:focus-visible {
+  background: var(--panel-2);
+}
+
+@media (max-width: 900px) {
+  .topbar { flex-wrap: wrap; gap: 6px; }
+  .chat-head { flex-direction: column; align-items: flex-start; gap: 8px; }
+}

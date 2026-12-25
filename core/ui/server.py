@@ -1276,11 +1276,8 @@ def make_handler(app: BaxxUIApp):
                     self.end_headers()
                     return
 
-                if path in ("/static/styles.css", "/static/app.js"):
-                    static_map = {
-                        "/static/styles.css": ("styles.css", "text/css; charset=utf-8"),
-                        "/static/app.js": ("app.js", "application/javascript; charset=utf-8"),
-                    }
+                static_map = {"/static/styles.css": ("styles.css", "text/css; charset=utf-8"), "/static/polish.css": ("polish.css", "text/css; charset=utf-8"), "/static/app.js": ("app.js", "application/javascript; charset=utf-8"), "/static/polish.js": ("polish.js", "application/javascript; charset=utf-8")}
+                if path in static_map:
                     fname, ctype = static_map[path]
                     asset_path = STATIC_INDEX.parent / fname
                     if not asset_path.is_file():
