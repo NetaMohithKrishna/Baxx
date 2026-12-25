@@ -612,12 +612,7 @@ class Baxx:
                 except (OSError, ValueError):
                     pass
 
-        print("=" * 32)
-        print(f"{APP_NAME} v{APP_VERSION}")
-        print("=" * 32)
-        print("Type /help for commands (Tab completes `/`).")
-        print("Type /exit or /quit to stop.")
-        print()
+        from core.cli_theme import render_startup_banner; from core.output import emit; emit(render_startup_banner(self))
 
         try:
             from core.nlu.reranker import warmup_reranker
@@ -690,9 +685,10 @@ class Baxx:
             ):
                 break
 
-            self.handle(
-                user_input
-            )
+            try: self.handle(user_input)
+            except KeyboardInterrupt:
+                from core.cli_theme import badge; from core.output import emit
+                self._pending_continuation = None; emit(f"\n{badge('warn')} Cancelled current turn."); continue
             from core.terminal_popup import handle_cli_popups
             handle_cli_popups(self)
 
