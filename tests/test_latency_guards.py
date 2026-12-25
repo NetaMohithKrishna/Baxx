@@ -55,3 +55,24 @@ def test_hybrid_client_bot_wall_skip_and_single_browser_try():
     assert "browser_tries < 1" in src
     assert "page_status in (401, 403, 429, 451)" in src
     assert "Skipped Playwright escalation for auth/bot-wall URL" in src
+
+
+def test_bulk_list_request_and_lazy_continuation_rule():
+    from core.prompt_builder import is_bulk_list_request
+
+    assert is_bulk_list_request("give 100 more tools") is True
+    assert is_bulk_list_request("list me 50 project ideas") is True
+    assert is_bulk_list_request("generate at least 30 test cases") is True
+    assert is_bulk_list_request("show dozens of CLI tricks") is True
+
+    # Must NOT fire on small lists or normal engineering/design prompts.
+    assert is_bulk_list_request("give 5 tools") is False
+    assert is_bulk_list_request("list 10 ideas") is False
+    assert is_bulk_list_request("refactor auth middleware to handle 401 errors") is False
+    assert is_bulk_list_request("explain how Qwen2.5-7B handles 6144 context") is False
+
+    src_pb = (ROOT / "core" / "prompt_builder.py").read_text(encoding="utf-8")
+    assert "Bulk List Paging Rule" in src_pb
+    src_baxx = (ROOT / "baxx.py").read_text(encoding="utf-8")
+    assert "_bulk_paged = _is_bulk_list(user_input)" in src_baxx
+    assert 'Paused after first batch — type "continue" to resume this response.' in src_baxx

@@ -895,7 +895,11 @@ class Baxx:
         )
         _gen_after = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
         _gen_delta = _gen_after - _gen_before
-        if _mt > 0 and _gen_delta >= _mt:
+        from core.prompt_builder import is_bulk_list_request as _is_bulk_list
+
+        _hit_cap = _mt > 0 and _gen_delta >= _mt
+        _bulk_paged = _is_bulk_list(user_input)
+        if _hit_cap or _bulk_paged:
             self._pending_continuation = {
                 "user_input": user_input,
                 "reply": reply,
@@ -903,7 +907,10 @@ class Baxx:
                 "temperature": _temp,
                 "intent": _intent,
             }
-            print('\n[Paused at token cap — type "continue" to resume this response.]')
+            if _hit_cap:
+                print('\n[Paused at token cap — type "continue" to resume this response.]')
+            else:
+                print('\n[Paused after first batch — type "continue" to resume this response.]')
         else:
             self._pending_continuation = None
         # Approach 7: fast post-generation grounding guard against hallucinated

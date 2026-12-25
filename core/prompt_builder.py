@@ -206,6 +206,18 @@ def build_three_tier_history(
     }
 
 
+_BULK_LIST_RE = re.compile(
+    r"\b(?:give|list|write|generate|show|provide)\s+(?:me\s+)?(?:at\s+least\s+)?"
+    r"(?:(?:2[5-9]|[3-9]\d|\d{3,})(?:\s+more)?|dozens\s+of)\b",
+    re.IGNORECASE,
+)
+
+
+def is_bulk_list_request(user_input: str) -> bool:
+    """True only for explicit bulk-enumeration asks (e.g. 'give 100 more tools')."""
+    return bool(_BULK_LIST_RE.search(user_input or ""))
+
+
 def build_llm_prompt(
     baxx: Any,
     user_input: str,
@@ -607,6 +619,12 @@ def build_llm_prompt(
     if is_bare_style_directive:
         parts.append(
             "[Style Update Rule: The user only gave a style/formatting preference with no new question or task. Acknowledge cleanly and concisely in 1 sentence; do NOT replay or answer earlier messages.]"
+        )
+
+    if is_bulk_list_request(user_input):
+        parts.append(
+            "[Bulk List Paging Rule: Output only the first 15-20 concrete, distinct items "
+            "(grouped briefly if helpful) and stop cleanly. Do not try to output all items at once.]"
         )
 
     # Clarify first on ultra-short / ambiguous prompts without forcing guesses
