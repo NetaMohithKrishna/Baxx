@@ -545,10 +545,12 @@ def _resolve_route_and_prechecks(
 
     # Approach 5 (Tier 2): Optional MiniLM semantic router for paraphrased
     # deterministic queries (reuses shared RAG MiniLM model; no extra VRAM).
+    s_decision = ""
     if getattr(baxx, "_enable_semantic_router", False):
         from core.semantic_router import get_semantic_router
 
         s_match = get_semantic_router().route(user_input)
+        s_decision = s_match.decision
         if s_match.decision == "dispatch":
             sem_res = dispatch_by_category(baxx, s_match.category, user_input)
             if sem_res is not None:
@@ -564,9 +566,16 @@ def _resolve_route_and_prechecks(
                 baxx._record_turn(user_input, sem_res.text)
                 return TurnDecision(handled_early=True, route=sem_res.route)
 
-    # Approach 6 (Tier 3): Optional GBNF grammar-constrained JSON routing on
-    # the already-loaded 7B model (~15-25 tokens, zero model swap).
-    if getattr(baxx, "_enable_grammar_router", False):
+    # Approach 6 (Tier 3): GBNF grammar-constrained JSON routing on the
+    # already-loaded 7B model (~15-25 tokens, zero model swap).
+    # Triggered either explicitly (_enable_grammar_router=True) OR only when
+    # Tier 2 lands in the ambiguous "clarify" band (0 ms tax on normal chat).
+    tier3_needed = bool(getattr(baxx, "_enable_grammar_router", False)) or (
+        s_decision == "clarify"
+        and bool(getattr(baxx, "_enable_grammar_on_clarify", True))
+        and getattr(baxx, "llm", None) is not None
+    )
+    if tier3_needed:
         from core.grammar_router import GrammarRouter
 
         g_dec = GrammarRouter(llm=getattr(baxx, "llm", None)).route(user_input)

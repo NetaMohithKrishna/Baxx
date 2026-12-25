@@ -82,3 +82,81 @@ def test_grammar_router_bounded_single_retry():
     dec = GrammarRouter(complete_fn=_flaky).route("check privacy")
     assert dec.valid is True and dec.route == "privacy_and_cloud"
     assert calls == [True, False]
+
+
+def test_turn_handler_triggers_tier3_only_on_tier2_clarify(monkeypatch):
+    import types
+    import core.grammar_router as gr_mod
+    import core.semantic_router as sr_mod
+    from core.turn_handler import _resolve_route_and_prechecks
+
+    tier3_calls = []
+
+    class _FakeGrammarRouter:
+        def __init__(self, llm=None, **_kw):
+            pass
+
+        def route(self, text: str):
+            tier3_calls.append(text)
+            return gr_mod.GrammarRouteDecision(
+                route="clarify",
+                needs_clarification=True,
+                needs_llm_synthesis=False,
+                valid=True,
+            )
+
+    class _FakeRouter:
+        def route(self, _text, previous_user="", previous_intent=None):
+            return "llm", {"intent": "general"}
+
+    class _FakeBaxx:
+        _enable_semantic_router = True
+        _enable_grammar_router = False
+        _pending_continuation = None
+        llm = object()
+        router = _FakeRouter()
+        trace_bus = None
+
+        def _check_safety_guard(self, _text):
+            return None
+
+        def _try_explicit_mcp(self, _text):
+            return False, "", ""
+
+        def _looks_like_coding_task(self, _text):
+            return False
+
+        def _trace_step(self, *_a, **_kw):
+            pass
+
+        def _record_turn(self, *_a, **_kw):
+            pass
+
+    monkeypatch.setattr(gr_mod, "GrammarRouter", _FakeGrammarRouter)
+
+    # Tier 2 returns "none" -> Tier 3 must NOT run (0 ms tax on normal chat).
+    monkeypatch.setattr(
+        sr_mod,
+        "get_semantic_router",
+        lambda: types.SimpleNamespace(
+            route=lambda _t: sr_mod.SemanticRouteMatch("", 0.1, 0.0, 0.1, "none")
+        ),
+    )
+    req1 = types.SimpleNamespace(route="")
+    dec_none = _resolve_route_and_prechecks(_FakeBaxx(), "tell me a joke about cats", "", None, req1, False)
+    assert dec_none.handled_early is False
+    assert tier3_calls == []
+
+    # Tier 2 returns "clarify" -> Tier 3 MUST run.
+    monkeypatch.setattr(
+        sr_mod,
+        "get_semantic_router",
+        lambda: types.SimpleNamespace(
+            route=lambda _t: sr_mod.SemanticRouteMatch("privacy_and_cloud", 0.48, 0.44, 0.04, "clarify")
+        ),
+    )
+    req2 = types.SimpleNamespace(route="")
+    dec_clar = _resolve_route_and_prechecks(_FakeBaxx(), "can stuff leave here?", "", None, req2, False)
+    assert dec_clar.handled_early is True
+    assert dec_clar.route == "closed_world_guard"
+    assert tier3_calls == ["can stuff leave here?"]
