@@ -993,7 +993,7 @@ class Baxx:
         )
         gen_after = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
         gen_delta = gen_after - gen_before
-        addition = re.split(r"(?:\n|^)\s*(?:TAIL:|CONTINUATION:|Stay strictly in bullet-list|Continue using only '- ' bullets)", str(addition or ""), maxsplit=1)[0].strip()
+        addition = re.split(r"(?:\n|^)\s*(?:---|TAIL:|CONTINUATION:|Stay strictly in bullet-list|Continue using only '- ' bullets)", str(addition or ""), maxsplit=1)[0].strip()
 
         from core.continuation import stitch_without_overlap
 

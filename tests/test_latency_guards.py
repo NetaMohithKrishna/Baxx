@@ -123,7 +123,7 @@ def test_continuation_updates_real_conversation_in_place_and_locks_bullets():
     b.llm = SimpleNamespace(
         generate=lambda prompt, *_a, **_k: (
             seen.append(prompt),
-            "- **Gamma:** three\nTAIL:\nold stuff\nCONTINUATION: echo",
+            "- **Gamma:** three\n---\n- **Gamma repeat:** echo",
         )[1]
     )
     b._current_trace = {}
@@ -139,5 +139,5 @@ def test_continuation_updates_real_conversation_in_place_and_locks_bullets():
     assert handled is True
     assert len(conv.get_messages()) == 2
     assert "Gamma" in conv.last_assistant_message()
-    assert "TAIL:" not in add and "CONTINUATION:" not in add
+    assert "---" not in add and "Gamma repeat" not in add
     assert seen and "'- ' bullets" in seen[0]
