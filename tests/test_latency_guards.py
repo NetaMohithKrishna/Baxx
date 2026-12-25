@@ -104,7 +104,7 @@ def test_continuation_anchors_next_list_number():
         telemetry_request=SimpleNamespace(generated_tokens=10)
     )
     assert handled is True
-    assert seen_prompts and "Continue numbering directly at 21." in seen_prompts[0]
+    assert seen_prompts and "Continue numbering at 21." in seen_prompts[0]
 
 
 def test_continuation_updates_real_conversation_in_place_and_locks_bullets():
@@ -120,7 +120,12 @@ def test_continuation_updates_real_conversation_in_place_and_locks_bullets():
     b = object.__new__(Baxx)
     b.conversation = conv
     b.runtime = SimpleNamespace(start=lambda: None)
-    b.llm = SimpleNamespace(generate=lambda prompt, *_a, **_k: (seen.append(prompt), "- **Gamma:** three")[1])
+    b.llm = SimpleNamespace(
+        generate=lambda prompt, *_a, **_k: (
+            seen.append(prompt),
+            "- **Gamma:** three\nTAIL:\nold stuff\nCONTINUATION: echo",
+        )[1]
+    )
     b._current_trace = {}
     b._pending_continuation = {
         "user_input": "give 100 more tools",
@@ -130,8 +135,9 @@ def test_continuation_updates_real_conversation_in_place_and_locks_bullets():
         "intent": "unknown",
     }
 
-    handled, _add, _paused = b.continue_pending_response(telemetry_request=SimpleNamespace(generated_tokens=8))
+    handled, add, _paused = b.continue_pending_response(telemetry_request=SimpleNamespace(generated_tokens=8))
     assert handled is True
     assert len(conv.get_messages()) == 2
     assert "Gamma" in conv.last_assistant_message()
-    assert seen and "bullet-list format" in seen[0]
+    assert "TAIL:" not in add and "CONTINUATION:" not in add
+    assert seen and "'- ' bullets" in seen[0]

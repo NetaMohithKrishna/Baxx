@@ -981,8 +981,8 @@ class Baxx:
         anchor = prev_reply[-300:]
         _nums = re.findall(r"(?m)^\s*(\d+)[.)]\s+", prev_reply)
         _is_bullet = bool(re.search(r"(?m)^\s*[-*]\s+", prev_reply))
-        _fmt_hint = f"Continue numbering directly at {int(_nums[-1]) + 1}. (do NOT restart at 1).\n" if _nums else ("Stay strictly in bullet-list format; no prose summaries or marketing copy.\n" if _is_bullet else "")
-        cont_prompt = f"Continue strictly from the exact end of the text below without repeating anything above and without adding greetings or meta-commentary.\n{_fmt_hint}TAIL:\n{anchor}\nCONTINUATION:"
+        _fmt_hint = f"Continue numbering at {int(_nums[-1]) + 1}. (do NOT restart at 1).\n" if _nums else ("Continue using only '- ' bullets.\n" if _is_bullet else "")
+        cont_prompt = f"Continue cleanly from the exact end below. No greetings, no prose recap, do not echo these instructions.\n{_fmt_hint}---\n{anchor}\n---"
         self.runtime.start()
         gen_before = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
         addition = self.llm.generate(
@@ -993,6 +993,7 @@ class Baxx:
         )
         gen_after = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
         gen_delta = gen_after - gen_before
+        addition = re.split(r"(?:\n|^)\s*(?:TAIL:|CONTINUATION:|Stay strictly in bullet-list|Continue using only '- ' bullets)", str(addition or ""), maxsplit=1)[0].strip()
 
         from core.continuation import stitch_without_overlap
 
