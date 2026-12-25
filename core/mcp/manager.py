@@ -432,6 +432,75 @@ class MCPManager:
             out.extend(self._tools_cache.get(sname, []))
         return out
 
+    def sync_handler_registry(
+        self,
+        *,
+        registry: Any = None,
+        server_name: str | None = None,
+        tool_gate: Any = None,
+        allow_semantic: bool = False,
+    ) -> int:
+        """Auto-register discovered MCP tools into HandlerRegistry (namespaced, sanitized, ToolGate-gated).
+
+        - Namespaces each handler as `mcp:<server>:<tool>` so two servers exposing the
+          same tool name never collide.
+        - Sets `source="mcp"` so HandlerRegistry sanitizes & caps descriptions/examples.
+        - Defaults `allow_semantic=False` to prevent blind embedding-triggered execution
+          of external tools.
+        - Every execution still routes through `call_tool_result(..., tool_gate=...)`.
+        """
+        from core.handler_registry import HandlerSpec, get_registry
+
+        reg = registry or get_registry()
+        target_servers = (
+            [server_name]
+            if server_name is not None
+            else list(self._servers.keys())
+        )
+
+        # Remove stale entries for the targeted server(s) first.
+        for spec in reg.all_specs(include_disabled=True):
+            if spec.source != "mcp":
+                continue
+            if server_name is None or spec.metadata.get("server_name") == server_name:
+                reg.unregister(spec.name)
+
+        count = 0
+        for sname in target_servers:
+            cfg = self._servers.get(sname)
+            if not cfg or not cfg.enabled:
+                continue
+            for tool in self._tools_cache.get(sname, []):
+                def _make_exec(_srv: str, _tl: str):
+                    def _exec(baxx: Any, text_or_args: Any):
+                        args = text_or_args if isinstance(text_or_args, dict) else {}
+                        gate = tool_gate if tool_gate is not None else getattr(baxx, "tool_gate", None)
+                        return self.call_tool_result(_srv, _tl, args, tool_gate=gate)
+                    return _exec
+
+                reg.register(
+                    HandlerSpec(
+                        name=tool.capability,
+                        execute=_make_exec(tool.server_name, tool.name),
+                        trust_kind="tool_verified",
+                        description=tool.description or f"MCP tool {tool.server_name}:{tool.name}",
+                        examples=(),
+                        priority=200,
+                        source="mcp",
+                        enabled=True,
+                        allow_semantic=bool(allow_semantic),
+                        allow_grammar=True,
+                        metadata={
+                            "server_name": tool.server_name,
+                            "tool_name": tool.name,
+                            "input_schema": dict(tool.input_schema or {}),
+                        },
+                    ),
+                    replace=True,
+                )
+                count += 1
+        return count
+
     def _is_server_in_cycle(
         self,
         sname: str,
