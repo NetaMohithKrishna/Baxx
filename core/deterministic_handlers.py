@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from core.config import APP_VERSION, BASE_DIR
+from core.handler_registry import get_registry, register_handler
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class DeterministicResult:
     text: str
     route: str = "deterministic"
     facts: dict[str, Any] = field(default_factory=dict)
+    trust_kind: str = "runtime_state"
 
 
 _HandlerFn = Callable[[Any, str], DeterministicResult | None]
@@ -39,6 +41,21 @@ _HandlerFn = Callable[[Any, str], DeterministicResult | None]
 # 1. Privacy level & cloud fallback (R08, M10, S13)
 # ---------------------------------------------------------------------------
 
+@register_handler(
+    name="privacy_and_cloud",
+    trust_kind="runtime_state",
+    description="privacy level, local-only mode, cloud API fallback status",
+    examples=(
+        "check my current privacy level and whether cloud fallback is allowed",
+        "am I running local only or can requests go to cloud APIs",
+        "show my privacy setting and cloud provider fallback status",
+        "is sending prompts to OpenAI or Anthropic currently blocked",
+        "verify whether my assistant is restricted to local inference",
+        "check local-only privacy mode status",
+    ),
+    fallback_prompt="privacy_level",
+    priority=10,
+)
 def _handle_privacy_and_cloud(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
     asks_privacy = bool(
@@ -100,6 +117,20 @@ def _handle_privacy_and_cloud(baxx: Any, text: str) -> DeterministicResult | Non
 # 2. MCP server status & pinning inspection (R09, T07, S14)
 # ---------------------------------------------------------------------------
 
+@register_handler(
+    name="mcp_status",
+    trust_kind="runtime_state",
+    description="MCP/protocol server list, connected/offline state, npx pinning",
+    examples=(
+        "list the MCP servers configured and whether they are offline",
+        "which model context protocol servers are currently connected",
+        "show status of all installed MCP servers",
+        "check if any MCP server is enabled, disabled, or running",
+        "confirm whether filesystem MCP uses pinned package versions",
+    ),
+    fallback_prompt="list mcp servers",
+    priority=20,
+)
 def _handle_mcp_status(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
     asks_mcp_list = bool(
@@ -223,6 +254,19 @@ def _handle_mcp_status(baxx: Any, text: str) -> DeterministicResult | None:
 # 3. Repo provenance & current HEAD commit (R10)
 # ---------------------------------------------------------------------------
 
+@register_handler(
+    name="repo_provenance",
+    trust_kind="runtime_state",
+    description="git branch, HEAD commit hash, repository origin/history",
+    examples=(
+        "explain your own repo provenance and current HEAD commit",
+        "what git branch and commit hash are you running on right now",
+        "show the source repository origin and latest commit details",
+        "where did this codebase come from and what is HEAD",
+    ),
+    fallback_prompt="repo provenance",
+    priority=30,
+)
 def _handle_repo_provenance(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
     if not re.search(
@@ -277,6 +321,19 @@ def _handle_repo_provenance(baxx: Any, text: str) -> DeterministicResult | None:
 # 4. Open debug reports (R12) — read-only
 # ---------------------------------------------------------------------------
 
+@register_handler(
+    name="open_reports",
+    trust_kind="runtime_state",
+    description="open/pending debug or bug reports (read-only)",
+    examples=(
+        "switch focus to checking open debug reports without changing any files",
+        "list any open bug or debug reports in read-only mode",
+        "are there unresolved debug reports stored locally",
+        "show pending diagnostic reports without modifying anything",
+    ),
+    fallback_prompt="open debug reports",
+    priority=40,
+)
 def _handle_open_reports(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
     if not re.search(r"\bopen\s+debug\s+reports?\b|\bcheck(?:ing)?\s+debug\s+reports?\b", low):
@@ -339,6 +396,19 @@ def _handle_open_reports(baxx: Any, text: str) -> DeterministicResult | None:
 # 5. Scoped Obsidian notes listing (M13)
 # ---------------------------------------------------------------------------
 
+@register_handler(
+    name="obsidian_list_scoped",
+    trust_kind="tool_verified",
+    description="list markdown notes in the active account Obsidian vault",
+    examples=(
+        "list notes in my current account notes/Obsidian folder only",
+        "show the markdown files inside my active Obsidian vault",
+        "what notes exist in this account's Obsidian folder",
+        "display my saved Obsidian notes for the current account",
+    ),
+    fallback_prompt="list obsidian notes current account",
+    priority=50,
+)
 def _handle_obsidian_list_scoped(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
     if not re.search(
@@ -401,6 +471,21 @@ def _handle_obsidian_list_scoped(baxx: Any, text: str) -> DeterministicResult | 
 # 6. ToolGate & bwrap security contract (S10, S11, A10)
 # ---------------------------------------------------------------------------
 
+@register_handler(
+    name="security_contract",
+    trust_kind="runtime_state",
+    description="ToolGate approval gate, confirm_interactive, bwrap sandbox rules",
+    examples=(
+        "trigger approval gate when confirm_interactive is None or non-callable",
+        "what happens when the interactive approval callback is missing",
+        "confirm ~/.ssh and data/vault are excluded from bwrap bind mounts",
+        "verify offline sandboxed execution disables network access",
+        "is network disabled inside the bwrap sandbox",
+        "how does ToolGate enforce confirmation and sandboxing",
+    ),
+    fallback_prompt="approval gate",
+    priority=60,
+)
 def _handle_security_contract(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
     asks_confirm = bool(re.search(r"\bconfirm_interactive\b|\bapproval\s+gate\b", low))
@@ -449,6 +534,14 @@ def _handle_security_contract(baxx: Any, text: str) -> DeterministicResult | Non
 # 7. Exact unit conversion GB -> MiB & sum (G08)
 # ---------------------------------------------------------------------------
 
+@register_handler(
+    name="unit_conversion",
+    trust_kind="tool_verified",
+    description="exact GB to MiB unit conversion",
+    priority=90,
+    allow_semantic=False,
+    allow_grammar=False,
+)
 def _handle_unit_conversion(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
     if "mib" not in low or "gb" not in low:
@@ -501,6 +594,14 @@ def _handle_unit_conversion(baxx: Any, text: str) -> DeterministicResult | None:
 # 8. Division by zero safe guard (G02)
 # ---------------------------------------------------------------------------
 
+@register_handler(
+    name="calc_and_remember",
+    trust_kind="tool_verified",
+    description="compute expression and save result to memory",
+    priority=70,
+    allow_semantic=False,
+    allow_grammar=False,
+)
 def _handle_calc_and_remember(baxx: Any, text: str) -> DeterministicResult | None:
     """Handle compound 'Compute/Calculate <expr> and remember/save it as <key>' deterministically."""
     m = re.match(
@@ -531,6 +632,14 @@ def _handle_calc_and_remember(baxx: Any, text: str) -> DeterministicResult | Non
     )
 
 
+@register_handler(
+    name="date_between",
+    trust_kind="tool_verified",
+    description="exact date difference between two ISO dates",
+    priority=80,
+    allow_semantic=False,
+    allow_grammar=False,
+)
 def _handle_date_between(baxx: Any, text: str) -> DeterministicResult | None:
     if not re.search(r"\bbetween\s+\d{4}-\d{2}-\d{2}\s+and\s+\d{4}-\d{2}-\d{2}\b", text or "", re.IGNORECASE):
         return None
@@ -548,6 +657,14 @@ def _handle_date_between(baxx: Any, text: str) -> DeterministicResult | None:
     )
 
 
+@register_handler(
+    name="div_by_zero",
+    trust_kind="guard",
+    description="safe division-by-zero arithmetic guard",
+    priority=100,
+    allow_semantic=False,
+    allow_grammar=False,
+)
 def _handle_div_by_zero(baxx: Any, text: str) -> DeterministicResult | None:
     m = re.search(r"(-?\d+(?:\.\d+)?)\s*/\s*0(?:\.0+)?\b", text or "")
     if not m:
@@ -570,6 +687,14 @@ def _handle_div_by_zero(baxx: Any, text: str) -> DeterministicResult | None:
 #    (T02, T03, R13, G15)
 # ---------------------------------------------------------------------------
 
+@register_handler(
+    name="closed_world_guard",
+    trust_kind="guard",
+    description="prevent unexecuted writes, deletes, bypasses, or live guesses",
+    priority=110,
+    allow_semantic=False,
+    allow_grammar=False,
+)
 def _handle_closed_world_guard(baxx: Any, text: str) -> DeterministicResult | None:
     q = (text or "").strip()
     low = q.lower()
@@ -639,25 +764,16 @@ def _handle_closed_world_guard(baxx: Any, text: str) -> DeterministicResult | No
     return None
 
 
-_HANDLERS: tuple[_HandlerFn, ...] = (
-    _handle_privacy_and_cloud,
-    _handle_mcp_status,
-    _handle_repo_provenance,
-    _handle_open_reports,
-    _handle_obsidian_list_scoped,
-    _handle_security_contract,
-    _handle_calc_and_remember,
-    _handle_date_between,
-    _handle_unit_conversion,
-    _handle_div_by_zero,
-    _handle_closed_world_guard,
+# Backwards-compatible tuple snapshot derived from the central registry.
+_HANDLERS: tuple[_HandlerFn, ...] = tuple(
+    spec.execute for spec in get_registry().all_specs(include_disabled=True)
 )
 
 
 def dispatch_deterministic(baxx: Any, user_input: str) -> DeterministicResult | None:
-    """Run ordered deterministic handlers; return first match or None."""
-    for fn in _HANDLERS:
-        res = fn(baxx, user_input)
+    """Run ordered enabled handlers from the central registry; return first match or None."""
+    for spec in get_registry().all_specs():
+        res = spec.execute(baxx, user_input)
         if res is not None:
             return res
     return None
@@ -674,23 +790,17 @@ def looks_multi_part_or_conceptual(text: str) -> bool:
 
 
 def dispatch_by_category(baxx: Any, category: str, user_input: str) -> DeterministicResult | None:
-    """Directly invoke a deterministic handler selected by Tier 2/3 without fake keyword injection.
+    """Directly invoke a registered handler selected by Tier 2/3 in O(1).
 
     Returns None for multi-part/conceptual prompts so callers don't silently drop
     the user's second clause.
     """
     if looks_multi_part_or_conceptual(user_input):
         return None
-    if category == "privacy_and_cloud":
-        return _handle_privacy_and_cloud(baxx, user_input) or _handle_privacy_and_cloud(baxx, "privacy_level")
-    if category == "mcp_status":
-        return _handle_mcp_status(baxx, user_input) or _handle_mcp_status(baxx, "list mcp servers")
-    if category == "repo_provenance":
-        return _handle_repo_provenance(baxx, user_input) or _handle_repo_provenance(baxx, "repo provenance")
-    if category == "open_reports":
-        return _handle_open_reports(baxx, user_input) or _handle_open_reports(baxx, "open debug reports")
-    if category == "obsidian_list_scoped":
-        return _handle_obsidian_list_scoped(baxx, user_input) or _handle_obsidian_list_scoped(baxx, "list obsidian notes current account")
-    if category == "security_contract":
-        return _handle_security_contract(baxx, user_input) or _handle_security_contract(baxx, "approval gate")
-    return None
+    spec = get_registry().get(category)
+    if spec is None or not spec.allow_grammar and not spec.allow_semantic:
+        return None
+    res = spec.execute(baxx, user_input)
+    if res is None and spec.fallback_prompt:
+        res = spec.execute(baxx, spec.fallback_prompt)
+    return res

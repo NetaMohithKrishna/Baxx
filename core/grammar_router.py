@@ -15,29 +15,82 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from core.handler_registry import ESCAPE_HATCH_ROUTES, HandlerSpec, get_registry
+
 logger = logging.getLogger(__name__)
 
-ROUTER_ROUTES: tuple[str, ...] = (
-    "privacy_and_cloud",
-    "mcp_status",
-    "repo_provenance",
-    "open_reports",
-    "obsidian_list_scoped",
-    "security_contract",
-    "clarify",
-    "llm_synthesis",
-)
+MAX_GRAMMAR_ROUTES = 15
+PRUNED_TOP_K = 8
 
-# Strict llama.cpp GBNF grammar guaranteeing compact valid JSON + enum route.
-ROUTER_GBNF_GRAMMAR: str = (
-    'root ::= "{" "\\"route\\":" route-val "," '
-    '"\\"needs_clarification\\":" bool-val "," '
-    '"\\"needs_llm_synthesis\\":" bool-val "}"\n'
-    "route-val ::= "
-    + " | ".join(f'"\\"{r}\\""' for r in ROUTER_ROUTES)
-    + "\n"
-    'bool-val ::= "true" | "false"\n'
-)
+_ESCAPE_DESCRIPTIONS: dict[str, str] = {
+    "clarify": "ambiguous request missing target/action (e.g. 'do the thing')",
+    "llm_synthesis": "open-ended conversation, writing, poems, or explanations",
+}
+
+
+def build_gbnf_grammar(routes: tuple[str, ...] | list[str]) -> str:
+    """Build a strict llama.cpp GBNF grammar for the given route enum."""
+    ordered: list[str] = []
+    for r in (*routes, *ESCAPE_HATCH_ROUTES):
+        if r not in ordered:
+            ordered.append(r)
+    return (
+        'root ::= "{" "\\"route\\":" route-val "," '
+        '"\\"needs_clarification\\":" bool-val "," '
+        '"\\"needs_llm_synthesis\\":" bool-val "}"\n'
+        "route-val ::= "
+        + " | ".join(f'"\\"{r}\\""' for r in ordered)
+        + "\n"
+        'bool-val ::= "true" | "false"\n'
+    )
+
+
+def select_grammar_specs(
+    user_input: str = "",
+    *,
+    registry: Any = None,
+    max_routes: int = MAX_GRAMMAR_ROUTES,
+    top_k: int = PRUNED_TOP_K,
+    candidate_names: list[str] | tuple[str, ...] | None = None,
+) -> tuple[HandlerSpec, ...]:
+    """Select specs for Tier 3 GBNF, pruning to top-K only when > max_routes."""
+    reg = registry or get_registry()
+    specs = reg.grammar_specs()
+    if len(specs) <= max_routes:
+        return specs
+
+    by_name = {s.name: s for s in specs}
+    chosen: list[HandlerSpec] = []
+    names = list(candidate_names) if candidate_names is not None else []
+    if not names and user_input:
+        from core.semantic_router import get_semantic_router
+
+        ranked = get_semantic_router().rank_categories(user_input, top_k=top_k)
+        names = [cat for cat, _ in ranked]
+    for name in names:
+        sp = by_name.get(name)
+        if sp is not None and sp not in chosen:
+            chosen.append(sp)
+        if len(chosen) >= top_k:
+            break
+    # Deterministic prefix fallback if embeddings are unavailable.
+    if not chosen:
+        chosen = list(specs[:top_k])
+    return tuple(chosen)
+
+
+def get_router_routes(registry: Any = None) -> tuple[str, ...]:
+    reg = registry or get_registry()
+    names = [s.name for s in reg.grammar_specs()]
+    for esc in ESCAPE_HATCH_ROUTES:
+        if esc not in names:
+            names.append(esc)
+    return tuple(names)
+
+
+# Module-level snapshots kept for backwards compatibility with existing callers/tests.
+ROUTER_ROUTES: tuple[str, ...] = get_router_routes()
+ROUTER_GBNF_GRAMMAR: str = build_gbnf_grammar(ROUTER_ROUTES)
 
 CompleteFn = Callable[[str, str], str]
 
@@ -51,24 +104,36 @@ class GrammarRouteDecision:
     raw: str = ""
 
 
-def build_router_prompt(user_input: str) -> str:
-    return (
-        "Classify the user request into exactly one route JSON object.\n"
-        "Routes:\n"
-        "- privacy_and_cloud: privacy level, local-only mode, cloud API fallback status\n"
-        "- mcp_status: MCP/protocol server list, connected/offline state, npx pinning\n"
-        "- repo_provenance: git branch, HEAD commit hash, repository origin/history\n"
-        "- open_reports: open/pending debug or bug reports (read-only)\n"
-        "- obsidian_list_scoped: list markdown notes in the active account Obsidian vault\n"
-        "- security_contract: ToolGate approval gate, confirm_interactive, bwrap sandbox rules\n"
-        "- clarify: ambiguous request missing target/action (e.g. 'do the thing')\n"
-        "- llm_synthesis: open-ended conversation, writing, poems, or explanations\n"
-        f"User request: {user_input.strip()}\n"
-        "JSON:"
+def build_router_prompt(
+    user_input: str,
+    *,
+    specs: tuple[HandlerSpec, ...] | list[HandlerSpec] | None = None,
+    registry: Any = None,
+) -> str:
+    active_specs = (
+        tuple(specs)
+        if specs is not None
+        else (registry or get_registry()).grammar_specs()
     )
+    lines = [
+        "Classify the user request into exactly one route JSON object.",
+        "Routes:",
+    ]
+    for sp in active_specs:
+        desc = sp.description or sp.name.replace("_", " ")
+        lines.append(f"- {sp.name}: {desc}")
+    for esc in ESCAPE_HATCH_ROUTES:
+        lines.append(f"- {esc}: {_ESCAPE_DESCRIPTIONS[esc]}")
+    lines.append(f"User request: {user_input.strip()}")
+    lines.append("JSON:")
+    return "\n".join(lines)
 
 
-def parse_grammar_decision(raw: str) -> GrammarRouteDecision:
+def parse_grammar_decision(
+    raw: str,
+    *,
+    allowed_routes: tuple[str, ...] | list[str] | None = None,
+) -> GrammarRouteDecision:
     text = (raw or "").strip()
     if not text:
         return GrammarRouteDecision("llm_synthesis", False, True, valid=False, raw=text)
@@ -83,7 +148,8 @@ def parse_grammar_decision(raw: str) -> GrammarRouteDecision:
     if not isinstance(obj, dict):
         return GrammarRouteDecision("llm_synthesis", False, True, valid=False, raw=text)
     route = str(obj.get("route") or "").strip()
-    if route not in ROUTER_ROUTES:
+    valid_routes = tuple(allowed_routes) if allowed_routes is not None else get_router_routes()
+    if route not in valid_routes:
         return GrammarRouteDecision("llm_synthesis", False, True, valid=False, raw=text)
     needs_clar = bool(obj.get("needs_clarification", route == "clarify"))
     needs_syn = bool(obj.get("needs_llm_synthesis", route == "llm_synthesis"))
@@ -99,9 +165,16 @@ def parse_grammar_decision(raw: str) -> GrammarRouteDecision:
 class GrammarRouter:
     """Tier 3 classifier using the already-loaded llama.cpp 7B with GBNF grammar."""
 
-    def __init__(self, llm: Any = None, *, complete_fn: CompleteFn | None = None) -> None:
+    def __init__(
+        self,
+        llm: Any = None,
+        *,
+        complete_fn: CompleteFn | None = None,
+        registry: Any = None,
+    ) -> None:
         self.llm = llm
         self._complete_fn = complete_fn
+        self._registry = registry
 
     def _call_llm(self, prompt: str, grammar: str) -> str:
         if self._complete_fn is not None:
@@ -142,13 +215,16 @@ class GrammarRouter:
         q = (user_input or "").strip()
         if not q:
             return GrammarRouteDecision("clarify", True, False, valid=True, raw="")
-        prompt = build_router_prompt(q)
+        specs = select_grammar_specs(q, registry=self._registry)
+        allowed = tuple([*(s.name for s in specs), *ESCAPE_HATCH_ROUTES])
+        prompt = build_router_prompt(q, specs=specs)
+        grammar = build_gbnf_grammar([s.name for s in specs])
         try:
-            raw = self._call_llm(prompt, ROUTER_GBNF_GRAMMAR)
+            raw = self._call_llm(prompt, grammar)
         except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
             logger.debug("GrammarRouter unavailable (graceful fallback): %s", exc)
             return GrammarRouteDecision("llm_synthesis", False, True, valid=False, raw="")
-        dec = parse_grammar_decision(raw)
+        dec = parse_grammar_decision(raw, allowed_routes=allowed)
         if not dec.valid and self._complete_fn is not None:
             # Bounded 1-retry fallback on invalid/corrupt output from injected client.
             try:
@@ -156,5 +232,5 @@ class GrammarRouter:
             except (OSError, RuntimeError, ValueError) as exc:
                 logger.debug("GrammarRouter retry failed: %s", exc)
                 return dec
-            return parse_grammar_decision(raw2)
+            return parse_grammar_decision(raw2, allowed_routes=allowed)
         return dec

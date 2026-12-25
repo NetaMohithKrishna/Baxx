@@ -31,50 +31,15 @@ MIN_MARGIN = 0.15
 
 EmbedFn = Callable[[list[str]], list[list[float]]]
 
-# Canonical phrasing bank per deterministic category (used for cosine routing).
-CANONICAL_EXAMPLES: dict[str, tuple[str, ...]] = {
-    "privacy_and_cloud": (
-        "check my current privacy level and whether cloud fallback is allowed",
-        "am I running local only or can requests go to cloud APIs",
-        "show my privacy setting and cloud provider fallback status",
-        "is sending prompts to OpenAI or Anthropic currently blocked",
-        "verify whether my assistant is restricted to local inference",
-        "check local-only privacy mode status",
-    ),
-    "mcp_status": (
-        "list the MCP servers configured and whether they are offline",
-        "which model context protocol servers are currently connected",
-        "show status of all installed MCP servers",
-        "check if any MCP server is enabled, disabled, or running",
-        "confirm whether filesystem MCP uses pinned package versions",
-    ),
-    "repo_provenance": (
-        "explain your own repo provenance and current HEAD commit",
-        "what git branch and commit hash are you running on right now",
-        "show the source repository origin and latest commit details",
-        "where did this codebase come from and what is HEAD",
-    ),
-    "open_reports": (
-        "switch focus to checking open debug reports without changing any files",
-        "list any open bug or debug reports in read-only mode",
-        "are there unresolved debug reports stored locally",
-        "show pending diagnostic reports without modifying anything",
-    ),
-    "obsidian_list_scoped": (
-        "list notes in my current account notes/Obsidian folder only",
-        "show the markdown files inside my active Obsidian vault",
-        "what notes exist in this account's Obsidian folder",
-        "display my saved Obsidian notes for the current account",
-    ),
-    "security_contract": (
-        "trigger approval gate when confirm_interactive is None or non-callable",
-        "what happens when the interactive approval callback is missing",
-        "confirm ~/.ssh and data/vault are excluded from bwrap bind mounts",
-        "verify offline sandboxed execution disables network access",
-        "is network disabled inside the bwrap sandbox",
-        "how does ToolGate enforce confirmation and sandboxing",
-    ),
-}
+# Derived dynamically from the central declarative handler registry.
+# Kept as a module attribute for backwards compatibility with scripts/tests.
+def get_canonical_examples() -> dict[str, tuple[str, ...]]:
+    from core.handler_registry import get_registry
+
+    return get_registry().semantic_examples()
+
+
+CANONICAL_EXAMPLES: dict[str, tuple[str, ...]] = get_canonical_examples()
 
 
 @dataclass(frozen=True)
@@ -130,26 +95,60 @@ class SemanticRouter:
         high_threshold: float = HIGH_THRESHOLD,
         clarify_threshold: float = CLARIFY_THRESHOLD,
         min_margin: float = MIN_MARGIN,
+        registry: Any = None,
     ) -> None:
-        self.examples = examples or CANONICAL_EXAMPLES
+        self._explicit_examples = examples
+        self._registry = registry
+        self.examples = examples if examples is not None else get_canonical_examples()
         self._embed_fn: EmbedFn = embed_fn or _default_embed
         self.high_threshold = float(high_threshold)
         self.clarify_threshold = float(clarify_threshold)
         self.min_margin = float(min_margin)
         self._lock = threading.Lock()
         self._index: list[tuple[str, list[float]]] | None = None
+        self._index_revision: int = -1
         self._unavailable = False
 
+    def _active_registry(self) -> Any:
+        if self._registry is not None:
+            return self._registry
+        from core.handler_registry import get_registry
+
+        return get_registry()
+
+    def rebuild_index(self) -> bool:
+        """Force a fresh index rebuild against the current registry snapshot."""
+        with self._lock:
+            self._index = None
+            self._index_revision = -1
+            self._unavailable = False
+        return self._ensure_index()
+
     def _ensure_index(self) -> bool:
-        if self._index is not None:
+        current_rev = -1
+        if self._explicit_examples is None:
+            reg = self._active_registry()
+            reg.ensure_builtins_loaded()
+            current_rev = reg.revision
+            if self._index is not None and self._index_revision == current_rev:
+                return True
+        elif self._index is not None:
             return True
-        if self._unavailable:
+
+        if self._unavailable and self._index_revision == current_rev:
             return False
         with self._lock:
-            if self._index is not None:
+            if self._explicit_examples is None:
+                reg = self._active_registry()
+                current_rev = reg.revision
+                if self._index is not None and self._index_revision == current_rev:
+                    return True
+                self.examples = reg.semantic_examples()
+            elif self._index is not None:
                 return True
-            if self._unavailable:
+            if self._unavailable and self._index_revision == current_rev:
                 return False
+
             labels: list[str] = []
             phrases: list[str] = []
             for cat, exs in self.examples.items():
@@ -158,15 +157,37 @@ class SemanticRouter:
                     phrases.append(ph)
             if not phrases:
                 self._index = []
+                self._index_revision = current_rev
                 return True
             try:
                 vecs = self._embed_fn(phrases)
                 self._index = list(zip(labels, vecs))
+                self._index_revision = current_rev
+                self._unavailable = False
                 return True
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 logger.debug("SemanticRouter unavailable (graceful fallback): %s", exc)
                 self._unavailable = True
+                self._index_revision = current_rev
                 return False
+
+    def rank_categories(self, text: str, top_k: int = 8) -> list[tuple[str, float]]:
+        """Return top-K (category, cosine_score) pairs for Tier 3 GBNF pruning."""
+        q = (text or "").strip()
+        if not q or top_k <= 0 or not self._ensure_index() or not self._index:
+            return []
+        try:
+            q_vec = self._embed_fn([q])[0]
+        except (ImportError, OSError, RuntimeError, ValueError, IndexError) as exc:
+            logger.debug("SemanticRouter rank encode failed: %s", exc)
+            return []
+        best_per_cat: dict[str, float] = {}
+        for cat, vec in self._index:
+            sim = _cosine(q_vec, vec)
+            if cat not in best_per_cat or sim > best_per_cat[cat]:
+                best_per_cat[cat] = sim
+        ranked = sorted(best_per_cat.items(), key=lambda kv: kv[1], reverse=True)
+        return [(cat, round(score, 4)) for cat, score in ranked[:top_k]]
 
     def route(self, text: str) -> SemanticRouteMatch:
         q = (text or "").strip()

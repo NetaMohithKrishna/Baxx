@@ -98,6 +98,18 @@ def main() -> int:
             except (json.JSONDecodeError, ValueError, TypeError):
                 continue
     print(f"Trace >1h    : {anomalies}")
+
+    try:
+        from core.handler_registry import get_registry
+
+        reg = get_registry()
+        specs = reg.all_specs()
+        collisions = reg.find_collisions()
+        print(f"Handlers     : {len(specs)} enabled (collisions={len(collisions)})")
+        for col in collisions[:5]:
+            print(f"  [COLLISION] {col.kind}: {col.detail}")
+    except (ImportError, ValueError, TypeError, RuntimeError) as exc:
+        print(f"Handlers     : ERROR ({exc})")
     print("===================")
     return 0
 
