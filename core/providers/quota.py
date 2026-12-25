@@ -11,7 +11,9 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_PATH = Path("data/providers/quota.json")
+from core.paths import QUOTA_FILE
+
+DEFAULT_PATH = QUOTA_FILE
 
 
 @dataclass

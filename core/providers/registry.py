@@ -14,7 +14,9 @@ from .models import ModelSpec, ProviderSpec, validate_provider
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_PATH = Path("data/providers/registry.json")
+from core.paths import PROVIDERS_REGISTRY_FILE
+
+DEFAULT_PATH = PROVIDERS_REGISTRY_FILE
 
 
 class RegistryError(Exception):

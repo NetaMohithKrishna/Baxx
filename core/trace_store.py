@@ -20,6 +20,7 @@ import secrets
 import subprocess
 import threading
 import time
+import weakref
 from collections import deque
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -32,7 +33,7 @@ from core.integration.security import redact_secrets
 DEFAULT_TRACES_DIR = BASE_DIR / "data" / "traces"
 
 _BUS_LOCK = threading.RLock()
-_ACTIVE_BUSES: list["TraceLiveBus"] = []
+_ACTIVE_BUSES: "weakref.WeakSet[TraceLiveBus]" = weakref.WeakSet()
 
 
 def _redact(obj: Any) -> Any:
@@ -125,12 +126,11 @@ class TraceLiveBus:
         self.last_saved_trace_id: str = ""
         self.active_account_id: str = ""
         with _BUS_LOCK:
-            _ACTIVE_BUSES.append(self)
+            _ACTIVE_BUSES.add(self)
 
     def close(self) -> None:
         with _BUS_LOCK:
-            if self in _ACTIVE_BUSES:
-                _ACTIVE_BUSES.remove(self)
+            _ACTIVE_BUSES.discard(self)
 
     def _bump(self) -> None:
         self.seq += 1

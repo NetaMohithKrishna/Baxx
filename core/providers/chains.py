@@ -31,7 +31,9 @@ from .registry import ProviderRegistry
 logger = logging.getLogger(__name__)
 
 
-DEFAULT_PATH = Path("data/providers/chains.json")
+from core.paths import CHAINS_FILE
+
+DEFAULT_PATH = CHAINS_FILE
 PRIVACY_LEVELS = ("local_only", "no_training", "any_free", "any")
 
 _SEP = ":"

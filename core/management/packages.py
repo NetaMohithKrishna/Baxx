@@ -103,9 +103,11 @@ class PackageRegistry:
 
     def __init__(
         self,
-        path: str | Path = "data/management/packages.json",
+        path: str | Path | None = None,
     ) -> None:
-        self.path = Path(path)
+        from core.paths import PACKAGES_FILE
+
+        self.path = Path(path) if path is not None else PACKAGES_FILE
         self.path.parent.mkdir(
             parents=True,
             exist_ok=True,

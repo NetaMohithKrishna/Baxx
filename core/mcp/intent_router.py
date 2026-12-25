@@ -311,7 +311,9 @@ def match_builtin_mcp_intent(
         if _can("sqlite_db", "list_tables"):
             sql_cfg = mgr.get_server("sqlite_db") if hasattr(mgr, "get_server") else None
             db_dir_cfg = ((getattr(sql_cfg, "env", None) or {}).get("BAXX_DB_DIR") or "").strip()
-            db_root = Path(db_dir_cfg) if db_dir_cfg else Path("data/databases")
+            from core.paths import DATABASES_DIR
+
+            db_root = Path(db_dir_cfg) if db_dir_cfg else DATABASES_DIR
             if raw_target.lower().endswith(".db") or (db_root / db_cand).is_file():
                 actions_db.append(("sqlite_db", "list_tables", {"db_name": db_cand}))
         return actions_db if len(actions_db) > 1 else actions_db[0]
