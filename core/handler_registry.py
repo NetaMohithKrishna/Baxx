@@ -281,6 +281,41 @@ def get_registry() -> HandlerRegistry:
     return REGISTRY
 
 
+# Single source of truth for deterministic capability-alias patterns shared by
+# `core/router.py` and Tier 1 handlers (avoids duplicate regex ownership).
+_CAP_NOTES_LIST_RE = re.compile(r"^(?:list|show|view) (?:my )?(?:obsidian |markdown )?notes\??$")
+_CAP_NOTES_READ_RE = re.compile(
+    r"^read (?:my )?(?:obsidian |markdown )?note (?:titled |called )?['\"]?([^'\"]+)['\"]?\??$"
+)
+_CAP_RAG_SEARCH_RE = re.compile(
+    r"^(?:search|query) (?:my )?(?:knowledge base|local database|rag|documents) (?:for |about )?['\"]?([^'\"]+)['\"]?\??$"
+)
+
+
+def match_capability_alias(lower: str) -> tuple[str, dict[str, Any]] | None:
+    """Match canonical notes/RAG commands from one central pattern definition."""
+    q = (lower or "").strip()
+    if _CAP_NOTES_LIST_RE.match(q):
+        return "obsidian_list", {"intent": "obsidian_list", "source": "hard", "confidence": 1.0}
+    m_read = _CAP_NOTES_READ_RE.match(q)
+    if m_read:
+        return "obsidian_read", {
+            "intent": "obsidian_read",
+            "note": m_read.group(1).strip(),
+            "source": "hard",
+            "confidence": 1.0,
+        }
+    m_rag = _CAP_RAG_SEARCH_RE.match(q)
+    if m_rag:
+        return "rag_query", {
+            "intent": "rag_query",
+            "query": m_rag.group(1).strip(),
+            "source": "hard",
+            "confidence": 1.0,
+        }
+    return None
+
+
 def register_handler(
     *,
     name: str,

@@ -84,7 +84,7 @@ def test_repo_provenance_and_open_reports(tmp_path: Path):
 def test_obsidian_notes_scoped_real_only(tmp_path: Path):
     b_empty = _fake_baxx(tmp_path / "e", notes=[])
     r0 = dispatch_deterministic(b_empty, "list notes in my current account notes/Obsidian folder only")
-    assert r0 is not None and "No markdown notes" in r0.text
+    assert r0 is not None and "No local Markdown (.md) notes" in r0.text
 
     b_notes = _fake_baxx(tmp_path / "n", notes=["daily/2026-12-24.md", "Credentials/secret.md"])
     r1 = dispatch_deterministic(b_notes, "list notes in my current account notes/Obsidian folder only")

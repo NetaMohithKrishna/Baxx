@@ -399,7 +399,7 @@ def _handle_open_reports(baxx: Any, text: str) -> DeterministicResult | None:
 @register_handler(
     name="obsidian_list_scoped",
     trust_kind="tool_verified",
-    description="list markdown notes in the active account Obsidian vault",
+    description="list local Markdown (.md) notes in the active account Obsidian-compatible vault",
     examples=(
         "list notes in my current account notes/Obsidian folder only",
         "show the markdown files inside my active Obsidian vault",
@@ -412,11 +412,11 @@ def _handle_open_reports(baxx: Any, text: str) -> DeterministicResult | None:
 def _handle_obsidian_list_scoped(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
     if not re.search(
-        r"\b(?:list|show|view)\b.{0,45}\b(?:notes|obsidian)\b",
+        r"\b(?:list|show|view)\b.{0,45}\b(?:notes|obsidian|markdown)\b",
         low,
     ):
         return None
-    if not re.search(r"\b(?:obsidian|notes/obsidian|current\s+account)\b", low):
+    if not re.search(r"\b(?:obsidian|notes/obsidian|current\s+account|markdown)\b", low):
         return None
 
     ap = getattr(baxx, "account_paths", None)
@@ -426,7 +426,7 @@ def _handle_obsidian_list_scoped(baxx: Any, text: str) -> DeterministicResult | 
             handler="obsidian_list_scoped",
             intent="obsidian_list",
             route="deterministic",
-            text="No Obsidian notes folder is configured for the active account (0 notes).",
+            text="No local Markdown notes (.md / Obsidian-compatible) folder is configured for the active account (0 notes).",
             facts={"vault_dir": None, "notes": []},
         )
 
@@ -436,7 +436,7 @@ def _handle_obsidian_list_scoped(baxx: Any, text: str) -> DeterministicResult | 
             handler="obsidian_list_scoped",
             intent="obsidian_list",
             route="deterministic",
-            text=f"Active account Obsidian folder `{vpath}` does not exist (0 notes).",
+            text=f"Active account local Markdown notes (Obsidian-compatible) folder `{vpath}` does not exist (0 notes).",
             facts={"vault_dir": str(vpath), "notes": []},
         )
 
@@ -453,11 +453,11 @@ def _handle_obsidian_list_scoped(baxx: Any, text: str) -> DeterministicResult | 
         notes = []
 
     if not notes:
-        msg = f"No markdown notes found in current account Obsidian folder `{vpath}`."
+        msg = f"No local Markdown (.md) notes found in current account Obsidian-compatible folder `{vpath}`."
     else:
         shown = "\n".join(f"- {n}" for n in notes[:40])
         extra = f"\n… (+{len(notes) - 40} more)" if len(notes) > 40 else ""
-        msg = f"Notes in current account Obsidian folder `{vpath}` ({len(notes)}):\n{shown}{extra}"
+        msg = f"Local Markdown (.md) notes in current account Obsidian-compatible folder `{vpath}` ({len(notes)}):\n{shown}{extra}"
     return DeterministicResult(
         handler="obsidian_list_scoped",
         intent="obsidian_list",

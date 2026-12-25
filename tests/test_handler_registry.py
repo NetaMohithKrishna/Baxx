@@ -199,3 +199,35 @@ def test_topk_gbnf_pruning_pins_escape_hatches():
     )
     assert dec.valid is True
     assert dec.route == "llm_synthesis"
+
+
+def test_router_delegates_capability_aliases_and_markdown_labels(tmp_path):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from core.deterministic_handlers import dispatch_deterministic
+    from core.handler_registry import match_capability_alias
+    from core.router import Router
+
+    assert match_capability_alias("list my obsidian notes")[0] == "obsidian_list"
+    assert match_capability_alias("list my markdown notes")[0] == "obsidian_list"
+    assert match_capability_alias("read my markdown note todo")[1]["note"] == "todo"
+    assert match_capability_alias("search my knowledge base for bwrap")[0] == "rag_query"
+
+    router_src = (Path(__file__).resolve().parents[1] / "core" / "router.py").read_text(encoding="utf-8")
+    assert "match_capability_alias(" in router_src
+    assert "(?:knowledge base|local database|rag|documents)" not in router_src
+
+    r = Router()
+    route, meta = r.route("list my markdown notes")
+    assert route == "obsidian_list" and meta["source"] == "hard"
+
+    vault = tmp_path / "notes"
+    vault.mkdir()
+    (vault / "alpha.md").write_text("# Alpha\n", encoding="utf-8")
+    res = dispatch_deterministic(
+        SimpleNamespace(account_paths=SimpleNamespace(vault_dir=vault)),
+        "list my markdown notes",
+    )
+    assert res is not None and res.handler == "obsidian_list_scoped"
+    assert "Local Markdown (.md)" in res.text
+    assert "alpha.md" in res.text

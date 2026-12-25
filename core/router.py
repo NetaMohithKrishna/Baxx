@@ -84,34 +84,14 @@ class Router:
             }
 
         # --------------------------------------------------
-        # Obsidian & Local RAG deterministic patterns
+        # Local Markdown notes (Obsidian-compatible) & RAG patterns
+        # Sourced from core.handler_registry (single source of truth).
         # --------------------------------------------------
-        if re.match(r"^(?:list|show|view) (?:my )?(?:obsidian )?notes\??$", lower):
-            return "obsidian_list", {
-                "intent": "obsidian_list",
-                "source": "hard",
-                "confidence": 1.0,
-            }
+        from core.handler_registry import match_capability_alias
 
-        read_note_match = re.match(r"^read (?:my )?(?:obsidian )?note (?:titled |called )?['\"]?([^'\"]+)['\"]?\??$", lower)
-        if read_note_match:
-            note_name = read_note_match.group(1).strip()
-            return "obsidian_read", {
-                "intent": "obsidian_read",
-                "note": note_name,
-                "source": "hard",
-                "confidence": 1.0,
-            }
-
-        rag_search_match = re.match(r"^(?:search|query) (?:my )?(?:knowledge base|local database|rag|documents) (?:for |about )?['\"]?([^'\"]+)['\"]?\??$", lower)
-        if rag_search_match:
-            q = rag_search_match.group(1).strip()
-            return "rag_query", {
-                "intent": "rag_query",
-                "query": q,
-                "source": "hard",
-                "confidence": 1.0,
-            }
+        alias_hit = match_capability_alias(lower)
+        if alias_hit is not None:
+            return alias_hit
 
         # --------------------------------------------------
         # Deterministic date/time aliases
