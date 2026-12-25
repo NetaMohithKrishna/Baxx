@@ -625,8 +625,9 @@ class WebAPIManager:
     ):
         """Typed ToolResult wrapper around `call()` with retryable & gate classification."""
         from core.result import ToolResult
+        kw = {k: v for k, v in (("params", params), ("method", method if method != "GET" else None), ("json_body", json_body), ("timeout", timeout if timeout != 12.0 else None)) if v is not None}
         try:
-            return ToolResult.success(self.call(name, endpoint_or_url, params=params, method=method, json_body=json_body, timeout=timeout), gate_decision="allow")
+            return ToolResult.success(self.call(name, endpoint_or_url, **kw), gate_decision="allow")
         except PermissionError as exc:
             return ToolResult.failure("POLICY_DENIED", str(exc), retryable=False, gate_decision="deny")
         except KeyError as exc:
