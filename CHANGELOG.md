@@ -2,6 +2,16 @@
 
 All notable changes to Baxx are documented in this file.
 
+## [4.0.0 - Hardening & Architecture Update] - 2026-12-25
+
+### Routing Unification, Grounding & Hygiene Hardening
+- **Unified Declarative `HandlerRegistry` (`core/handler_registry.py`):** Single pure, lazy source of truth driving Tier 1 (`core/deterministic_handlers.py`), Tier 2 (`core/semantic_router.py` with `revision`-aware index rebuild), and Tier 3 (`core/grammar_router.py` with top-K pruning pinning `clarify`/`llm_synthesis`, triggered only on Tier 2 `"clarify"`). Deduplicated notes/RAG aliases from `core/router.py` via `match_capability_alias()` and relabeled Obsidian notes as local Markdown (`.md`) notes (Obsidian-compatible).
+- **Safe MCP Auto-Registration (`core/mcp/manager.py`):** Added `sync_handler_registry()` and per-server isolated `_safe_sync_handler_registry()` wired into `sync_server(auto_approve=True)`, `approve_server()`, and `restore_approved_servers()`, with namespacing (`mcp:<server>:<tool>`), 120-char external metadata sanitization, stale-entry cleanup on `remove_server()`, and fail-closed `ToolGate` enforcement. Kept external MCP specs strictly out of Tier 1 raw-text dispatch.
+- **Typed `ToolResult` Adoption (`core/result.py`, `core/mutating_commands.py`):** Migrated `mcp/intent_router.py`, `context_providers.py`, `turn_handler.py`, all 43 internal `WebAPIManager` calls in `core/apis.py` (via `_call_json()` / `call_result()` forwarding only non-default kwargs), and added `run_mutating_command()` for `/mcp`, `/activate`, `/deactivate`, `/vault`, and `/account`. Fixed `MCPManager.call_tool_result()` to classify returned `MCPCallResult(ok=False)` responses as failures.
+- **Security & Grounding:** Enforced SHA-256 `ToolGate.authorize_mutation()` action-hash binding, ephemeral cookie-free third-party browser extraction, `TRUSTED_SOURCE_KINDS` + narrow entity verification (`verified_shas`, `verified_notes`) in `core/synthesis_guard.py`, and an opt-in SHA-256 hash-pinned plugin loader (`core/plugins.py`, disabled by default).
+- **Local 7B UX & Performance:** Added zero-LLM 3-tier sliding window history (`core/prompt_builder.py`), 70 syntax-verified zero-VRAM coding/CLI recipes (`core/recipes.py`, `data/recipes/verified_recipes.json`), bulk-list paging into in-place `Conversation.replace_last_assistant()` continuation (with list-number anchoring and `---`/marker echo stripping), and `scripts/smoke_live_behaviors.py`.
+- **Code Hygiene & CI Gates:** Eliminated all bare/silent `except Exception:` blocks (`0/0` ratchet), decoupled direct `print()` in `turn_handler.py`, `subsystem_commands.py`, and `providers/commands.py` via `ContextVar`-scoped `core/output.py`, centralized repo-anchored paths in `core/paths.py`, switched `TraceLiveBus` tracking to `weakref.WeakSet` with deterministic UI shutdown close, untracked `data/management/packages.json`, added `scripts/doctor.py` (`--clean-traces`, handler collisions, plugin status), added `tests/test_semantic_router_heldout.py`, enforced a 600-line default new-file ceiling in `scripts/check_file_size_ratchet.py`, and wired `doctor.py`, file-size ratchet, and `flake8 F811` into `.github/workflows/ci.yml`.
+
 ## [4.0.0] - 2026-12-17
 
 ### Live Trace Inspector, Comet-Lite Browser & Adaptive Learning

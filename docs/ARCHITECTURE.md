@@ -157,8 +157,18 @@ When a user provides a compound query with multiple actions (e.g., `"calculate 2
 ### Layer 3: Schema-Driven Task Planner (`core/planner/`)
 For complex, multi-step requests or explicit `/plan [-x]` commands, Baxx invokes the local Qwen Task Planner with JSON Schema enforcement ([`core/planner/schema.json`](../core/planner/schema.json)), ensuring all requested capabilities are validated against `CapabilityRegistry`.
 
-### Layer 4: Semantic Router & Reranker
-Ambiguous queries use local sentence embeddings (`sentence-transformers/all-MiniLM-L6-v2`) with steady-state reranking latency of 13–17 ms.
+### Layer 4: Unified `HandlerRegistry`, `SemanticRouter`, & `GrammarRouter`
+All deterministic, semantic, and grammar-constrained routes derive from one pure, lazy registry ([`core/handler_registry.py`](../core/handler_registry.py)) with explicit `source` (`builtin` | `mcp` | `plugin`), `enabled` kill-switches, monotonic `revision` tracking, sanitized external metadata (capped at 120 chars), and collision validation (`scripts/doctor.py`).
+- **Tier 1 (`core/deterministic_handlers.py`):** Exact Python handlers (`privacy_and_cloud`, `mcp_status`, `repo_provenance`, `open_reports`, `obsidian_list_scoped` / local Markdown notes, `security_contract`, unit conversion, date diff, div-by-zero, closed-world guard). Only `source="builtin"` specs run on raw text prompts.
+- **Tier 2 (`core/semantic_router.py`):** Reuses `tools.rag`'s shared `all-MiniLM-L6-v2` singleton lazily; automatically rebuilds its index when `registry.revision` changes. Validated against an out-of-sample held-out set (`tests/semantic_router_heldout.json`).
+- **Tier 3 (`core/grammar_router.py`):** GBNF grammar-constrained JSON routing on the already-loaded 7B model. Off by default on normal chat (`0 ms` tax) and triggered automatically only when Tier 2 lands in the ambiguous `"clarify"` band. Prunes to top-8 candidates when `> 15` routes exist while **always pinning `clarify` and `llm_synthesis` outside the top-K cap**.
+
+### Layer 5: Supporting Reliability & Hygiene Modules
+- **Typed `ToolResult` (`core/result.py`, `core/mutating_commands.py`):** Uniform `{ok, code, retryable, data, error, gate_decision}` contract across `WebAPIManager.call_result()` / `_call_json()`, `BrowserProfileManager.surf_and_extract_result()`, `MCPManager.call_tool_result()` (fail-closed without `ToolGate`), and mutating slash commands (`/mcp`, `/activate`, `/deactivate`, `/vault`, `/account`).
+- **FactsBundle & Synthesis Guard (`core/synthesis_guard.py`):** Rejects untrusted `source_kind`s, blocks hallucinated side-effects/weather/meeting claims, strips fenced JSON only when `json.loads()` succeeds, and performs narrow entity verification (`verified_shas`, `verified_notes`) while exempting user-prompt literals, code blocks, and hypothetical lines.
+- **Zero-LLM 3-Tier History & Verified Recipes (`core/prompt_builder.py`, `core/recipes.py`):** Combines verbatim recent turns (Tier 1), deduplicated older-topic bullets (Tier 2), and lexical recall of older exchanges (Tier 3), plus bulk-list paging into in-place `Conversation.replace_last_assistant()` continuation (with numbering anchor and delimiter echo stripping). Coding turns lazily inject top-2 syntax-verified recipes from `data/recipes/verified_recipes.json` (`<= 1,100` chars, 0 extra VRAM).
+- **Centralized Paths, Pure Output & Hash-Pinned Plugins (`core/paths.py`, `core/output.py`, `core/plugins.py`):** Repo-anchored absolute `BASE_DIR / "data/..."` paths; `ContextVar`-scoped `emit()` / `capture_output()` leaving `0` direct `print()` calls in `turn_handler.py`, `subsystem_commands.py`, and `providers/commands.py`; `weakref.WeakSet` + deterministic shutdown close on `TraceLiveBus`; and opt-in SHA-256 hash-pinned local plugins (`allow_local_plugins=False` by default, surfaced in `scripts/doctor.py`).
+- **Automated CI Ratchets (`.github/workflows/ci.yml`):** Enforces `flake8` (`E9,F63,F7,F82,F811`), `scripts/check_bare_except_ratchet.py` (`0/0`), `scripts/check_file_size_ratchet.py` (24 grandfathered files locked + `600`-line default ceiling for new modules), and `scripts/doctor.py`.
 
 ---
 

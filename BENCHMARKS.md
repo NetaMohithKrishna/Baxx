@@ -37,3 +37,21 @@ Observed:
 - LLM calls per request: 0 or 1
 - llama-server shuts down at /exit
 - GPU memory is released after shutdown
+
+---
+
+## Current Verification Suite (2026-12-25, commit `32bb4aa`)
+
+| Check | Result | Notes |
+|:---|:---|:---|
+| `pytest -q tests/` | **309 passed, 0 failed, 1 skipped** | 37 subtests passed (1 Windows-only skip) |
+| `python -m core.training.benchmark_20 --offline` | **26/26 (100.0%)** | Full offline multi-hop, security, grounding & hygiene suite |
+| `scripts/run_benchmark_100.py` | **PASS=33, FAIL=0, BASELINE_ONLY=67** | 100-case deterministic/guard evaluation |
+| `scripts/run_benchmark_100.py --mode all` | **FalseRef=0** | `t1`: 20, `t1+t2`: 20+10, `t1+t2+t3+guard`: 20+10+30 (`p50=0.117 ms`, `p95=0.304 ms`) |
+| `verify_all.py` | **11/11 `[OK]`** | `AcceleratorKind.CUDA` |
+| `tests/test_semantic_router_heldout.py` | **9/12 strict recall, 0/12 false positives** | Out-of-sample on real `all-MiniLM-L6-v2` (3 misses ranked #1; 1 hit `clarify` -> Tier 3) |
+| `scripts/smoke_live_behaviors.py` | **4/4 passed** | Live Qwen2.5-7B (`~13.5–14.4 tok/s`), Tier 3 `GrammarRouter`, bulk-list + in-place `continue` |
+| `scripts/check_bare_except_ratchet.py` | **`unnamed=0/0 silent_pass=0/0`** | Zero silent broad `except Exception:` blocks |
+| `scripts/check_file_size_ratchet.py` | **168 files OK** | 24 grandfathered, `600`-line default ceiling for new modules |
+| `flake8` (`E9,F63,F7,F82,F811`) | **0 errors/warnings** | Includes `baxx.py`, `core/`, `tools/`, `scripts/`, `tests/` |
+| `scripts/doctor.py` | **Healthy** | `local_only`, `MiniLM cache: OK`, `Trace >1h: 0`, `Handlers: 11 enabled (collisions=0)`, `Plugins: disabled` |
