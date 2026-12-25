@@ -125,3 +125,41 @@ def test_web_api_manager_call_json_routes_through_call_result(tmp_path: Path):
     # Verify self.call() is only invoked inside call_result() itself.
     src = (ROOT / "core" / "apis.py").read_text(encoding="utf-8")
     assert src.count("self.call(") == 1
+
+
+def test_web_api_manager_call_result_kwarg_forwarding_contract(tmp_path: Path):
+    import pytest
+
+    mgr = WebAPIManager(path=tmp_path / "apis.json")
+    seen: list[tuple[tuple, dict]] = []
+
+    def _spy(name, endpoint="", **kwargs):
+        seen.append(((name, endpoint), kwargs))
+        return {"ok": True}
+
+    mgr.call = _spy  # type: ignore[method-assign]
+
+    # Defaults -> zero extra kwargs forwarded.
+    r1 = mgr.call_result("github", "/repos/a/b")
+    assert r1.ok is True
+    assert seen[-1] == (("github", "/repos/a/b"), {})
+
+    # Non-default kwargs -> forwarded verbatim.
+    r2 = mgr.call_result(
+        "tavily",
+        "/search",
+        params={"q": "x"},
+        method="POST",
+        json_body={"query": "x"},
+        timeout=5.0,
+    )
+    assert r2.ok is True
+    assert seen[-1] == (
+        ("tavily", "/search"),
+        {"params": {"q": "x"}, "method": "POST", "json_body": {"query": "x"}, "timeout": 5.0},
+    )
+
+    # Unexpected TypeError from a broken/narrow mock must fail loudly, not be swallowed.
+    mgr.call = lambda name, endpoint="": {"ok": True}  # type: ignore[method-assign]
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        mgr.call_result("github", "/repos/a/b", timeout=5.0)
