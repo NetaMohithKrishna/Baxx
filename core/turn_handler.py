@@ -8,6 +8,7 @@ from typing import Any
 
 from core.facts import get_direct_answer
 from core.llm import LLMError
+from core.output import capture_output, emit
 from core.telemetry import telemetry
 from core.terminal_popup import is_interactive_terminal
 from tools.calculator import CalculatorError, calculate, format_result
@@ -202,11 +203,11 @@ def remember_entry(baxx: Any, text: str) -> str:
     payload = baxx._extract_memory_payload(text)
     if not payload:
         result = "Nothing to remember."
-        print(f"Baxx: {result}")
+        emit(f"Baxx: {result}")
         return result
     if _UNTRUSTED_MEMORY_PAYLOAD_RE.search(payload) or _UNTRUSTED_MEMORY_PAYLOAD_RE.search(text or ""):
         result = "Refused to store untrusted or injection-like payload in persistent memory."
-        print(f"Baxx: {result}")
+        emit(f"Baxx: {result}")
         return result
 
     wants_list = _wants_memory_list_after_write(text)
@@ -215,7 +216,7 @@ def remember_entry(baxx: Any, text: str) -> str:
         seq_res = _execute_compound_memory_sequence(baxx, payload)
         if seq_res is not None:
             baxx.last_memory_write = payload
-            print(f"Baxx: {seq_res}")
+            emit(f"Baxx: {seq_res}")
             return seq_res
         is_attr_update = bool(
             re.search(
@@ -230,19 +231,19 @@ def remember_entry(baxx: Any, text: str) -> str:
             result = "Updated memory." if (stored and was_update) else ("Remembered." if stored else "Already remembered.")
             if wants_list:
                 result = f"{result}\n{_format_active_memory_list(baxx, as_table=wants_table)}"
-            print(f"Baxx: {result}")
+            emit(f"Baxx: {result}")
             return result
         stored = baxx.memory.remember(payload, category="general")
     except PermissionError as exc:
         result = f"Refused to store sensitive information: {exc}"
-        print(f"Baxx: {result}")
+        emit(f"Baxx: {result}")
         return result
 
     baxx.last_memory_write = payload
     result = "Remembered." if stored else "Already remembered."
     if wants_list:
         result = f"{result}\n{_format_active_memory_list(baxx, as_table=wants_table)}"
-    print(f"Baxx: {result}")
+    emit(f"Baxx: {result}")
     return result
 
 
@@ -251,7 +252,7 @@ def forget_entry(baxx: Any, query: str, user_input: str = "") -> str:
     query = query.strip()
     if not query:
         result = "Nothing to forget."
-        print(f"Baxx: {result}")
+        emit(f"Baxx: {result}")
         return result
 
     if baxx.memory.forget(query):
@@ -263,7 +264,7 @@ def forget_entry(baxx: Any, query: str, user_input: str = "") -> str:
     if user_input and _wants_memory_list_after_write(user_input):
         wants_table = bool(re.search(r"\btable\b", user_input, re.IGNORECASE))
         result = f"{result}\n{_format_active_memory_list(baxx, as_table=wants_table)}"
-    print(f"Baxx: {result}")
+    emit(f"Baxx: {result}")
     return result
 
 
@@ -388,7 +389,7 @@ def _handle_builtin_slash_command(baxx: Any, user_input: str, request: Any) -> b
             from core.integration.tool_gate import authorize_tool_access
             allowed, reason = authorize_tool_access(getattr(baxx, "tool_gate", None), "memory")
             if not allowed:
-                print(f"Baxx: Execution blocked: memory ({reason})")
+                emit(f"Baxx: Execution blocked: memory ({reason})")
                 if isinstance(getattr(baxx, "_current_trace", None), dict):
                     baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
                 return True
@@ -399,7 +400,7 @@ def _handle_builtin_slash_command(baxx: Any, user_input: str, request: Any) -> b
             from core.integration.tool_gate import authorize_tool_access
             allowed, reason = authorize_tool_access(getattr(baxx, "tool_gate", None), "memory")
             if not allowed:
-                print(f"Baxx: Execution blocked: memory ({reason})")
+                emit(f"Baxx: Execution blocked: memory ({reason})")
                 if isinstance(getattr(baxx, "_current_trace", None), dict):
                     baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
                 return True
@@ -410,7 +411,7 @@ def _handle_builtin_slash_command(baxx: Any, user_input: str, request: Any) -> b
             from core.integration.tool_gate import authorize_tool_access
             allowed, reason = authorize_tool_access(getattr(baxx, "tool_gate", None), "memory")
             if not allowed:
-                print(f"Baxx: Execution blocked: memory ({reason})")
+                emit(f"Baxx: Execution blocked: memory ({reason})")
                 if isinstance(getattr(baxx, "_current_trace", None), dict):
                     baxx._current_trace["output"] = redact_secrets(cap.getvalue().strip())
                 return True
@@ -419,18 +420,18 @@ def _handle_builtin_slash_command(baxx: Any, user_input: str, request: Any) -> b
         elif low in ("/clear-short", "/clear"):
             request.route = "command"
             baxx.memory.clear_session()
-            print("Baxx: Short-term memory cleared.")
+            emit("Baxx: Short-term memory cleared.")
             handled_legacy = True
         elif low == "/clear-memory":
             request.route = "command"
             baxx.memory.clear_session()
             baxx.memory.clear_long()
-            print("Baxx: All memory cleared.")
+            emit("Baxx: All memory cleared.")
             handled_legacy = True
         elif user_input.startswith("/"):
             request.route = "command"
             cmd_name = user_input.split()[0]
-            print(f"Baxx: Unknown command '{cmd_name}'. Type /help for available commands.")
+            emit(f"Baxx: Unknown command '{cmd_name}'. Type /help for available commands.")
             handled_legacy = True
         if handled_legacy:
             if isinstance(getattr(baxx, "_current_trace", None), dict):
@@ -460,7 +461,7 @@ def _resolve_route_and_prechecks(
             "Blocked prompt at safety guard",
             why="Prompt matched prompt-injection / tool-override / secret-exfiltration policy",
         )
-        print(f"Baxx: {safety_block}")
+        emit(f"Baxx: {safety_block}")
         baxx._record_turn(user_input, safety_block)
         return TurnDecision(handled_early=True, route="safety_guard")
 
@@ -474,7 +475,7 @@ def _resolve_route_and_prechecks(
             "Short-circuited empty/punctuation-only prompt",
             why="No alphanumeric or Unicode content detected",
         )
-        print(f"Baxx: {msg_empty}")
+        emit(f"Baxx: {msg_empty}")
         baxx._record_turn(user_input, msg_empty)
         return TurnDecision(handled_early=True, route="empty_prompt")
 
@@ -492,9 +493,9 @@ def _resolve_route_and_prechecks(
                     why="User interactively resumed token-capped response without starting a new prompt",
                     details={"paused_again": paused_again, "addition_chars": len(addition)},
                 )
-                print(f"Baxx: {addition}")
+                emit(f"Baxx: {addition}")
                 if paused_again:
-                    print('\n[Paused at token cap — type "continue" to resume this response.]')
+                    emit('\n[Paused at token cap — type "continue" to resume this response.]')
                 return TurnDecision(handled_early=True, route="continuation")
         else:
             baxx._pending_continuation = None
@@ -508,7 +509,7 @@ def _resolve_route_and_prechecks(
             f"Direct MCP tool call ({mcp_route})",
             why="Explicit 'use/call/run mcp' syntax matched",
         )
-        print(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
+        emit(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
         baxx._record_turn(user_input, mcp_out)
         return TurnDecision(handled_early=True, route=mcp_route)
 
@@ -539,7 +540,7 @@ def _resolve_route_and_prechecks(
             why="Matched verified Python handler or closed-world guard (zero LLM call)",
             details={"handler": det_res.handler, "facts": det_res.facts},
         )
-        print(f"Baxx: {det_res.text}")
+        emit(f"Baxx: {det_res.text}")
         baxx._record_turn(user_input, det_res.text)
         return TurnDecision(handled_early=True, route=det_res.route)
 
@@ -562,7 +563,7 @@ def _resolve_route_and_prechecks(
                     why="Tier 2 cosine similarity passed threshold and margin gap (zero LLM call)",
                     details={"category": s_match.category, "score": s_match.score, "margin": s_match.margin},
                 )
-                print(f"Baxx: {sem_res.text}")
+                emit(f"Baxx: {sem_res.text}")
                 baxx._record_turn(user_input, sem_res.text)
                 return TurnDecision(handled_early=True, route=sem_res.route)
 
@@ -594,7 +595,7 @@ def _resolve_route_and_prechecks(
                         "needs_llm_synthesis": g_dec.needs_llm_synthesis,
                     },
                 )
-                print(f"Baxx: {g_res.text}")
+                emit(f"Baxx: {g_res.text}")
                 baxx._record_turn(user_input, g_res.text)
                 return TurnDecision(handled_early=True, route=g_res.route)
         elif g_dec.valid and g_dec.needs_clarification:
@@ -609,7 +610,7 @@ def _resolve_route_and_prechecks(
                 "Requested clarification via Tier 3 GBNF router",
                 why="Grammar router flagged needs_clarification=true",
             )
-            print(f"Baxx: {clar_msg}")
+            emit(f"Baxx: {clar_msg}")
             baxx._record_turn(user_input, clar_msg)
             return TurnDecision(handled_early=True, route="closed_world_guard")
 
@@ -640,7 +641,7 @@ def _resolve_route_and_prechecks(
             )
             data["text"] = direct_text or ""
     except Exception as exc:
-        print(f"[BIR] Falling back to Router: {exc}")
+        logger.debug("[BIR] Falling back to Router: %s", exc)
         route, data = baxx.router.route(
             user_input,
             previous_user=previous_user,
@@ -895,7 +896,7 @@ def _handle_pending_blocked_task(baxx: Any, user_input: str, request: Any) -> bo
     if _DROP_TASK_RE.search(raw):
         request.route = "task_dropped"
         _, msg = drop_blocked_task(baxx, user_trigger=raw)
-        print(f"Baxx: {msg}")
+        emit(f"Baxx: {msg}")
         baxx._record_turn(user_input, msg)
         return True
 
@@ -907,7 +908,7 @@ def _handle_pending_blocked_task(baxx: Any, user_input: str, request: Any) -> bo
             "Store keys inside encrypted SecretVault (Vault tab or `/vault add-api`), then reply `retry` — "
             "or say `not possible` to drop the task."
         )
-        print(f"Baxx: {warn}")
+        emit(f"Baxx: {warn}")
         return True
 
     # If user typed a greeting, math, memory op, or a brand-new standalone prompt, drop stale blocked state cleanly.
@@ -990,7 +991,7 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
         mcp_ok, mcp_out, mcp_route = baxx._try_mcp_tool_call(user_input, request)
         if mcp_ok:
             request.route = mcp_route
-            print(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
+            emit(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
             baxx._record_turn(user_input, mcp_out)
             return
 
@@ -1001,7 +1002,7 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
         with autonomous_turn_guard():
             handled_agent, agent_out = _try_comet_lite_route(baxx, user_input, request)
             if handled_agent:
-                print(f"Baxx: {agent_out}")
+                emit(f"Baxx: {agent_out}")
                 baxx._record_turn(user_input, agent_out)
                 return
 
@@ -1024,7 +1025,7 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
                             visited = [str(p.get("url") or "") for p in pages if p.get("url")]
                             if isinstance(getattr(baxx, "_current_trace", None), dict) and visited:
                                 baxx._current_trace["fetched_urls"].extend(visited[:8])
-                            print(f"Baxx: {result}")
+                            emit(f"Baxx: {result}")
                             baxx._record_turn(user_input, result)
                             return
 
@@ -1083,7 +1084,7 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
         request.route = "search_needs_input"
         result = build_blocked_search_prompt(baxx, user_input, str(exc), route=prev_rt)
 
-    print(f"Baxx: {result}")
+    emit(f"Baxx: {result}")
     baxx._record_turn(user_input, result)
 
 
@@ -1125,7 +1126,7 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
             "Answered directly from previous turn execution trace",
             why="User asked whether internet/browser/search was used on previous turn",
         )
-        print(f"Baxx: {prov_out}")
+        emit(f"Baxx: {prov_out}")
         baxx._record_turn(user_input, prov_out)
         return
 
@@ -1138,7 +1139,7 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
             f"Answered via verified MCP tool ({mcp_route})",
             why="Active MCP tools matched the user request",
         )
-        print(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
+        emit(f"Baxx:\n{mcp_out}" if "\n" in mcp_out else f"Baxx: {mcp_out}")
         baxx._record_turn(user_input, mcp_out)
         return
 
@@ -1149,19 +1150,19 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
         with autonomous_turn_guard():
             handled_open, open_out = _try_open_browser_route(baxx, user_input, request)
             if handled_open:
-                print(f"Baxx: {open_out}")
+                emit(f"Baxx: {open_out}")
                 baxx._record_turn(user_input, open_out)
                 return
             handled_agent, agent_out = _try_comet_lite_route(baxx, user_input, request)
             if handled_agent:
-                print(f"Baxx: {agent_out}")
+                emit(f"Baxx: {agent_out}")
                 baxx._record_turn(user_input, agent_out)
                 return
             result = baxx._ask_llm(user_input, request, intent=intent)
     except CaptchaChallengeError as exc:
         request.route = "captcha_challenge"
         result = baxx._handle_captcha_challenge(exc)
-        print(f"Baxx: {result}")
+        emit(f"Baxx: {result}")
         baxx._record_turn(user_input, result)
         return
 
@@ -1216,7 +1217,7 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
         except Exception as exc:
             logger.debug("Curiosity follow-up skipped: %s", exc)
 
-    print(f"Baxx: {result}")
+    emit(f"Baxx: {result}")
     baxx._record_turn(user_input, result)
 
 
@@ -1316,6 +1317,13 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
         request.print_summary()
 
 
+def run_turn(baxx: Any, user_input: str) -> str:
+    """Execute one turn and return all emitted reply text without printing to stdout."""
+    with capture_output() as buf:
+        handle_turn(baxx, user_input)
+    return buf.text()
+
+
 def handle_turn(baxx: Any, user_input: str) -> None:
     """Process one user prompt end-to-end across commands, routing, tools, research, and LLM."""
     request = telemetry.start_request()
@@ -1355,14 +1363,14 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         if re.fullmatch(_GREET_PAT, user_input, re.IGNORECASE):
             request.route = "greeting"
             result = "Hello! How can I help?"
-            print(f"Baxx: {result}")
+            emit(f"Baxx: {result}")
             baxx._record_turn(user_input, result)
             return
 
         if re.fullmatch(_THANKS_PAT, user_input, re.IGNORECASE):
             request.route = "thanks"
             result = "You're welcome!"
-            print(f"Baxx: {result}")
+            emit(f"Baxx: {result}")
             baxx._record_turn(user_input, result)
             return
 
@@ -1378,7 +1386,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             )
             comp_ok, comp_result = baxx.dispatcher.dispatch_compound(user_input)
             if comp_ok and comp_result is not None:
-                print(f"Baxx: {comp_result}")
+                emit(f"Baxx: {comp_result}")
                 baxx._record_turn(user_input, comp_result)
                 return
 
@@ -1424,11 +1432,11 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                     intent="general_chat",
                 )
                 combined = f"{cap_result}\n{extra}" if route not in ("memory_write", "memory_delete") else extra
-                print(f"Baxx: {combined}")
+                emit(f"Baxx: {combined}")
                 baxx._record_turn(user_input, combined)
                 return
             if route not in ("memory_write", "memory_delete"):
-                print(f"Baxx: {cap_result}")
+                emit(f"Baxx: {cap_result}")
             baxx._record_turn(user_input, cap_result)
             return
 
@@ -1442,7 +1450,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                 result = baxx._ask_llm(user_input, request, intent=intent)
             else:
                 result = "Hello! How can I help?"
-            print(f"Baxx: {result}")
+            emit(f"Baxx: {result}")
             baxx._record_turn(user_input, result)
             return
 
@@ -1475,7 +1483,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                     result = get_date()
                 else:
                     result = get_time()
-            print(f"Baxx: {result}")
+            emit(f"Baxx: {result}")
             baxx._record_turn(user_input, result)
             return
 
@@ -1483,7 +1491,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             from core.dispatcher import recall_memory_entries
 
             result = recall_memory_entries(baxx, user_input)
-            print(f"Baxx: {result}")
+            emit(f"Baxx: {result}")
             baxx._record_turn(user_input, result)
             return
 
@@ -1508,7 +1516,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                 result = format_result(calculate(data["expression"]))
             except CalculatorError as exc:
                 result = f"Calculator error: {exc}"
-            print(f"Baxx: {result}")
+            emit(f"Baxx: {result}")
             baxx._record_turn(user_input, result)
             return
 
@@ -1521,7 +1529,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             return
 
         result = "I don't know how to handle that request yet."
-        print(f"Baxx: {result}")
+        emit(f"Baxx: {result}")
         baxx._record_turn(user_input, result)
 
     except LLMError as exc:
@@ -1537,7 +1545,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                     baxx.report_last(reason="error", note="Auto-captured LLMError", error_override=str(exc), auto=True)
                 except Exception as report_exc:
                     logger.debug("Auto-report failed for LLMError: %s", report_exc)
-        print(f"Baxx: LLM error: {exc}")
+        emit(f"Baxx: LLM error: {exc}")
 
     except Exception as exc:
         import traceback as _tb
@@ -1560,7 +1568,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                     )
                 except Exception as report_exc:
                     logger.debug("Auto-report failed for exception: %s", report_exc)
-        print(f"Baxx: Error: {exc}")
+        emit(f"Baxx: Error: {exc}")
 
     finally:
         _finalize_turn_trace(baxx, request, is_report_cmd, prev_trace)
