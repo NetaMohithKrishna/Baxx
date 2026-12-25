@@ -39,10 +39,16 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Run static undefined-name / syntax checks
-        run: flake8 baxx.py core tests tools --select=E9,F63,F7,F82 --show-source
+        run: flake8 baxx.py core tests tools scripts --select=E9,F63,F7,F82,F811 --show-source
 
       - name: Enforce per-file bare except Exception ratchet
         run: python scripts/check_bare_except_ratchet.py
+
+      - name: Enforce large-file size ratchet
+        run: python scripts/check_file_size_ratchet.py
+
+      - name: Run doctor health and registry/plugin drift check
+        run: python scripts/doctor.py
 
       - name: Run pytest suite
         run: pytest -rs -q --tb=short
