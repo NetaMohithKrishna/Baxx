@@ -286,6 +286,11 @@ def build_llm_prompt(
         parts.append(
             "Coding Guidance: If the user asks for code directly in chat, provide complete, working code—do not claim you cannot write code, and never pretend you modified files on disk unless a gated coding tool ran."
         )
+        from core.recipes import format_recipes_context, search_recipes
+
+        _recipes = search_recipes(user_input or "", top_k=2)
+        if _recipes:
+            parts.append(format_recipes_context(_recipes))
 
     if _intent_low in ("calculation", "math") or re.search(
         r"(?:\d\s*[+\-*/^=]\s*\d|\b(?:calculate|equation|quadratic|solve|integral|derivative|matrix|float(?:ing)?|ieee)\b)",
