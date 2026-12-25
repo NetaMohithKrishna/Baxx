@@ -62,3 +62,25 @@ def test_trace_live_buses_use_weakset_and_gc_abandoned_bus():
     del bus
     gc.collect()
     assert ref() is None
+
+
+def test_ui_app_request_shutdown_closes_fallback_trace_bus():
+    import core.trace_store as ts
+    from core.ui.server import BaxxUIApp
+
+    app = object.__new__(BaxxUIApp)
+    import threading
+    app._closed = threading.Event()
+    app._account_vaults = {}
+    app.baxx = None
+    app.httpd = None
+    app._fallback_trace_bus = ts.TraceLiveBus()
+    app.revoke_all_remote_sessions = lambda: None
+    app.revoke_all_ai_profile_sessions = lambda: None
+
+    bus = app._fallback_trace_bus
+    assert bus in ts._ACTIVE_BUSES
+
+    app.request_shutdown()
+    assert app._fallback_trace_bus is None
+    assert bus not in ts._ACTIVE_BUSES

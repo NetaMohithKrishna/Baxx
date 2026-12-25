@@ -538,10 +538,17 @@ class BaxxUIApp:
             "audit_tail": self.read_audit_tail(12),
         }
 
+    def _close_fallback_trace_bus(self) -> None:
+        bus = self._fallback_trace_bus
+        self._fallback_trace_bus = None
+        if bus is not None:
+            bus.close()
+
     def request_shutdown(self) -> None:
         if self._closed.is_set():
             return
         self._closed.set()
+        self._close_fallback_trace_bus()
         if getattr(self.baxx, "secret_vault", None) is not None:
             try:
                 self.baxx.secret_vault.lock()
@@ -1906,6 +1913,7 @@ if __name__ == "__main__":
             pass
         finally:
             ui_app._closed.set()
+            ui_app._close_fallback_trace_bus()
             ui_app.revoke_all_remote_sessions()
             if tproc is not None:
                 try:
