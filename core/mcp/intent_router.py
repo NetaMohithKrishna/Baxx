@@ -117,14 +117,28 @@ def try_explicit_mcp(baxx: Any, user_input: str) -> tuple[bool, str, str]:
         except _json.JSONDecodeError as exc:
             return True, f"Invalid JSON arguments for MCP tool: {exc}", f"mcp:{server_name}"
 
-    res = mgr.call_tool(
-        server_name,
-        tool_name,
-        args_dict,
-        tool_gate=getattr(baxx, "tool_gate", None),
-        integration_manager=getattr(baxx, "integration_manager", None),
-    )
-    out = res.text if res.ok else f"MCP tool error: {res.error}"
+    if callable(getattr(mgr, "call_tool_result", None)):
+        tres = mgr.call_tool_result(
+            server_name,
+            tool_name,
+            args_dict,
+            tool_gate=getattr(baxx, "tool_gate", None),
+            integration_manager=getattr(baxx, "integration_manager", None),
+        )
+        if tres.ok:
+            res_data = tres.data
+            out = getattr(res_data, "text", str(res_data or ""))
+        else:
+            out = f"MCP tool error ({tres.code}, gate={tres.gate_decision or 'n/a'}, retryable={tres.retryable}): {tres.error}"
+    else:
+        res = mgr.call_tool(
+            server_name,
+            tool_name,
+            args_dict,
+            tool_gate=getattr(baxx, "tool_gate", None),
+            integration_manager=getattr(baxx, "integration_manager", None),
+        )
+        out = res.text if res.ok else f"MCP tool error: {res.error}"
     return True, out or "(done)", f"mcp:{server_name}"
 
 
@@ -378,35 +392,57 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
             last_srv = server_name
             if telemetry_request is not None:
                 telemetry_request._mcp_calls = getattr(telemetry_request, "_mcp_calls", 0) + 1
-            res = mgr.call_tool(
-                server_name,
-                tool_name,
-                arguments,
-                tool_gate=gate,
-                integration_manager=im,
-            )
+            if callable(getattr(mgr, "call_tool_result", None)):
+                tres = mgr.call_tool_result(
+                    server_name,
+                    tool_name,
+                    arguments,
+                    tool_gate=gate,
+                    integration_manager=im,
+                )
+                res_ok = bool(tres.ok)
+                res_error = tres.error if not tres.ok else ""
+                res_text = getattr(tres.data, "text", "") if tres.ok else ""
+                trace_extra = {
+                    "code": tres.code,
+                    "retryable": tres.retryable,
+                    "gate_decision": tres.gate_decision,
+                }
+            else:
+                res = mgr.call_tool(
+                    server_name,
+                    tool_name,
+                    arguments,
+                    tool_gate=gate,
+                    integration_manager=im,
+                )
+                res_ok = bool(res.ok)
+                res_error = res.error or ""
+                res_text = res.text or ""
+                trace_extra = {}
             if isinstance(getattr(baxx, "_current_trace", None), dict):
                 baxx._current_trace.setdefault("mcp_calls", []).append({
                     "server": server_name,
                     "tool": tool_name,
-                    "ok": res.ok,
-                    "error": res.error,
+                    "ok": res_ok,
+                    "error": res_error or None,
+                    **trace_extra,
                 })
-            if not res.ok:
+            if not res_ok:
                 if outputs and len(steps) > 1:
-                    if tool_name == "list_tables" and "does not exist" in (res.error or "").lower():
-                        outputs.append(_json.dumps({"tables": [], "note": res.error}, ensure_ascii=False))
+                    if tool_name == "list_tables" and "does not exist" in (res_error or "").lower():
+                        outputs.append(_json.dumps({"tables": [], "note": res_error}, ensure_ascii=False))
                         continue
                     outputs.append(
                         _json.dumps(
-                            {"partial_error": res.error, "failed_tool": f"{server_name}:{tool_name}"},
+                            {"partial_error": res_error, "failed_tool": f"{server_name}:{tool_name}", **trace_extra},
                             ensure_ascii=False,
                         )
                     )
                     break
-                return True, f"MCP tool error: {res.error}", f"mcp:{server_name}"
-            if res.text:
-                outputs.append(res.text)
+                return True, f"MCP tool error: {res_error}", f"mcp:{server_name}"
+            if res_text:
+                outputs.append(res_text)
         if len(outputs) == 1:
             final_out = outputs[0]
         else:

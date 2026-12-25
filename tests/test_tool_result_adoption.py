@@ -63,3 +63,45 @@ def test_mcp_manager_call_tool_result_maps_errors(tmp_path: Path):
     mgr.call_tool = MagicMock(return_value={"result": 42})
     r_ok = mgr.call_tool_result("demo", "run", {})
     assert r_ok.ok is True and r_ok.data == {"result": 42}
+
+
+def test_mcp_call_tool_result_classifies_returned_failures():
+    from core.mcp.models import MCPCallResult
+
+    mgr = object.__new__(MCPManager)
+    mgr.call_tool = MagicMock(
+        return_value=MCPCallResult(
+            ok=False, server_name="demo", tool_name="run", is_error=True, error="Blocked by ToolGate: deny"
+        )
+    )
+    r_gate = mgr.call_tool_result("demo", "run", {})
+    assert r_gate.ok is False and r_gate.code == "POLICY_DENIED"
+    assert r_gate.retryable is False and r_gate.gate_decision == "deny"
+
+    mgr.call_tool = MagicMock(
+        return_value=MCPCallResult(
+            ok=False, server_name="demo", tool_name="run", is_error=True, error="connection reset"
+        )
+    )
+    r_err = mgr.call_tool_result("demo", "run", {})
+    assert r_err.ok is False and r_err.code == "MCP_ERROR" and r_err.retryable is True
+
+
+def test_explicit_mcp_router_uses_call_tool_result():
+    from types import SimpleNamespace
+    from core.mcp.intent_router import try_explicit_mcp
+    from core.result import ToolResult
+
+    mgr = MagicMock()
+    mgr.resolve_tool.return_value = SimpleNamespace(server_name="demo", name="run")
+    mgr.call_tool_result.return_value = ToolResult.failure(
+        "POLICY_DENIED", "Blocked by ToolGate", retryable=False, gate_decision="deny"
+    )
+    baxx = SimpleNamespace(mcp_manager=mgr, tool_gate=object(), integration_manager=None)
+    handled, out, route = try_explicit_mcp(baxx, 'use mcp demo:run {"x": 1}')
+    assert handled is True
+    assert route == "mcp:demo"
+    assert "POLICY_DENIED" in out
+    assert "gate=deny" in out
+    assert "retryable=False" in out
+    mgr.call_tool_result.assert_called_once()

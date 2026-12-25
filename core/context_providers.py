@@ -581,9 +581,27 @@ def gather_url_context(baxx: Any, user_input: str) -> tuple[str, list[str]]:
             continue
 
         bm = getattr(baxx, "browser_manager", None)
-        if bm is not None and callable(getattr(bm, "surf_and_extract", None)):
+        if bm is not None and (
+            callable(getattr(bm, "surf_and_extract_result", None))
+            or callable(getattr(bm, "surf_and_extract", None))
+        ):
             try:
-                sres = bm.surf_and_extract(safe_url, query=user_input, max_pages=2)
+                if callable(getattr(bm, "surf_and_extract_result", None)):
+                    tres = bm.surf_and_extract_result(safe_url, query=user_input, max_pages=2)
+                    if not tres.ok:
+                        logger.warning(
+                            "Browser escalation failed for %s (code=%s retryable=%s gate=%s): %s",
+                            safe_url,
+                            tres.code,
+                            tres.retryable,
+                            tres.gate_decision,
+                            tres.error,
+                        )
+                        sres = {}
+                    else:
+                        sres = tres.data if isinstance(tres.data, dict) else {}
+                else:
+                    sres = bm.surf_and_extract(safe_url, query=user_input, max_pages=2)
                 if isinstance(sres, dict) and sres.get("captcha_blocked"):
                     raise CaptchaChallengeError(
                         str(sres.get("url") or safe_url),

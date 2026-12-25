@@ -627,6 +627,7 @@ class MCPManager:
         arguments: dict[str, Any] | None = None,
         *,
         tool_gate: Any = None,
+        integration_manager: Any = None,
     ):
         """Typed ToolResult wrapper around `call_tool()` with retryable & gate classification."""
         from core.result import ToolResult
@@ -637,7 +638,20 @@ class MCPManager:
                 tool_name,
                 arguments or {},
                 tool_gate=tool_gate,
+                integration_manager=integration_manager,
             )
+            if getattr(data, "ok", True) is False:
+                err_txt = str(getattr(data, "error", "") or "")
+                low = err_txt.lower()
+                if "blocked by toolgate" in low or "security block" in low:
+                    return ToolResult.failure(
+                        "POLICY_DENIED",
+                        err_txt,
+                        retryable=False,
+                        gate_decision="deny",
+                        data=data,
+                    )
+                return ToolResult.failure("MCP_ERROR", err_txt, retryable=True, data=data)
             return ToolResult.success(data, gate_decision="allow")
         except PermissionError as exc:
             return ToolResult.failure("POLICY_DENIED", str(exc), retryable=False, gate_decision="deny")

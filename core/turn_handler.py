@@ -1011,9 +1011,9 @@ def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
                 bm = getattr(baxx, "browser_manager", None)
                 target_u = url_matches[0].rstrip(".,;:!?")
                 if re.search(r"\b(?:browse|surf|open)\b", user_input or "", re.IGNORECASE):
-                    if bm is not None and callable(getattr(bm, "surf_and_extract", None)):
-                        request.route = "browser_surf"
-                        sres = bm.surf_and_extract(target_u, query=user_input, max_pages=3)
+                    if bm is not None and callable(getattr(bm, "surf_and_extract_result", None)):
+                        request.route, tres = "browser_surf", bm.surf_and_extract_result(target_u, query=user_input, max_pages=3)
+                        sres = tres.data if tres.ok and isinstance(tres.data, dict) else (logger.warning("surf_and_extract_result failed (%s, retryable=%s, gate=%s): %s", tres.code, tres.retryable, tres.gate_decision, tres.error) or {})
                         if sres.get("captcha_blocked"):
                             raise CaptchaChallengeError(str(sres.get("url") or target_u), str(sres.get("title") or ""))
                         pages = [
