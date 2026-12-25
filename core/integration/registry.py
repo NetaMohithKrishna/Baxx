@@ -100,8 +100,6 @@ class IntegrationRegistry:
 
     def _load(self) -> None:
         """Load and validate the registry. Caller must hold _file_lock()."""
-        import math
-
         try:
             raw_text = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:

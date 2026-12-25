@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import logging
 import os
+
+from core.output import emit
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -71,7 +73,7 @@ def _cmd_providers(baxx, rest: str) -> None:
     try:
         reg = default_registry()
     except RegistryError as exc:
-        print(f"[providers] registry error: {exc}")
+        emit(f"[providers] registry error: {exc}")
         return
 
     quota = QuotaTracker()
@@ -80,82 +82,82 @@ def _cmd_providers(baxx, rest: str) -> None:
     if action == "list":
         providers = reg.list()
         if not providers:
-            print("[providers] registry is empty")
+            emit("[providers] registry is empty")
             return
-        print(f"\n=== PROVIDERS ({len(providers)}) ===\n")
+        emit(f"\n=== PROVIDERS ({len(providers)}) ===\n")
         for p in providers:
-            print(_format_provider(p, quota))
-            print()
+            emit(_format_provider(p, quota))
+            emit()
         return
 
     # -------------------------------------------------- test
     if action == "test":
         if len(parts) < 2:
-            print("usage: /providers test <name>")
+            emit("usage: /providers test <name>")
             return
         name = parts[1]
         p = reg.get(name)
         if p is None:
-            print(f"[providers] no such provider: {name}")
+            emit(f"[providers] no such provider: {name}")
             return
         hc = HealthChecker(cache_ttl=0)  # bypass cache
         report = hc.check(p)
         if report.ok:
-            print(f"[providers] {name}: OK  ({report.latency_ms:.0f}ms)")
+            emit(f"[providers] {name}: OK  ({report.latency_ms:.0f}ms)")
         else:
-            print(f"[providers] {name}: FAIL  {report.error}")
+            emit(f"[providers] {name}: FAIL  {report.error}")
         return
 
     # -------------------------------------------------- show
     if action == "show":
         if len(parts) < 2:
-            print("usage: /providers show <name>")
+            emit("usage: /providers show <name>")
             return
         p = reg.get(parts[1])
         if p is None:
-            print(f"[providers] no such provider: {parts[1]}")
+            emit(f"[providers] no such provider: {parts[1]}")
             return
-        print(f"\n=== {p.name} ===")
-        print(f"  display_name: {p.display_name or p.name}")
-        print(f"  base_url: {p.base_url}")
-        print(f"  api_key_env: {p.api_key_env or '(none, local)'}")
-        print(f"  training_uses_data: {p.training_uses_data}")
-        print(f"  cost_tier: {p.cost_tier}")
-        print(f"  rpm: {p.rpm}  rpd: {p.rpd}")
-        print(f"  enabled: {p.enabled}")
-        print(f"  models:")
+        emit(f"\n=== {p.name} ===")
+        emit(f"  display_name: {p.display_name or p.name}")
+        emit(f"  base_url: {p.base_url}")
+        emit(f"  api_key_env: {p.api_key_env or '(none, local)'}")
+        emit(f"  training_uses_data: {p.training_uses_data}")
+        emit(f"  cost_tier: {p.cost_tier}")
+        emit(f"  rpm: {p.rpm}  rpd: {p.rpd}")
+        emit(f"  enabled: {p.enabled}")
+        emit(f"  models:")
         for m in p.models:
             caps = ", ".join(m.capabilities)
-            print(f"    - {m.id}  ctx={m.context}  caps={caps}")
-        print()
+            emit(f"    - {m.id}  ctx={m.context}  caps={caps}")
+        emit()
         return
 
     # -------------------------------------------------- enable/disable
     if action in ("enable", "disable"):
         if len(parts) < 2:
-            print(f"usage: /providers {action} <name>")
+            emit(f"usage: /providers {action} <name>")
             return
         try:
             if action == "enable":
                 reg.enable(parts[1])
             else:
                 reg.disable(parts[1])
-            print(f"[providers] {action}d {parts[1]}")
+            emit(f"[providers] {action}d {parts[1]}")
         except RegistryError as exc:
-            print(f"[providers] {exc}")
+            emit(f"[providers] {exc}")
         return
 
     # -------------------------------------------------- reload
     if action == "reload":
         try:
             reg.reload()
-            print(f"[providers] reloaded ({len(reg.list())} providers)")
+            emit(f"[providers] reloaded ({len(reg.list())} providers)")
         except RegistryError as exc:
-            print(f"[providers] reload failed: {exc}")
+            emit(f"[providers] reload failed: {exc}")
         return
 
-    print(f"[providers] unknown action {action!r}")
-    print("usage: /providers [list|test|show|enable|disable|reload] [name]")
+    emit(f"[providers] unknown action {action!r}")
+    emit("usage: /providers [list|test|show|enable|disable|reload] [name]")
 
 
 # ----------------------------------------------------------------------
@@ -178,20 +180,20 @@ def _cmd_chains(baxx, rest: str) -> None:
     if action == "list":
         names = chains.list_chains()
         default = chains.default_name()
-        print(f"\n=== CHAINS ({len(names)}, default={default}) ===\n")
+        emit(f"\n=== CHAINS ({len(names)}, default={default}) ===\n")
         for name in names:
             entries = chains.get(name)
             marker = " *" if name == default else ""
-            print(f"  {name}{marker}  ({len(entries)} entries)")
+            emit(f"  {name}{marker}  ({len(entries)} entries)")
             for e in entries:
-                print(f"    - {e}")
-            print()
+                emit(f"    - {e}")
+            emit()
         return
 
     # -------------------------------------------------- show
     if action == "show":
         if len(parts) < 2:
-            print("usage: /chains show <name>")
+            emit("usage: /chains show <name>")
             return
         name = parts[1]
         resolver = ChainResolver(
@@ -199,50 +201,50 @@ def _cmd_chains(baxx, rest: str) -> None:
             quota=QuotaTracker(), health=HealthChecker(),
         )
         res = resolver.resolve(name)
-        print(f"\n=== CHAIN {name} ===")
-        print(res.format())
-        print()
+        emit(f"\n=== CHAIN {name} ===")
+        emit(res.format())
+        emit()
         return
 
     # -------------------------------------------------- set
     if action == "set":
         if len(parts) < 3:
-            print("usage: /chains set <name> <provider:model> [more...]")
+            emit("usage: /chains set <name> <provider:model> [more...]")
             return
         name = parts[1]
         entries = parts[2:]
         try:
             chains.set_chain(name, entries)
-            print(f"[chains] {name} set to {len(entries)} entries:")
+            emit(f"[chains] {name} set to {len(entries)} entries:")
             for e in entries:
-                print(f"  - {e}")
+                emit(f"  - {e}")
         except ValueError as exc:
-            print(f"[chains] invalid entry: {exc}")
+            emit(f"[chains] invalid entry: {exc}")
         return
 
     # -------------------------------------------------- default
     if action == "default":
         if len(parts) < 2:
-            print("usage: /chains default <name>")
+            emit("usage: /chains default <name>")
             return
         try:
             chains.set_default(parts[1])
-            print(f"[chains] default = {parts[1]}")
+            emit(f"[chains] default = {parts[1]}")
         except ValueError as exc:
-            print(f"[chains] {exc}")
+            emit(f"[chains] {exc}")
         return
 
     # -------------------------------------------------- remove
     if action == "remove":
         if len(parts) < 2:
-            print("usage: /chains remove <name>")
+            emit("usage: /chains remove <name>")
             return
         try:
             chains.remove_chain(parts[1])
-            print(f"[chains] removed {parts[1]}")
+            emit(f"[chains] removed {parts[1]}")
         except ValueError as exc:
-            print(f"[chains] {exc}")
+            emit(f"[chains] {exc}")
         return
 
-    print(f"[chains] unknown action {action!r}")
-    print("usage: /chains [list|show|set|default|remove] [args]")
+    emit(f"[chains] unknown action {action!r}")
+    emit("usage: /chains [list|show|set|default|remove] [args]")

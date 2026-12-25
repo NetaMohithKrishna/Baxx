@@ -1,0 +1,11 @@
+{
+  "baxx.py": 1204,
+  "core/agents/agent_executor.py": 1668,
+  "core/apis.py": 2194,
+  "core/browser.py": 1987,
+  "core/installer/repo_installer.py": 1486,
+  "core/intent_engine.py": 1586,
+  "core/subsystem_commands.py": 2250,
+  "core/turn_handler.py": 1574,
+  "core/ui/server.py": 1931
+}

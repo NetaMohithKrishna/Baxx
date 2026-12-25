@@ -34,6 +34,7 @@ def _direct_print_calls(path: Path) -> int:
 def test_zero_direct_print_calls_in_turn_and_subsystem_modules():
     assert _direct_print_calls(ROOT / "core" / "turn_handler.py") == 0
     assert _direct_print_calls(ROOT / "core" / "subsystem_commands.py") == 0
+    assert _direct_print_calls(ROOT / "core" / "providers" / "commands.py") == 0
 
 
 def test_capture_output_returns_text_without_stdout(capsys):
