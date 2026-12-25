@@ -87,6 +87,9 @@ def main() -> int:
     trace_idx = ROOT / "data" / "traces" / "trace_index.jsonl"
     anomalies = 0
     if trace_idx.is_file():
+        clean_traces = "--clean-traces" in sys.argv[1:]
+        kept_lines: list[str] = []
+        removed = 0
         for line in trace_idx.read_text(encoding="utf-8", errors="replace").splitlines():
             s = line.strip()
             if not s:
@@ -95,9 +98,21 @@ def main() -> int:
                 rec = json.loads(s)
                 if float(rec.get("duration_ms") or 0.0) > 3_600_000.0:
                     anomalies += 1
+                    if clean_traces:
+                        removed += 1
+                        continue
             except (json.JSONDecodeError, ValueError, TypeError):
-                continue
-    print(f"Trace >1h    : {anomalies}")
+                pass
+            kept_lines.append(line)
+        if clean_traces and removed:
+            tmp = trace_idx.with_suffix(".jsonl.tmp")
+            tmp.write_text("\n".join(kept_lines) + ("\n" if kept_lines else ""), encoding="utf-8")
+            tmp.replace(trace_idx)
+            print(f"Trace >1h    : cleaned {removed} stale entr{'y' if removed == 1 else 'ies'} (now 0)")
+        else:
+            print(f"Trace >1h    : {anomalies}")
+    else:
+        print("Trace >1h    : 0")
 
     try:
         from core.handler_registry import get_registry
