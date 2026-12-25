@@ -1366,6 +1366,55 @@ function renderChatWelcome() {
   log.appendChild(div);
 }
 
+function renderContinuationActions(pending) {
+  document.querySelectorAll(".baxx-continuation-bar").forEach(el => el.remove());
+  if (!pending) return;
+  const log = document.getElementById("chat-log");
+  if (!log) return;
+  const bar = document.createElement("div");
+  bar.className = "baxx-continuation-bar row";
+  bar.style.cssText = "gap:8px;margin:4px 0 12px 0;align-items:center;";
+  const note = document.createElement("span");
+  note.textContent = "Paused — resume this response?";
+  note.style.cssText = "font-size:12px;opacity:0.8;";
+  const contBtn = document.createElement("button");
+  contBtn.type = "button"; contBtn.className = "btn primary"; contBtn.textContent = "Continue";
+  const skipBtn = document.createElement("button");
+  skipBtn.type = "button"; skipBtn.className = "btn"; skipBtn.textContent = "Skip";
+  contBtn.onclick = async () => {
+    contBtn.disabled = true; skipBtn.disabled = true; contBtn.textContent = "Continuing…";
+    try {
+      const res = await apiPost("/api/chat/continue", {});
+      if (res && res.handled) {
+        const bubbles = log.querySelectorAll(".bubble.baxx");
+        const last = bubbles[bubbles.length - 1];
+        const nextText = res.reply || "";
+        if (last && nextText) {
+          last.dataset.rawText = nextText;
+          const body = last.querySelector(".bubble-body");
+          if (body) { body.innerHTML = ""; body.appendChild(renderMarkdownSafe(nextText)); }
+        }
+        if (chatHistory.length && chatHistory[chatHistory.length - 1].who === "baxx" && nextText) {
+          chatHistory[chatHistory.length - 1].text = nextText;
+          saveChatSession();
+        }
+      }
+      renderContinuationActions(Boolean(res && res.continuation_pending));
+    } catch (err) {
+      toast((err && err.message) || "Could not continue response.", "err");
+      contBtn.disabled = false; skipBtn.disabled = false; contBtn.textContent = "Continue";
+    }
+  };
+  skipBtn.onclick = async () => {
+    contBtn.disabled = true; skipBtn.disabled = true;
+    try { await apiPost("/api/chat/skip", {}); } catch (e) {}
+    bar.remove();
+  };
+  bar.appendChild(note); bar.appendChild(contBtn); bar.appendChild(skipBtn);
+  log.appendChild(bar);
+  log.scrollTop = log.scrollHeight;
+}
+
 function showCaptchaBanner(cap) {
   const box = document.getElementById("chat-captcha-banner");
   if (!box || !cap || !cap.url) return;
@@ -1564,6 +1613,7 @@ async function sendChat(msg, approvedTools = [], attachedDocs = []) {
     if (finalDone && finalDone.api_recovery_prompt && finalDone.api_recovery_prompt.original_prompt) {
       showApiRecoveryDialog(finalDone.api_recovery_prompt);
     }
+    renderContinuationActions(Boolean(finalDone && finalDone.continuation_pending));
     if (finalDone && finalDone.chats_view) {
       renderChatsView(finalDone.chats_view, { loadMessages: false });
     } else {

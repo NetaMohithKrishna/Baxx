@@ -482,23 +482,18 @@ def _resolve_route_and_prechecks(
     # Interactive in-place continuation: resume a paused token-capped response
     # without recording "continue" as a separate standalone prompt in history.
     if getattr(baxx, "_pending_continuation", None) is not None:
+        if re.match(r"^\s*(?:skip|stop|no|done|enough)\s*[.!]?\s*$", user_input or "", re.IGNORECASE):
+            baxx._pending_continuation = None; request.route = "continuation_skip"; emit("Baxx: Skipped remaining output.")
+            return TurnDecision(handled_early=True, route="continuation_skip")
         if re.match(r"^\s*(?:continue|keep\s+going|go\s+on|more)\s*[.!]?\s*$", user_input or "", re.IGNORECASE):
             handled_c, addition, paused_again = baxx.continue_pending_response(telemetry_request=request)
             if handled_c:
                 request.route = "continuation"
-                baxx._trace_step(
-                    "continuation",
-                    "baxx.py:Baxx.continue_pending_response",
-                    f"Continued paused response in-place ({len(addition)} chars)",
-                    why="User interactively resumed token-capped response without starting a new prompt",
-                    details={"paused_again": paused_again, "addition_chars": len(addition)},
-                )
+                baxx._trace_step("continuation", "baxx.py:Baxx.continue_pending_response", f"Continued paused response in-place ({len(addition)} chars)", why="User interactively resumed response", details={"paused_again": paused_again, "addition_chars": len(addition)})
                 emit(f"Baxx: {addition}")
-                if paused_again:
-                    emit('\n[Paused at token cap — type "continue" to resume this response.]')
+                if paused_again: emit('\n[Paused at token cap — type "continue" or "skip".]')
                 return TurnDecision(handled_early=True, route="continuation")
-        else:
-            baxx._pending_continuation = None
+        else: baxx._pending_continuation = None
 
     mcp_handled, mcp_out, mcp_route = baxx._try_explicit_mcp(user_input)
     if mcp_handled:

@@ -1220,8 +1220,7 @@ def make_handler(app: BaxxUIApp):
                 app.baxx._pending_api_recovery_popup = None
             app.notify_change()
             return {
-                "ok": True,
-                "reply": raw_reply or "(done)",
+                "ok": True, "reply": raw_reply or "(done)", "continuation_pending": bool(getattr(app.baxx, "_pending_continuation", None)),
                 "attachments": exported_attachments,
                 "approval_needed": pending_approval,
                 "curiosity_prompt": pop_curiosity,
@@ -1623,8 +1622,9 @@ def make_handler(app: BaxxUIApp):
                 if handle_security_tools_post(self, app, path, data):
                     return
 
+                from core.ui.continuation_routes import handle_continuation_post
                 from core.ui.routes_knowledge_chat import handle_knowledge_chat_post
-                if handle_knowledge_chat_post(self, app, path, data):
+                if handle_continuation_post(self, app, path, data) or handle_knowledge_chat_post(self, app, path, data):
                     return
 
                 from core.ui.routes_workbench import handle_workbench_post
