@@ -26,6 +26,7 @@ _STOPWORDS: frozenset[str] = frozenset({
 
 _TOKEN_RE = re.compile(r"[a-z0-9_]+")
 _CACHE: list["Recipe"] | None = None
+_INDEX_CACHE: list[tuple[frozenset[str], frozenset[str], frozenset[str], "Recipe"]] | None = None
 
 
 @dataclass(frozen=True)
@@ -46,8 +47,20 @@ def _tokenize(text: str) -> set[str]:
     }
 
 
+def _build_index(items: list[Recipe]) -> list[tuple[frozenset[str], frozenset[str], frozenset[str], Recipe]]:
+    return [
+        (
+            frozenset(_tokenize(" ".join(rec.tags))),
+            frozenset(_tokenize(rec.title)),
+            frozenset(_tokenize(rec.when_to_use)),
+            rec,
+        )
+        for rec in items
+    ]
+
+
 def load_recipes(path: Path | None = None) -> list[Recipe]:
-    global _CACHE
+    global _CACHE, _INDEX_CACHE
     if path is None and _CACHE is not None:
         return list(_CACHE)
     target = path or RECIPES_PATH
@@ -67,6 +80,7 @@ def load_recipes(path: Path | None = None) -> list[Recipe]:
     ]
     if path is None:
         _CACHE = items
+        _INDEX_CACHE = _build_index(items)
     return list(items)
 
 
@@ -81,11 +95,14 @@ def search_recipes(
     q_toks = _tokenize(query)
     if not q_toks or top_k <= 0:
         return []
+    if path is None:
+        if _INDEX_CACHE is None:
+            load_recipes()
+        index = _INDEX_CACHE or []
+    else:
+        index = _build_index(load_recipes(path))
     scored: list[tuple[float, str, Recipe]] = []
-    for rec in load_recipes(path):
-        tag_toks = _tokenize(" ".join(rec.tags))
-        title_toks = _tokenize(rec.title)
-        body_toks = _tokenize(rec.when_to_use)
+    for tag_toks, title_toks, body_toks, rec in index:
         score = (
             2.5 * len(q_toks & tag_toks)
             + 2.0 * len(q_toks & title_toks)

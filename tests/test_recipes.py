@@ -1,4 +1,4 @@
-"""Tests verifying the 700-recipe library (100/category), syntax integrity, retrieval, and budget."""
+"""Tests verifying the 1,100-recipe library (11 categories x 100), syntax integrity, retrieval, and budget."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ import textwrap
 from core.recipes import format_recipes_context, load_recipes, search_recipes
 
 
-def test_exactly_700_unique_recipes_with_valid_python_syntax():
+def test_exactly_1100_unique_recipes_with_valid_python_syntax():
     recipes = load_recipes()
-    assert len(recipes) == 700
+    assert len(recipes) == 1100
     counts = Counter(r.category for r in recipes)
-    assert len(counts) == 7
+    assert len(counts) == 11
     assert all(v == 100 for v in counts.values()), counts
     ids = [r.id for r in recipes]
     assert len(ids) == len(set(ids))
@@ -21,12 +21,10 @@ def test_exactly_700_unique_recipes_with_valid_python_syntax():
     # Every non-CLI recipe snippet must parse cleanly as valid Python syntax.
     for rec in recipes:
         assert rec.title and rec.when_to_use and rec.snippet and rec.tags
-        if rec.category == "git_cli" and rec.id != "gt-10":
+        if rec.category in {"git_cli", "linux_sysadmin"} and rec.id != "gt-10":
             continue
         snippet = rec.snippet
-        if rec.snippet.startswith("return "):
-            snippet = "def _f():\n" + textwrap.indent(rec.snippet, "    ")
-        elif "return " in rec.snippet and "def " not in rec.snippet:
+        if rec.snippet.startswith("return ") or ("return " in rec.snippet and "def " not in rec.snippet):
             snippet = "def _f():\n" + textwrap.indent(rec.snippet, "    ")
         if "await " in snippet and "async def " not in snippet:
             snippet = "async def _af():\n" + textwrap.indent(snippet, "    ")

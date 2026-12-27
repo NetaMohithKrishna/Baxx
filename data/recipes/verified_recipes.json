@@ -9156,5 +9156,5205 @@
     ],
     "when_to_use": "Insert or update key and return final stored row",
     "snippet": "row = conn.execute('INSERT INTO kv(k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v RETURNING k, v', (k, v)).fetchone()"
+  },
+  {
+    "id": "ac-01",
+    "category": "asyncio_concurrency",
+    "title": "Run top-level async function",
+    "tags": [
+      "asyncio",
+      "run",
+      "entry",
+      "coroutine"
+    ],
+    "when_to_use": "Execute an async main() coroutine from sync code",
+    "snippet": "import asyncio\nasyncio.run(main())"
+  },
+  {
+    "id": "ac-02",
+    "category": "asyncio_concurrency",
+    "title": "Create concurrent background task",
+    "tags": [
+      "asyncio",
+      "create_task",
+      "background",
+      "concurrent"
+    ],
+    "when_to_use": "Schedule a coroutine to run concurrently on the loop",
+    "snippet": "import asyncio\ntask = asyncio.create_task(fetch(url))"
+  },
+  {
+    "id": "ac-03",
+    "category": "asyncio_concurrency",
+    "title": "Await multiple tasks with gather",
+    "tags": [
+      "asyncio",
+      "gather",
+      "parallel",
+      "results"
+    ],
+    "when_to_use": "Run coroutines concurrently and collect results in order",
+    "snippet": "import asyncio\nresults = await asyncio.gather(a(), b(), c())"
+  },
+  {
+    "id": "ac-04",
+    "category": "asyncio_concurrency",
+    "title": "Gather capturing exceptions as values",
+    "tags": [
+      "asyncio",
+      "gather",
+      "return_exceptions",
+      "resilient"
+    ],
+    "when_to_use": "Prevent one failing task from cancelling siblings",
+    "snippet": "import asyncio\nresults = await asyncio.gather(*coros, return_exceptions=True)"
+  },
+  {
+    "id": "ac-05",
+    "category": "asyncio_concurrency",
+    "title": "Structured concurrency with TaskGroup",
+    "tags": [
+      "asyncio",
+      "taskgroup",
+      "py311",
+      "structured"
+    ],
+    "when_to_use": "Automatically cancel sibling tasks if one fails",
+    "snippet": "import asyncio\nasync with asyncio.TaskGroup() as tg:\n    t1 = tg.create_task(a())\n    t2 = tg.create_task(b())"
+  },
+  {
+    "id": "ac-06",
+    "category": "asyncio_concurrency",
+    "title": "Timeout context manager Py 3.11+",
+    "tags": [
+      "asyncio",
+      "timeout",
+      "deadline",
+      "cancel"
+    ],
+    "when_to_use": "Cancel async block if it exceeds deadline seconds",
+    "snippet": "import asyncio\nasync with asyncio.timeout(5.0):\n    data = await fetch(url)"
+  },
+  {
+    "id": "ac-07",
+    "category": "asyncio_concurrency",
+    "title": "Wait for coroutine with timeout",
+    "tags": [
+      "asyncio",
+      "wait_for",
+      "timeout",
+      "cancel"
+    ],
+    "when_to_use": "Bound single awaitable duration with TimeoutError",
+    "snippet": "import asyncio\nres = await asyncio.wait_for(fetch(url), timeout=3.0)"
+  },
+  {
+    "id": "ac-08",
+    "category": "asyncio_concurrency",
+    "title": "Limit concurrency with Semaphore",
+    "tags": [
+      "asyncio",
+      "semaphore",
+      "throttle",
+      "limit"
+    ],
+    "when_to_use": "Cap simultaneous async HTTP or DB operations",
+    "snippet": "import asyncio\nsem = asyncio.Semaphore(5)\nasync with sem:\n    res = await fetch(url)"
+  },
+  {
+    "id": "ac-09",
+    "category": "asyncio_concurrency",
+    "title": "Bounded async Queue producer consumer",
+    "tags": [
+      "asyncio",
+      "queue",
+      "producer",
+      "consumer"
+    ],
+    "when_to_use": "Apply backpressure between async workers",
+    "snippet": "import asyncio\nq: asyncio.Queue = asyncio.Queue(maxsize=50)\nawait q.put(item)\ngot = await q.get()\nq.task_done()"
+  },
+  {
+    "id": "ac-10",
+    "category": "asyncio_concurrency",
+    "title": "Protect critical section with Lock",
+    "tags": [
+      "asyncio",
+      "lock",
+      "mutex",
+      "critical"
+    ],
+    "when_to_use": "Serialize async access to shared mutable state",
+    "snippet": "import asyncio\nlock = asyncio.Lock()\nasync with lock:\n    shared['n'] += 1"
+  },
+  {
+    "id": "ac-11",
+    "category": "asyncio_concurrency",
+    "title": "Signal waiters with asyncio.Event",
+    "tags": [
+      "asyncio",
+      "event",
+      "signal",
+      "wait"
+    ],
+    "when_to_use": "Wake up waiting coroutines when ready flag flips",
+    "snippet": "import asyncio\nready = asyncio.Event()\nready.set()\nawait ready.wait()"
+  },
+  {
+    "id": "ac-12",
+    "category": "asyncio_concurrency",
+    "title": "Run blocking function in thread pool",
+    "tags": [
+      "asyncio",
+      "to_thread",
+      "blocking",
+      "io"
+    ],
+    "when_to_use": "Offload sync I/O so event loop stays responsive",
+    "snippet": "import asyncio\ntext = await asyncio.to_thread(path.read_text, encoding='utf-8')"
+  },
+  {
+    "id": "ac-13",
+    "category": "asyncio_concurrency",
+    "title": "Process results as each completes",
+    "tags": [
+      "asyncio",
+      "as_completed",
+      "stream",
+      "fast"
+    ],
+    "when_to_use": "Handle fastest async tasks first without waiting for all",
+    "snippet": "import asyncio\nfor fut in asyncio.as_completed(tasks):\n    res = await fut"
+  },
+  {
+    "id": "ac-14",
+    "category": "asyncio_concurrency",
+    "title": "Wait for first completed task",
+    "tags": [
+      "asyncio",
+      "wait",
+      "first_completed",
+      "race"
+    ],
+    "when_to_use": "Return as soon as any task finishes",
+    "snippet": "import asyncio\ndone, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)"
+  },
+  {
+    "id": "ac-15",
+    "category": "asyncio_concurrency",
+    "title": "Cancel task and await cleanup",
+    "tags": [
+      "asyncio",
+      "cancel",
+      "cancellederror",
+      "cleanup"
+    ],
+    "when_to_use": "Cancel background task cleanly without leaking",
+    "snippet": "import asyncio\ntask.cancel()\ntry:\n    await task\nexcept asyncio.CancelledError:\n    pass"
+  },
+  {
+    "id": "ac-16",
+    "category": "asyncio_concurrency",
+    "title": "Shield critical task from cancellation",
+    "tags": [
+      "asyncio",
+      "shield",
+      "cancel",
+      "protect"
+    ],
+    "when_to_use": "Prevent outer cancel from aborting inner flush",
+    "snippet": "import asyncio\nawait asyncio.shield(flush_state())"
+  },
+  {
+    "id": "ac-17",
+    "category": "asyncio_concurrency",
+    "title": "Non-blocking async sleep",
+    "tags": [
+      "asyncio",
+      "sleep",
+      "yield",
+      "loop"
+    ],
+    "when_to_use": "Pause coroutine without blocking event loop",
+    "snippet": "import asyncio\nawait asyncio.sleep(0.1)"
+  },
+  {
+    "id": "ac-18",
+    "category": "asyncio_concurrency",
+    "title": "Yield control to event loop",
+    "tags": [
+      "asyncio",
+      "sleep",
+      "cooperative",
+      "yield"
+    ],
+    "when_to_use": "Allow other queued tasks to run in tight loop",
+    "snippet": "import asyncio\nawait asyncio.sleep(0)"
+  },
+  {
+    "id": "ac-19",
+    "category": "asyncio_concurrency",
+    "title": "Keep strong ref to fire-and-forget tasks",
+    "tags": [
+      "asyncio",
+      "task",
+      "gc",
+      "discard"
+    ],
+    "when_to_use": "Prevent GC from dropping running background tasks",
+    "snippet": "import asyncio\nbg_tasks = set()\nt = asyncio.create_task(job())\nbg_tasks.add(t)\nt.add_done_callback(bg_tasks.discard)"
+  },
+  {
+    "id": "ac-20",
+    "category": "asyncio_concurrency",
+    "title": "Async generator yield values",
+    "tags": [
+      "asyncio",
+      "async_generator",
+      "aiter",
+      "stream"
+    ],
+    "when_to_use": "Stream items asynchronously as they arrive",
+    "snippet": "async def stream(items):\n    for x in items:\n        yield x"
+  },
+  {
+    "id": "ac-21",
+    "category": "asyncio_concurrency",
+    "title": "Consume async iterable with async for",
+    "tags": [
+      "asyncio",
+      "async_for",
+      "stream",
+      "iterate"
+    ],
+    "when_to_use": "Read items from an async generator or stream",
+    "snippet": "async for chunk in stream(items):\n    process(chunk)"
+  },
+  {
+    "id": "ac-22",
+    "category": "asyncio_concurrency",
+    "title": "Async context manager class",
+    "tags": [
+      "asyncio",
+      "aenter",
+      "aexit",
+      "context"
+    ],
+    "when_to_use": "Implement async setup and teardown protocol",
+    "snippet": "class Conn:\n    async def __aenter__(self): return self\n    async def __aexit__(self, *exc): return False"
+  },
+  {
+    "id": "ac-23",
+    "category": "asyncio_concurrency",
+    "title": "Async retry with exponential backoff",
+    "tags": [
+      "asyncio",
+      "retry",
+      "backoff",
+      "sleep"
+    ],
+    "when_to_use": "Retry transient async failure with bounded delay",
+    "snippet": "import asyncio\nfor i in range(3):\n    try:\n        res = await op()\n        break\n    except TimeoutError:\n        await asyncio.sleep(0.2 * (2 ** i))"
+  },
+  {
+    "id": "ac-24",
+    "category": "asyncio_concurrency",
+    "title": "Periodic async loop with stop event",
+    "tags": [
+      "asyncio",
+      "periodic",
+      "timer",
+      "stop"
+    ],
+    "when_to_use": "Run background tick cleanly until stopped",
+    "snippet": "import asyncio\nwhile not stop.is_set():\n    tick()\n    await asyncio.sleep(interval)"
+  },
+  {
+    "id": "ac-25",
+    "category": "asyncio_concurrency",
+    "title": "Check current running event loop",
+    "tags": [
+      "asyncio",
+      "get_running_loop",
+      "loop",
+      "time"
+    ],
+    "when_to_use": "Fetch active loop inside async function",
+    "snippet": "import asyncio\nloop = asyncio.get_running_loop()\nnow = loop.time()"
+  },
+  {
+    "id": "ac-26",
+    "category": "asyncio_concurrency",
+    "title": "Run async subprocess with capture",
+    "tags": [
+      "asyncio",
+      "subprocess",
+      "exec",
+      "capture"
+    ],
+    "when_to_use": "Execute external CLI command asynchronously",
+    "snippet": "import asyncio\nproc = await asyncio.create_subprocess_exec('echo', 'hi', stdout=asyncio.subprocess.PIPE)\nout, _ = await proc.communicate()"
+  },
+  {
+    "id": "ac-27",
+    "category": "asyncio_concurrency",
+    "title": "Async subprocess with timeout kill",
+    "tags": [
+      "asyncio",
+      "subprocess",
+      "timeout",
+      "kill"
+    ],
+    "when_to_use": "Kill async child process if it exceeds deadline",
+    "snippet": "import asyncio\ntry:\n    out, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)\nexcept asyncio.TimeoutError:\n    proc.kill()\n    await proc.wait()"
+  },
+  {
+    "id": "ac-28",
+    "category": "asyncio_concurrency",
+    "title": "Async TCP client open_connection",
+    "tags": [
+      "asyncio",
+      "tcp",
+      "socket",
+      "client"
+    ],
+    "when_to_use": "Open non-blocking TCP reader/writer pair",
+    "snippet": "import asyncio\nreader, writer = await asyncio.open_connection('127.0.0.1', 8080)\nwriter.write(b'PING\\n')\nawait writer.drain()"
+  },
+  {
+    "id": "ac-29",
+    "category": "asyncio_concurrency",
+    "title": "Close asyncio StreamWriter cleanly",
+    "tags": [
+      "asyncio",
+      "writer",
+      "close",
+      "wait_closed"
+    ],
+    "when_to_use": "Flush and close socket writer cleanly",
+    "snippet": "writer.close()\nawait writer.wait_closed()"
+  },
+  {
+    "id": "ac-30",
+    "category": "asyncio_concurrency",
+    "title": "Thread-safe enqueue to event loop",
+    "tags": [
+      "asyncio",
+      "call_soon_threadsafe",
+      "thread",
+      "bridge"
+    ],
+    "when_to_use": "Schedule callback onto event loop from worker thread",
+    "snippet": "loop.call_soon_threadsafe(queue.put_nowait, item)"
+  },
+  {
+    "id": "ac-31",
+    "category": "asyncio_concurrency",
+    "title": "Submit coroutine from another thread",
+    "tags": [
+      "asyncio",
+      "run_coroutine_threadsafe",
+      "thread",
+      "future"
+    ],
+    "when_to_use": "Call async function from synchronous worker thread",
+    "snippet": "import asyncio\nfut = asyncio.run_coroutine_threadsafe(coro(), loop)\nres = fut.result(timeout=5)"
+  },
+  {
+    "id": "ac-32",
+    "category": "asyncio_concurrency",
+    "title": "Condition variable async wait",
+    "tags": [
+      "asyncio",
+      "condition",
+      "notify",
+      "sync"
+    ],
+    "when_to_use": "Coordinate waiters on a predicate asynchronously",
+    "snippet": "import asyncio\ncond = asyncio.Condition()\nasync with cond:\n    await cond.wait_for(lambda: ready)"
+  },
+  {
+    "id": "ac-33",
+    "category": "asyncio_concurrency",
+    "title": "Barrier synchronize N async tasks",
+    "tags": [
+      "asyncio",
+      "barrier",
+      "py311",
+      "sync"
+    ],
+    "when_to_use": "Hold tasks until all N participants reach point",
+    "snippet": "import asyncio\nbarrier = asyncio.Barrier(3)\nawait barrier.wait()"
+  },
+  {
+    "id": "ac-34",
+    "category": "asyncio_concurrency",
+    "title": "Bounded async semaphore check locked",
+    "tags": [
+      "asyncio",
+      "semaphore",
+      "locked",
+      "status"
+    ],
+    "when_to_use": "Inspect whether semaphore permits are exhausted",
+    "snippet": "import asyncio\nsem = asyncio.Semaphore(2)\nis_busy = sem.locked()"
+  },
+  {
+    "id": "ac-35",
+    "category": "asyncio_concurrency",
+    "title": "Async queue get with timeout",
+    "tags": [
+      "asyncio",
+      "queue",
+      "timeout",
+      "poll"
+    ],
+    "when_to_use": "Pop from async queue returning None on timeout",
+    "snippet": "import asyncio\ntry:\n    item = await asyncio.wait_for(q.get(), timeout=1.0)\nexcept asyncio.TimeoutError:\n    item = None"
+  },
+  {
+    "id": "ac-36",
+    "category": "asyncio_concurrency",
+    "title": "Drain remaining items from asyncio Queue",
+    "tags": [
+      "asyncio",
+      "queue",
+      "drain",
+      "nowait"
+    ],
+    "when_to_use": "Flush queued items non-blockingly during shutdown",
+    "snippet": "import asyncio\nitems = []\nwhile not q.empty():\n    items.append(q.get_nowait())"
+  },
+  {
+    "id": "ac-37",
+    "category": "asyncio_concurrency",
+    "title": "ThreadPoolExecutor submit and wait",
+    "tags": [
+      "threading",
+      "threadpool",
+      "submit",
+      "future"
+    ],
+    "when_to_use": "Submit tasks with individual error handling",
+    "snippet": "from concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(max_workers=4) as ex:\n    futs = [ex.submit(work, x) for x in xs]\n    out = [f.result() for f in futs]"
+  },
+  {
+    "id": "ac-38",
+    "category": "asyncio_concurrency",
+    "title": "ThreadPoolExecutor as_completed",
+    "tags": [
+      "concurrent",
+      "as_completed",
+      "futures",
+      "stream"
+    ],
+    "when_to_use": "Consume fastest thread futures first",
+    "snippet": "from concurrent.futures import ThreadPoolExecutor, as_completed\nwith ThreadPoolExecutor(max_workers=4) as ex:\n    for f in as_completed([ex.submit(work, x) for x in xs]):\n        handle(f.result())"
+  },
+  {
+    "id": "ac-39",
+    "category": "asyncio_concurrency",
+    "title": "ThreadPoolExecutor wait with timeout",
+    "tags": [
+      "concurrent",
+      "wait",
+      "timeout",
+      "futures"
+    ],
+    "when_to_use": "Stop waiting on slow background futures cleanly",
+    "snippet": "from concurrent.futures import wait\ndone, not_done = wait(futs, timeout=5.0)"
+  },
+  {
+    "id": "ac-40",
+    "category": "asyncio_concurrency",
+    "title": "ProcessPoolExecutor CPU-bound map",
+    "tags": [
+      "concurrent",
+      "processpool",
+      "cpu",
+      "parallel"
+    ],
+    "when_to_use": "Parallelize pure Python CPU work across cores",
+    "snippet": "from concurrent.futures import ProcessPoolExecutor\nwith ProcessPoolExecutor(max_workers=2) as ex:\n    out = list(ex.map(compute, batches))"
+  },
+  {
+    "id": "ac-41",
+    "category": "asyncio_concurrency",
+    "title": "Thread-local storage isolation",
+    "tags": [
+      "threading",
+      "local",
+      "isolation",
+      "state"
+    ],
+    "when_to_use": "Keep per-thread state like DB connections isolated",
+    "snippet": "import threading\n_local = threading.local()\n_local.conn = make_conn()"
+  },
+  {
+    "id": "ac-42",
+    "category": "asyncio_concurrency",
+    "title": "Reentrant lock RLock",
+    "tags": [
+      "threading",
+      "rlock",
+      "reentrant",
+      "lock"
+    ],
+    "when_to_use": "Allow same thread to acquire lock recursively",
+    "snippet": "import threading\nrlock = threading.RLock()\nwith rlock:\n    with rlock:\n        update()"
+  },
+  {
+    "id": "ac-43",
+    "category": "asyncio_concurrency",
+    "title": "Thread Event wait with timeout",
+    "tags": [
+      "threading",
+      "event",
+      "wait",
+      "timeout"
+    ],
+    "when_to_use": "Block thread until signal or timeout elapses",
+    "snippet": "import threading\nstop = threading.Event()\nexited = stop.wait(timeout=2.0)"
+  },
+  {
+    "id": "ac-44",
+    "category": "asyncio_concurrency",
+    "title": "Thread Barrier sync workers",
+    "tags": [
+      "threading",
+      "barrier",
+      "workers",
+      "sync"
+    ],
+    "when_to_use": "Align N threads at a shared checkpoint",
+    "snippet": "import threading\nb = threading.Barrier(4)\nb.wait(timeout=5.0)"
+  },
+  {
+    "id": "ac-45",
+    "category": "asyncio_concurrency",
+    "title": "Daemon worker thread startup",
+    "tags": [
+      "threading",
+      "daemon",
+      "start",
+      "worker"
+    ],
+    "when_to_use": "Start background thread that does not hang exit",
+    "snippet": "import threading\nt = threading.Thread(target=worker, name='bg', daemon=True)\nt.start()"
+  },
+  {
+    "id": "ac-46",
+    "category": "asyncio_concurrency",
+    "title": "Thread-safe queue sentinel shutdown",
+    "tags": [
+      "queue",
+      "sentinel",
+      "shutdown",
+      "worker"
+    ],
+    "when_to_use": "Send None sentinel to stop consumer thread cleanly",
+    "snippet": "import queue\nq = queue.Queue()\nq.put(None)\nitem = q.get()\nif item is None:\n    pass"
+  },
+  {
+    "id": "ac-47",
+    "category": "asyncio_concurrency",
+    "title": "Cancelable periodic threading Timer",
+    "tags": [
+      "threading",
+      "timer",
+      "debounce",
+      "cancel"
+    ],
+    "when_to_use": "Schedule delayed function call with cancel support",
+    "snippet": "import threading\ntimer = threading.Timer(1.0, flush)\ntimer.daemon = True\ntimer.start()\ntimer.cancel()"
+  },
+  {
+    "id": "ac-48",
+    "category": "asyncio_concurrency",
+    "title": "Async future manual resolve",
+    "tags": [
+      "asyncio",
+      "future",
+      "set_result",
+      "bridge"
+    ],
+    "when_to_use": "Bridge callback API into an awaitable Future",
+    "snippet": "import asyncio\nfut = asyncio.get_running_loop().create_future()\nfut.set_result('ok')\nval = await fut"
+  },
+  {
+    "id": "ac-49",
+    "category": "asyncio_concurrency",
+    "title": "Asyncio read chunked StreamReader",
+    "tags": [
+      "asyncio",
+      "streamreader",
+      "read",
+      "chunk"
+    ],
+    "when_to_use": "Read bounded chunks from async byte stream",
+    "snippet": "while (chunk := await reader.read(4096)):\n    buf.extend(chunk)"
+  },
+  {
+    "id": "ac-50",
+    "category": "asyncio_concurrency",
+    "title": "Asyncio readline bounded",
+    "tags": [
+      "asyncio",
+      "readline",
+      "stream",
+      "protocol"
+    ],
+    "when_to_use": "Read single newline-terminated frame from stream",
+    "snippet": "line = (await reader.readline()).decode('utf-8').strip()"
+  },
+  {
+    "id": "ac-51",
+    "category": "asyncio_concurrency",
+    "title": "Acquire lock non-blocking try",
+    "tags": [
+      "threading",
+      "lock",
+      "acquire",
+      "nonblocking"
+    ],
+    "when_to_use": "Skip work immediately if lock is already held",
+    "snippet": "if lock.acquire(blocking=False):\n    try:\n        do_work()\n    finally:\n        lock.release()"
+  },
+  {
+    "id": "ac-52",
+    "category": "asyncio_concurrency",
+    "title": "Async context manager helper decorator",
+    "tags": [
+      "contextlib",
+      "asynccontextmanager",
+      "setup",
+      "teardown"
+    ],
+    "when_to_use": "Write async context manager using async generator",
+    "snippet": "from contextlib import asynccontextmanager\n@asynccontextmanager\nasync def managed():\n    res = await open_res()\n    try:\n        yield res\n    finally:\n        await res.close()"
+  },
+  {
+    "id": "ac-53",
+    "category": "asyncio_concurrency",
+    "title": "Async ExitStack dynamic resources",
+    "tags": [
+      "contextlib",
+      "asyncexitstack",
+      "multiple",
+      "cleanup"
+    ],
+    "when_to_use": "Manage variable number of async resources cleanly",
+    "snippet": "from contextlib import AsyncExitStack\nasync with AsyncExitStack() as stack:\n    conns = [await stack.enter_async_context(open_conn(u)) for u in urls]"
+  },
+  {
+    "id": "ac-54",
+    "category": "asyncio_concurrency",
+    "title": "Batch async calls with chunked semaphore",
+    "tags": [
+      "asyncio",
+      "batch",
+      "semaphore",
+      "gather"
+    ],
+    "when_to_use": "Process many URLs with bounded concurrency",
+    "snippet": "import asyncio\nsem = asyncio.Semaphore(5)\nasync def one(u):\n    async with sem:\n        return await fetch(u)\nresults = await asyncio.gather(*(one(u) for u in urls))"
+  },
+  {
+    "id": "ac-55",
+    "category": "asyncio_concurrency",
+    "title": "Race two coroutines return winner",
+    "tags": [
+      "asyncio",
+      "wait",
+      "race",
+      "cancel"
+    ],
+    "when_to_use": "Return first finished result and cancel loser",
+    "snippet": "import asyncio\ndone, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)\nfor p in pending:\n    p.cancel()\nwinner = next(iter(done)).result()"
+  },
+  {
+    "id": "ac-56",
+    "category": "asyncio_concurrency",
+    "title": "Debounced async flush callback",
+    "tags": [
+      "asyncio",
+      "debounce",
+      "cancel",
+      "task"
+    ],
+    "when_to_use": "Delay execution until burst of calls settles",
+    "snippet": "import asyncio\nif pending and not pending.done():\n    pending.cancel()\npending = asyncio.create_task(delayed_flush())"
+  },
+  {
+    "id": "ac-57",
+    "category": "asyncio_concurrency",
+    "title": "Graceful cancel all loop tasks",
+    "tags": [
+      "asyncio",
+      "all_tasks",
+      "shutdown",
+      "cancel"
+    ],
+    "when_to_use": "Cancel every other running task on shutdown",
+    "snippet": "import asyncio\ncur = asyncio.current_task()\ntasks = [t for t in asyncio.all_tasks() if t is not cur]\nfor t in tasks: t.cancel()\nawait asyncio.gather(*tasks, return_exceptions=True)"
+  },
+  {
+    "id": "ac-58",
+    "category": "asyncio_concurrency",
+    "title": "Check if inside running event loop",
+    "tags": [
+      "asyncio",
+      "get_running_loop",
+      "detect",
+      "sync"
+    ],
+    "when_to_use": "Detect whether caller already has an active loop",
+    "snippet": "import asyncio\ntry:\n    asyncio.get_running_loop()\n    in_loop = True\nexcept RuntimeError:\n    in_loop = False"
+  },
+  {
+    "id": "ac-59",
+    "category": "asyncio_concurrency",
+    "title": "Async rate limiter token interval",
+    "tags": [
+      "asyncio",
+      "ratelimit",
+      "sleep",
+      "throttle"
+    ],
+    "when_to_use": "Enforce minimum delay between async requests",
+    "snippet": "import asyncio, time\nwait_s = min_gap - (time.monotonic() - last_ts)\nif wait_s > 0:\n    await asyncio.sleep(wait_s)\nlast_ts = time.monotonic()"
+  },
+  {
+    "id": "ac-60",
+    "category": "asyncio_concurrency",
+    "title": "Async fan-out with error isolation",
+    "tags": [
+      "asyncio",
+      "gather",
+      "errors",
+      "partition"
+    ],
+    "when_to_use": "Split gather results into successes and failures",
+    "snippet": "import asyncio\nres = await asyncio.gather(*coros, return_exceptions=True)\noks = [r for r in res if not isinstance(r, BaseException)]\nerrs = [r for r in res if isinstance(r, BaseException)]"
+  },
+  {
+    "id": "ac-61",
+    "category": "asyncio_concurrency",
+    "title": "Multiprocessing cpu_count safe default",
+    "tags": [
+      "os",
+      "cpu_count",
+      "workers",
+      "pool"
+    ],
+    "when_to_use": "Choose conservative worker count for pools",
+    "snippet": "import os\nworkers = max(1, min(4, (os.cpu_count() or 2) - 1))"
+  },
+  {
+    "id": "ac-62",
+    "category": "asyncio_concurrency",
+    "title": "Set thread name for easier debugging",
+    "tags": [
+      "threading",
+      "name",
+      "debug",
+      "trace"
+    ],
+    "when_to_use": "Assign descriptive name to current worker thread",
+    "snippet": "import threading\nthreading.current_thread().name = 'fetch-worker'"
+  },
+  {
+    "id": "ac-63",
+    "category": "asyncio_concurrency",
+    "title": "Thread-safe once initializer",
+    "tags": [
+      "threading",
+      "lock",
+      "singleton",
+      "lazy"
+    ],
+    "when_to_use": "Double-checked locking for lazy shared resource",
+    "snippet": "import threading\nif state['obj'] is None:\n    with lock:\n        if state['obj'] is None:\n            state['obj'] = build()"
+  },
+  {
+    "id": "ac-64",
+    "category": "asyncio_concurrency",
+    "title": "Async cache single-flight lock",
+    "tags": [
+      "asyncio",
+      "singleflight",
+      "cache",
+      "lock"
+    ],
+    "when_to_use": "Prevent thundering herd on concurrent cache miss",
+    "snippet": "async with key_lock:\n    if key not in cache:\n        cache[key] = await load(key)\n    val = cache[key]"
+  },
+  {
+    "id": "ac-65",
+    "category": "asyncio_concurrency",
+    "title": "Wrap callback API with Future error",
+    "tags": [
+      "asyncio",
+      "future",
+      "set_exception",
+      "error"
+    ],
+    "when_to_use": "Propagate failure from callback into awaitable",
+    "snippet": "if not fut.done():\n    fut.set_exception(RuntimeError('failed'))"
+  },
+  {
+    "id": "ac-66",
+    "category": "asyncio_concurrency",
+    "title": "Async generator early close aclose",
+    "tags": [
+      "asyncio",
+      "aclose",
+      "generator",
+      "cleanup"
+    ],
+    "when_to_use": "Release resources held by an async generator",
+    "snippet": "gen = stream(items)\ntry:\n    first = await gen.__anext__()\nfinally:\n    await gen.aclose()"
+  },
+  {
+    "id": "ac-67",
+    "category": "asyncio_concurrency",
+    "title": "Collect async generator into list",
+    "tags": [
+      "asyncio",
+      "list",
+      "comprehension",
+      "collect"
+    ],
+    "when_to_use": "Materialize async iterable into a plain list",
+    "snippet": "items = [x async for x in stream(source)]"
+  },
+  {
+    "id": "ac-68",
+    "category": "asyncio_concurrency",
+    "title": "Filter async generator lazily",
+    "tags": [
+      "asyncio",
+      "filter",
+      "async_for",
+      "comprehension"
+    ],
+    "when_to_use": "Filter streamed items with async comprehension",
+    "snippet": "valid = [x async for x in stream(source) if x is not None]"
+  },
+  {
+    "id": "ac-69",
+    "category": "asyncio_concurrency",
+    "title": "Run executor for custom pool",
+    "tags": [
+      "asyncio",
+      "run_in_executor",
+      "pool",
+      "blocking"
+    ],
+    "when_to_use": "Submit blocking function to a dedicated ThreadPool",
+    "snippet": "import asyncio\nloop = asyncio.get_running_loop()\nres = await loop.run_in_executor(pool, blocking_fn, arg)"
+  },
+  {
+    "id": "ac-70",
+    "category": "asyncio_concurrency",
+    "title": "Schedule delayed callback call_later",
+    "tags": [
+      "asyncio",
+      "call_later",
+      "timer",
+      "handle"
+    ],
+    "when_to_use": "Invoke sync callback after delay on event loop",
+    "snippet": "import asyncio\nhandle = asyncio.get_running_loop().call_later(2.0, on_tick)"
+  },
+  {
+    "id": "ac-71",
+    "category": "asyncio_concurrency",
+    "title": "Cancel scheduled TimerHandle",
+    "tags": [
+      "asyncio",
+      "timer",
+      "cancel",
+      "handle"
+    ],
+    "when_to_use": "Abort a call_later timer before it fires",
+    "snippet": "handle.cancel()"
+  },
+  {
+    "id": "ac-72",
+    "category": "asyncio_concurrency",
+    "title": "Asyncio Task done callback logging",
+    "tags": [
+      "asyncio",
+      "done_callback",
+      "error",
+      "log"
+    ],
+    "when_to_use": "Ensure background task exceptions are never silent",
+    "snippet": "def _on_done(t):\n    if not t.cancelled() and t.exception():\n        logger.error('task failed: %s', t.exception())\ntask.add_done_callback(_on_done)"
+  },
+  {
+    "id": "ac-73",
+    "category": "asyncio_concurrency",
+    "title": "Bounded thread PriorityQueue",
+    "tags": [
+      "queue",
+      "priorityqueue",
+      "worker",
+      "order"
+    ],
+    "when_to_use": "Process highest-priority jobs first across threads",
+    "snippet": "import queue\npq = queue.PriorityQueue()\npq.put((1, 'urgent'))\nprio, job = pq.get()"
+  },
+  {
+    "id": "ac-74",
+    "category": "asyncio_concurrency",
+    "title": "LifoQueue stack across threads",
+    "tags": [
+      "queue",
+      "lifo",
+      "stack",
+      "threads"
+    ],
+    "when_to_use": "Process most recently added job first",
+    "snippet": "import queue\nq = queue.LifoQueue()\nq.put('a')\nlast = q.get()"
+  },
+  {
+    "id": "ac-75",
+    "category": "asyncio_concurrency",
+    "title": "Non-blocking queue put_nowait",
+    "tags": [
+      "queue",
+      "full",
+      "drop",
+      "backpressure"
+    ],
+    "when_to_use": "Drop newest event cleanly when queue is saturated",
+    "snippet": "import queue\ntry:\n    q.put_nowait(evt)\nexcept queue.Full:\n    dropped += 1"
+  },
+  {
+    "id": "ac-76",
+    "category": "asyncio_concurrency",
+    "title": "Non-blocking queue get_nowait",
+    "tags": [
+      "queue",
+      "empty",
+      "poll",
+      "nonblocking"
+    ],
+    "when_to_use": "Poll queue without blocking caller thread",
+    "snippet": "import queue\ntry:\n    item = q.get_nowait()\nexcept queue.Empty:\n    item = None"
+  },
+  {
+    "id": "ac-77",
+    "category": "asyncio_concurrency",
+    "title": "Wait for queue join shutdown",
+    "tags": [
+      "queue",
+      "join",
+      "task_done",
+      "drain"
+    ],
+    "when_to_use": "Block until all queued worker items complete",
+    "snippet": "q.join()"
+  },
+  {
+    "id": "ac-78",
+    "category": "asyncio_concurrency",
+    "title": "Check thread is still alive",
+    "tags": [
+      "threading",
+      "is_alive",
+      "health",
+      "monitor"
+    ],
+    "when_to_use": "Inspect whether background worker is running",
+    "snippet": "alive = worker_thread.is_alive()"
+  },
+  {
+    "id": "ac-79",
+    "category": "asyncio_concurrency",
+    "title": "Count active Python threads",
+    "tags": [
+      "threading",
+      "active_count",
+      "debug",
+      "leak"
+    ],
+    "when_to_use": "Spot leaked worker threads in long-running server",
+    "snippet": "import threading\nn_threads = threading.active_count()"
+  },
+  {
+    "id": "ac-80",
+    "category": "asyncio_concurrency",
+    "title": "Enumerate live thread names",
+    "tags": [
+      "threading",
+      "enumerate",
+      "debug",
+      "names"
+    ],
+    "when_to_use": "List all active threads for diagnostics",
+    "snippet": "import threading\nnames = [t.name for t in threading.enumerate()]"
+  },
+  {
+    "id": "ac-81",
+    "category": "asyncio_concurrency",
+    "title": "Asyncio Task naming Py 3.8+",
+    "tags": [
+      "asyncio",
+      "create_task",
+      "name",
+      "debug"
+    ],
+    "when_to_use": "Tag async tasks with readable names for traces",
+    "snippet": "import asyncio\nt = asyncio.create_task(sync_all(), name='mcp-sync')"
+  },
+  {
+    "id": "ac-82",
+    "category": "asyncio_concurrency",
+    "title": "Check current asyncio task name",
+    "tags": [
+      "asyncio",
+      "current_task",
+      "name",
+      "debug"
+    ],
+    "when_to_use": "Inspect active coroutine task name in logs",
+    "snippet": "import asyncio\nt = asyncio.current_task()\nname = t.get_name() if t else 'none'"
+  },
+  {
+    "id": "ac-83",
+    "category": "asyncio_concurrency",
+    "title": "Disable loop debug mode default",
+    "tags": [
+      "asyncio",
+      "debug",
+      "slow_callback",
+      "loop"
+    ],
+    "when_to_use": "Flag callbacks blocking loop >100ms in dev",
+    "snippet": "loop.set_debug(True)\nloop.slow_callback_duration = 0.1"
+  },
+  {
+    "id": "ac-84",
+    "category": "asyncio_concurrency",
+    "title": "Asyncio timeout reschedule",
+    "tags": [
+      "asyncio",
+      "timeout",
+      "reschedule",
+      "deadline"
+    ],
+    "when_to_use": "Extend active asyncio.timeout deadline dynamically",
+    "snippet": "import asyncio\nasync with asyncio.timeout(5.0) as cm:\n    await step1()\n    cm.reschedule(asyncio.get_running_loop().time() + 5.0)\n    await step2()"
+  },
+  {
+    "id": "ac-85",
+    "category": "asyncio_concurrency",
+    "title": "Concurrent map with exception capture",
+    "tags": [
+      "concurrent",
+      "threadpool",
+      "errors",
+      "map"
+    ],
+    "when_to_use": "Keep successful outputs even if one item throws",
+    "snippet": "from concurrent.futures import ThreadPoolExecutor\ndef safe(x):\n    try: return ('ok', fn(x))\n    except Exception as e: return ('err', e)\nwith ThreadPoolExecutor(max_workers=4) as ex:\n    results = list(ex.map(safe, items))"
+  },
+  {
+    "id": "ac-86",
+    "category": "asyncio_concurrency",
+    "title": "Atomic counter class with Lock",
+    "tags": [
+      "threading",
+      "counter",
+      "lock",
+      "atomic"
+    ],
+    "when_to_use": "Thread-safe integer counter helper",
+    "snippet": "import threading\nclass Counter:\n    def __init__(self): self._n, self._l = 0, threading.Lock()\n    def inc(self):\n        with self._l:\n            self._n += 1\n            return self._n"
+  },
+  {
+    "id": "ac-87",
+    "category": "asyncio_concurrency",
+    "title": "Snapshot dict under lock before iterating",
+    "tags": [
+      "threading",
+      "lock",
+      "snapshot",
+      "dict"
+    ],
+    "when_to_use": "Release lock quickly by iterating a shallow copy",
+    "snippet": "with lock:\n    items = list(registry.items())\nfor k, v in items:\n    notify(k, v)"
+  },
+  {
+    "id": "ac-88",
+    "category": "asyncio_concurrency",
+    "title": "Event-driven shutdown hook",
+    "tags": [
+      "threading",
+      "event",
+      "signal",
+      "cleanup"
+    ],
+    "when_to_use": "Coordinate clean shutdown across main and workers",
+    "snippet": "stop_event.set()\nworker.join(timeout=3.0)"
+  },
+  {
+    "id": "ac-89",
+    "category": "asyncio_concurrency",
+    "title": "Asyncio ensure_future compat",
+    "tags": [
+      "asyncio",
+      "ensure_future",
+      "future",
+      "wrap"
+    ],
+    "when_to_use": "Normalize coroutine or Future to Task/Future",
+    "snippet": "import asyncio\nfut = asyncio.ensure_future(maybe_coro)"
+  },
+  {
+    "id": "ac-90",
+    "category": "asyncio_concurrency",
+    "title": "Check asyncio iscoroutine",
+    "tags": [
+      "asyncio",
+      "iscoroutine",
+      "inspect",
+      "check"
+    ],
+    "when_to_use": "Detect coroutine instance before awaiting",
+    "snippet": "import asyncio\nif asyncio.iscoroutine(val):\n    val = await val"
+  },
+  {
+    "id": "ac-91",
+    "category": "asyncio_concurrency",
+    "title": "Semaphore guarding sync thread pool",
+    "tags": [
+      "threading",
+      "semaphore",
+      "limit",
+      "concurrent"
+    ],
+    "when_to_use": "Cap concurrent access to a shared external binary",
+    "snippet": "import threading\nsem = threading.Semaphore(2)\nwith sem:\n    run_tool()"
+  },
+  {
+    "id": "ac-92",
+    "category": "asyncio_concurrency",
+    "title": "Thread-safe set with Lock",
+    "tags": [
+      "threading",
+      "set",
+      "lock",
+      "dedup"
+    ],
+    "when_to_use": "Atomically check-and-add event ID across threads",
+    "snippet": "with lock:\n    is_new = eid not in seen\n    seen.add(eid)"
+  },
+  {
+    "id": "ac-93",
+    "category": "asyncio_concurrency",
+    "title": "Async batch flush on size or timeout",
+    "tags": [
+      "asyncio",
+      "batch",
+      "flush",
+      "queue"
+    ],
+    "when_to_use": "Flush batch when full or idle timeout expires",
+    "snippet": "import asyncio\ntry:\n    item = await asyncio.wait_for(q.get(), timeout=0.5)\n    batch.append(item)\nexcept asyncio.TimeoutError:\n    flush(batch); batch.clear()"
+  },
+  {
+    "id": "ac-94",
+    "category": "asyncio_concurrency",
+    "title": "Run independent sync calls in parallel",
+    "tags": [
+      "concurrent",
+      "threadpool",
+      "parallel",
+      "fanout"
+    ],
+    "when_to_use": "Run two blocking checks concurrently and unpack",
+    "snippet": "from concurrent.futures import ThreadPoolExecutor\nwith ThreadPoolExecutor(max_workers=2) as ex:\n    fa, fb = ex.submit(check_a), ex.submit(check_b)\n    a, b = fa.result(), fb.result()"
+  },
+  {
+    "id": "ac-95",
+    "category": "asyncio_concurrency",
+    "title": "Cancel pending futures on KeyboardInterrupt",
+    "tags": [
+      "concurrent",
+      "cancel",
+      "interrupt",
+      "cleanup"
+    ],
+    "when_to_use": "Abort queued executor futures cleanly on cancel",
+    "snippet": "for f in futs:\n    f.cancel()"
+  },
+  {
+    "id": "ac-96",
+    "category": "asyncio_concurrency",
+    "title": "Asyncio queue maxsize unbounded check",
+    "tags": [
+      "asyncio",
+      "queue",
+      "full",
+      "backpressure"
+    ],
+    "when_to_use": "Check if bounded async queue is at capacity",
+    "snippet": "is_full = q.full()"
+  },
+  {
+    "id": "ac-97",
+    "category": "asyncio_concurrency",
+    "title": "Track in-flight request count",
+    "tags": [
+      "asyncio",
+      "inflight",
+      "counter",
+      "finally"
+    ],
+    "when_to_use": "Always decrement active counter in finally block",
+    "snippet": "inflight += 1\ntry:\n    return await handle()\nfinally:\n    inflight -= 1"
+  },
+  {
+    "id": "ac-98",
+    "category": "asyncio_concurrency",
+    "title": "Asyncio pause via Event clear/set",
+    "tags": [
+      "asyncio",
+      "event",
+      "pause",
+      "resume"
+    ],
+    "when_to_use": "Gate workers cleanly with pause/resume Event",
+    "snippet": "gate.clear()\ngate.set()\nawait gate.wait()"
+  },
+  {
+    "id": "ac-99",
+    "category": "asyncio_concurrency",
+    "title": "Cooperative cancel check inside loop",
+    "tags": [
+      "asyncio",
+      "cancel",
+      "stop",
+      "loop"
+    ],
+    "when_to_use": "Check stop flag between loop iterations",
+    "snippet": "for item in items:\n    if stop_event.is_set():\n        break\n    process(item)"
+  },
+  {
+    "id": "ac-100",
+    "category": "asyncio_concurrency",
+    "title": "Timeout wrapper returning default",
+    "tags": [
+      "asyncio",
+      "timeout",
+      "default",
+      "fallback"
+    ],
+    "when_to_use": "Return fallback value instead of raising TimeoutError",
+    "snippet": "import asyncio\ntry:\n    val = await asyncio.wait_for(coro, timeout=2.0)\nexcept asyncio.TimeoutError:\n    val = default"
+  },
+  {
+    "id": "wh-01",
+    "category": "web_http_api",
+    "title": "Simple urllib GET JSON",
+    "tags": [
+      "http",
+      "urllib",
+      "get",
+      "json"
+    ],
+    "when_to_use": "Fetch JSON from HTTP API with timeout using stdlib",
+    "snippet": "import json\nfrom urllib.request import Request, urlopen\nreq = Request(url, headers={'User-Agent': 'Baxx/1.0'})\nwith urlopen(req, timeout=10) as r:\n    data = json.loads(r.read().decode('utf-8'))"
+  },
+  {
+    "id": "wh-02",
+    "category": "web_http_api",
+    "title": "Simple urllib POST JSON",
+    "tags": [
+      "http",
+      "urllib",
+      "post",
+      "json"
+    ],
+    "when_to_use": "Send JSON body in POST request using stdlib",
+    "snippet": "import json\nfrom urllib.request import Request, urlopen\nbody = json.dumps(payload).encode('utf-8')\nreq = Request(url, data=body, method='POST', headers={'Content-Type': 'application/json'})\nwith urlopen(req, timeout=10) as r:\n    resp = json.loads(r.read().decode('utf-8'))"
+  },
+  {
+    "id": "wh-03",
+    "category": "web_http_api",
+    "title": "Handle urllib HTTPError status",
+    "tags": [
+      "http",
+      "httperror",
+      "status",
+      "error"
+    ],
+    "when_to_use": "Read error status code and body safely",
+    "snippet": "from urllib.error import HTTPError\ntry:\n    with urlopen(req, timeout=10) as r:\n        raw = r.read()\nexcept HTTPError as exc:\n    raw = exc.read() if exc.fp else b''\n    status = exc.code"
+  },
+  {
+    "id": "wh-04",
+    "category": "web_http_api",
+    "title": "Handle urllib URLError network fail",
+    "tags": [
+      "http",
+      "urlerror",
+      "network",
+      "error"
+    ],
+    "when_to_use": "Catch DNS, refusal, and offline errors cleanly",
+    "snippet": "from urllib.error import URLError\ntry:\n    with urlopen(req, timeout=10) as r:\n        raw = r.read()\nexcept URLError as exc:\n    err = str(exc.reason)"
+  },
+  {
+    "id": "wh-05",
+    "category": "web_http_api",
+    "title": "Build URL with query params",
+    "tags": [
+      "http",
+      "url",
+      "urlencode",
+      "params"
+    ],
+    "when_to_use": "Safely append encoded query parameters to URL",
+    "snippet": "from urllib.parse import urlencode\nfull_url = f'{base_url}?{urlencode(params)}'"
+  },
+  {
+    "id": "wh-06",
+    "category": "web_http_api",
+    "title": "Parse URL components cleanly",
+    "tags": [
+      "http",
+      "urlparse",
+      "scheme",
+      "host"
+    ],
+    "when_to_use": "Split URL into scheme, hostname, port, path, query",
+    "snippet": "from urllib.parse import urlparse\np = urlparse(url)\nhost, path = p.hostname, p.path"
+  },
+  {
+    "id": "wh-07",
+    "category": "web_http_api",
+    "title": "Extract HTTP charset from header",
+    "tags": [
+      "http",
+      "content_type",
+      "charset",
+      "decode"
+    ],
+    "when_to_use": "Read charset parameter from Content-Type header",
+    "snippet": "import re\nm = re.search(r'charset=([\\w-]+)', ctype, re.I)\nenc = m.group(1) if m else 'utf-8'"
+  },
+  {
+    "id": "wh-08",
+    "category": "web_http_api",
+    "title": "Send JSON response BaseHTTPRequestHandler",
+    "tags": [
+      "http",
+      "server",
+      "json",
+      "response"
+    ],
+    "when_to_use": "Write proper JSON body with Content-Length header",
+    "snippet": "import json\nbody = json.dumps(payload).encode('utf-8')\nself.send_response(200)\nself.send_header('Content-Type', 'application/json; charset=utf-8')\nself.send_header('Content-Length', str(len(body)))\nself.end_headers()\nself.wfile.write(body)"
+  },
+  {
+    "id": "wh-09",
+    "category": "web_http_api",
+    "title": "Read JSON request body safely",
+    "tags": [
+      "http",
+      "server",
+      "body",
+      "parse"
+    ],
+    "when_to_use": "Read Content-Length bytes and decode JSON body",
+    "snippet": "import json\nn = int(self.headers.get('Content-Length') or 0)\ndata = json.loads(self.rfile.read(n).decode('utf-8')) if n else {}"
+  },
+  {
+    "id": "wh-10",
+    "category": "web_http_api",
+    "title": "Parse query dict in HTTP handler",
+    "tags": [
+      "http",
+      "server",
+      "query",
+      "parse_qs"
+    ],
+    "when_to_use": "Extract single query param value from request path",
+    "snippet": "from urllib.parse import parse_qs, urlparse\nqs = parse_qs(urlparse(self.path).query)\nq = (qs.get('q') or [''])[0]"
+  },
+  {
+    "id": "wh-11",
+    "category": "web_http_api",
+    "title": "SSE server-sent event frame",
+    "tags": [
+      "sse",
+      "http",
+      "stream",
+      "event"
+    ],
+    "when_to_use": "Format one Server-Sent Events message frame",
+    "snippet": "import json\nframe = f'event: {event}\\ndata: {json.dumps(payload)}\\n\\n'.encode('utf-8')"
+  },
+  {
+    "id": "wh-12",
+    "category": "web_http_api",
+    "title": "SSE response headers",
+    "tags": [
+      "sse",
+      "headers",
+      "cache",
+      "stream"
+    ],
+    "when_to_use": "Disable buffering and caching for SSE stream",
+    "snippet": "self.send_response(200)\nself.send_header('Content-Type', 'text/event-stream')\nself.send_header('Cache-Control', 'no-cache')\nself.send_header('X-Accel-Buffering', 'no')\nself.end_headers()"
+  },
+  {
+    "id": "wh-13",
+    "category": "web_http_api",
+    "title": "Basic HTTP Bearer auth header",
+    "tags": [
+      "http",
+      "bearer",
+      "auth",
+      "header"
+    ],
+    "when_to_use": "Attach Authorization Bearer token header",
+    "snippet": "headers = {'Authorization': f'Bearer {token}', 'Accept': 'application/json'}"
+  },
+  {
+    "id": "wh-14",
+    "category": "web_http_api",
+    "title": "HTTP Basic Auth header encoding",
+    "tags": [
+      "http",
+      "basic_auth",
+      "base64",
+      "header"
+    ],
+    "when_to_use": "Encode user:pass Basic Authorization header",
+    "snippet": "import base64\ncreds = base64.b64encode(f'{user}:{pw}'.encode('utf-8')).decode('ascii')\nheaders = {'Authorization': f'Basic {creds}'}"
+  },
+  {
+    "id": "wh-15",
+    "category": "web_http_api",
+    "title": "Parse Link header pagination next",
+    "tags": [
+      "http",
+      "link",
+      "pagination",
+      "github"
+    ],
+    "when_to_use": "Extract rel=\"next\" URL from Link response header",
+    "snippet": "import re\nm = re.search(r'<([^>]+)>;\\s*rel=\"next\"', link_header or '')\nnext_url = m.group(1) if m else None"
+  },
+  {
+    "id": "wh-16",
+    "category": "web_http_api",
+    "title": "Retry HTTP 429 honoring Retry-After",
+    "tags": [
+      "http",
+      "429",
+      "retry_after",
+      "ratelimit"
+    ],
+    "when_to_use": "Sleep numeric Retry-After seconds capped safely",
+    "snippet": "raw = headers.get('Retry-After', '1')\ndelay = min(30.0, float(raw) if raw.isdigit() else 1.0)"
+  },
+  {
+    "id": "wh-17",
+    "category": "web_http_api",
+    "title": "Check HTTP status is 2xx success",
+    "tags": [
+      "http",
+      "status",
+      "2xx",
+      "ok"
+    ],
+    "when_to_use": "Validate response status code is successful",
+    "snippet": "ok = 200 <= status < 300"
+  },
+  {
+    "id": "wh-18",
+    "category": "web_http_api",
+    "title": "Check HTTP status is retryable",
+    "tags": [
+      "http",
+      "status",
+      "retry",
+      "5xx"
+    ],
+    "when_to_use": "Retry 429 and transient 5xx status codes",
+    "snippet": "retryable = status in {429, 500, 502, 503, 504}"
+  },
+  {
+    "id": "wh-19",
+    "category": "web_http_api",
+    "title": "Serve static file with MIME type",
+    "tags": [
+      "http",
+      "static",
+      "mimetypes",
+      "serve"
+    ],
+    "when_to_use": "Guess Content-Type safely for static assets",
+    "snippet": "import mimetypes\nctype = mimetypes.guess_type(path.name)[0] or 'application/octet-stream'"
+  },
+  {
+    "id": "wh-20",
+    "category": "web_http_api",
+    "title": "HTTP 204 No Content response",
+    "tags": [
+      "http",
+      "204",
+      "empty",
+      "response"
+    ],
+    "when_to_use": "Send clean empty 204 response",
+    "snippet": "self.send_response(204)\nself.end_headers()"
+  },
+  {
+    "id": "wh-21",
+    "category": "web_http_api",
+    "title": "HTTP redirect 302 response",
+    "tags": [
+      "http",
+      "redirect",
+      "302",
+      "location"
+    ],
+    "when_to_use": "Redirect client to a safe relative URL",
+    "snippet": "self.send_response(302)\nself.send_header('Location', '/home')\nself.end_headers()"
+  },
+  {
+    "id": "wh-22",
+    "category": "web_http_api",
+    "title": "Set Cache-Control immutable static",
+    "tags": [
+      "http",
+      "cache",
+      "static",
+      "headers"
+    ],
+    "when_to_use": "Tell browser to cache versioned static assets",
+    "snippet": "self.send_header('Cache-Control', 'public, max-age=31536000, immutable')"
+  },
+  {
+    "id": "wh-23",
+    "category": "web_http_api",
+    "title": "Disable HTTP caching for API",
+    "tags": [
+      "http",
+      "no_store",
+      "cache",
+      "api"
+    ],
+    "when_to_use": "Prevent browser caching sensitive API responses",
+    "snippet": "self.send_header('Cache-Control', 'no-store')"
+  },
+  {
+    "id": "wh-24",
+    "category": "web_http_api",
+    "title": "Parse Cookie header into dict",
+    "tags": [
+      "http",
+      "cookie",
+      "parse",
+      "simplecookie"
+    ],
+    "when_to_use": "Parse incoming Cookie header cleanly",
+    "snippet": "from http.cookies import SimpleCookie\nc = SimpleCookie()\nc.load(self.headers.get('Cookie', ''))\njar = {k: v.value for k, v in c.items()}"
+  },
+  {
+    "id": "wh-25",
+    "category": "web_http_api",
+    "title": "Check ETag conditional If-None-Match",
+    "tags": [
+      "http",
+      "etag",
+      "304",
+      "cache"
+    ],
+    "when_to_use": "Return 304 when client already holds current ETag",
+    "snippet": "if self.headers.get('If-None-Match') == etag:\n    self.send_response(304)\n    self.end_headers()"
+  },
+  {
+    "id": "wh-26",
+    "category": "web_http_api",
+    "title": "Compute weak ETag from bytes",
+    "tags": [
+      "http",
+      "etag",
+      "sha256",
+      "cache"
+    ],
+    "when_to_use": "Generate compact deterministic ETag header",
+    "snippet": "import hashlib\netag = '\"' + hashlib.sha256(body).hexdigest()[:16] + '\"'"
+  },
+  {
+    "id": "wh-27",
+    "category": "web_http_api",
+    "title": "HTTP HEAD request check resource",
+    "tags": [
+      "http",
+      "head",
+      "exists",
+      "urllib"
+    ],
+    "when_to_use": "Probe URL headers without downloading body",
+    "snippet": "from urllib.request import Request, urlopen\nreq = Request(url, method='HEAD')\nwith urlopen(req, timeout=5) as r:\n    size = int(r.headers.get('Content-Length') or 0)"
+  },
+  {
+    "id": "wh-28",
+    "category": "web_http_api",
+    "title": "Decompress gzip HTTP response",
+    "tags": [
+      "http",
+      "gzip",
+      "decompress",
+      "urllib"
+    ],
+    "when_to_use": "Decode gzip-encoded response bytes cleanly",
+    "snippet": "import gzip\nif resp.headers.get('Content-Encoding') == 'gzip':\n    raw = gzip.decompress(raw)"
+  },
+  {
+    "id": "wh-29",
+    "category": "web_http_api",
+    "title": "Read JSON error message gracefully",
+    "tags": [
+      "http",
+      "error",
+      "json",
+      "message"
+    ],
+    "when_to_use": "Extract human error message from API JSON error",
+    "snippet": "import json\ntry:\n    err_msg = json.loads(raw).get('error', 'request failed')\nexcept (ValueError, AttributeError):\n    err_msg = raw.decode('utf-8', 'replace')[:200]"
+  },
+  {
+    "id": "wh-30",
+    "category": "web_http_api",
+    "title": "URL percent-encode path segment",
+    "tags": [
+      "http",
+      "url",
+      "quote",
+      "path"
+    ],
+    "when_to_use": "Encode spaces and special chars in URL path part",
+    "snippet": "from urllib.parse import quote\nsafe_seg = quote(segment, safe='')"
+  },
+  {
+    "id": "wh-31",
+    "category": "web_http_api",
+    "title": "URL decode percent-encoded path",
+    "tags": [
+      "http",
+      "url",
+      "unquote",
+      "path"
+    ],
+    "when_to_use": "Decode %20 sequences in URL path",
+    "snippet": "from urllib.parse import unquote\nraw_path = unquote(parsed_path)"
+  },
+  {
+    "id": "wh-32",
+    "category": "web_http_api",
+    "title": "Normalize URL stripping fragment",
+    "tags": [
+      "http",
+      "url",
+      "fragment",
+      "normalize"
+    ],
+    "when_to_use": "Drop #anchor fragment for deduplication",
+    "snippet": "from urllib.parse import urldefrag\nclean_url, _frag = urldefrag(url)"
+  },
+  {
+    "id": "wh-33",
+    "category": "web_http_api",
+    "title": "Check URLs share same origin",
+    "tags": [
+      "http",
+      "origin",
+      "same_origin",
+      "compare"
+    ],
+    "when_to_use": "Compare scheme, host, and port of two URLs",
+    "snippet": "from urllib.parse import urlparse\na, b = urlparse(u1), urlparse(u2)\nsame = (a.scheme, a.hostname, a.port) == (b.scheme, b.hostname, b.port)"
+  },
+  {
+    "id": "wh-34",
+    "category": "web_http_api",
+    "title": "Handle OPTIONS CORS preflight",
+    "tags": [
+      "http",
+      "cors",
+      "options",
+      "preflight"
+    ],
+    "when_to_use": "Respond cleanly to browser CORS preflight check",
+    "snippet": "self.send_response(204)\nself.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')\nself.send_header('Access-Control-Allow-Headers', 'Content-Type, X-CSRF-Token')\nself.end_headers()"
+  },
+  {
+    "id": "wh-35",
+    "category": "web_http_api",
+    "title": "Rate limit response 429 JSON",
+    "tags": [
+      "http",
+      "429",
+      "ratelimit",
+      "json"
+    ],
+    "when_to_use": "Return standard 429 response with Retry-After",
+    "snippet": "self.send_response(429)\nself.send_header('Retry-After', '5')\nself.end_headers()"
+  },
+  {
+    "id": "wh-36",
+    "category": "web_http_api",
+    "title": "Structured API error envelope",
+    "tags": [
+      "api",
+      "error",
+      "json",
+      "schema"
+    ],
+    "when_to_use": "Return consistent error shape across endpoints",
+    "snippet": "err_body = {'ok': False, 'error': {'code': code, 'message': message}}"
+  },
+  {
+    "id": "wh-37",
+    "category": "web_http_api",
+    "title": "Structured API success envelope",
+    "tags": [
+      "api",
+      "success",
+      "json",
+      "schema"
+    ],
+    "when_to_use": "Return consistent success envelope across endpoints",
+    "snippet": "ok_body = {'ok': True, 'data': payload}"
+  },
+  {
+    "id": "wh-38",
+    "category": "web_http_api",
+    "title": "Validate required JSON API fields",
+    "tags": [
+      "api",
+      "validate",
+      "required",
+      "400"
+    ],
+    "when_to_use": "Reject request missing mandatory JSON keys",
+    "snippet": "missing = [k for k in ('name', 'url') if not str(data.get(k) or '').strip()]\nif missing:\n    raise ValueError(f'Missing fields: {missing}')"
+  },
+  {
+    "id": "wh-39",
+    "category": "web_http_api",
+    "title": "Parse pagination limit and offset",
+    "tags": [
+      "api",
+      "pagination",
+      "limit",
+      "clamp"
+    ],
+    "when_to_use": "Bound query limit and offset safely",
+    "snippet": "limit = max(1, min(100, int(raw_limit or 20)))\noffset = max(0, int(raw_offset or 0))"
+  },
+  {
+    "id": "wh-40",
+    "category": "web_http_api",
+    "title": "Map HTTP status code to phrase",
+    "tags": [
+      "http",
+      "httpstatus",
+      "phrase",
+      "stdlib"
+    ],
+    "when_to_use": "Convert numeric code to standard reason string",
+    "snippet": "from http import HTTPStatus\nphrase = HTTPStatus(404).phrase"
+  },
+  {
+    "id": "wh-41",
+    "category": "web_http_api",
+    "title": "Stream file download in chunks",
+    "tags": [
+      "http",
+      "download",
+      "stream",
+      "file"
+    ],
+    "when_to_use": "Write remote response straight to disk in chunks",
+    "snippet": "from urllib.request import urlopen\nwith urlopen(url, timeout=30) as r, out_path.open('wb') as f:\n    while (chunk := r.read(65536)):\n        f.write(chunk)"
+  },
+  {
+    "id": "wh-42",
+    "category": "web_http_api",
+    "title": "Check TCP server ready loop",
+    "tags": [
+      "http",
+      "health",
+      "poll",
+      "ready"
+    ],
+    "when_to_use": "Wait until local server port accepts connections",
+    "snippet": "import socket, time\nfor _ in range(20):\n    try:\n        with socket.create_connection((host, port), timeout=0.2):\n            break\n    except OSError:\n        time.sleep(0.1)"
+  },
+  {
+    "id": "wh-43",
+    "category": "web_http_api",
+    "title": "Pick free ephemeral local port",
+    "tags": [
+      "http",
+      "port",
+      "ephemeral",
+      "socket"
+    ],
+    "when_to_use": "Ask OS for an unused localhost TCP port",
+    "snippet": "import socket\nwith socket.socket() as s:\n    s.bind(('127.0.0.1', 0))\n    port = s.getsockname()[1]"
+  },
+  {
+    "id": "wh-44",
+    "category": "web_http_api",
+    "title": "Check if host is loopback",
+    "tags": [
+      "http",
+      "loopback",
+      "localhost",
+      "local"
+    ],
+    "when_to_use": "Verify hostname points to local machine",
+    "snippet": "is_local = (host or '').lower() in {'127.0.0.1', 'localhost', '::1'}"
+  },
+  {
+    "id": "wh-45",
+    "category": "web_http_api",
+    "title": "HTTP PUT JSON update request",
+    "tags": [
+      "http",
+      "put",
+      "json",
+      "urllib"
+    ],
+    "when_to_use": "Send PUT request with JSON payload",
+    "snippet": "import json\nfrom urllib.request import Request, urlopen\nreq = Request(url, data=json.dumps(body).encode(), method='PUT', headers={'Content-Type': 'application/json'})"
+  },
+  {
+    "id": "wh-46",
+    "category": "web_http_api",
+    "title": "HTTP DELETE request with urllib",
+    "tags": [
+      "http",
+      "delete",
+      "urllib",
+      "api"
+    ],
+    "when_to_use": "Send DELETE request with authorization header",
+    "snippet": "from urllib.request import Request, urlopen\nreq = Request(url, method='DELETE', headers={'Authorization': f'Bearer {token}'})"
+  },
+  {
+    "id": "wh-47",
+    "category": "web_http_api",
+    "title": "Format RFC 7231 HTTP date header",
+    "tags": [
+      "http",
+      "date",
+      "email",
+      "formatdate"
+    ],
+    "when_to_use": "Format timestamp for HTTP Date/Last-Modified",
+    "snippet": "from email.utils import formatdate\nhttp_date = formatdate(ts, usegmt=True)"
+  },
+  {
+    "id": "wh-48",
+    "category": "web_http_api",
+    "title": "Parse HTTP Date header to datetime",
+    "tags": [
+      "http",
+      "date",
+      "parsedate",
+      "cache"
+    ],
+    "when_to_use": "Parse Last-Modified or Retry-After HTTP date",
+    "snippet": "from email.utils import parsedate_to_datetime\ndt = parsedate_to_datetime(date_hdr)"
+  },
+  {
+    "id": "wh-49",
+    "category": "web_http_api",
+    "title": "Extract JSON-RPC 2.0 request id",
+    "tags": [
+      "jsonrpc",
+      "mcp",
+      "request",
+      "format"
+    ],
+    "when_to_use": "Build standard JSON-RPC 2.0 request payload",
+    "snippet": "rpc = {'jsonrpc': '2.0', 'id': req_id, 'method': method, 'params': params}"
+  },
+  {
+    "id": "wh-50",
+    "category": "web_http_api",
+    "title": "Format JSON-RPC 2.0 error object",
+    "tags": [
+      "jsonrpc",
+      "mcp",
+      "error",
+      "format"
+    ],
+    "when_to_use": "Build standard JSON-RPC 2.0 error response",
+    "snippet": "resp = {'jsonrpc': '2.0', 'id': req_id, 'error': {'code': -32602, 'message': 'Invalid params'}}"
+  },
+  {
+    "id": "wh-51",
+    "category": "web_http_api",
+    "title": "Parse Content-Disposition filename",
+    "tags": [
+      "http",
+      "filename",
+      "disposition",
+      "header"
+    ],
+    "when_to_use": "Extract suggested download filename from header",
+    "snippet": "import re\nm = re.search(r'filename=\"?([^\";]+)\"?', disp or '')\nfname = m.group(1) if m else 'download'"
+  },
+  {
+    "id": "wh-52",
+    "category": "web_http_api",
+    "title": "Strip tracking query params utm_*",
+    "tags": [
+      "http",
+      "url",
+      "utm",
+      "clean"
+    ],
+    "when_to_use": "Remove marketing utm_ parameters for canonical URL",
+    "snippet": "from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse\np = urlparse(url)\nq = [(k, v) for k, v in parse_qsl(p.query) if not k.lower().startswith('utm_')]\nclean = urlunparse(p._replace(query=urlencode(q)))"
+  },
+  {
+    "id": "wh-53",
+    "category": "web_http_api",
+    "title": "Detect JSON response Content-Type",
+    "tags": [
+      "http",
+      "json",
+      "content_type",
+      "check"
+    ],
+    "when_to_use": "Check header indicates JSON before parsing",
+    "snippet": "is_json = 'application/json' in (headers.get('Content-Type') or '').lower()"
+  },
+  {
+    "id": "wh-54",
+    "category": "web_http_api",
+    "title": "Check response is HTML page",
+    "tags": [
+      "http",
+      "html",
+      "content_type",
+      "check"
+    ],
+    "when_to_use": "Verify fetched page is HTML before scraping",
+    "snippet": "is_html = 'text/html' in (headers.get('Content-Type') or '').lower()"
+  },
+  {
+    "id": "wh-55",
+    "category": "web_http_api",
+    "title": "Build User-Agent string",
+    "tags": [
+      "http",
+      "user_agent",
+      "header",
+      "client"
+    ],
+    "when_to_use": "Set clear descriptive User-Agent header",
+    "snippet": "headers = {'User-Agent': f'{app_name}/{version} (+local)'}"
+  },
+  {
+    "id": "wh-56",
+    "category": "web_http_api",
+    "title": "Handle ConnectionResetError cleanly",
+    "tags": [
+      "http",
+      "server",
+      "brokenpipe",
+      "socket"
+    ],
+    "when_to_use": "Ignore normal client disconnect errors on write",
+    "snippet": "try:\n    self.wfile.write(body)\nexcept (BrokenPipeError, ConnectionResetError):\n    return"
+  },
+  {
+    "id": "wh-57",
+    "category": "web_http_api",
+    "title": "Configure ThreadingHTTPServer reuse addr",
+    "tags": [
+      "http",
+      "server",
+      "reuse_address",
+      "socket"
+    ],
+    "when_to_use": "Allow instant restart on same port",
+    "snippet": "from http.server import ThreadingHTTPServer\nclass Server(ThreadingHTTPServer):\n    allow_reuse_address = True\n    daemon_threads = True"
+  },
+  {
+    "id": "wh-58",
+    "category": "web_http_api",
+    "title": "Route path prefix stripping safely",
+    "tags": [
+      "http",
+      "route",
+      "prefix",
+      "strip"
+    ],
+    "when_to_use": "Extract dynamic ID suffix from REST endpoint",
+    "snippet": "if path.startswith('/api/items/'):\n    item_id = path.removeprefix('/api/items/').strip('/')"
+  },
+  {
+    "id": "wh-59",
+    "category": "web_http_api",
+    "title": "Split REST path segments",
+    "tags": [
+      "http",
+      "route",
+      "segments",
+      "parse"
+    ],
+    "when_to_use": "Parse non-empty URL path parts cleanly",
+    "snippet": "parts = [seg for seg in path.split('/') if seg]"
+  },
+  {
+    "id": "wh-60",
+    "category": "web_http_api",
+    "title": "Validate REST method dispatch map",
+    "tags": [
+      "http",
+      "route",
+      "dispatch",
+      "dict"
+    ],
+    "when_to_use": "Map endpoint paths cleanly to handler callables",
+    "snippet": "ROUTES = {'/health': handle_health, '/api/status': handle_status}\nhandler = ROUTES.get(path)"
+  },
+  {
+    "id": "wh-61",
+    "category": "web_http_api",
+    "title": "Compute request latency ms header",
+    "tags": [
+      "http",
+      "latency",
+      "header",
+      "timing"
+    ],
+    "when_to_use": "Expose request duration via X-Response-Time-Ms",
+    "snippet": "elapsed_ms = (time.perf_counter() - t0) * 1000\nself.send_header('X-Response-Time-Ms', f'{elapsed_ms:.1f}')"
+  },
+  {
+    "id": "wh-62",
+    "category": "web_http_api",
+    "title": "Check TLS hostname certificate",
+    "tags": [
+      "http",
+      "ssl",
+      "cert",
+      "verify"
+    ],
+    "when_to_use": "Open HTTPS connection with strict default TLS",
+    "snippet": "import ssl\nfrom urllib.request import urlopen\nctx = ssl.create_default_context()\nwith urlopen(url, context=ctx, timeout=10) as r:\n    status = r.status"
+  },
+  {
+    "id": "wh-63",
+    "category": "web_http_api",
+    "title": "Parse server-sent events lines",
+    "tags": [
+      "sse",
+      "parse",
+      "client",
+      "stream"
+    ],
+    "when_to_use": "Extract data payloads from SSE response lines",
+    "snippet": "events = [line.removeprefix('data:').strip() for line in text.splitlines() if line.startswith('data:')]"
+  },
+  {
+    "id": "wh-64",
+    "category": "web_http_api",
+    "title": "Build SSE keepalive comment ping",
+    "tags": [
+      "sse",
+      "keepalive",
+      "ping",
+      "comment"
+    ],
+    "when_to_use": "Keep SSE connection alive across idle proxies",
+    "snippet": "ping_frame = b': keepalive\\n\\n'"
+  },
+  {
+    "id": "wh-65",
+    "category": "web_http_api",
+    "title": "Validate webhook JSON payload size",
+    "tags": [
+      "webhook",
+      "size",
+      "limit",
+      "http"
+    ],
+    "when_to_use": "Reject webhook payloads larger than 1 MB",
+    "snippet": "if len(raw_body) > 1_048_576:\n    raise ValueError('webhook payload too large')"
+  },
+  {
+    "id": "wh-66",
+    "category": "web_http_api",
+    "title": "Normalize HTTP header lookup lowercase",
+    "tags": [
+      "http",
+      "headers",
+      "case",
+      "dict"
+    ],
+    "when_to_use": "Compare HTTP header names case-insensitively",
+    "snippet": "low_headers = {k.lower(): v for k, v in headers.items()}"
+  },
+  {
+    "id": "wh-67",
+    "category": "web_http_api",
+    "title": "Check Accept header prefers JSON",
+    "tags": [
+      "http",
+      "accept",
+      "negotiate",
+      "json"
+    ],
+    "when_to_use": "Detect whether client requests JSON over HTML",
+    "snippet": "wants_json = 'application/json' in (self.headers.get('Accept') or '').lower()"
+  },
+  {
+    "id": "wh-68",
+    "category": "web_http_api",
+    "title": "Format Retry-After integer seconds",
+    "tags": [
+      "http",
+      "retry_after",
+      "header",
+      "429"
+    ],
+    "when_to_use": "Clamp Retry-After header to positive integer",
+    "snippet": "retry_after = str(max(1, int(seconds)))"
+  },
+  {
+    "id": "wh-69",
+    "category": "web_http_api",
+    "title": "Convert form-urlencoded body to dict",
+    "tags": [
+      "http",
+      "form",
+      "parse_qsl",
+      "post"
+    ],
+    "when_to_use": "Decode application/x-www-form-urlencoded body",
+    "snippet": "from urllib.parse import parse_qsl\nform = dict(parse_qsl(raw_body.decode('utf-8')))"
+  },
+  {
+    "id": "wh-70",
+    "category": "web_http_api",
+    "title": "Check proxy env vars present",
+    "tags": [
+      "http",
+      "proxy",
+      "env",
+      "diagnose"
+    ],
+    "when_to_use": "Inspect standard HTTP/HTTPS proxy settings",
+    "snippet": "import os\nproxies = {k: os.environ[k] for k in ('HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY') if k in os.environ}"
+  },
+  {
+    "id": "wh-71",
+    "category": "web_http_api",
+    "title": "Build multipart boundary string",
+    "tags": [
+      "http",
+      "multipart",
+      "boundary",
+      "upload"
+    ],
+    "when_to_use": "Generate unique random boundary for multipart body",
+    "snippet": "import secrets\nboundary = '----BaxxBoundary' + secrets.token_hex(8)"
+  },
+  {
+    "id": "wh-72",
+    "category": "web_http_api",
+    "title": "Check URL path ends with slash",
+    "tags": [
+      "http",
+      "url",
+      "slash",
+      "normalize"
+    ],
+    "when_to_use": "Canonicalize trailing slash for route matching",
+    "snippet": "norm_path = path.rstrip('/') or '/'"
+  },
+  {
+    "id": "wh-73",
+    "category": "web_http_api",
+    "title": "Extract domain from URL safely",
+    "tags": [
+      "http",
+      "domain",
+      "hostname",
+      "parse"
+    ],
+    "when_to_use": "Get lowercase hostname without port",
+    "snippet": "from urllib.parse import urlparse\ndomain = (urlparse(url).hostname or '').lower()"
+  },
+  {
+    "id": "wh-74",
+    "category": "web_http_api",
+    "title": "Convert bytes to JSON error response",
+    "tags": [
+      "http",
+      "error",
+      "400",
+      "helper"
+    ],
+    "when_to_use": "Helper to send JSON error with status code",
+    "snippet": "def send_err(handler, code, msg):\n    b = json.dumps({'error': msg}).encode('utf-8')\n    handler.send_response(code)\n    handler.send_header('Content-Type', 'application/json')\n    handler.send_header('Content-Length', str(len(b)))\n    handler.end_headers()\n    handler.wfile.write(b)"
+  },
+  {
+    "id": "wh-75",
+    "category": "web_http_api",
+    "title": "Read API key from env safely",
+    "tags": [
+      "api",
+      "env",
+      "key",
+      "auth"
+    ],
+    "when_to_use": "Fetch optional API key without crashing if missing",
+    "snippet": "import os\napi_key = os.environ.get('SERVICE_API_KEY', '').strip() or None"
+  },
+  {
+    "id": "wh-76",
+    "category": "web_http_api",
+    "title": "Validate API response is dict",
+    "tags": [
+      "api",
+      "json",
+      "validate",
+      "dict"
+    ],
+    "when_to_use": "Guard against unexpected list/string API response",
+    "snippet": "if not isinstance(data, dict):\n    raise ValueError('expected JSON object from API')"
+  },
+  {
+    "id": "wh-77",
+    "category": "web_http_api",
+    "title": "Parse OpenAPI/REST path template",
+    "tags": [
+      "api",
+      "template",
+      "format",
+      "url"
+    ],
+    "when_to_use": "Safely substitute encoded path parameters",
+    "snippet": "from urllib.parse import quote\nendpoint = '/repos/{owner}/{repo}'.format(owner=quote(owner, safe=''), repo=quote(repo, safe=''))"
+  },
+  {
+    "id": "wh-78",
+    "category": "web_http_api",
+    "title": "Log outbound HTTP call duration",
+    "tags": [
+      "http",
+      "log",
+      "latency",
+      "trace"
+    ],
+    "when_to_use": "Record method, status, and elapsed ms",
+    "snippet": "logger.debug('HTTP %s %s -> %d (%.1f ms)', method, url, status, ms)"
+  },
+  {
+    "id": "wh-79",
+    "category": "web_http_api",
+    "title": "Format cursor pagination response",
+    "tags": [
+      "api",
+      "cursor",
+      "pagination",
+      "json"
+    ],
+    "when_to_use": "Include next_cursor only when more pages exist",
+    "snippet": "page = {'items': items, 'next_cursor': next_cursor, 'has_more': next_cursor is not None}"
+  },
+  {
+    "id": "wh-80",
+    "category": "web_http_api",
+    "title": "Check response Content-Length cap",
+    "tags": [
+      "http",
+      "content_length",
+      "limit",
+      "guard"
+    ],
+    "when_to_use": "Abort before downloading huge declared response",
+    "snippet": "cl = int(headers.get('Content-Length') or 0)\nif cl > max_bytes:\n    raise ValueError(f'response too large: {cl}')"
+  },
+  {
+    "id": "wh-81",
+    "category": "web_http_api",
+    "title": "Handle HTTP 304 Not Modified",
+    "tags": [
+      "http",
+      "304",
+      "cache",
+      "etag"
+    ],
+    "when_to_use": "Reuse cached body when server returns 304",
+    "snippet": "if status == 304:\n    return cached_body"
+  },
+  {
+    "id": "wh-82",
+    "category": "web_http_api",
+    "title": "Encode query param boolean lowercase",
+    "tags": [
+      "http",
+      "query",
+      "bool",
+      "encode"
+    ],
+    "when_to_use": "Serialize Python bools as API-friendly true/false",
+    "snippet": "q_val = 'true' if flag else 'false'"
+  },
+  {
+    "id": "wh-83",
+    "category": "web_http_api",
+    "title": "Merge default and per-call headers",
+    "tags": [
+      "http",
+      "headers",
+      "merge",
+      "dict"
+    ],
+    "when_to_use": "Apply call-specific headers overriding defaults",
+    "snippet": "merged = {**default_headers, **(extra_headers or {})}"
+  },
+  {
+    "id": "wh-84",
+    "category": "web_http_api",
+    "title": "Strip sensitive headers before log",
+    "tags": [
+      "http",
+      "headers",
+      "redact",
+      "log"
+    ],
+    "when_to_use": "Mask Authorization and Cookie headers in debug logs",
+    "snippet": "REDACT = {'authorization', 'cookie', 'x-api-key'}\nsafe_h = {k: ('[REDACTED]' if k.lower() in REDACT else v) for k, v in headers.items()}"
+  },
+  {
+    "id": "wh-85",
+    "category": "web_http_api",
+    "title": "Parse JSON list API response",
+    "tags": [
+      "api",
+      "json",
+      "list",
+      "validate"
+    ],
+    "when_to_use": "Validate expected list response with safe fallback",
+    "snippet": "items = data if isinstance(data, list) else data.get('items', [])"
+  },
+  {
+    "id": "wh-86",
+    "category": "web_http_api",
+    "title": "Timeout tuple concept check",
+    "tags": [
+      "http",
+      "timeout",
+      "default",
+      "config"
+    ],
+    "when_to_use": "Always pass explicit finite timeout to HTTP calls",
+    "snippet": "DEFAULT_TIMEOUT = 10.0"
+  },
+  {
+    "id": "wh-87",
+    "category": "web_http_api",
+    "title": "Build health check JSON payload",
+    "tags": [
+      "http",
+      "health",
+      "endpoint",
+      "status"
+    ],
+    "when_to_use": "Return minimal readiness JSON for load balancers",
+    "snippet": "health = {'status': 'ok', 'version': version}"
+  },
+  {
+    "id": "wh-88",
+    "category": "web_http_api",
+    "title": "Build JSON 404 Not Found payload",
+    "tags": [
+      "http",
+      "404",
+      "json",
+      "route"
+    ],
+    "when_to_use": "Return clear JSON 404 for unknown API paths",
+    "snippet": "resp = {'ok': False, 'error': 'not_found', 'path': path}"
+  },
+  {
+    "id": "wh-89",
+    "category": "web_http_api",
+    "title": "Check URL scheme is HTTPS",
+    "tags": [
+      "http",
+      "https",
+      "tls",
+      "check"
+    ],
+    "when_to_use": "Require HTTPS for credentialed API calls",
+    "snippet": "from urllib.parse import urlparse\nif urlparse(url).scheme != 'https':\n    raise PermissionError('HTTPS required')"
+  },
+  {
+    "id": "wh-90",
+    "category": "web_http_api",
+    "title": "Join base URL and endpoint safely",
+    "tags": [
+      "http",
+      "url",
+      "join",
+      "slash"
+    ],
+    "when_to_use": "Avoid double or missing slashes when building URL",
+    "snippet": "full = base.rstrip('/') + '/' + endpoint.lstrip('/')"
+  },
+  {
+    "id": "wh-91",
+    "category": "web_http_api",
+    "title": "Parse X-Forwarded-For client IP",
+    "tags": [
+      "http",
+      "proxy",
+      "ip",
+      "header"
+    ],
+    "when_to_use": "Read leftmost client IP from forwarded header",
+    "snippet": "xff = headers.get('X-Forwarded-For', '')\nclient_ip = xff.split(',', 1)[0].strip() if xff else remote_ip"
+  },
+  {
+    "id": "wh-92",
+    "category": "web_http_api",
+    "title": "Format Last-Modified header",
+    "tags": [
+      "http",
+      "last_modified",
+      "mtime",
+      "cache"
+    ],
+    "when_to_use": "Expose file modification timestamp as HTTP header",
+    "snippet": "from email.utils import formatdate\nlast_mod = formatdate(path.stat().st_mtime, usegmt=True)"
+  },
+  {
+    "id": "wh-93",
+    "category": "web_http_api",
+    "title": "Check response body is empty",
+    "tags": [
+      "http",
+      "body",
+      "empty",
+      "json"
+    ],
+    "when_to_use": "Avoid JSONDecodeError on empty 200/204 body",
+    "snippet": "data = json.loads(raw) if raw and raw.strip() else {}"
+  },
+  {
+    "id": "wh-94",
+    "category": "web_http_api",
+    "title": "Encode query param list doseq",
+    "tags": [
+      "http",
+      "urlencode",
+      "doseq",
+      "list"
+    ],
+    "when_to_use": "Encode repeated query params like tag=a&tag=b",
+    "snippet": "from urllib.parse import urlencode\nqs = urlencode({'tag': ['a', 'b']}, doseq=True)"
+  },
+  {
+    "id": "wh-95",
+    "category": "web_http_api",
+    "title": "Parse Retry-After numeric or date",
+    "tags": [
+      "http",
+      "retry_after",
+      "parse",
+      "backoff"
+    ],
+    "when_to_use": "Convert Retry-After header to bounded sleep seconds",
+    "snippet": "raw = (headers.get('Retry-After') or '').strip()\nsleep_s = min(60.0, float(raw)) if raw.isdigit() else 1.0"
+  },
+  {
+    "id": "wh-96",
+    "category": "web_http_api",
+    "title": "Build Link pagination header",
+    "tags": [
+      "http",
+      "link",
+      "header",
+      "pagination"
+    ],
+    "when_to_use": "Advertise next page URL in standard Link header",
+    "snippet": "link = f'<{next_url}>; rel=\"next\"'"
+  },
+  {
+    "id": "wh-97",
+    "category": "web_http_api",
+    "title": "Detect redirect status code",
+    "tags": [
+      "http",
+      "redirect",
+      "3xx",
+      "status"
+    ],
+    "when_to_use": "Check whether status code is an HTTP redirect",
+    "snippet": "is_redirect = status in {301, 302, 303, 307, 308}"
+  },
+  {
+    "id": "wh-98",
+    "category": "web_http_api",
+    "title": "Check HTTP status is client error",
+    "tags": [
+      "http",
+      "4xx",
+      "status",
+      "error"
+    ],
+    "when_to_use": "Distinguish non-retryable 4xx from 5xx errors",
+    "snippet": "is_client_err = 400 <= status < 500"
+  },
+  {
+    "id": "wh-99",
+    "category": "web_http_api",
+    "title": "Build minimal CORS allow header",
+    "tags": [
+      "http",
+      "cors",
+      "header",
+      "allow"
+    ],
+    "when_to_use": "Mirror validated origin and set Vary: Origin",
+    "snippet": "headers = {'Access-Control-Allow-Origin': origin, 'Vary': 'Origin'}"
+  },
+  {
+    "id": "wh-100",
+    "category": "web_http_api",
+    "title": "Stream SSE generator helper",
+    "tags": [
+      "sse",
+      "generator",
+      "stream",
+      "format"
+    ],
+    "when_to_use": "Yield encoded SSE data frames for a sequence",
+    "snippet": "import json\ndef sse_lines(items):\n    for item in items:\n        yield f'data: {json.dumps(item)}\\n\\n'.encode('utf-8')"
+  },
+  {
+    "id": "lx-01",
+    "category": "linux_sysadmin",
+    "title": "Check OS release version",
+    "tags": [
+      "linux",
+      "os",
+      "version",
+      "distro"
+    ],
+    "when_to_use": "Print distribution name and version",
+    "snippet": "cat /etc/os-release"
+  },
+  {
+    "id": "lx-02",
+    "category": "linux_sysadmin",
+    "title": "Check Linux kernel version",
+    "tags": [
+      "linux",
+      "uname",
+      "kernel",
+      "arch"
+    ],
+    "when_to_use": "Show kernel version and CPU architecture",
+    "snippet": "uname -a"
+  },
+  {
+    "id": "lx-03",
+    "category": "linux_sysadmin",
+    "title": "Show system uptime and load",
+    "tags": [
+      "linux",
+      "uptime",
+      "load",
+      "system"
+    ],
+    "when_to_use": "Check how long system has run and load averages",
+    "snippet": "uptime"
+  },
+  {
+    "id": "lx-04",
+    "category": "linux_sysadmin",
+    "title": "Inspect CPU model and info",
+    "tags": [
+      "linux",
+      "lscpu",
+      "cpu",
+      "hardware"
+    ],
+    "when_to_use": "Display CPU cores, threads, and model",
+    "snippet": "lscpu | head -n 25"
+  },
+  {
+    "id": "lx-05",
+    "category": "linux_sysadmin",
+    "title": "Inspect block devices and mounts",
+    "tags": [
+      "linux",
+      "lsblk",
+      "disk",
+      "mount"
+    ],
+    "when_to_use": "List drives, partitions, and mount points",
+    "snippet": "lsblk -f"
+  },
+  {
+    "id": "lx-06",
+    "category": "linux_sysadmin",
+    "title": "Show filesystem inode usage",
+    "tags": [
+      "linux",
+      "df",
+      "inodes",
+      "disk"
+    ],
+    "when_to_use": "Check whether disk ran out of inodes",
+    "snippet": "df -i"
+  },
+  {
+    "id": "lx-07",
+    "category": "linux_sysadmin",
+    "title": "Show top memory processes",
+    "tags": [
+      "linux",
+      "ps",
+      "memory",
+      "top"
+    ],
+    "when_to_use": "List top 10 processes by RAM usage",
+    "snippet": "ps aux --sort=-%mem | head -n 11"
+  },
+  {
+    "id": "lx-08",
+    "category": "linux_sysadmin",
+    "title": "Show top CPU processes",
+    "tags": [
+      "linux",
+      "ps",
+      "cpu",
+      "top"
+    ],
+    "when_to_use": "List top 10 processes by CPU usage",
+    "snippet": "ps aux --sort=-%cpu | head -n 11"
+  },
+  {
+    "id": "lx-09",
+    "category": "linux_sysadmin",
+    "title": "Show process tree with PIDs",
+    "tags": [
+      "linux",
+      "pstree",
+      "pid",
+      "hierarchy"
+    ],
+    "when_to_use": "Visualize parent/child process relationships",
+    "snippet": "pstree -p | head -n 30"
+  },
+  {
+    "id": "lx-10",
+    "category": "linux_sysadmin",
+    "title": "Inspect process command line",
+    "tags": [
+      "linux",
+      "proc",
+      "cmdline",
+      "pid"
+    ],
+    "when_to_use": "Print exact argv of a running PID",
+    "snippet": "tr '\\0' ' ' < /proc/<pid>/cmdline; echo"
+  },
+  {
+    "id": "lx-11",
+    "category": "linux_sysadmin",
+    "title": "Check open files for a PID",
+    "tags": [
+      "linux",
+      "lsof",
+      "pid",
+      "files"
+    ],
+    "when_to_use": "List sockets and files opened by a process",
+    "snippet": "lsof -p <pid> | head -n 40"
+  },
+  {
+    "id": "lx-12",
+    "category": "linux_sysadmin",
+    "title": "Show systemd service status",
+    "tags": [
+      "linux",
+      "systemctl",
+      "status",
+      "service"
+    ],
+    "when_to_use": "Inspect health and recent logs of a service",
+    "snippet": "systemctl status myservice --no-pager"
+  },
+  {
+    "id": "lx-13",
+    "category": "linux_sysadmin",
+    "title": "Restart systemd service",
+    "tags": [
+      "linux",
+      "systemctl",
+      "restart",
+      "service"
+    ],
+    "when_to_use": "Restart a service cleanly",
+    "snippet": "sudo systemctl restart myservice"
+  },
+  {
+    "id": "lx-14",
+    "category": "linux_sysadmin",
+    "title": "Reload systemd unit files",
+    "tags": [
+      "linux",
+      "systemctl",
+      "daemon_reload",
+      "unit"
+    ],
+    "when_to_use": "Reload modified .service unit definitions",
+    "snippet": "sudo systemctl daemon-reload"
+  },
+  {
+    "id": "lx-15",
+    "category": "linux_sysadmin",
+    "title": "Enable service at boot",
+    "tags": [
+      "linux",
+      "systemctl",
+      "enable",
+      "boot"
+    ],
+    "when_to_use": "Start systemd service automatically on boot",
+    "snippet": "sudo systemctl enable --now myservice"
+  },
+  {
+    "id": "lx-16",
+    "category": "linux_sysadmin",
+    "title": "List failed systemd services",
+    "tags": [
+      "linux",
+      "systemctl",
+      "failed",
+      "diag"
+    ],
+    "when_to_use": "Quickly find any failed services",
+    "snippet": "systemctl --failed --no-pager"
+  },
+  {
+    "id": "lx-17",
+    "category": "linux_sysadmin",
+    "title": "Tail systemd service logs",
+    "tags": [
+      "linux",
+      "journalctl",
+      "logs",
+      "follow"
+    ],
+    "when_to_use": "Follow live logs for one systemd unit",
+    "snippet": "journalctl -u myservice -f -n 50"
+  },
+  {
+    "id": "lx-18",
+    "category": "linux_sysadmin",
+    "title": "Show journal logs since 1 hour",
+    "tags": [
+      "linux",
+      "journalctl",
+      "since",
+      "logs"
+    ],
+    "when_to_use": "Filter recent system logs for debugging",
+    "snippet": "journalctl --since '1 hour ago' --no-pager | tail -n 50"
+  },
+  {
+    "id": "lx-19",
+    "category": "linux_sysadmin",
+    "title": "Show kernel dmesg errors",
+    "tags": [
+      "linux",
+      "dmesg",
+      "kernel",
+      "oom"
+    ],
+    "when_to_use": "Check recent kernel errors or OOM kills",
+    "snippet": "dmesg -T --level=err,warn | tail -n 30"
+  },
+  {
+    "id": "lx-20",
+    "category": "linux_sysadmin",
+    "title": "Check disk usage of current dir",
+    "tags": [
+      "linux",
+      "du",
+      "size",
+      "summary"
+    ],
+    "when_to_use": "Summarize total size of current folder",
+    "snippet": "du -sh ."
+  },
+  {
+    "id": "lx-21",
+    "category": "linux_sysadmin",
+    "title": "Find top 10 largest directories",
+    "tags": [
+      "linux",
+      "du",
+      "sort",
+      "largest"
+    ],
+    "when_to_use": "Locate folders consuming the most disk",
+    "snippet": "du -h --max-depth=1 . | sort -hr | head -n 10"
+  },
+  {
+    "id": "lx-22",
+    "category": "linux_sysadmin",
+    "title": "Find files larger than 100M",
+    "tags": [
+      "linux",
+      "find",
+      "large",
+      "disk"
+    ],
+    "when_to_use": "Spot oversized files taking disk space",
+    "snippet": "find . -xdev -type f -size +100M -exec ls -lh {} +"
+  },
+  {
+    "id": "lx-23",
+    "category": "linux_sysadmin",
+    "title": "Delete old temp files safely",
+    "tags": [
+      "linux",
+      "find",
+      "cleanup",
+      "mtime"
+    ],
+    "when_to_use": "Preview .tmp files older than 7 days",
+    "snippet": "find /tmp -maxdepth 2 -name '*.tmp' -mtime +7 -print"
+  },
+  {
+    "id": "lx-24",
+    "category": "linux_sysadmin",
+    "title": "Check chmod permissions octal",
+    "tags": [
+      "linux",
+      "stat",
+      "permissions",
+      "octal"
+    ],
+    "when_to_use": "Display octal mode and owner of a file",
+    "snippet": "stat -c '%a %U:%G %n' path/to/file"
+  },
+  {
+    "id": "lx-25",
+    "category": "linux_sysadmin",
+    "title": "Set private file permissions 600",
+    "tags": [
+      "linux",
+      "chmod",
+      "600",
+      "secret"
+    ],
+    "when_to_use": "Restrict file read/write to owner only",
+    "snippet": "chmod 600 path/to/secret"
+  },
+  {
+    "id": "lx-26",
+    "category": "linux_sysadmin",
+    "title": "Set private dir permissions 700",
+    "tags": [
+      "linux",
+      "chmod",
+      "700",
+      "dir"
+    ],
+    "when_to_use": "Restrict directory access to owner only",
+    "snippet": "chmod 700 path/to/dir"
+  },
+  {
+    "id": "lx-27",
+    "category": "linux_sysadmin",
+    "title": "Make script executable",
+    "tags": [
+      "linux",
+      "chmod",
+      "exec",
+      "script"
+    ],
+    "when_to_use": "Grant execute bit to owner for a shell script",
+    "snippet": "chmod u+x script.sh"
+  },
+  {
+    "id": "lx-28",
+    "category": "linux_sysadmin",
+    "title": "Change file owner recursively",
+    "tags": [
+      "linux",
+      "chown",
+      "owner",
+      "permissions"
+    ],
+    "when_to_use": "Update user and group ownership",
+    "snippet": "sudo chown -R user:group path/to/dir"
+  },
+  {
+    "id": "lx-29",
+    "category": "linux_sysadmin",
+    "title": "Show current user and groups",
+    "tags": [
+      "linux",
+      "id",
+      "user",
+      "groups"
+    ],
+    "when_to_use": "Print UID, GID, and supplementary groups",
+    "snippet": "id"
+  },
+  {
+    "id": "lx-30",
+    "category": "linux_sysadmin",
+    "title": "Check network IP addresses",
+    "tags": [
+      "linux",
+      "ip",
+      "addr",
+      "network"
+    ],
+    "when_to_use": "Show network interfaces and assigned IPs",
+    "snippet": "ip -br addr"
+  },
+  {
+    "id": "lx-31",
+    "category": "linux_sysadmin",
+    "title": "Show default routing table",
+    "tags": [
+      "linux",
+      "ip",
+      "route",
+      "gateway"
+    ],
+    "when_to_use": "Inspect active routes and default gateway",
+    "snippet": "ip route show"
+  },
+  {
+    "id": "lx-32",
+    "category": "linux_sysadmin",
+    "title": "Test connectivity with ping",
+    "tags": [
+      "linux",
+      "ping",
+      "network",
+      "latency"
+    ],
+    "when_to_use": "Send 3 ICMP echo probes quickly",
+    "snippet": "ping -c 3 -W 2 8.8.8.8"
+  },
+  {
+    "id": "lx-33",
+    "category": "linux_sysadmin",
+    "title": "Trace network route hops",
+    "tags": [
+      "linux",
+      "traceroute",
+      "network",
+      "hops"
+    ],
+    "when_to_use": "Diagnose where packet latency or drops occur",
+    "snippet": "traceroute -m 15 example.com"
+  },
+  {
+    "id": "lx-34",
+    "category": "linux_sysadmin",
+    "title": "Check TCP port reachability nc",
+    "tags": [
+      "linux",
+      "nc",
+      "port",
+      "tcp"
+    ],
+    "when_to_use": "Test if remote host:port accepts TCP",
+    "snippet": "nc -zv -w 3 127.0.0.1 8080"
+  },
+  {
+    "id": "lx-35",
+    "category": "linux_sysadmin",
+    "title": "List all open sockets summary",
+    "tags": [
+      "linux",
+      "ss",
+      "summary",
+      "sockets"
+    ],
+    "when_to_use": "Show TCP/UDP socket counts by state",
+    "snippet": "ss -s"
+  },
+  {
+    "id": "lx-36",
+    "category": "linux_sysadmin",
+    "title": "Inspect DNS resolver config",
+    "tags": [
+      "linux",
+      "resolv",
+      "dns",
+      "config"
+    ],
+    "when_to_use": "Show configured nameservers",
+    "snippet": "cat /etc/resolv.conf"
+  },
+  {
+    "id": "lx-37",
+    "category": "linux_sysadmin",
+    "title": "Flush DNS cache systemd-resolved",
+    "tags": [
+      "linux",
+      "dns",
+      "flush",
+      "resolvectl"
+    ],
+    "when_to_use": "Clear local DNS cache on systemd distros",
+    "snippet": "sudo resolvectl flush-caches"
+  },
+  {
+    "id": "lx-38",
+    "category": "linux_sysadmin",
+    "title": "Check firewall status ufw",
+    "tags": [
+      "linux",
+      "ufw",
+      "firewall",
+      "status"
+    ],
+    "when_to_use": "Display active UFW firewall rules",
+    "snippet": "sudo ufw status numbered"
+  },
+  {
+    "id": "lx-39",
+    "category": "linux_sysadmin",
+    "title": "Allow localhost port in ufw",
+    "tags": [
+      "linux",
+      "ufw",
+      "allow",
+      "port"
+    ],
+    "when_to_use": "Permit inbound TCP port 8080 cautiously",
+    "snippet": "sudo ufw allow 8080/tcp"
+  },
+  {
+    "id": "lx-40",
+    "category": "linux_sysadmin",
+    "title": "Download file resuming curl",
+    "tags": [
+      "linux",
+      "curl",
+      "download",
+      "resume"
+    ],
+    "when_to_use": "Download URL following redirects and resuming",
+    "snippet": "curl -fL -C - -O https://example.com/file.tar.gz"
+  },
+  {
+    "id": "lx-41",
+    "category": "linux_sysadmin",
+    "title": "Inspect HTTP response headers",
+    "tags": [
+      "linux",
+      "curl",
+      "headers",
+      "head"
+    ],
+    "when_to_use": "Fetch only response headers from URL",
+    "snippet": "curl -sI https://example.com"
+  },
+  {
+    "id": "lx-42",
+    "category": "linux_sysadmin",
+    "title": "Check TLS cert expiry openssl",
+    "tags": [
+      "linux",
+      "openssl",
+      "tls",
+      "expiry"
+    ],
+    "when_to_use": "Show HTTPS certificate expiration date",
+    "snippet": "echo | openssl s_client -connect example.com:443 -servername example.com 2>/dev/null | openssl x509 -noout -dates"
+  },
+  {
+    "id": "lx-43",
+    "category": "linux_sysadmin",
+    "title": "Generate SSH ed25519 keypair",
+    "tags": [
+      "linux",
+      "ssh",
+      "keygen",
+      "ed25519"
+    ],
+    "when_to_use": "Create modern Ed25519 SSH keypair",
+    "snippet": "ssh-keygen -t ed25519 -C 'user@host'"
+  },
+  {
+    "id": "lx-44",
+    "category": "linux_sysadmin",
+    "title": "Local SSH port forward tunnel",
+    "tags": [
+      "linux",
+      "ssh",
+      "tunnel",
+      "forward"
+    ],
+    "when_to_use": "Forward remote localhost:8080 to local 8080",
+    "snippet": "ssh -N -L 8080:127.0.0.1:8080 user@server"
+  },
+  {
+    "id": "lx-45",
+    "category": "linux_sysadmin",
+    "title": "Rsync directory dry run",
+    "tags": [
+      "linux",
+      "rsync",
+      "sync",
+      "dry_run"
+    ],
+    "when_to_use": "Preview file sync before copying",
+    "snippet": "rsync -avhn --progress src/ dst/"
+  },
+  {
+    "id": "lx-46",
+    "category": "linux_sysadmin",
+    "title": "Rsync skipping .git and venv",
+    "tags": [
+      "linux",
+      "rsync",
+      "exclude",
+      "backup"
+    ],
+    "when_to_use": "Copy project cleanly omitting heavy caches",
+    "snippet": "rsync -avh --exclude='.git' --exclude='.venv*' src/ dst/"
+  },
+  {
+    "id": "lx-47",
+    "category": "linux_sysadmin",
+    "title": "Create compressed backup tar.gz",
+    "tags": [
+      "linux",
+      "tar",
+      "backup",
+      "gzip"
+    ],
+    "when_to_use": "Archive directory into dated tar.gz file",
+    "snippet": "tar -czf backup-$(date +%Y%m%d).tar.gz path/to/dir"
+  },
+  {
+    "id": "lx-48",
+    "category": "linux_sysadmin",
+    "title": "List zip contents without extract",
+    "tags": [
+      "linux",
+      "unzip",
+      "list",
+      "archive"
+    ],
+    "when_to_use": "Preview files inside a zip archive",
+    "snippet": "unzip -l archive.zip"
+  },
+  {
+    "id": "lx-49",
+    "category": "linux_sysadmin",
+    "title": "Check archive integrity gzip",
+    "tags": [
+      "linux",
+      "gzip",
+      "test",
+      "integrity"
+    ],
+    "when_to_use": "Verify .gz archive is not corrupted",
+    "snippet": "gzip -t file.gz"
+  },
+  {
+    "id": "lx-50",
+    "category": "linux_sysadmin",
+    "title": "Extract column with awk",
+    "tags": [
+      "linux",
+      "awk",
+      "column",
+      "text"
+    ],
+    "when_to_use": "Print specific whitespace-delimited columns",
+    "snippet": "awk '{print $1, $3}' file.txt"
+  },
+  {
+    "id": "lx-51",
+    "category": "linux_sysadmin",
+    "title": "Sum numbers in column awk",
+    "tags": [
+      "linux",
+      "awk",
+      "sum",
+      "stats"
+    ],
+    "when_to_use": "Total a numeric column from command output",
+    "snippet": "awk '{sum+=$1} END {print sum}' numbers.txt"
+  },
+  {
+    "id": "lx-52",
+    "category": "linux_sysadmin",
+    "title": "Replace text in stream sed",
+    "tags": [
+      "linux",
+      "sed",
+      "replace",
+      "stream"
+    ],
+    "when_to_use": "Substitute string non-destructively in pipeline",
+    "snippet": "sed 's/old/new/g' input.txt"
+  },
+  {
+    "id": "lx-53",
+    "category": "linux_sysadmin",
+    "title": "Print specific line range sed",
+    "tags": [
+      "linux",
+      "sed",
+      "lines",
+      "slice"
+    ],
+    "when_to_use": "Display lines 20 through 40 of a file",
+    "snippet": "sed -n '20,40p' file.txt"
+  },
+  {
+    "id": "lx-54",
+    "category": "linux_sysadmin",
+    "title": "Cut delimiter field cleanly",
+    "tags": [
+      "linux",
+      "cut",
+      "csv",
+      "field"
+    ],
+    "when_to_use": "Extract 2nd comma-separated column",
+    "snippet": "cut -d',' -f2 data.csv"
+  },
+  {
+    "id": "lx-55",
+    "category": "linux_sysadmin",
+    "title": "Compare two sorted lists comm",
+    "tags": [
+      "linux",
+      "comm",
+      "diff",
+      "set"
+    ],
+    "when_to_use": "Show lines only in first sorted file",
+    "snippet": "comm -23 <(sort a.txt) <(sort b.txt)"
+  },
+  {
+    "id": "lx-56",
+    "category": "linux_sysadmin",
+    "title": "Run command with timeout",
+    "tags": [
+      "linux",
+      "timeout",
+      "hang",
+      "limit"
+    ],
+    "when_to_use": "Terminate command automatically after 30s",
+    "snippet": "timeout 30s python3 script.py"
+  },
+  {
+    "id": "lx-57",
+    "category": "linux_sysadmin",
+    "title": "Run background job with nohup",
+    "tags": [
+      "linux",
+      "nohup",
+      "background",
+      "log"
+    ],
+    "when_to_use": "Keep command running after terminal closes",
+    "snippet": "nohup python3 server.py > server.log 2>&1 &"
+  },
+  {
+    "id": "lx-58",
+    "category": "linux_sysadmin",
+    "title": "Check crontab scheduled jobs",
+    "tags": [
+      "linux",
+      "cron",
+      "crontab",
+      "list"
+    ],
+    "when_to_use": "Inspect current user scheduled cron entries",
+    "snippet": "crontab -l"
+  },
+  {
+    "id": "lx-59",
+    "category": "linux_sysadmin",
+    "title": "Show systemd timers list",
+    "tags": [
+      "linux",
+      "systemd",
+      "timers",
+      "schedule"
+    ],
+    "when_to_use": "List active scheduled systemd timers",
+    "snippet": "systemctl list-timers --all --no-pager"
+  },
+  {
+    "id": "lx-60",
+    "category": "linux_sysadmin",
+    "title": "Check hardware GPU driver",
+    "tags": [
+      "linux",
+      "nvidia_smi",
+      "driver",
+      "cuda"
+    ],
+    "when_to_use": "Query GPU name, VRAM total, and free MB",
+    "snippet": "nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu --format=csv"
+  },
+  {
+    "id": "lx-61",
+    "category": "linux_sysadmin",
+    "title": "Watch GPU memory live",
+    "tags": [
+      "linux",
+      "nvidia_smi",
+      "watch",
+      "gpu"
+    ],
+    "when_to_use": "Refresh GPU VRAM stats every 2 seconds",
+    "snippet": "nvidia-smi -l 2"
+  },
+  {
+    "id": "lx-62",
+    "category": "linux_sysadmin",
+    "title": "Show PCI devices lspci",
+    "tags": [
+      "linux",
+      "lspci",
+      "hardware",
+      "gpu"
+    ],
+    "when_to_use": "Inspect attached GPU and network controllers",
+    "snippet": "lspci | grep -iE 'vga|3d|network'"
+  },
+  {
+    "id": "lx-63",
+    "category": "linux_sysadmin",
+    "title": "Show USB devices lsusb",
+    "tags": [
+      "linux",
+      "lsusb",
+      "hardware",
+      "usb"
+    ],
+    "when_to_use": "List connected USB peripherals and serial adapters",
+    "snippet": "lsusb"
+  },
+  {
+    "id": "lx-64",
+    "category": "linux_sysadmin",
+    "title": "List serial tty devices",
+    "tags": [
+      "linux",
+      "serial",
+      "tty",
+      "embedded"
+    ],
+    "when_to_use": "Find connected ESP32/Arduino USB serial ports",
+    "snippet": "ls -l /dev/ttyUSB* /dev/ttyACM* 2>/dev/null"
+  },
+  {
+    "id": "lx-65",
+    "category": "linux_sysadmin",
+    "title": "Check user login history",
+    "tags": [
+      "linux",
+      "last",
+      "login",
+      "audit"
+    ],
+    "when_to_use": "Show recent user logins and reboots",
+    "snippet": "last -n 10"
+  },
+  {
+    "id": "lx-66",
+    "category": "linux_sysadmin",
+    "title": "Inspect sudo privileges",
+    "tags": [
+      "linux",
+      "sudo",
+      "audit",
+      "permissions"
+    ],
+    "when_to_use": "Check which commands current user may sudo",
+    "snippet": "sudo -l"
+  },
+  {
+    "id": "lx-67",
+    "category": "linux_sysadmin",
+    "title": "Check bubblewrap availability",
+    "tags": [
+      "linux",
+      "bwrap",
+      "sandbox",
+      "which"
+    ],
+    "when_to_use": "Verify OS sandbox binary bwrap is installed",
+    "snippet": "which bwrap && bwrap --version"
+  },
+  {
+    "id": "lx-68",
+    "category": "linux_sysadmin",
+    "title": "Show resource limits ulimit",
+    "tags": [
+      "linux",
+      "ulimit",
+      "fd",
+      "limits"
+    ],
+    "when_to_use": "Display open-file descriptor and stack limits",
+    "snippet": "ulimit -n && ulimit -a | head -n 15"
+  },
+  {
+    "id": "lx-69",
+    "category": "linux_sysadmin",
+    "title": "List environment of process",
+    "tags": [
+      "linux",
+      "proc",
+      "environ",
+      "pid"
+    ],
+    "when_to_use": "Inspect environment keys of own PID safely",
+    "snippet": "tr '\\0' '\\n' < /proc/$$/environ | sort | head -n 20"
+  },
+  {
+    "id": "lx-70",
+    "category": "linux_sysadmin",
+    "title": "Check locale and UTF-8 encoding",
+    "tags": [
+      "linux",
+      "locale",
+      "utf8",
+      "lang"
+    ],
+    "when_to_use": "Verify UTF-8 locale configuration",
+    "snippet": "locale"
+  },
+  {
+    "id": "lx-71",
+    "category": "linux_sysadmin",
+    "title": "Show system timezone and NTP",
+    "tags": [
+      "linux",
+      "timedatectl",
+      "timezone",
+      "ntp"
+    ],
+    "when_to_use": "Check clock sync and timezone status",
+    "snippet": "timedatectl status"
+  },
+  {
+    "id": "lx-72",
+    "category": "linux_sysadmin",
+    "title": "Count files in directory fast",
+    "tags": [
+      "linux",
+      "find",
+      "count",
+      "files"
+    ],
+    "when_to_use": "Count regular files recursively",
+    "snippet": "find . -type f | wc -l"
+  },
+  {
+    "id": "lx-73",
+    "category": "linux_sysadmin",
+    "title": "Find broken symlinks",
+    "tags": [
+      "linux",
+      "find",
+      "symlink",
+      "broken"
+    ],
+    "when_to_use": "Locate dangling symbolic links under root",
+    "snippet": "find . -xtype l"
+  },
+  {
+    "id": "lx-74",
+    "category": "linux_sysadmin",
+    "title": "Create checksum list for dir",
+    "tags": [
+      "linux",
+      "sha256sum",
+      "find",
+      "manifest"
+    ],
+    "when_to_use": "Hash all files under current folder",
+    "snippet": "find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS"
+  },
+  {
+    "id": "lx-75",
+    "category": "linux_sysadmin",
+    "title": "Verify line endings CRLF",
+    "tags": [
+      "linux",
+      "grep",
+      "crlf",
+      "newline"
+    ],
+    "when_to_use": "Find files containing Windows CR line endings",
+    "snippet": "grep -rl $'\\r' src/"
+  },
+  {
+    "id": "lx-76",
+    "category": "linux_sysadmin",
+    "title": "Strip CR from Windows text file",
+    "tags": [
+      "linux",
+      "tr",
+      "crlf",
+      "convert"
+    ],
+    "when_to_use": "Convert CRLF file to Unix LF safely",
+    "snippet": "tr -d '\\r' < in.txt > out.txt"
+  },
+  {
+    "id": "lx-77",
+    "category": "linux_sysadmin",
+    "title": "Check available apt upgrades",
+    "tags": [
+      "linux",
+      "apt",
+      "upgradable",
+      "packages"
+    ],
+    "when_to_use": "List packages with pending updates",
+    "snippet": "apt list --upgradable 2>/dev/null"
+  },
+  {
+    "id": "lx-78",
+    "category": "linux_sysadmin",
+    "title": "Inspect apt package info",
+    "tags": [
+      "linux",
+      "apt",
+      "show",
+      "package"
+    ],
+    "when_to_use": "Display description and dependencies of package",
+    "snippet": "apt show ripgrep"
+  },
+  {
+    "id": "lx-79",
+    "category": "linux_sysadmin",
+    "title": "Clean apt package cache",
+    "tags": [
+      "linux",
+      "apt",
+      "clean",
+      "disk"
+    ],
+    "when_to_use": "Free disk space used by cached .deb files",
+    "snippet": "sudo apt clean && sudo apt autoremove --dry-run"
+  },
+  {
+    "id": "lx-80",
+    "category": "linux_sysadmin",
+    "title": "Show journal disk usage",
+    "tags": [
+      "linux",
+      "journalctl",
+      "disk",
+      "usage"
+    ],
+    "when_to_use": "Check space consumed by systemd logs",
+    "snippet": "journalctl --disk-usage"
+  },
+  {
+    "id": "lx-81",
+    "category": "linux_sysadmin",
+    "title": "Vacuum journal logs to 200M",
+    "tags": [
+      "linux",
+      "journalctl",
+      "vacuum",
+      "cleanup"
+    ],
+    "when_to_use": "Cap systemd journal size safely",
+    "snippet": "sudo journalctl --vacuum-size=200M"
+  },
+  {
+    "id": "lx-82",
+    "category": "linux_sysadmin",
+    "title": "Check active swap devices",
+    "tags": [
+      "linux",
+      "swapon",
+      "swap",
+      "memory"
+    ],
+    "when_to_use": "Display swap partition or file usage",
+    "snippet": "swapon --show"
+  },
+  {
+    "id": "lx-83",
+    "category": "linux_sysadmin",
+    "title": "Monitor I/O latency vmstat",
+    "tags": [
+      "linux",
+      "vmstat",
+      "cpu",
+      "io"
+    ],
+    "when_to_use": "Sample CPU, RAM, and disk wait every second",
+    "snippet": "vmstat 1 5"
+  },
+  {
+    "id": "lx-84",
+    "category": "linux_sysadmin",
+    "title": "Compare file timestamps",
+    "tags": [
+      "linux",
+      "stat",
+      "mtime",
+      "timestamp"
+    ],
+    "when_to_use": "Print ISO modification timestamp of file",
+    "snippet": "stat -c '%y %n' path/to/file"
+  },
+  {
+    "id": "lx-85",
+    "category": "linux_sysadmin",
+    "title": "Copy file preserving attributes",
+    "tags": [
+      "linux",
+      "cp",
+      "archive",
+      "preserve"
+    ],
+    "when_to_use": "Copy recursively keeping links and timestamps",
+    "snippet": "cp -a src/ dst/"
+  },
+  {
+    "id": "lx-86",
+    "category": "linux_sysadmin",
+    "title": "Create nested directories mkdir",
+    "tags": [
+      "linux",
+      "mkdir",
+      "parents",
+      "create"
+    ],
+    "when_to_use": "Create directory tree ignoring existing",
+    "snippet": "mkdir -p a/b/c"
+  },
+  {
+    "id": "lx-87",
+    "category": "linux_sysadmin",
+    "title": "Read first N bytes head -c",
+    "tags": [
+      "linux",
+      "head",
+      "bytes",
+      "inspect"
+    ],
+    "when_to_use": "Inspect magic bytes at start of binary file",
+    "snippet": "head -c 64 file.bin | od -tx1 -An"
+  },
+  {
+    "id": "lx-88",
+    "category": "linux_sysadmin",
+    "title": "Print file with line numbers",
+    "tags": [
+      "linux",
+      "nl",
+      "lines",
+      "number"
+    ],
+    "when_to_use": "Show source lines numbered cleanly",
+    "snippet": "nl -ba path/to/file.py | sed -n '1,40p'"
+  },
+  {
+    "id": "lx-89",
+    "category": "linux_sysadmin",
+    "title": "Join lines with comma paste",
+    "tags": [
+      "linux",
+      "paste",
+      "join",
+      "csv"
+    ],
+    "when_to_use": "Collapse newline-separated items to CSV row",
+    "snippet": "paste -sd',' list.txt"
+  },
+  {
+    "id": "lx-90",
+    "category": "linux_sysadmin",
+    "title": "Run command for each arg safely",
+    "tags": [
+      "linux",
+      "xargs",
+      "nul",
+      "safe"
+    ],
+    "when_to_use": "Handle filenames with spaces using -0",
+    "snippet": "find . -name '*.log' -print0 | xargs -0 ls -lh"
+  },
+  {
+    "id": "lx-91",
+    "category": "linux_sysadmin",
+    "title": "Print unique lines preserving order",
+    "tags": [
+      "linux",
+      "awk",
+      "uniq",
+      "order"
+    ],
+    "when_to_use": "Deduplicate lines without sorting",
+    "snippet": "awk '!seen[$0]++' input.txt"
+  },
+  {
+    "id": "lx-92",
+    "category": "linux_sysadmin",
+    "title": "Check shell script syntax bash -n",
+    "tags": [
+      "linux",
+      "bash",
+      "syntax",
+      "check"
+    ],
+    "when_to_use": "Validate bash script without executing it",
+    "snippet": "bash -n script.sh"
+  },
+  {
+    "id": "lx-93",
+    "category": "linux_sysadmin",
+    "title": "Trace bash script execution",
+    "tags": [
+      "linux",
+      "bash",
+      "debug",
+      "xtrace"
+    ],
+    "when_to_use": "Print each command before running it",
+    "snippet": "bash -x script.sh"
+  },
+  {
+    "id": "lx-94",
+    "category": "linux_sysadmin",
+    "title": "Check directory permissions chain",
+    "tags": [
+      "linux",
+      "namei",
+      "permissions",
+      "path"
+    ],
+    "when_to_use": "Debug permission denied along full path",
+    "snippet": "namei -l /path/to/target"
+  },
+  {
+    "id": "lx-95",
+    "category": "linux_sysadmin",
+    "title": "Show active mount options",
+    "tags": [
+      "linux",
+      "findmnt",
+      "mount",
+      "options"
+    ],
+    "when_to_use": "Check filesystem mount flags (ro/rw/noexec)",
+    "snippet": "findmnt -T ."
+  },
+  {
+    "id": "lx-96",
+    "category": "linux_sysadmin",
+    "title": "Test writable directory",
+    "tags": [
+      "linux",
+      "test",
+      "writable",
+      "check"
+    ],
+    "when_to_use": "Quick check whether directory is writable",
+    "snippet": "test -w /tmp && echo writable"
+  },
+  {
+    "id": "lx-97",
+    "category": "linux_sysadmin",
+    "title": "Check zombie defunct processes",
+    "tags": [
+      "linux",
+      "ps",
+      "zombie",
+      "defunct"
+    ],
+    "when_to_use": "Find any defunct child processes",
+    "snippet": "ps aux | awk '$8 ~ /Z/ {print}'"
+  },
+  {
+    "id": "lx-98",
+    "category": "linux_sysadmin",
+    "title": "Show host FQDN and short name",
+    "tags": [
+      "linux",
+      "hostname",
+      "network",
+      "name"
+    ],
+    "when_to_use": "Print local hostname and IP addresses",
+    "snippet": "hostname && hostname -I"
+  },
+  {
+    "id": "lx-99",
+    "category": "linux_sysadmin",
+    "title": "Quick disk write speed test",
+    "tags": [
+      "linux",
+      "dd",
+      "disk",
+      "benchmark"
+    ],
+    "when_to_use": "Time writing 64 MB temp file then delete",
+    "snippet": "dd if=/dev/zero of=/tmp/test64m bs=1M count=64 conv=fdatasync 2>&1; rm -f /tmp/test64m"
+  },
+  {
+    "id": "lx-100",
+    "category": "linux_sysadmin",
+    "title": "Check port range ephemeral sysctl",
+    "tags": [
+      "linux",
+      "sysctl",
+      "ports",
+      "tcp"
+    ],
+    "when_to_use": "Inspect Linux local ephemeral port range",
+    "snippet": "sysctl net.ipv4.ip_local_port_range"
+  },
+  {
+    "id": "rx-01",
+    "category": "regex_parsing",
+    "title": "Match integer signed or unsigned",
+    "tags": [
+      "regex",
+      "int",
+      "number",
+      "match"
+    ],
+    "when_to_use": "Match optional +/- followed by digits",
+    "snippet": "import re\nnums = re.findall(r'[+-]?\\d+', text)"
+  },
+  {
+    "id": "rx-02",
+    "category": "regex_parsing",
+    "title": "Match floating point number",
+    "tags": [
+      "regex",
+      "float",
+      "decimal",
+      "number"
+    ],
+    "when_to_use": "Extract decimal numbers with optional exponent",
+    "snippet": "import re\nfloats = re.findall(r'[+-]?(?:\\d+\\.\\d+|\\d+\\.|\\.\\d+)(?:[eE][+-]?\\d+)?', text)"
+  },
+  {
+    "id": "rx-03",
+    "category": "regex_parsing",
+    "title": "Match hexadecimal literal",
+    "tags": [
+      "regex",
+      "hex",
+      "0x",
+      "parse"
+    ],
+    "when_to_use": "Extract 0x-prefixed hex values",
+    "snippet": "import re\nhexes = re.findall(r'\\b0[xX][0-9a-fA-F]+\\b', text)"
+  },
+  {
+    "id": "rx-04",
+    "category": "regex_parsing",
+    "title": "Match semantic version semver",
+    "tags": [
+      "regex",
+      "semver",
+      "version",
+      "parse"
+    ],
+    "when_to_use": "Extract major.minor.patch version numbers",
+    "snippet": "import re\nm = re.search(r'\\bv?(\\d+)\\.(\\d+)\\.(\\d+)\\b', text)"
+  },
+  {
+    "id": "rx-05",
+    "category": "regex_parsing",
+    "title": "Match ISO 8601 date YYYY-MM-DD",
+    "tags": [
+      "regex",
+      "date",
+      "iso",
+      "extract"
+    ],
+    "when_to_use": "Extract calendar dates in YYYY-MM-DD format",
+    "snippet": "import re\ndates = re.findall(r'\\b\\d{4}-\\d{2}-\\d{2}\\b', text)"
+  },
+  {
+    "id": "rx-06",
+    "category": "regex_parsing",
+    "title": "Match ISO 8601 timestamp",
+    "tags": [
+      "regex",
+      "timestamp",
+      "iso",
+      "datetime"
+    ],
+    "when_to_use": "Find full ISO datetime strings with optional Z/offset",
+    "snippet": "import re\nts = re.findall(r'\\b\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:\\d{2})?\\b', text)"
+  },
+  {
+    "id": "rx-07",
+    "category": "regex_parsing",
+    "title": "Match 24-hour HH:MM clock time",
+    "tags": [
+      "regex",
+      "time",
+      "clock",
+      "match"
+    ],
+    "when_to_use": "Validate or extract 24-hour time values",
+    "snippet": "import re\ntimes = re.findall(r'\\b(?:[01]\\d|2[0-3]):[0-5]\\d\\b', text)"
+  },
+  {
+    "id": "rx-08",
+    "category": "regex_parsing",
+    "title": "Match UUID string",
+    "tags": [
+      "regex",
+      "uuid",
+      "id",
+      "extract"
+    ],
+    "when_to_use": "Extract standard 8-4-4-4-12 UUID strings",
+    "snippet": "import re\nuuids = re.findall(r'\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b', text)"
+  },
+  {
+    "id": "rx-09",
+    "category": "regex_parsing",
+    "title": "Match IPv4 address syntax",
+    "tags": [
+      "regex",
+      "ipv4",
+      "ip",
+      "extract"
+    ],
+    "when_to_use": "Extract dotted-quad IPv4-shaped tokens",
+    "snippet": "import re\nips = re.findall(r'\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b', text)"
+  },
+  {
+    "id": "rx-10",
+    "category": "regex_parsing",
+    "title": "Match MAC address",
+    "tags": [
+      "regex",
+      "mac",
+      "network",
+      "hardware"
+    ],
+    "when_to_use": "Extract colon or hyphen separated MAC addresses",
+    "snippet": "import re\nmacs = re.findall(r'\\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\\b', text)"
+  },
+  {
+    "id": "rx-11",
+    "category": "regex_parsing",
+    "title": "Match email addresses in text",
+    "tags": [
+      "regex",
+      "email",
+      "extract",
+      "parse"
+    ],
+    "when_to_use": "Find email-like strings inside plain text",
+    "snippet": "import re\nemails = re.findall(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}', text)"
+  },
+  {
+    "id": "rx-12",
+    "category": "regex_parsing",
+    "title": "Match HTTP/HTTPS URLs cleanly",
+    "tags": [
+      "regex",
+      "url",
+      "http",
+      "extract"
+    ],
+    "when_to_use": "Extract URLs excluding trailing punctuation",
+    "snippet": "import re\nurls = [u.rstrip('.,;:!?)') for u in re.findall(r'https?://[^\\s<>\"\\]]+', text)]"
+  },
+  {
+    "id": "rx-13",
+    "category": "regex_parsing",
+    "title": "Match domain name token",
+    "tags": [
+      "regex",
+      "domain",
+      "hostname",
+      "validate"
+    ],
+    "when_to_use": "Validate simple DNS hostname label format",
+    "snippet": "import re\nok = bool(re.fullmatch(r'(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+[a-zA-Z]{2,}', host))"
+  },
+  {
+    "id": "rx-14",
+    "category": "regex_parsing",
+    "title": "Match Markdown inline links",
+    "tags": [
+      "regex",
+      "markdown",
+      "link",
+      "extract"
+    ],
+    "when_to_use": "Extract [label](url) pairs from Markdown",
+    "snippet": "import re\nlinks = re.findall(r'\\[([^\\]]+)\\]\\(([^)\\s]+)\\)', md_text)"
+  },
+  {
+    "id": "rx-15",
+    "category": "regex_parsing",
+    "title": "Match Markdown headings",
+    "tags": [
+      "regex",
+      "markdown",
+      "heading",
+      "parse"
+    ],
+    "when_to_use": "Extract heading level and title text",
+    "snippet": "import re\nheadings = re.findall(r'(?m)^(#{1,6})\\s+(.+)$', md_text)"
+  },
+  {
+    "id": "rx-16",
+    "category": "regex_parsing",
+    "title": "Match Markdown inline code spans",
+    "tags": [
+      "regex",
+      "markdown",
+      "code",
+      "backtick"
+    ],
+    "when_to_use": "Extract single-backtick inline code spans",
+    "snippet": "import re\nspans = re.findall(r'`([^`\\n]+)`', md_text)"
+  },
+  {
+    "id": "rx-17",
+    "category": "regex_parsing",
+    "title": "Match Markdown bold text",
+    "tags": [
+      "regex",
+      "markdown",
+      "bold",
+      "parse"
+    ],
+    "when_to_use": "Extract **bold** phrases from Markdown",
+    "snippet": "import re\nbold = re.findall(r'\\*\\*([^*\\n]+)\\*\\*', md_text)"
+  },
+  {
+    "id": "rx-18",
+    "category": "regex_parsing",
+    "title": "Match Python def function names",
+    "tags": [
+      "regex",
+      "python",
+      "def",
+      "parse"
+    ],
+    "when_to_use": "Quickly extract top-level function definitions",
+    "snippet": "import re\nfns = re.findall(r'(?m)^def\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(', src)"
+  },
+  {
+    "id": "rx-19",
+    "category": "regex_parsing",
+    "title": "Match Python class names",
+    "tags": [
+      "regex",
+      "python",
+      "class",
+      "parse"
+    ],
+    "when_to_use": "Extract class declaration names from source",
+    "snippet": "import re\nclasses = re.findall(r'(?m)^class\\s+([A-Za-z_][A-Za-z0-9_]*)\\b', src)"
+  },
+  {
+    "id": "rx-20",
+    "category": "regex_parsing",
+    "title": "Match Python TODO FIXME comments",
+    "tags": [
+      "regex",
+      "todo",
+      "fixme",
+      "comment"
+    ],
+    "when_to_use": "Extract TODO/FIXME markers and descriptions",
+    "snippet": "import re\ntodos = re.findall(r'(?m)#\\s*(TODO|FIXME|HACK)[:\\s]*(.+)$', src)"
+  },
+  {
+    "id": "rx-21",
+    "category": "regex_parsing",
+    "title": "Match quoted string double quotes",
+    "tags": [
+      "regex",
+      "quotes",
+      "string",
+      "escape"
+    ],
+    "when_to_use": "Extract double-quoted string respecting escapes",
+    "snippet": "import re\nq = re.findall(r'\"(?:\\\\.|[^\"\\\\])*\"', text)"
+  },
+  {
+    "id": "rx-22",
+    "category": "regex_parsing",
+    "title": "Match key=value pairs",
+    "tags": [
+      "regex",
+      "kv",
+      "config",
+      "parse"
+    ],
+    "when_to_use": "Parse key=value or key=\"val\" pairs cleanly",
+    "snippet": "import re\npairs = re.findall(r'([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(?:\"([^\"]*)\"|(\\S+))', text)"
+  },
+  {
+    "id": "rx-23",
+    "category": "regex_parsing",
+    "title": "Match log level tags",
+    "tags": [
+      "regex",
+      "log",
+      "level",
+      "parse"
+    ],
+    "when_to_use": "Parse INFO/WARN/ERROR severity from log line",
+    "snippet": "import re\nm = re.search(r'\\b(DEBUG|INFO|WARN(?:ING)?|ERROR|CRITICAL)\\b', line)"
+  },
+  {
+    "id": "rx-24",
+    "category": "regex_parsing",
+    "title": "Match Apache/Nginx log line",
+    "tags": [
+      "regex",
+      "log",
+      "http",
+      "named"
+    ],
+    "when_to_use": "Extract IP, method, path, and status code",
+    "snippet": "import re\npat = re.compile(r'^(?P<ip>\\S+).*\"(?P<method>\\w+)\\s+(?P<path>\\S+)[^\"]*\"\\s+(?P<status>\\d{3})')\nm = pat.match(line)"
+  },
+  {
+    "id": "rx-25",
+    "category": "regex_parsing",
+    "title": "Match Git commit short SHA",
+    "tags": [
+      "regex",
+      "git",
+      "sha",
+      "hash"
+    ],
+    "when_to_use": "Extract 7 to 40 character hex commit hashes",
+    "snippet": "import re\nshas = re.findall(r'\\b[0-9a-f]{7,40}\\b', text)"
+  },
+  {
+    "id": "rx-26",
+    "category": "regex_parsing",
+    "title": "Match conventional commit prefix",
+    "tags": [
+      "regex",
+      "git",
+      "commit",
+      "conventional"
+    ],
+    "when_to_use": "Parse type(scope): subject from commit message",
+    "snippet": "import re\nm = re.match(r'^(feat|fix|docs|refactor|test|chore)(?:\\(([^)]+)\\))?!?:\\s+(.+)$', msg)"
+  },
+  {
+    "id": "rx-27",
+    "category": "regex_parsing",
+    "title": "Match CLI flag --name=value",
+    "tags": [
+      "regex",
+      "cli",
+      "flag",
+      "parse"
+    ],
+    "when_to_use": "Extract long CLI flags and optional values",
+    "snippet": "import re\nflags = re.findall(r'--([a-zA-Z0-9-]+)(?:=(\\S+))?', cmd)"
+  },
+  {
+    "id": "rx-28",
+    "category": "regex_parsing",
+    "title": "Match env variable placeholder ${VAR}",
+    "tags": [
+      "regex",
+      "env",
+      "template",
+      "var"
+    ],
+    "when_to_use": "Find ${NAME} template placeholders",
+    "snippet": "import re\nvars_found = re.findall(r'\\$\\{([A-Za-z_][A-Za-z0-9_]*)\\}', tmpl)"
+  },
+  {
+    "id": "rx-29",
+    "category": "regex_parsing",
+    "title": "Substitute {key} placeholders safely",
+    "tags": [
+      "regex",
+      "template",
+      "sub",
+      "dict"
+    ],
+    "when_to_use": "Replace {key} tokens leaving unknown ones intact",
+    "snippet": "import re\nout = re.sub(r'\\{([a-zA-Z_][a-zA-Z0-9_]*)\\}', lambda m: str(ctx.get(m.group(1), m.group(0))), tmpl)"
+  },
+  {
+    "id": "rx-30",
+    "category": "regex_parsing",
+    "title": "Strip HTML tags simple cleanup",
+    "tags": [
+      "regex",
+      "html",
+      "strip",
+      "text"
+    ],
+    "when_to_use": "Remove simple HTML markup tags from snippet",
+    "snippet": "import re\nplain = re.sub(r'<[^>]+>', ' ', html_text)"
+  },
+  {
+    "id": "rx-31",
+    "category": "regex_parsing",
+    "title": "Collapse multiple blank lines",
+    "tags": [
+      "regex",
+      "whitespace",
+      "newlines",
+      "clean"
+    ],
+    "when_to_use": "Reduce 3+ consecutive newlines to a single blank line",
+    "snippet": "import re\nclean = re.sub(r'\\n{3,}', '\\n\\n', text)"
+  },
+  {
+    "id": "rx-32",
+    "category": "regex_parsing",
+    "title": "Collapse horizontal spaces only",
+    "tags": [
+      "regex",
+      "spaces",
+      "tabs",
+      "clean"
+    ],
+    "when_to_use": "Normalize repeated spaces/tabs keeping newlines",
+    "snippet": "import re\nclean = re.sub(r'[ \\t]{2,}', ' ', text)"
+  },
+  {
+    "id": "rx-33",
+    "category": "regex_parsing",
+    "title": "Trim trailing spaces every line",
+    "tags": [
+      "regex",
+      "trim",
+      "multiline",
+      "clean"
+    ],
+    "when_to_use": "Strip trailing whitespace across multiline text",
+    "snippet": "import re\nclean = re.sub(r'(?m)[ \\t]+$', '', text)"
+  },
+  {
+    "id": "rx-34",
+    "category": "regex_parsing",
+    "title": "Split on comma outside quotes",
+    "tags": [
+      "regex",
+      "split",
+      "csv",
+      "quotes"
+    ],
+    "when_to_use": "Split comma list keeping quoted segments intact",
+    "snippet": "import re\nparts = re.split(r',(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)', line)"
+  },
+  {
+    "id": "rx-35",
+    "category": "regex_parsing",
+    "title": "Split CamelCase into words",
+    "tags": [
+      "regex",
+      "camelcase",
+      "split",
+      "words"
+    ],
+    "when_to_use": "Break CamelCase identifier into separate tokens",
+    "snippet": "import re\nwords = re.findall(r'[A-Z]?[a-z]+|[A-Z]+(?=[A-Z]|$)|\\d+', ident)"
+  },
+  {
+    "id": "rx-36",
+    "category": "regex_parsing",
+    "title": "Convert CamelCase to snake_case",
+    "tags": [
+      "regex",
+      "snake_case",
+      "camelcase",
+      "convert"
+    ],
+    "when_to_use": "Normalize CamelCase names to snake_case",
+    "snippet": "import re\nsnake = re.sub(r'([a-z0-9])([A-Z])', r'\\1_\\2', name).lower()"
+  },
+  {
+    "id": "rx-37",
+    "category": "regex_parsing",
+    "title": "Convert snake_case to CamelCase",
+    "tags": [
+      "regex",
+      "camelcase",
+      "snake_case",
+      "convert"
+    ],
+    "when_to_use": "Convert snake_case identifier to PascalCase",
+    "snippet": "import re\npascal = ''.join(p.capitalize() for p in re.split(r'[_-]+', name) if p)"
+  },
+  {
+    "id": "rx-38",
+    "category": "regex_parsing",
+    "title": "Match whole word boundary",
+    "tags": [
+      "regex",
+      "word",
+      "boundary",
+      "exact"
+    ],
+    "when_to_use": "Prevent substring false positives using \\b",
+    "snippet": "import re\nfound = bool(re.search(rf'\\b{re.escape(word)}\\b', text, re.I))"
+  },
+  {
+    "id": "rx-39",
+    "category": "regex_parsing",
+    "title": "Positive lookahead match",
+    "tags": [
+      "regex",
+      "lookahead",
+      "assert",
+      "match"
+    ],
+    "when_to_use": "Match token only when followed by colon",
+    "snippet": "import re\nkeys = re.findall(r'\\b\\w+(?=:)', line)"
+  },
+  {
+    "id": "rx-40",
+    "category": "regex_parsing",
+    "title": "Negative lookahead exclusion",
+    "tags": [
+      "regex",
+      "lookahead",
+      "negative",
+      "exclude"
+    ],
+    "when_to_use": "Match vs except when followed by code",
+    "snippet": "import re\nis_cmp = bool(re.search(r'\\bvs\\.?(?!\\s+code\\b)', text, re.I))"
+  },
+  {
+    "id": "rx-41",
+    "category": "regex_parsing",
+    "title": "Positive lookbehind prefix",
+    "tags": [
+      "regex",
+      "lookbehind",
+      "prefix",
+      "extract"
+    ],
+    "when_to_use": "Extract number directly following $ sign",
+    "snippet": "import re\nprices = re.findall(r'(?<=\\$)\\d+(?:\\.\\d{2})?', text)"
+  },
+  {
+    "id": "rx-42",
+    "category": "regex_parsing",
+    "title": "Negative lookbehind exclusion",
+    "tags": [
+      "regex",
+      "lookbehind",
+      "negative",
+      "exclude"
+    ],
+    "when_to_use": "Match #tag not preceded by word char",
+    "snippet": "import re\ntags = re.findall(r'(?<!\\w)#([A-Za-z][A-Za-z0-9_-]*)', text)"
+  },
+  {
+    "id": "rx-43",
+    "category": "regex_parsing",
+    "title": "Non-greedy lazy match",
+    "tags": [
+      "regex",
+      "lazy",
+      "nongreedy",
+      "extract"
+    ],
+    "when_to_use": "Extract shortest match inside parentheses",
+    "snippet": "import re\nparens = re.findall(r'\\((.*?)\\)', text)"
+  },
+  {
+    "id": "rx-44",
+    "category": "regex_parsing",
+    "title": "Backreference repeated word",
+    "tags": [
+      "regex",
+      "backreference",
+      "duplicate",
+      "word"
+    ],
+    "when_to_use": "Detect consecutive duplicated words like 'the the'",
+    "snippet": "import re\ndups = re.findall(r'\\b(\\w+)\\s+\\1\\b', text, re.I)"
+  },
+  {
+    "id": "rx-45",
+    "category": "regex_parsing",
+    "title": "Multiline start/end anchors",
+    "tags": [
+      "regex",
+      "multiline",
+      "anchors",
+      "lines"
+    ],
+    "when_to_use": "Match lines starting with ERROR across text",
+    "snippet": "import re\nerrs = re.findall(r'(?m)^ERROR:.*$', log_text)"
+  },
+  {
+    "id": "rx-46",
+    "category": "regex_parsing",
+    "title": "DOTALL dot matches newline",
+    "tags": [
+      "regex",
+      "dotall",
+      "multiline",
+      "block"
+    ],
+    "when_to_use": "Extract text spanning multiple lines between markers",
+    "snippet": "import re\nblocks = re.findall(r'<!--(.*?)-->', text, flags=re.S)"
+  },
+  {
+    "id": "rx-47",
+    "category": "regex_parsing",
+    "title": "VERBOSE readable regex comment",
+    "tags": [
+      "regex",
+      "verbose",
+      "readable",
+      "compile"
+    ],
+    "when_to_use": "Write complex regex with inline comments",
+    "snippet": "import re\npat = re.compile(r'''\n    (?P<host>[\\w.-]+)  # hostname\n    :                   # colon\n    (?P<port>\\d+)       # port number\n''', re.VERBOSE)"
+  },
+  {
+    "id": "rx-48",
+    "category": "regex_parsing",
+    "title": "Iterate matches with finditer",
+    "tags": [
+      "regex",
+      "finditer",
+      "spans",
+      "offset"
+    ],
+    "when_to_use": "Get exact start/end indices for every match",
+    "snippet": "import re\nspans = [(m.start(), m.end(), m.group(0)) for m in re.finditer(pat, text)]"
+  },
+  {
+    "id": "rx-49",
+    "category": "regex_parsing",
+    "title": "Count replacements with subn",
+    "tags": [
+      "regex",
+      "subn",
+      "count",
+      "replace"
+    ],
+    "when_to_use": "Replace pattern and know how many substitutions occurred",
+    "snippet": "import re\nnew_text, count = re.subn(r'\\bfoo\\b', 'bar', text)"
+  },
+  {
+    "id": "rx-50",
+    "category": "regex_parsing",
+    "title": "Match exact N to M digits",
+    "tags": [
+      "regex",
+      "quantifier",
+      "digits",
+      "validate"
+    ],
+    "when_to_use": "Validate OTP or PIN length strictly",
+    "snippet": "import re\nok = bool(re.fullmatch(r'\\d{4,8}', code))"
+  },
+  {
+    "id": "rx-51",
+    "category": "regex_parsing",
+    "title": "Match Python traceback file line",
+    "tags": [
+      "regex",
+      "traceback",
+      "python",
+      "parse"
+    ],
+    "when_to_use": "Extract file path and line number from traceback",
+    "snippet": "import re\nframes = re.findall(r'File \"([^\"]+)\", line (\\d+)', tb_text)"
+  },
+  {
+    "id": "rx-52",
+    "category": "regex_parsing",
+    "title": "Match pytest failure header",
+    "tags": [
+      "regex",
+      "pytest",
+      "failure",
+      "parse"
+    ],
+    "when_to_use": "Extract failed test names from pytest output",
+    "snippet": "import re\nfailed = re.findall(r'(?m)^FAILED\\s+(\\S+)', out)"
+  },
+  {
+    "id": "rx-53",
+    "category": "regex_parsing",
+    "title": "Match duration milliseconds",
+    "tags": [
+      "regex",
+      "duration",
+      "ms",
+      "metrics"
+    ],
+    "when_to_use": "Parse numeric ms timing from benchmark output",
+    "snippet": "import re\nm = re.search(r'(\\d+(?:\\.\\d+)?)\\s*ms\\b', line)\nms = float(m.group(1)) if m else None"
+  },
+  {
+    "id": "rx-54",
+    "category": "regex_parsing",
+    "title": "Match file size KB/MB/GB",
+    "tags": [
+      "regex",
+      "size",
+      "units",
+      "parse"
+    ],
+    "when_to_use": "Extract numeric value and storage unit",
+    "snippet": "import re\nm = re.search(r'(\\d+(?:\\.\\d+)?)\\s*(B|KB|MB|GB|TB|KiB|MiB|GiB)\\b', text, re.I)"
+  },
+  {
+    "id": "rx-55",
+    "category": "regex_parsing",
+    "title": "Match JSON key string value",
+    "tags": [
+      "regex",
+      "json",
+      "extract",
+      "quick"
+    ],
+    "when_to_use": "Quickly peek a simple string field from JSON text",
+    "snippet": "import re\nm = re.search(r'\"status\"\\s*:\\s*\"([^\"]+)\"', raw)"
+  },
+  {
+    "id": "rx-56",
+    "category": "regex_parsing",
+    "title": "Match slash command and args",
+    "tags": [
+      "regex",
+      "command",
+      "slash",
+      "cli"
+    ],
+    "when_to_use": "Split /cmd trailing arguments cleanly",
+    "snippet": "import re\nm = re.match(r'^/([a-zA-Z0-9_-]+)(?:\\s+(.*))?$', text.strip())"
+  },
+  {
+    "id": "rx-57",
+    "category": "regex_parsing",
+    "title": "Match @mention handles",
+    "tags": [
+      "regex",
+      "mention",
+      "handle",
+      "extract"
+    ],
+    "when_to_use": "Extract @username tokens from chat text",
+    "snippet": "import re\nmentions = re.findall(r'(?<!\\w)@([a-zA-Z0-9_]{2,32})', text)"
+  },
+  {
+    "id": "rx-58",
+    "category": "regex_parsing",
+    "title": "Match #hashtag tokens",
+    "tags": [
+      "regex",
+      "hashtag",
+      "tag",
+      "extract"
+    ],
+    "when_to_use": "Extract lowercase hashtag labels",
+    "snippet": "import re\ntags = [t.lower() for t in re.findall(r'(?<!\\w)#([a-zA-Z][a-zA-Z0-9_-]*)', text)]"
+  },
+  {
+    "id": "rx-59",
+    "category": "regex_parsing",
+    "title": "Match CSS hex color codes",
+    "tags": [
+      "regex",
+      "color",
+      "hex",
+      "css"
+    ],
+    "when_to_use": "Extract #rgb or #rrggbb color values",
+    "snippet": "import re\ncolors = re.findall(r'#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\\b', css)"
+  },
+  {
+    "id": "rx-60",
+    "category": "regex_parsing",
+    "title": "Match HTML href attribute",
+    "tags": [
+      "regex",
+      "html",
+      "href",
+      "link"
+    ],
+    "when_to_use": "Extract href values from simple anchor tags",
+    "snippet": "import re\nhrefs = re.findall(r'href\\s*=\\s*[\"\\']([^\"\\']+)[\"\\']', html, re.I)"
+  },
+  {
+    "id": "rx-61",
+    "category": "regex_parsing",
+    "title": "Match XML/HTML tag contents",
+    "tags": [
+      "regex",
+      "tag",
+      "extract",
+      "xml"
+    ],
+    "when_to_use": "Extract inner text of a simple named tag",
+    "snippet": "import re\nvals = re.findall(r'<title[^>]*>(.*?)</title>', html, flags=re.I | re.S)"
+  },
+  {
+    "id": "rx-62",
+    "category": "regex_parsing",
+    "title": "Strip punctuation leaving words",
+    "tags": [
+      "regex",
+      "punctuation",
+      "clean",
+      "nlp"
+    ],
+    "when_to_use": "Keep only word characters and spaces",
+    "snippet": "import re\nclean = re.sub(r'[^\\w\\s]', '', text)"
+  },
+  {
+    "id": "rx-63",
+    "category": "regex_parsing",
+    "title": "Match ASCII printable only",
+    "tags": [
+      "regex",
+      "ascii",
+      "validate",
+      "clean"
+    ],
+    "when_to_use": "Check string contains only printable ASCII",
+    "snippet": "import re\nis_ascii = bool(re.fullmatch(r'[\\x20-\\x7E]*', text))"
+  },
+  {
+    "id": "rx-64",
+    "category": "regex_parsing",
+    "title": "Match identifier snake_case valid",
+    "tags": [
+      "regex",
+      "identifier",
+      "snake_case",
+      "validate"
+    ],
+    "when_to_use": "Validate lowercase snake_case variable name",
+    "snippet": "import re\nok = bool(re.fullmatch(r'[a-z][a-z0-9_]*', name))"
+  },
+  {
+    "id": "rx-65",
+    "category": "regex_parsing",
+    "title": "Match bracketed citation [1]",
+    "tags": [
+      "regex",
+      "citation",
+      "brackets",
+      "parse"
+    ],
+    "when_to_use": "Find numeric citation markers like [1], [12]",
+    "snippet": "import re\ncites = [int(n) for n in re.findall(r'\\[(\\d+)\\]', text)]"
+  },
+  {
+    "id": "rx-66",
+    "category": "regex_parsing",
+    "title": "Match HTTP status code line",
+    "tags": [
+      "regex",
+      "http",
+      "status",
+      "parse"
+    ],
+    "when_to_use": "Extract numeric status from HTTP/1.1 200 OK",
+    "snippet": "import re\nm = re.search(r'HTTP/\\d\\.\\d\\s+(\\d{3})', header_line)"
+  },
+  {
+    "id": "rx-67",
+    "category": "regex_parsing",
+    "title": "Match CIDR subnet notation",
+    "tags": [
+      "regex",
+      "cidr",
+      "subnet",
+      "network"
+    ],
+    "when_to_use": "Find IPv4 CIDR blocks like 10.0.0.0/8",
+    "snippet": "import re\ncidrs = re.findall(r'\\b(?:\\d{1,3}\\.){3}\\d{1,3}/\\d{1,2}\\b', text)"
+  },
+  {
+    "id": "rx-68",
+    "category": "regex_parsing",
+    "title": "Match port binding host:port",
+    "tags": [
+      "regex",
+      "host",
+      "port",
+      "parse"
+    ],
+    "when_to_use": "Split host and numeric port cleanly",
+    "snippet": "import re\nm = re.fullmatch(r'([A-Za-z0-9.-]+):(\\d{1,5})', addr)"
+  },
+  {
+    "id": "rx-69",
+    "category": "regex_parsing",
+    "title": "Match Python import modules",
+    "tags": [
+      "regex",
+      "python",
+      "import",
+      "scan"
+    ],
+    "when_to_use": "List imported module names from source lines",
+    "snippet": "import re\nmods = re.findall(r'(?m)^(?:from|import)\\s+([A-Za-z0-9_.]+)', src)"
+  },
+  {
+    "id": "rx-70",
+    "category": "regex_parsing",
+    "title": "Match Docker image tag",
+    "tags": [
+      "regex",
+      "docker",
+      "image",
+      "tag"
+    ],
+    "when_to_use": "Split image repository and optional :tag",
+    "snippet": "import re\nm = re.match(r'^([a-z0-9./_-]+)(?::([\\w.-]+))?$', image)"
+  },
+  {
+    "id": "rx-71",
+    "category": "regex_parsing",
+    "title": "Match cron 5-field expression",
+    "tags": [
+      "regex",
+      "cron",
+      "schedule",
+      "validate"
+    ],
+    "when_to_use": "Validate basic 5-field cron schedule string",
+    "snippet": "import re\nok = bool(re.fullmatch(r'(?:\\S+\\s+){4}\\S+', expr.strip()))"
+  },
+  {
+    "id": "rx-72",
+    "category": "regex_parsing",
+    "title": "Match arithmetic expression safe",
+    "tags": [
+      "regex",
+      "math",
+      "expression",
+      "validate"
+    ],
+    "when_to_use": "Verify string contains only digits and operators",
+    "snippet": "import re\nis_math = bool(re.fullmatch(r'[\\d\\s()+\\-*/%.^]+', expr))"
+  },
+  {
+    "id": "rx-73",
+    "category": "regex_parsing",
+    "title": "Match variable assignment lhs",
+    "tags": [
+      "regex",
+      "assignment",
+      "parse",
+      "python"
+    ],
+    "when_to_use": "Extract variable names assigned at start of line",
+    "snippet": "import re\nnames = re.findall(r'(?m)^([A-Za-z_][A-Za-z0-9_]*)\\s*=', src)"
+  },
+  {
+    "id": "rx-74",
+    "category": "regex_parsing",
+    "title": "Match SQL table after FROM/JOIN",
+    "tags": [
+      "regex",
+      "sql",
+      "table",
+      "parse"
+    ],
+    "when_to_use": "Find table names referenced in simple SQL query",
+    "snippet": "import re\ntables = re.findall(r'(?i)\\b(?:FROM|JOIN)\\s+([A-Za-z_][A-Za-z0-9_]*)', sql)"
+  },
+  {
+    "id": "rx-75",
+    "category": "regex_parsing",
+    "title": "Match percentage value",
+    "tags": [
+      "regex",
+      "percent",
+      "number",
+      "extract"
+    ],
+    "when_to_use": "Extract numeric percentage values like 95.5%",
+    "snippet": "import re\npcts = [float(x) for x in re.findall(r'(\\d+(?:\\.\\d+)?)\\s*%', text)]"
+  },
+  {
+    "id": "rx-76",
+    "category": "regex_parsing",
+    "title": "Match currency amount",
+    "tags": [
+      "regex",
+      "currency",
+      "price",
+      "extract"
+    ],
+    "when_to_use": "Extract dollar/euro amounts from text",
+    "snippet": "import re\namts = re.findall(r'[$€£]\\s?\\d+(?:,\\d{3})*(?:\\.\\d{2})?', text)"
+  },
+  {
+    "id": "rx-77",
+    "category": "regex_parsing",
+    "title": "Match phone digits E.164",
+    "tags": [
+      "regex",
+      "phone",
+      "e164",
+      "validate"
+    ],
+    "when_to_use": "Validate international E.164 phone number",
+    "snippet": "import re\nok = bool(re.fullmatch(r'\\+[1-9]\\d{7,14}', phone))"
+  },
+  {
+    "id": "rx-78",
+    "category": "regex_parsing",
+    "title": "Match alphanumeric slug",
+    "tags": [
+      "regex",
+      "slug",
+      "url",
+      "validate"
+    ],
+    "when_to_use": "Confirm URL slug has only lowercase, digits, hyphens",
+    "snippet": "import re\nok = bool(re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', slug))"
+  },
+  {
+    "id": "rx-79",
+    "category": "regex_parsing",
+    "title": "Match base64 token shape",
+    "tags": [
+      "regex",
+      "base64",
+      "token",
+      "extract"
+    ],
+    "when_to_use": "Detect long base64-like encoded strings",
+    "snippet": "import re\ntoks = re.findall(r'\\b[A-Za-z0-9+/]{24,}={0,2}\\b', text)"
+  },
+  {
+    "id": "rx-80",
+    "category": "regex_parsing",
+    "title": "Match Unix absolute path",
+    "tags": [
+      "regex",
+      "path",
+      "unix",
+      "extract"
+    ],
+    "when_to_use": "Extract absolute POSIX paths from text",
+    "snippet": "import re\npaths = re.findall(r'(?:^|\\s)(/[A-Za-z0-9._/-]+)', text)"
+  },
+  {
+    "id": "rx-81",
+    "category": "regex_parsing",
+    "title": "Match Windows drive path",
+    "tags": [
+      "regex",
+      "path",
+      "windows",
+      "extract"
+    ],
+    "when_to_use": "Extract C:\\folder\\file paths",
+    "snippet": "import re\npaths = re.findall(r'[A-Za-z]:\\\\(?:[^\\\\/:*?\"<>|\\r\\n]+\\\\)*[^\\\\/:*?\"<>|\\r\\n]*', text)"
+  },
+  {
+    "id": "rx-82",
+    "category": "regex_parsing",
+    "title": "Match line starting with bullet",
+    "tags": [
+      "regex",
+      "bullet",
+      "markdown",
+      "list"
+    ],
+    "when_to_use": "Check if line is a Markdown bullet item",
+    "snippet": "import re\nis_bullet = bool(re.match(r'^\\s*[-*+]\\s+', line))"
+  },
+  {
+    "id": "rx-83",
+    "category": "regex_parsing",
+    "title": "Match numbered list prefix",
+    "tags": [
+      "regex",
+      "numbered",
+      "list",
+      "strip"
+    ],
+    "when_to_use": "Strip leading '12. ' or '12) ' from list item",
+    "snippet": "import re\nclean = re.sub(r'^\\s*\\d+[.)]\\s+', '', line)"
+  },
+  {
+    "id": "rx-84",
+    "category": "regex_parsing",
+    "title": "Match empty or comment line",
+    "tags": [
+      "regex",
+      "comment",
+      "blank",
+      "skip"
+    ],
+    "when_to_use": "Identify blank or hash-comment lines",
+    "snippet": "import re\nskip = bool(re.match(r'^\\s*(?:#.*)?$', line))"
+  },
+  {
+    "id": "rx-85",
+    "category": "regex_parsing",
+    "title": "Escape string for regex literal",
+    "tags": [
+      "regex",
+      "escape",
+      "literal",
+      "safe"
+    ],
+    "when_to_use": "Build regex matching literal list of strings",
+    "snippet": "import re\npat = re.compile('|'.join(re.escape(w) for w in words))"
+  },
+  {
+    "id": "rx-86",
+    "category": "regex_parsing",
+    "title": "Limit regex split count",
+    "tags": [
+      "regex",
+      "split",
+      "maxsplit",
+      "parse"
+    ],
+    "when_to_use": "Split on whitespace at most 2 times",
+    "snippet": "import re\nparts = re.split(r'\\s+', line.strip(), maxsplit=2)"
+  },
+  {
+    "id": "rx-87",
+    "category": "regex_parsing",
+    "title": "Replace only first occurrence",
+    "tags": [
+      "regex",
+      "sub",
+      "count",
+      "first"
+    ],
+    "when_to_use": "Substitute only the first match in text",
+    "snippet": "import re\nout = re.sub(r'foo', 'bar', text, count=1)"
+  },
+  {
+    "id": "rx-88",
+    "category": "regex_parsing",
+    "title": "Match paired XML self-closing tag",
+    "tags": [
+      "regex",
+      "xml",
+      "self_closing",
+      "tag"
+    ],
+    "when_to_use": "Match <tag attr='v'/> elements",
+    "snippet": "import re\ntags = re.findall(r'<([a-zA-Z][\\w:-]*)\\b[^>]*/>', xml_text)"
+  },
+  {
+    "id": "rx-89",
+    "category": "regex_parsing",
+    "title": "Match words with minimum length",
+    "tags": [
+      "regex",
+      "words",
+      "length",
+      "tokenize"
+    ],
+    "when_to_use": "Extract words at least 4 characters long",
+    "snippet": "import re\nwords = re.findall(r'\\b[A-Za-z]{4,}\\b', text)"
+  },
+  {
+    "id": "rx-90",
+    "category": "regex_parsing",
+    "title": "Match alphanumeric token only",
+    "tags": [
+      "regex",
+      "alnum",
+      "tokenize",
+      "search"
+    ],
+    "when_to_use": "Tokenize text into lowercase alphanumeric words",
+    "snippet": "import re\ntoks = re.findall(r'[a-z0-9_]+', text.lower())"
+  },
+  {
+    "id": "rx-91",
+    "category": "regex_parsing",
+    "title": "Match sentence boundaries",
+    "tags": [
+      "regex",
+      "sentence",
+      "split",
+      "nlp"
+    ],
+    "when_to_use": "Split paragraph loosely into sentences",
+    "snippet": "import re\nsents = [s.strip() for s in re.split(r'(?<=[.!?])\\s+', text) if s.strip()]"
+  },
+  {
+    "id": "rx-92",
+    "category": "regex_parsing",
+    "title": "Match line containing any keyword",
+    "tags": [
+      "regex",
+      "keywords",
+      "filter",
+      "search"
+    ],
+    "when_to_use": "Build single compiled regex for multiple keywords",
+    "snippet": "import re\npat = re.compile(r'\\b(?:' + '|'.join(re.escape(k) for k in kws) + r')\\b', re.I)"
+  },
+  {
+    "id": "rx-93",
+    "category": "regex_parsing",
+    "title": "Match balanced short quotes",
+    "tags": [
+      "regex",
+      "quotes",
+      "extract",
+      "single"
+    ],
+    "when_to_use": "Extract single-quoted substrings cleanly",
+    "snippet": "import re\nitems = re.findall(r\"'([^'\\n]+)'\", text)"
+  },
+  {
+    "id": "rx-94",
+    "category": "regex_parsing",
+    "title": "Match ANSI color codes",
+    "tags": [
+      "regex",
+      "ansi",
+      "color",
+      "strip"
+    ],
+    "when_to_use": "Remove terminal SGR color escape sequences",
+    "snippet": "import re\nplain = re.sub(r'\\x1b\\[[0-9;]*m', '', text)"
+  },
+  {
+    "id": "rx-95",
+    "category": "regex_parsing",
+    "title": "Match error code pattern ERR_123",
+    "tags": [
+      "regex",
+      "error",
+      "code",
+      "extract"
+    ],
+    "when_to_use": "Extract uppercase error codes like ERR_404",
+    "snippet": "import re\ncodes = re.findall(r'\\b[A-Z]{2,}_[A-Z0-9_]+\\b', text)"
+  },
+  {
+    "id": "rx-96",
+    "category": "regex_parsing",
+    "title": "Match env assignment KEY=VAL",
+    "tags": [
+      "regex",
+      "dotenv",
+      "env",
+      "parse"
+    ],
+    "when_to_use": "Parse KEY=VALUE ignoring optional export prefix",
+    "snippet": "import re\nm = re.match(r'^\\s*(?:export\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.*?)\\s*$', line)"
+  },
+  {
+    "id": "rx-97",
+    "category": "regex_parsing",
+    "title": "Match duplicate consecutive spaces",
+    "tags": [
+      "regex",
+      "spaces",
+      "lint",
+      "detect"
+    ],
+    "when_to_use": "Check if text has extra double spaces",
+    "snippet": "import re\nhas_double = bool(re.search(r' {2,}', text))"
+  },
+  {
+    "id": "rx-98",
+    "category": "regex_parsing",
+    "title": "Match trailing newline check",
+    "tags": [
+      "regex",
+      "newline",
+      "eof",
+      "lint"
+    ],
+    "when_to_use": "Ensure file ends with exactly one newline",
+    "snippet": "import re\none_nl = bool(re.search(r'[^\\n]\\n\\Z', text))"
+  },
+  {
+    "id": "rx-99",
+    "category": "regex_parsing",
+    "title": "Compile regex once at module level",
+    "tags": [
+      "regex",
+      "compile",
+      "perf",
+      "cache"
+    ],
+    "when_to_use": "Pre-compile hot regex pattern for reuse",
+    "snippet": "import re\n_WORD_RE = re.compile(r'[a-z0-9_]+')"
+  },
+  {
+    "id": "rx-100",
+    "category": "regex_parsing",
+    "title": "Extract named group dict safely",
+    "tags": [
+      "regex",
+      "groupdict",
+      "named",
+      "parse"
+    ],
+    "when_to_use": "Return dict of named regex captures or empty dict",
+    "snippet": "m = pat.match(text)\ndata = m.groupdict() if m else {}"
   }
 ]
