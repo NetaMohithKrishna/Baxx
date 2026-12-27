@@ -721,7 +721,6 @@ class PermissionPolicy:
             return False
         target = capability or tool
         clean_detail = " ".join(detail.split()) if detail else ""
-        extra = f" ({clean_detail})" if clean_detail else ""
         try:
             # Discard buffered leftover bytes (e.g. unconsumed paste/keystrokes) before prompting
             # so confirmation only reads an explicit user decision typed for this prompt.
@@ -734,7 +733,7 @@ class PermissionPolicy:
             except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
                 logger.debug("Fallback skipped in core/integration/security.py: %s", exc)
             sys.stdout.flush()
-            ans = input(f"[SECURITY] Allow {target}{extra}? [y/N]: ").strip().lower()
+            from core.cli_theme import render_approval_prompt; ans = input(f"{render_approval_prompt(tool, target, clean_detail or 'policy:ask')}\n> ").strip().lower()
             return ans in ("y", "yes")
         except (EOFError, KeyboardInterrupt):
             return False

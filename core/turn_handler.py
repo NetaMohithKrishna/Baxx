@@ -491,7 +491,7 @@ def _resolve_route_and_prechecks(
                 request.route = "continuation"
                 baxx._trace_step("continuation", "baxx.py:Baxx.continue_pending_response", f"Continued paused response in-place ({len(addition)} chars)", why="User interactively resumed response", details={"paused_again": paused_again, "addition_chars": len(addition)})
                 emit(f"Baxx: {addition}")
-                if paused_again: emit('\n[Paused at token cap — type "continue" or "skip".]')
+                if paused_again: from core.cli_theme import render_continuation_cue; emit(f"\n{render_continuation_cue('cap')}")
                 return TurnDecision(handled_early=True, route="continuation")
         else: baxx._pending_continuation = None
 
@@ -1309,7 +1309,8 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
         baxx._current_trace = prev_trace
 
     if not getattr(baxx, "quiet_telemetry", False):
-        request.print_summary()
+        if getattr(baxx, "compact_telemetry", False): from core.cli_theme import render_turn_footer; emit(render_turn_footer(request))
+        else: request.print_summary()
 
 
 def run_turn(baxx: Any, user_input: str) -> str:

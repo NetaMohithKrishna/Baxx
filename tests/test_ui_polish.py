@@ -32,3 +32,13 @@ def test_polish_assets_exist_and_are_wired_in_index_and_server():
     assert 'e.key.toLowerCase() === "k"' in js
     assert "baxx-stage-pill" in js
     assert "btn-theme-toggle" in js
+
+    app_js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    assert "window.BaxxUI.renderToolCallCard" in app_js
+
+    sec_py = (ROOT / "core" / "integration" / "security.py").read_text(encoding="utf-8")
+    assert "render_approval_prompt(" in sec_py
+
+    th_py = (ROOT / "core" / "turn_handler.py").read_text(encoding="utf-8")
+    assert "render_continuation_cue(" in th_py
+    assert "render_turn_footer(" in th_py

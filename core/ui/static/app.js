@@ -1536,6 +1536,7 @@ async function sendChat(msg, approvedTools = [], attachedDocs = []) {
     let buffer = "";
     let finalDone = null;
     let approvalEvt = null;
+    const toolEvents = [];
 
     while (true) {
       const { value, done } = await reader.read();
@@ -1562,6 +1563,7 @@ async function sendChat(msg, approvedTools = [], attachedDocs = []) {
           phaseText.textContent = obj.message;
         } else if (evName === "tool" && obj.message) {
           phaseText.textContent = obj.message;
+          toolEvents.push({ name: obj.tool || obj.stage || "tool", ok: obj.ok !== false, duration_ms: obj.duration_ms, args: obj.args || {}, result: obj.message });
         } else if (evName === "delta" && obj.text) {
           streamedRaw += obj.text;
           if (!streamBubble) streamBubble = createBubbleElement("baxx", streamedRaw, "", msg);
@@ -1595,6 +1597,9 @@ async function sendChat(msg, approvedTools = [], attachedDocs = []) {
         body.appendChild(renderMarkdownSafe(finalText));
         const attBlock = renderAttachmentsBlock(finalAtts);
         if (attBlock) body.appendChild(attBlock);
+        if (toolEvents.length && window.BaxxUI && window.BaxxUI.renderToolCallCard) {
+          toolEvents.forEach((te) => body.appendChild(window.BaxxUI.renderToolCallCard(te.name, te)));
+        }
       }
       chatHistory.push({ who: "baxx", text: finalText, metaText: dur, userPrompt: msg, attachments: finalAtts });
       saveChatSession();

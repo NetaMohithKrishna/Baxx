@@ -903,10 +903,9 @@ class Baxx:
                 "temperature": _temp,
                 "intent": _intent,
             }
-            if _hit_cap:
-                print('\n[Paused at token cap — type "continue" to resume this response.]')
-            else:
-                print('\n[Paused after first batch — type "continue" to resume this response.]')
+            from core.cli_theme import render_continuation_cue
+            from core.output import emit as _emit_cue
+            _emit_cue(f"\n{render_continuation_cue('cap' if _hit_cap else 'batch')}")
         else:
             self._pending_continuation = None
         # Approach 7: fast post-generation grounding guard against hallucinated

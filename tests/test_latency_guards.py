@@ -17,7 +17,7 @@ def test_baxx_intent_max_tokens_and_truncation_cue():
     assert "_looks_long_task" in src
     assert "_gen_delta >= _mt" in src
     assert '_pending_continuation' in src
-    assert '[Paused at token cap — type "continue" to resume this response.]' in src
+    assert "render_continuation_cue(" in src
     assert 'def continue_pending_response(' in src
 
 
@@ -75,7 +75,7 @@ def test_bulk_list_request_and_lazy_continuation_rule():
     assert "Bulk List Paging Rule" in src_pb
     src_baxx = (ROOT / "baxx.py").read_text(encoding="utf-8")
     assert "_bulk_paged = _is_bulk_list(user_input)" in src_baxx
-    assert 'Paused after first batch — type "continue" to resume this response.' in src_baxx
+    assert "render_continuation_cue(" in src_baxx
 
 
 def test_continuation_anchors_next_list_number():
