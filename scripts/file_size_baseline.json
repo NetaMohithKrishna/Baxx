@@ -2,7 +2,6 @@
   "baxx.py": 1193,
   "core/activation/manager.py": 740,
   "core/adaptive/curiosity.py": 739,
-  "core/agents/agent_executor.py": 1668,
   "core/cli.py": 674,
   "core/context_providers.py": 737,
   "core/deterministic_handlers.py": 812,
