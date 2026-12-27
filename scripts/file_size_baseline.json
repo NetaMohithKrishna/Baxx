@@ -1,13 +1,1 @@
-{
-  "core/adaptive/curiosity.py": 739,
-  "core/cli.py": 674,
-  "core/context_providers.py": 737,
-  "core/dispatcher.py": 688,
-  "core/integration/security.py": 739,
-  "core/llm.py": 659,
-  "core/memory.py": 701,
-  "core/prompt_builder.py": 704,
-  "core/research/web.py": 658,
-  "core/ui/routes_knowledge_chat.py": 495,
-  "tools/rag.py": 731
-}
+{}
