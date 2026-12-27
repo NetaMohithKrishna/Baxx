@@ -19,6 +19,5 @@
   "core/research/web.py": 658,
   "core/turn_handler.py": 1570,
   "core/ui/routes_knowledge_chat.py": 832,
-  "core/ui/server.py": 1928,
   "tools/rag.py": 731
 }
