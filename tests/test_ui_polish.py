@@ -19,6 +19,11 @@ def test_polish_assets_exist_and_are_wired_in_index_and_server():
 
     css = (STATIC_DIR / "polish.css").read_text(encoding="utf-8")
     assert '[data-theme="light"]' in css
+    assert ':root[data-theme="light"] .msg.user' in css
+    assert ':root[data-theme="light"] .md-body h3' in css
+    assert ':root[data-theme="light"] .btn.primary' in css
+    assert ':root[data-theme="light"] .code-wrap pre' in css
+    assert ':root[data-theme="light"] .approval-box' in css
     assert ".baxx-palette" in css
     assert ".baxx-tool-card" in css
     assert ".baxx-stage-pill" in css
