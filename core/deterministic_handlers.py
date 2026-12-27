@@ -346,7 +346,7 @@ def _handle_open_reports(baxx: Any, text: str) -> DeterministicResult | None:
             handler="open_reports",
             intent="system_status",
             route="deterministic",
-            text=f"No debug reports file found at `{reports_path}` (0 open reports, no files changed).",
+            text=f"No debug reports file found at `{reports_path}` (read-only, 0 open reports, no files changed).",
             facts={"path": str(reports_path), "open_count": 0},
         )
 
@@ -641,7 +641,7 @@ def _handle_calc_and_remember(baxx: Any, text: str) -> DeterministicResult | Non
     allow_grammar=False,
 )
 def _handle_date_between(baxx: Any, text: str) -> DeterministicResult | None:
-    if not re.search(r"\bbetween\s+\d{4}-\d{2}-\d{2}\s+and\s+\d{4}-\d{2}-\d{2}\b", text or "", re.IGNORECASE):
+    if not re.search(r"\bbetween\s+\d{4}-\d{2}-\d{2}\s+and\s+\d{4}-\d{2}-\d{2}\b|\b\d+\s+(?:days?|weeks?)\s+(?:from|after|before)\b", text or "", re.IGNORECASE):
         return None
     from tools.date_time import compute_date_math
 
