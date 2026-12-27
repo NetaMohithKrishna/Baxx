@@ -221,21 +221,24 @@ def compute_date_math(user_input: str, *, now: datetime | None = None) -> str | 
         r"(?:\d{1,2}\s+[A-Za-z]{3,9},?\s+\d{4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|\d{4}-\d{2}-\d{2}))"
     )
     for m_off in re.finditer(
-        rf"(\d+)\s+days?\s+((?:from|after|before)\s+{_date_chunk}|ago)\b",
+        rf"(\d+)\s+(days?|weeks?)\s+((?:from|after|before)\s+{_date_chunk}|ago)\b",
         q,
         re.IGNORECASE,
     ):
-        n_days = int(m_off.group(1))
-        tail = m_off.group(2)
+        n_units = int(m_off.group(1))
+        unit = m_off.group(2).lower()
+        n_days = n_units * 7 if unit.startswith("week") else n_units
+        tail = m_off.group(3)
         tail_low = tail.lower()
         anchor = _parse_anchor_date(tail) or cur.date()
+        unit_label = f"{n_units} {unit}"
         if tail_low.startswith(("before", "ago")):
             target = anchor - timedelta(days=n_days)
-            label = f"{n_days} days before {anchor.strftime('%A, %d %B %Y')}"
+            label = f"{unit_label} before {anchor.strftime('%A, %d %B %Y')}"
         else:
             target = anchor + timedelta(days=n_days)
             label = (
-                f"{n_days} days from "
+                f"{unit_label} from "
                 + ("today" if ("today" in tail_low or "now" in tail_low) else anchor.strftime("%A, %d %B %Y"))
             )
         parts.append(f"{label}: {target.strftime('%A, %d %B %Y')}")

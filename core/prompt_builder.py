@@ -30,6 +30,7 @@ _FOLLOWUP_ANAPHORA_RE = re.compile(
     r"\b(?:it|that|this|them|those|above|previous|prior|again|instead|continue|expand|elaborate|shorter|longer)\b"
     r"|\bwho\s+am\s+i\b|\bwhat\s+did\s+we\b"
     r"|\bthe\s+same\s+(?:thing|one|file|query|topic|question|output)\b"
+    r"|\b(?:explanation|solution|steps?|derivation|formula\s+used|full\s+working|how\s+did\s+you\s+get|walk\s+me\s+through|break\s+down)\b"
     r"|^\s*(?:also|and|now|then|why|what\s+about|how\s+about|more\s+detail)\b",
     re.IGNORECASE,
 )

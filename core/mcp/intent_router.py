@@ -164,32 +164,28 @@ def match_builtin_mcp_intent(
             return False
         return True
 
+    from core.mcp.math_format import is_clean_math_arg as _clean_m
     m_eq = re.match(
         r"^(?:solve|find\s+roots?\s+of)\s+(?:(?:the\s+)?equations?(?:\s+for\s+[A-Za-z_]\w*)?(?:\s*:)?\s+)?(.+=.+)$",
-        q,
-        flags=re.IGNORECASE,
+        q, flags=re.IGNORECASE,
     )
-    if m_eq and _can("math_solver", "solve_equation"):
+    if m_eq and _can("math_solver", "solve_equation") and _clean_m(m_eq.group(1)):
         return ("math_solver", "solve_equation", {"equation": m_eq.group(1).strip()})
 
     m_diff = re.match(r"^(?:differentiate|find\s+(?:the\s+)?derivative\s+of|derivative\s+of)\s+(.+)$", q, flags=re.IGNORECASE)
-    if m_diff and _can("math_solver", "differentiate"):
+    if m_diff and _can("math_solver", "differentiate") and _clean_m(m_diff.group(1)):
         return ("math_solver", "differentiate", {"expression": m_diff.group(1).strip()})
 
     m_int_b = re.match(r"^(?:integrate|find\s+(?:the\s+)?integral\s+of|integral\s+of)\s+(.+?)\s+from\s+([^\s]+)\s+to\s+([^\s]+)$", q, flags=re.IGNORECASE)
     if m_int_b and _can("math_solver", "integrate_expr"):
-        return ("math_solver", "integrate_expr", {
-            "expression": m_int_b.group(1).strip(),
-            "lower": m_int_b.group(2).strip(),
-            "upper": m_int_b.group(3).strip(),
-        })
+        return ("math_solver", "integrate_expr", {"expression": m_int_b.group(1).strip(), "lower": m_int_b.group(2).strip(), "upper": m_int_b.group(3).strip()})
 
     m_int = re.match(r"^(?:integrate|find\s+(?:the\s+)?integral\s+of|integral\s+of)\s+(.+)$", q, flags=re.IGNORECASE)
-    if m_int and _can("math_solver", "integrate_expr"):
+    if m_int and _can("math_solver", "integrate_expr") and _clean_m(m_int.group(1)):
         return ("math_solver", "integrate_expr", {"expression": m_int.group(1).strip()})
 
     m_simp = re.match(r"^(simplify|expand|factor)\s+(.+)$", q, flags=re.IGNORECASE)
-    if m_simp and _can("math_solver", "simplify_expr"):
+    if m_simp and _can("math_solver", "simplify_expr") and _clean_m(m_simp.group(2)):
         return ("math_solver", "simplify_expr", {"expression": m_simp.group(2).strip(), "mode": m_simp.group(1).lower()})
 
     if re.match(r"^(?:list|show)\s+(?:all\s+)?(?:databases|dbs)(?:\s+in\s+.+)?$", q, flags=re.IGNORECASE) and _can("sqlite_db", "list_databases"):
@@ -444,7 +440,8 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
             if res_text:
                 outputs.append(res_text)
         if len(outputs) == 1:
-            final_out = outputs[0]
+            from core.mcp.math_format import format_math_solver_output
+            final_out = format_math_solver_output(steps[-1][1], outputs[0]) if last_srv == "math_solver" else outputs[0]
         else:
             merged: dict[str, Any] = {}
             for raw_part in outputs:

@@ -1,0 +1,52 @@
+"""Human-readable formatting for math_solver MCP JSON outputs."""
+
+from __future__ import annotations
+
+import json
+import re
+
+_TRAILING_PROSE_RE = re.compile(
+    r"\b(?:explain|explanation|show|steps?|solution|why|how|please|plot|graph|"
+    r"derive|derivation|walkthrough|detail(?:ed|s)?|because|from\s+\S+\s+to)\b",
+    re.IGNORECASE,
+)
+
+
+def is_clean_math_arg(value: str) -> bool:
+    """True when an extracted math expression/equation has no trailing English prose."""
+    return bool(value and value.strip()) and not bool(_TRAILING_PROSE_RE.search(value))
+
+
+def format_math_solver_output(tool_name: str, raw_text: str) -> str:
+    """Format raw JSON from `math_solver` into a crisp human-readable answer."""
+    text = (raw_text or "").strip()
+    if not text.startswith("{"):
+        return text
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return text
+    if not isinstance(data, dict) or "result" not in data:
+        return text
+
+    res = data.get("result")
+    res_text = res.get("text") if isinstance(res, dict) else res
+    if res_text is None:
+        return text
+    inp = str(data.get("input") or "").strip()
+    var = str(data.get("variable") or "x").strip()
+    bounds = data.get("bounds")
+    numeric = str(data.get("numeric") or "").strip()
+
+    if tool_name == "integrate_expr" and isinstance(bounds, list) and len(bounds) == 2:
+        line = f"∫({inp}) d{var} from {bounds[0]} to {bounds[1]} = {res_text}"
+        if numeric and numeric.rstrip("0").rstrip(".") != str(res_text).rstrip("0").rstrip("."):
+            line += f" (≈ {numeric})"
+        return line
+    if tool_name == "integrate_expr":
+        return f"∫({inp}) d{var} = {res_text}"
+    if tool_name == "differentiate":
+        return f"d/d{var}({inp}) = {res_text}"
+    if tool_name == "solve_equation":
+        return f"Solution ({inp}): {res_text}"
+    return f"Result: {res_text}"
