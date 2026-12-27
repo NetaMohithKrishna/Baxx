@@ -715,8 +715,7 @@ class RepoInstaller:
         if cli_entries and not fn_only and not meth_only:
             combined_exports = cli_entries
         else:
-            # Hide duplicate cli_* wrappers when real Python functions/methods already exist.
-            combined_exports = (fn_only or meth_only) + ([m for m in meth_only if fn_only] if len(fn_only) < 6 else [])
+            combined_exports = (fn_only or meth_only) + ([m for m in meth_only if fn_only] if len(fn_only) < 6 else []) + cli_entries
 
         # Deduplicate by normalized name and strip private/dunder kwargs (e.g. __detailed_return).
         deduped_exports: list[dict[str, Any]] = []
