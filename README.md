@@ -100,7 +100,7 @@ Calculator, date/time, memory, hardware facts, Obsidian notes, and RAG work **wi
 - **Instant Local Tools:** Calculator, date/time/timezone math, hardware facts, and persistent memory respond directly without waking the LLM.
 - **Per-Account & Per-Chat Documents (RAG):** Upload PDF, DOCX, HTML, Markdown, CSV, or code directly in chat or in **Documents & Notes**; hybrid SQLite FTS5 + MiniLM search stays isolated per account *and* per chat, with automatic prompt grounding.
 - **Notes Vault + Floating Notes Window:** Built-in local Markdown (`.md`, Obsidian-compatible) vault accessible from **Documents & Notes** or a persistent floating Notes button (compact dock or maximized workspace) on any tab.
-- **Unified Declarative Routing & 70 Verified Recipes:** Single lazy `HandlerRegistry` (`core/handler_registry.py`) driving Tier 1 deterministic fast paths, Tier 2 `SemanticRouter` (revision-aware MiniLM), and Tier 3 `GrammarRouter` (GBNF 7B, triggered only on Tier 2 `"clarify"` with top-K pruning and pinned `clarify`/`llm_synthesis`). Coding turns automatically inject up to 2 syntax-verified local recipes from `data/recipes/verified_recipes.json` (0 extra VRAM).
+- **Unified Declarative Routing & 1,100 Verified Recipes:** Single lazy `HandlerRegistry` (`core/handler_registry.py`) driving Tier 1 deterministic fast paths, Tier 2 `SemanticRouter` (revision-aware MiniLM), and Tier 3 `GrammarRouter` (GBNF 7B, triggered only on Tier 2 `"clarify"` with top-K pruning and pinned `clarify`/`llm_synthesis`). Coding turns automatically inject up to 2 syntax-verified local recipes from `data/recipes/verified_recipes.json` (11 categories × 100, pre-tokenized `<0.5 ms` lookup, 0 extra VRAM).
 - **Typed `ToolResult` Boundaries & Opt-In Hash-Pinned Plugins:** Structured `{ok, code, retryable, data, error, gate_decision}` envelopes across APIs, browser, MCP, and mutating slash commands (`core/mutating_commands.py`), pure `ContextVar` output capture (`core/output.py`), centralized `core/paths.py`, and an opt-in SHA-256 hash-pinned plugin loader (`core/plugins.py`, disabled by default).
 - **Web Research & Comet-Lite Browser:** Multi-source search (local SearXNG, zero-key APIs, DDGS) with `trafilatura` Markdown extraction, citation grounding, isolated Playwright Firefox/Chromium browsing, DOM-ref batching, and same-engine CAPTCHA handoff.
 - **MCP Servers & Safe Tool Store:** Connect stdio/HTTP MCP servers or install GitHub repos/archives into isolated `.venv`s with trust tiers and automatic smoke checks.
@@ -193,7 +193,7 @@ All suites run isolated against temporary state and are verified in GitHub Actio
 ./.venv/bin/python verify_all.py                       # 11-subsystem import smoke check
 ./.venv/bin/python scripts/doctor.py                   # <2s health, collision, trace & plugin audit
 ./.venv/bin/python scripts/check_bare_except_ratchet.py # 0/0 bare except Exception ratchet
-./.venv/bin/python scripts/check_file_size_ratchet.py  # 168 files within ceiling (600-line new-file cap)
+./.venv/bin/python scripts/check_file_size_ratchet.py  # 234 files within ceiling (0 grandfathered, 600-line cap)
 ./.venv/bin/python -m core.training.benchmark_20 --offline # 26-task offline benchmark
 ./.venv/bin/python scripts/run_benchmark_100.py --mode all # 100-case routing & guard ablation
 ./.venv/bin/python scripts/smoke_live_behaviors.py     # Live 7B smoke check (GPU)
