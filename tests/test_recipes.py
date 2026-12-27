@@ -1,16 +1,20 @@
-"""Tests verifying the 70-recipe library, syntax integrity, retrieval, and budget."""
+"""Tests verifying the 700-recipe library (100/category), syntax integrity, retrieval, and budget."""
 
 from __future__ import annotations
 
 import ast
+from collections import Counter
 import textwrap
 
 from core.recipes import format_recipes_context, load_recipes, search_recipes
 
 
-def test_exactly_70_unique_recipes_with_valid_python_syntax():
+def test_exactly_700_unique_recipes_with_valid_python_syntax():
     recipes = load_recipes()
-    assert len(recipes) == 70
+    assert len(recipes) == 700
+    counts = Counter(r.category for r in recipes)
+    assert len(counts) == 7
+    assert all(v == 100 for v in counts.values()), counts
     ids = [r.id for r in recipes]
     assert len(ids) == len(set(ids))
 
@@ -24,6 +28,8 @@ def test_exactly_70_unique_recipes_with_valid_python_syntax():
             snippet = "def _f():\n" + textwrap.indent(rec.snippet, "    ")
         elif "return " in rec.snippet and "def " not in rec.snippet:
             snippet = "def _f():\n" + textwrap.indent(rec.snippet, "    ")
+        if "await " in snippet and "async def " not in snippet:
+            snippet = "async def _af():\n" + textwrap.indent(snippet, "    ")
         ast.parse(snippet, filename=f"{rec.id}.py")
 
 
