@@ -510,9 +510,12 @@ class TaskDecomposer:
 
         # Sanity: don't allow a test-only plan with no code to test
         if has_test and not has_code_or_fix:
-            # Only an error if the prompt suggests creating something new
+            # Only an error if the prompt suggests creating new app code (not explicitly asking for tests)
             lower_prompt = prompt.lower()
-            if any(w in lower_prompt for w in ("add ", "create ", "build ", "write ")):
+            asks_for_tests = bool(
+                any(t in lower_prompt for t in ("unit test", "pytest", "unittest", "test case", "tests for", "test for"))
+            )
+            if not asks_for_tests and any(w in lower_prompt for w in ("add ", "create ", "build ", "write ")):
                 errors.append("test-only plan with no code item")
 
         return errors

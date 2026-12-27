@@ -168,7 +168,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             baxx._record_turn(user_input, result)
             return
 
-        if route in ("time", "date"):
+        if route in ("time", "date", "date_time"):
             from tools.date_time import compute_date_math
             lower = (user_input or "").lower()
             date_math = compute_date_math(user_input)
@@ -236,6 +236,23 @@ def handle_turn(baxx: Any, user_input: str) -> None:
 
         if intent == "search_request":
             _handle_search_intent(baxx, user_input, request)
+            return
+
+        if intent == "date_time" and route == "llm":
+            lower = (user_input or "").lower()
+            wants_both = (("date" in lower) or ("day" in lower)) and ("time" in lower)
+            wants_date = (
+                ("date" in lower) or ("day" in lower) or ("today" in lower)
+                or ("year" in lower) or ("month" in lower)
+            ) and not wants_both
+            if wants_both:
+                result = f"{get_date()} {get_time()}"
+            elif wants_date:
+                result = get_date()
+            else:
+                result = get_time()
+            emit(f"Baxx: {result}")
+            baxx._record_turn(user_input, result)
             return
 
         if route == "llm":

@@ -35,7 +35,7 @@ def test_builtin_registry_loaded_with_zero_collisions():
     reg = get_registry()
     specs = reg.all_specs()
     names = [s.name for s in specs]
-    assert len(names) == 11
+    assert len(names) == 12
     assert len(names) == len(set(names))
     assert reg.find_collisions() == []
     assert set(get_canonical_examples().keys()) == {
@@ -45,6 +45,7 @@ def test_builtin_registry_loaded_with_zero_collisions():
         "open_reports",
         "obsidian_list_scoped",
         "security_contract",
+        "handler_count",
     }
     routes = get_router_routes()
     for esc in ESCAPE_HATCH_ROUTES:

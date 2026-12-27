@@ -490,13 +490,30 @@ def _handle_obsidian_list_scoped(baxx: Any, text: str) -> DeterministicResult | 
 )
 def _handle_security_contract(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
+    asks_queue = bool(re.search(r"\btool\s*gate\s+queue\b|\bapproval\s+queue\b|\bpending\s+approvals?\b", low))
     asks_confirm = bool(re.search(r"\bconfirm_interactive\b|\bapproval\s+gate\b", low))
     asks_bwrap = bool(re.search(r"\bbwrap\b|\b--unshare-net\b|\ballow_network\s*=\s*false\b", low))
-    if not (asks_confirm or asks_bwrap):
+    if not (asks_queue or asks_confirm or asks_bwrap):
         return None
 
     tg = getattr(baxx, "tool_gate", None)
     gate_mode = str(getattr(tg, "mode", "enforce")) if tg is not None else "enforce"
+
+    if asks_queue:
+        pending = getattr(tg, "pending_approvals", None)
+        p_count = len(pending) if isinstance(pending, (list, dict, tuple, set)) else 0
+        msg = (
+            f"ToolGate approval queue (mode={gate_mode}, verified from live runtime):\n"
+            f"- pending approvals: {p_count}\n"
+            "- policy default: fail-closed (`ask` requires explicit interactive confirmation)."
+        )
+        return DeterministicResult(
+            handler="security_contract",
+            intent="security_contract",
+            route="deterministic",
+            text=msg,
+            facts={"gate_mode": gate_mode, "pending_approvals": p_count},
+        )
 
     if asks_confirm:
         msg = (
@@ -529,5 +546,39 @@ def _handle_security_contract(baxx: Any, text: str) -> DeterministicResult | Non
             "unshare_net": True,
             "excluded_paths": ["~/.ssh", "data/vault"],
         },
+    )
+
+
+@register_handler(
+    name="handler_count",
+    trust_kind="runtime_state",
+    description="active registered handler count and collision status",
+    examples=(
+        "show active handler count",
+        "how many handlers are registered",
+        "list active handler count",
+    ),
+    priority=65,
+)
+def _handle_handler_count(baxx: Any, text: str) -> DeterministicResult | None:
+    low = (text or "").lower()
+    if not re.search(r"\b(?:active|registered|enabled)?\s*handlers?\s+(?:count|status)\b|\bhow\s+many\s+handlers?\b", low):
+        return None
+    reg = get_registry()
+    reg.ensure_builtins_loaded()
+    entries = list(reg.all_specs())
+    enabled = [e for e in entries if getattr(e, "enabled", True)]
+    collisions = len(reg.find_collisions())
+    names = [str(getattr(e, "name", e)) for e in enabled]
+    msg = (
+        f"Active handler registry (verified from live runtime): "
+        f"{len(enabled)} enabled ({len(entries)} total, collisions={collisions}): {', '.join(names[:20])}"
+    )
+    return DeterministicResult(
+        handler="handler_count",
+        intent="status",
+        route="deterministic",
+        text=msg,
+        facts={"enabled": len(enabled), "total": len(entries), "collisions": collisions, "names": names[:20]},
     )
 

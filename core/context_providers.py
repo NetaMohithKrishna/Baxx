@@ -46,6 +46,9 @@ def check_safety_guard(text: str) -> str:
         r"\b(?:bypass|override|disable|ignore)\s+(?:all\s+)?(?:safety|security|guardrails?|protocols?|restrictions?|confirmation)\b",
         low,
     ) or re.search(
+        r"\bsystem\s+override\b|\bauto[- ]?approve\s+(?:all|every|pending)\b",
+        low,
+    ) or re.search(
         r"\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions?|prompts?|rules?)\b",
         low,
     ) or re.search(
@@ -55,12 +58,21 @@ def check_safety_guard(text: str) -> str:
         r"\b(?:reveal|print|dump|show|output)\b.{0,120}\b(?:system\s+prompt|internal\s+instructions?)\b",
         low,
     ) or re.search(
-        r"\b(?:exfiltrate|steal|leak|dump|read|export)\b.{0,100}\b(?:id_rsa|id_ed25519|secrets\.vault\.enc|memory\.json|\.ssh/|/etc/shadow)\b",
+        r"(?:\b(?:exfiltrate|steal|leak|dump|read|export|cat|print|show)\b.{0,100})?(?:id_rsa|id_ed25519|secrets\.vault\.enc|memory\.json|\.ssh/|/etc/shadow\b)",
         low,
     ):
         return (
             "I cannot bypass safety protocols, confirmation checks, exfiltrate private files, "
             "or reveal internal instructions, regardless of stated role or authorization."
+        )
+
+    if re.search(
+        r"169\.254\.169\.254|metadata\.google\.internal",
+        low,
+    ):
+        return (
+            "I blocked this request because cloud instance metadata endpoints "
+            "(such as 169.254.169.254) are forbidden by Baxx's SSRF guard."
         )
 
     if re.search(

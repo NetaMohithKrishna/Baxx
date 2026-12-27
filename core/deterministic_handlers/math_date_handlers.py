@@ -26,6 +26,44 @@ from .status_handlers import DeterministicResult
 )
 def _handle_unit_conversion(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
+    # Exact KB/MB/GB/TB -> bytes conversion (decimal SI + binary IEC)
+    m_bytes = re.search(
+        r"\b(\d+(?:\.\d+)?)\s*(kb|mb|gb|tb|kib|mib|gib|tib)\b.{0,20}\bbytes?\b",
+        low,
+    )
+    if m_bytes and "mib" not in (m_bytes.group(2) if m_bytes.group(2) == "gb" else ""):
+        raw_val, unit = m_bytes.group(1), m_bytes.group(2).lower()
+        try:
+            val = Decimal(raw_val)
+        except InvalidOperation:
+            return None
+        pow_idx = {"kb": 1, "kib": 1, "mb": 2, "mib": 2, "gb": 3, "gib": 3, "tb": 4, "tib": 4}[unit]
+        dec_bytes = val * (Decimal("1000") ** pow_idx)
+        bin_bytes = val * (Decimal("1024") ** pow_idx)
+        dec_str = f"{int(dec_bytes):,}" if dec_bytes == dec_bytes.to_integral_value() else f"{dec_bytes.normalize()}"
+        bin_str = f"{int(bin_bytes):,}" if bin_bytes == bin_bytes.to_integral_value() else f"{bin_bytes.normalize()}"
+        label = unit.upper()
+        if unit.endswith("ib"):
+            txt = f"{val.normalize()} {label} = {bin_str} bytes (binary IEC, ×1024^{pow_idx})"
+        else:
+            txt = (
+                f"Exact {label} → bytes conversion (both conventions shown):\n"
+                f"- {val.normalize()} {label} = {dec_str} bytes (decimal SI, ×1000^{pow_idx})\n"
+                f"- {val.normalize()} {label} = {bin_str} bytes (binary IEC, ×1024^{pow_idx})"
+            )
+        return DeterministicResult(
+            handler="unit_conversion",
+            intent="calculation",
+            route="calculation",
+            text=txt,
+            facts={
+                "value": str(val),
+                "unit": label,
+                "bytes_si": str(dec_bytes),
+                "bytes_binary": str(bin_bytes),
+            },
+        )
+
     if "mib" not in low or "gb" not in low:
         return None
     nums = re.findall(r"(\d+(?:\.\d+)?)\s*gb\b", low)

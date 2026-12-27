@@ -133,7 +133,10 @@ class _CloudReportsMixin:
 
         # If this plan item omitted filenames (e.g. "Run command-line test on '10 20 30 40'"),
         # inherit the scoped plan files + their matching tests before falling back to all workspace files.
-        plan_files = [f for f in getattr(self, "_active_plan_files", []) if (self.workspace / f).exists()]
+        raw_plan_files = list(getattr(self, "_active_plan_files", []) or ())
+        plan_files = [f for f in raw_plan_files if (self.workspace / f).exists()]
+        if not plan_files and raw_plan_files:
+            return raw_plan_files[:4]
         if plan_files:
             scoped = list(plan_files)
             for pf in plan_files:
