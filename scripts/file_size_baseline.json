@@ -8,7 +8,6 @@
   "core/dispatcher.py": 688,
   "core/installer/repo_installer.py": 1485,
   "core/integration/security.py": 739,
-  "core/intent_engine.py": 1586,
   "core/llm.py": 659,
   "core/mcp/manager.py": 798,
   "core/memory.py": 701,
