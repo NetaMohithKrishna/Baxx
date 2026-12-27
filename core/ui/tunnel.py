@@ -129,12 +129,19 @@ def start_quick_tunnel(
     wait_seconds: float = 15.0,
 ) -> tuple[subprocess.Popen | None, str | None, str | None]:
     """Start an outbound-only Cloudflare Quick Tunnel with HTTP/2 fallback and DoH DNS wait."""
-    bin_path = find_cloudflared_binary()
+    import sys as _sys
+
+    _srv = _sys.modules.get("core.ui.server")
+    _find_cf = getattr(_srv, "find_cloudflared_binary", find_cloudflared_binary)
+    _launch_cf = getattr(_srv, "_launch_cloudflared_once", _launch_cloudflared_once)
+    _wait_dns = getattr(_srv, "_wait_tunnel_dns_ready", _wait_tunnel_dns_ready)
+
+    bin_path = _find_cf()
     if not bin_path:
         return None, None, "cloudflared binary not found"
 
     per_try_wait = max(8.0, min(float(wait_seconds), 16.0))
-    proc, url, registered, err = _launch_cloudflared_once(
+    proc, url, registered, err = _launch_cf(
         bin_path, port, protocol=None, wait_seconds=per_try_wait,
     )
     if not url or not registered:
@@ -145,7 +152,7 @@ def start_quick_tunnel(
                 proc.wait(timeout=2)
             except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError) as exc:
                 logger.debug("Fallback skipped in core/ui/server.py: %s", exc)
-        proc2, url2, reg2, err2 = _launch_cloudflared_once(
+        proc2, url2, reg2, err2 = _launch_cf(
             bin_path, port, protocol="http2", wait_seconds=per_try_wait,
         )
         if url2 and (reg2 or not url):
@@ -159,7 +166,7 @@ def start_quick_tunnel(
     if not url:
         return None, None, err or "tunnel startup failed"
 
-    dns_ready = _wait_tunnel_dns_ready(url, timeout=12.0) if registered else False
+    dns_ready = _wait_dns(url, timeout=12.0) if registered else False
     if not registered:
         return proc, url, err or "tunnel edge registration still pending"
     if not dns_ready:

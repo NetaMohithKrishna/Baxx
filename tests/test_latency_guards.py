@@ -11,14 +11,15 @@ if str(ROOT) not in sys.path:
 
 
 def test_baxx_intent_max_tokens_and_truncation_cue():
-    src = (ROOT / "baxx.py").read_text(encoding="utf-8")
+    src = (ROOT / "core" / "baxx_llm.py").read_text(encoding="utf-8")
+    baxx_src = (ROOT / "baxx.py").read_text(encoding="utf-8")
     assert "_INTENT_MAX_TOKENS" in src
     assert '"coding": 2048' in src
     assert "_looks_long_task" in src
     assert "_gen_delta >= _mt" in src
     assert '_pending_continuation' in src
     assert "render_continuation_cue(" in src
-    assert 'def continue_pending_response(' in src
+    assert 'def continue_pending_response(' in baxx_src
 
 
 def test_inplace_continuation_does_not_create_new_prompt():
@@ -73,7 +74,7 @@ def test_bulk_list_request_and_lazy_continuation_rule():
 
     src_pb = (ROOT / "core" / "prompt_builder.py").read_text(encoding="utf-8")
     assert "Bulk List Paging Rule" in src_pb
-    src_baxx = (ROOT / "baxx.py").read_text(encoding="utf-8")
+    src_baxx = (ROOT / "core" / "baxx_llm.py").read_text(encoding="utf-8")
     assert "_bulk_paged = _is_bulk_list(user_input)" in src_baxx
     assert "render_continuation_cue(" in src_baxx
 
