@@ -123,7 +123,7 @@ def test_web_api_manager_call_json_routes_through_call_result(tmp_path: Path):
     assert mgr._call_json("github", "/repos/a/b") == {"status": 200, "data": {"ok": True}}
 
     # Verify self.call() is only invoked inside call_result() itself.
-    src = (ROOT / "core" / "apis.py").read_text(encoding="utf-8")
+    src = (ROOT / "core" / "apis" / "client.py").read_text(encoding="utf-8")
     assert src.count("self.call(") == 1
 
 

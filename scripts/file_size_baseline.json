@@ -3,7 +3,6 @@
   "core/activation/manager.py": 740,
   "core/adaptive/curiosity.py": 739,
   "core/agents/agent_executor.py": 1668,
-  "core/apis.py": 2187,
   "core/browser.py": 1987,
   "core/cli.py": 674,
   "core/context_providers.py": 737,
