@@ -181,6 +181,7 @@ def main() -> None:
                 try:
                     if getattr(b, "conversation", None) is not None:
                         b.conversation.clear()
+                    b._pending_blocked_task = None
                     with capture_output() as buf:
                         b.handle(prompt)
                     tr = getattr(b, "_last_finished_trace", None) or {}
