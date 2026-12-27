@@ -12,7 +12,10 @@
 
 ## See It In Action
 
-### **>>> ADD SCREENSHOTS / GIF HERE (DRAG & DROP INTO THIS SPACE) <<<**
+<img width="1920" height="1046" alt="image" src="https://github.com/user-attachments/assets/27634cb9-be19-4533-9afc-2c623a34b9e7" />
+<img width="1920" height="1046" alt="image" src="https://github.com/user-attachments/assets/6a54e5e4-388c-4910-a77b-5c7f879dd268" />
+<img width="1920" height="1046" alt="image" src="https://github.com/user-attachments/assets/af9e6aee-7934-448c-8ff7-edbaeb970619" />
+
 
 <!--
 Replace the placeholder lines below with your screenshots or GIFs:
