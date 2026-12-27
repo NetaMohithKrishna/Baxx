@@ -49,6 +49,9 @@ def test_polish_assets_exist_and_are_wired_in_index_and_server():
     sec_py = (ROOT / "core" / "integration" / "security.py").read_text(encoding="utf-8")
     assert "render_approval_prompt(" in sec_py
 
-    th_py = (ROOT / "core" / "turn_handler.py").read_text(encoding="utf-8")
+    th_py = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted((ROOT / "core" / "turn_handler").glob("*.py"))
+    )
     assert "render_continuation_cue(" in th_py
     assert "render_turn_footer(" in th_py

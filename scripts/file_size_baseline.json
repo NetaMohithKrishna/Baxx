@@ -14,7 +14,6 @@
   "core/prompt_builder.py": 704,
   "core/research/synthesizer.py": 774,
   "core/research/web.py": 658,
-  "core/turn_handler.py": 1570,
   "core/ui/routes_knowledge_chat.py": 832,
   "tools/rag.py": 731
 }

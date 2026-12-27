@@ -1,0 +1,288 @@
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from core.facts import get_direct_answer
+from core.llm import LLMError
+from core.output import capture_output, emit
+from core.telemetry import telemetry
+from tools.calculator import CalculatorError, calculate, format_result
+from tools.date_time import get_date, get_time
+
+from .browser_blocked import _handle_pending_blocked_task, build_blocked_search_prompt
+from .memory_ops import (
+    _execute_compound_memory_sequence,
+    _format_active_memory_list,
+    _wants_memory_list_after_write,
+    extract_forget_query,
+    extract_memory_payload,
+    forget_entry,
+    remember_entry,
+)
+from .pre_router import _handle_builtin_slash_command, _resolve_route_and_prechecks
+from .search_llm import _clean_plain_math_latex, _handle_llm_route, _handle_search_intent
+from .trace_hooks import _finalize_turn_trace, _init_turn_trace
+
+logger = logging.getLogger(__name__)
+
+_GREET_PAT = r"^\s*(hi+|hlo|helo|hello|hey+|hai)( baxx)?[!.?,]*\s*$"
+_THANKS_PAT = r"^\s*(thanks|thank you|much appreciated|i appreciate( it)?)( baxx)?[!.?,]*\s*$"
+
+
+def run_turn(baxx: Any, user_input: str) -> str:
+    """Execute one turn and return all emitted reply text without printing to stdout."""
+    with capture_output() as buf:
+        handle_turn(baxx, user_input)
+    return buf.text()
+
+
+def handle_turn(baxx: Any, user_input: str) -> None:
+    """Process one user prompt end-to-end across commands, routing, tools, research, and LLM."""
+    request = telemetry.start_request()
+    is_report_cmd = (user_input or "").strip().lower().startswith("/report")
+    prev_trace = _init_turn_trace(baxx, user_input, is_report_cmd)
+
+    try:
+        if (
+            not getattr(baxx, "_in_web_ui", False)
+            and getattr(baxx, "_ui_server", None) is not None
+            and not getattr(baxx, "_ui_keep", False)
+            and not (user_input or "").strip().lower().startswith("/ui")
+        ):
+            baxx._close_ui_server(quiet=False)
+
+        if _handle_builtin_slash_command(baxx, user_input, request):
+            return
+
+        if _handle_pending_blocked_task(baxx, user_input, request):
+            return
+
+        if getattr(baxx, "persona", None):
+            baxx.persona.learn_from_message(user_input, memory=getattr(baxx, "memory", None))
+
+        previous_user = baxx.conversation.last_user_message()
+        previous_intent = baxx.last_intent
+
+        decision = _resolve_route_and_prechecks(
+            baxx, user_input, previous_user, previous_intent, request, is_report_cmd
+        )
+        if decision.handled_early:
+            return
+        route = decision.route
+        intent = decision.intent
+        data = decision.to_dispatch_data()
+
+        if re.fullmatch(_GREET_PAT, user_input, re.IGNORECASE):
+            request.route = "greeting"
+            result = "Hello! How can I help?"
+            emit(f"Baxx: {result}")
+            baxx._record_turn(user_input, result)
+            return
+
+        if re.fullmatch(_THANKS_PAT, user_input, re.IGNORECASE):
+            request.route = "thanks"
+            result = "You're welcome!"
+            emit(f"Baxx: {result}")
+            baxx._record_turn(user_input, result)
+            return
+
+        if route == "empty":
+            return
+
+        if hasattr(baxx, "dispatcher") and baxx.dispatcher and baxx.dispatcher.is_compound(user_input):
+            baxx._trace_step(
+                "dispatcher",
+                "core/dispatcher.py:CapabilityDispatcher.dispatch_compound",
+                "Executing multi-capability compound plan",
+                why="Prompt contained multiple distinct tool intents joined cleanly",
+            )
+            comp_ok, comp_result = baxx.dispatcher.dispatch_compound(user_input)
+            if comp_ok and comp_result is not None:
+                emit(f"Baxx: {comp_result}")
+                baxx._record_turn(user_input, comp_result)
+                return
+
+        if hasattr(baxx.dispatcher, "dispatch_structured"):
+            dres = baxx.dispatcher.dispatch_structured(
+                intent=intent,
+                route=route,
+                data=data,
+                user_input=user_input,
+                previous_user=previous_user,
+                previous_intent=previous_intent,
+            )
+            dispatched, cap_result = dres.dispatched, dres.output
+            dispatch_details = {
+                "route": route,
+                "intent": intent,
+                "capability": dres.capability,
+                "tool": dres.tool_name,
+                "blocked": dres.blocked,
+            }
+        else:
+            dispatched, cap_result = baxx.dispatcher.dispatch(
+                intent=intent,
+                route=route,
+                data=data,
+                user_input=user_input,
+                previous_user=previous_user,
+                previous_intent=previous_intent,
+            )
+            dispatch_details = {"route": route, "intent": intent}
+        if dispatched and cap_result is not None:
+            baxx._trace_step(
+                "dispatcher",
+                "core/dispatcher.py:CapabilityDispatcher.dispatch",
+                f"Dispatched built-in capability for route={route!r}",
+                why="CapabilityRegistry + ToolGate allowed deterministic execution without LLM",
+                details=dispatch_details,
+            )
+            if baxx._has_open_compound_clause(user_input):
+                extra = baxx._ask_llm(
+                    f"{user_input}\n\n[Executed tool result: {cap_result}]",
+                    request,
+                    intent="general_chat",
+                )
+                combined = f"{cap_result}\n{extra}" if route not in ("memory_write", "memory_delete") else extra
+                emit(f"Baxx: {combined}")
+                baxx._record_turn(user_input, combined)
+                return
+            if route not in ("memory_write", "memory_delete"):
+                emit(f"Baxx: {cap_result}")
+            baxx._record_turn(user_input, cap_result)
+            return
+
+        if route == "respond":
+            from core.facts import build_live_capabilities_summary, is_capabilities_query, is_live_status_query
+            if is_capabilities_query(user_input) or is_live_status_query(user_input):
+                result = build_live_capabilities_summary(baxx, compact=False)
+            elif data.get("text"):
+                result = data["text"]
+            elif intent == "general_chat":
+                result = baxx._ask_llm(user_input, request, intent=intent)
+            else:
+                result = "Hello! How can I help?"
+            emit(f"Baxx: {result}")
+            baxx._record_turn(user_input, result)
+            return
+
+        if route in ("time", "date"):
+            from tools.date_time import compute_date_math
+            lower = (user_input or "").lower()
+            date_math = compute_date_math(user_input)
+            if date_math and (
+                "days from" in lower
+                or "days before" in lower
+                or "days after" in lower
+                or "days ago" in lower
+                or "days left" in lower
+                or "day of the week" in lower
+                or "equals:" in date_math
+                or "Days between " in date_math
+            ):
+                result = date_math
+            elif route == "date":
+                result = get_date()
+            else:
+                wants_both = (("date" in lower) or ("day" in lower)) and ("time" in lower)
+                wants_date = (
+                    ("date" in lower) or ("day" in lower) or ("today" in lower)
+                    or ("year" in lower) or ("month" in lower)
+                ) and not wants_both
+                if wants_both:
+                    result = f"{get_date()} {get_time()}"
+                elif wants_date:
+                    result = get_date()
+                else:
+                    result = get_time()
+            emit(f"Baxx: {result}")
+            baxx._record_turn(user_input, result)
+            return
+
+        if route == "memory_recall":
+            from core.dispatcher import recall_memory_entries
+
+            result = recall_memory_entries(baxx, user_input)
+            emit(f"Baxx: {result}")
+            baxx._record_turn(user_input, result)
+            return
+
+        if route == "memory_write":
+            result = baxx._remember(user_input)
+            baxx._record_turn(user_input, result)
+            return
+
+        if route == "memory_delete":
+            query = baxx._extract_forget_query(
+                user_input,
+                previous_user,
+                previous_intent,
+                baxx.last_memory_write,
+            )
+            result = baxx._forget(query, user_input=user_input)
+            baxx._record_turn(user_input, result)
+            return
+
+        if route == "calculator":
+            try:
+                result = format_result(calculate(data["expression"]))
+            except CalculatorError as exc:
+                result = f"Calculator error: {exc}"
+            emit(f"Baxx: {result}")
+            baxx._record_turn(user_input, result)
+            return
+
+        if intent == "search_request":
+            _handle_search_intent(baxx, user_input, request)
+            return
+
+        if route == "llm":
+            _handle_llm_route(baxx, user_input, request, intent)
+            return
+
+        result = "I don't know how to handle that request yet."
+        emit(f"Baxx: {result}")
+        baxx._record_turn(user_input, result)
+
+    except LLMError as exc:
+        request.error = str(exc)
+        if not is_report_cmd and isinstance(getattr(baxx, "_current_trace", None), dict):
+            baxx._current_trace["error"] = str(exc)
+            baxx._current_trace["output"] = f"LLM error: {exc}"
+            if getattr(baxx, "auto_report_errors", True):
+                try:
+                    telemetry.finish_request()
+                    baxx._current_trace["telemetry"] = request.summary()
+                    baxx._last_turn_trace = dict(baxx._current_trace)
+                    baxx.report_last(reason="error", note="Auto-captured LLMError", error_override=str(exc), auto=True)
+                except Exception as report_exc:
+                    logger.debug("Auto-report failed for LLMError: %s", report_exc)
+        emit(f"Baxx: LLM error: {exc}")
+
+    except Exception as exc:
+        import traceback as _tb
+
+        request.error = str(exc)
+        if not is_report_cmd and isinstance(getattr(baxx, "_current_trace", None), dict):
+            baxx._current_trace["error"] = f"{type(exc).__name__}: {exc}"
+            baxx._current_trace["traceback"] = _tb.format_exc()[-2000:]
+            baxx._current_trace["output"] = f"Error: {exc}"
+            if getattr(baxx, "auto_report_errors", True):
+                try:
+                    telemetry.finish_request()
+                    baxx._current_trace["telemetry"] = request.summary()
+                    baxx._last_turn_trace = dict(baxx._current_trace)
+                    baxx.report_last(
+                        reason="error",
+                        note="Auto-captured exception",
+                        error_override=f"{type(exc).__name__}: {exc}",
+                        auto=True,
+                    )
+                except Exception as report_exc:
+                    logger.debug("Auto-report failed for exception: %s", report_exc)
+        emit(f"Baxx: Error: {exc}")
+
+    finally:
+        _finalize_turn_trace(baxx, request, is_report_cmd, prev_trace)
