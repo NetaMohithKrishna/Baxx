@@ -3,6 +3,58 @@
   "use strict";
 
   const THEME_KEY = "baxx_ui_theme";
+  const TONE_KEY_PREFIX = "baxx_ui_tone_";
+  const DEFAULT_TONE = 35;
+
+  const TONE_RAMPS = {
+    light: {
+      "--bg":          [[200, 209, 220], [248, 250, 252]],
+      "--bg-elev":     [[212, 220, 230], [255, 255, 255]],
+      "--panel":       [[218, 225, 234], [255, 255, 255]],
+      "--panel-2":     [[194, 204, 217], [233, 237, 243]],
+      "--user-bubble": [[186, 204, 232], [227, 236, 252]],
+      "--composer-bg": [[216, 223, 233], [255, 255, 255]],
+    },
+    dark: {
+      "--bg":          [[8, 8, 10],      [38, 41, 51]],
+      "--bg-elev":     [[13, 14, 18],    [45, 49, 61]],
+      "--panel":       [[17, 18, 23],    [52, 56, 70]],
+      "--panel-2":     [[24, 26, 33],    [64, 69, 86]],
+      "--user-bubble": [[22, 25, 34],    [68, 74, 92]],
+      "--composer-bg": [[15, 16, 21],    [48, 52, 65]],
+    },
+  };
+
+  function mixHex(a, b, t) {
+    const ch = (i) => Math.round(a[i] + (b[i] - a[i]) * t);
+    return "#" + [0, 1, 2].map((i) => ch(i).toString(16).padStart(2, "0")).join("");
+  }
+
+  function loadTone(theme) {
+    try {
+      const raw = localStorage.getItem(TONE_KEY_PREFIX + theme);
+      if (raw !== null && raw !== "") {
+        const n = Number(raw);
+        if (!Number.isNaN(n)) return Math.max(0, Math.min(100, Math.round(n)));
+      }
+    } catch (e) {}
+    return DEFAULT_TONE;
+  }
+
+  function applyTone(theme, tone) {
+    const val = Math.max(0, Math.min(100, Math.round(Number(tone))));
+    const t = val / 100;
+    const ramp = TONE_RAMPS[theme === "light" ? "light" : "dark"];
+    const root = document.documentElement;
+    Object.keys(ramp).forEach((cssVar) => {
+      root.style.setProperty(cssVar, mixHex(ramp[cssVar][0], ramp[cssVar][1], t));
+    });
+    try { localStorage.setItem(TONE_KEY_PREFIX + theme, String(val)); } catch (e) {}
+    const slider = document.getElementById("baxx-tone-slider");
+    const readout = document.getElementById("baxx-tone-value");
+    if (slider) slider.value = String(val);
+    if (readout) readout.textContent = val + "%";
+  }
 
   function applyTheme(theme) {
     const t = theme === "light" ? "light" : "dark";
@@ -10,6 +62,9 @@
     try { localStorage.setItem(THEME_KEY, t); } catch (e) {}
     const btn = document.getElementById("btn-theme-toggle");
     if (btn) btn.textContent = t === "light" ? "Theme: Light" : "Theme: Dark";
+    const lbl = document.getElementById("baxx-tone-label");
+    if (lbl) lbl.textContent = t === "light" ? "White" : "Dark";
+    applyTone(t, loadTone(t));
   }
 
   function initTheme() {
@@ -18,10 +73,40 @@
     if (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) {
       saved = "light";
     }
-    applyTheme(saved || "dark");
-
     const right = document.querySelector(".topbar-right");
     if (right && !document.getElementById("btn-theme-toggle")) {
+      const wrap = document.createElement("div");
+      wrap.className = "baxx-tone-control";
+      wrap.title = "Adjust surface brightness for the current theme (double-click slider to reset)";
+
+      const lbl = document.createElement("span");
+      lbl.id = "baxx-tone-label";
+      lbl.textContent = "White";
+
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.id = "baxx-tone-slider";
+      slider.min = "0";
+      slider.max = "100";
+      slider.step = "1";
+      slider.setAttribute("aria-label", "Adjust theme brightness");
+      slider.oninput = () => {
+        const cur = document.documentElement.getAttribute("data-theme") || "dark";
+        applyTone(cur, slider.value);
+      };
+      slider.ondblclick = () => {
+        const cur = document.documentElement.getAttribute("data-theme") || "dark";
+        applyTone(cur, DEFAULT_TONE);
+      };
+
+      const readout = document.createElement("span");
+      readout.id = "baxx-tone-value";
+      readout.className = "baxx-tone-value";
+
+      wrap.appendChild(lbl);
+      wrap.appendChild(slider);
+      wrap.appendChild(readout);
+
       const btn = document.createElement("button");
       btn.type = "button";
       btn.id = "btn-theme-toggle";
@@ -32,9 +117,10 @@
         const cur = document.documentElement.getAttribute("data-theme");
         applyTheme(cur === "light" ? "dark" : "light");
       };
+      right.prepend(wrap);
       right.prepend(btn);
-      applyTheme(document.documentElement.getAttribute("data-theme") || "dark");
     }
+    applyTheme(saved || "dark");
   }
 
   function attachCodeCopyButtons(root) {
@@ -185,7 +271,7 @@
       attachCodeCopyButtons(log);
       new MutationObserver(() => attachCodeCopyButtons(log)).observe(log, { childList: true, subtree: true });
     }
-    window.BaxxUI = { applyTheme, attachCodeCopyButtons, renderToolCallCard };
+    window.BaxxUI = { applyTheme, applyTone, attachCodeCopyButtons, renderToolCallCard };
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

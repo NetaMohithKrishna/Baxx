@@ -1,10 +1,38 @@
 /* Baxx Phase 2 UI Polish: light/dark tokens, copy buttons, tool cards, command palette */
 
+/* Compact dynamic whiteness/darkness control next to Theme toggle */
+.baxx-tone-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+.baxx-tone-control input[type="range"] {
+  width: 72px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.baxx-tone-value {
+  min-width: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
 :root[data-theme="light"] {
-  --bg: #f6f7f9;
-  --bg-elev: #ffffff;
-  --panel: #ffffff;
-  --panel-2: #e9edf3;
+  --bg: #d9e0e8;
+  --bg-elev: #e4e9ef;
+  --panel: #e7ecf2;
+  --panel-2: #d4dce6;
   --border: rgba(15, 23, 42, 0.14);
   --border-strong: rgba(15, 23, 42, 0.24);
   --text: #111827;
