@@ -33,7 +33,10 @@ def _direct_print_calls(path: Path) -> int:
 
 def test_zero_direct_print_calls_in_turn_and_subsystem_modules():
     assert _direct_print_calls(ROOT / "core" / "turn_handler.py") == 0
-    assert _direct_print_calls(ROOT / "core" / "subsystem_commands.py") == 0
+    sub_dir = ROOT / "core" / "subsystem_commands"
+    assert sub_dir.is_dir()
+    for py_file in sorted(sub_dir.glob("*.py")):
+        assert _direct_print_calls(py_file) == 0, f"direct print() found in {py_file}"
     assert _direct_print_calls(ROOT / "core" / "providers" / "commands.py") == 0
 
 
