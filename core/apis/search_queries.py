@@ -104,6 +104,10 @@ class _SearchQueriesMixin(_SearchKeyedMixin):
                             else:
                                 gresults = cand_list[:1]
                         if not gresults:
+                            # If the geocoding request itself failed (network/offline/timeout),
+                            # fall through to web search instead of falsely claiming 'not found'.
+                            if geo.get("ok") is False:
+                                return []
                             return [{
                                 "title": f"Location '{loc}' not found",
                                 "href": "https://open-meteo.com/",

@@ -8,6 +8,11 @@ import time
 from dataclasses import dataclass
 from urllib.request import Request, urlopen
 
+from ..grounding import (
+    domain_disambiguation_note,
+    filter_relevant_evidence,
+    guard_ungrounded_zero_metrics,
+)
 from ..hybrid_client import RetrievedEvidence
 from ..retrieved_verifier import (
     RetrievedVerificationReport,
@@ -77,6 +82,19 @@ class ResearchSynthesizer(_CitationsMixin):
         user_prompt: str | None = None,
     ) -> ResearchAnswer:
 
+        effective_q = (user_prompt or query or "").strip()
+        filtered_evidence = filter_relevant_evidence(effective_q, evidence)
+        if not filtered_evidence and evidence:
+            return ResearchAnswer(
+                answer=(
+                    "No relevant authoritative evidence matched this query, "
+                    "so I cannot verify it without guessing."
+                ),
+                evidence=(),
+                verification=verification,
+            )
+        evidence = filtered_evidence
+
         prompt = self._build_prompt(
             query,
             evidence,
@@ -90,6 +108,12 @@ class ResearchSynthesizer(_CitationsMixin):
 
         answer = self._normalize_answer(
             answer
+        )
+
+        answer = guard_ungrounded_zero_metrics(
+            effective_q,
+            answer,
+            evidence,
         )
 
         # Qwen may occasionally ignore the citation-format instruction.
@@ -193,6 +217,8 @@ Evidence:
         )
 
         effective_q = (user_prompt or query or "").strip()
+        disambig = domain_disambiguation_note(effective_q)
+        disambig_block = f"\n{disambig}\n" if disambig else ""
         today_str = _dt.now().strftime("%A, %d %B %Y")
         explicit_format = bool(
             re.search(
@@ -217,7 +243,7 @@ You are Baxx's grounded research answer engine.
 
 Answer the user's question using ONLY the supplied evidence.
 
-[Current Local Date: {today_str}]
+[Current Local Date: {today_str}]{disambig_block}
 
 USER QUESTION:
 {effective_q}

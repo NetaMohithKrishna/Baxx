@@ -119,3 +119,52 @@ def test_wikipedia_fallback_skips_noise_and_lora_disambiguates():
         captured.clear()
         ws.search("Compare LoRa wireless range vs Wi-Fi")
         assert captured and "low-rank adaptation" not in captured[-1].lower()
+
+
+def test_evidence_gate_zero_metric_noise_filter_and_disambiguation():
+    from types import SimpleNamespace
+    from core.research.grounding import (
+        domain_disambiguation_note,
+        filter_relevant_evidence,
+        guard_ungrounded_zero_metrics,
+    )
+
+    # W24: block hallucinated '0 stars' when snippet lacks a 0 star count
+    ev = [SimpleNamespace(title="llama.cpp", content="C++ LLM inference engine on GitHub")]
+    guarded = guard_ungrounded_zero_metrics(
+        "Check the current GitHub repository star count for ggml-org/llama.cpp.",
+        "The current GitHub repository star count for ggml-org/llama.cpp is 0. [S1]",
+        ev,
+    )
+    assert "cannot verify" in guarded.lower()
+
+    # Keep genuine 0 stars when evidence explicitly states it
+    ev_zero = [SimpleNamespace(title="newrepo", content="Repository stats: 0 stars, 0 forks.")]
+    kept = guard_ungrounded_zero_metrics("Check star count for org/newrepo.", "It has 0 stars.", ev_zero)
+    assert "0 stars" in kept
+
+    # W71: drop shadow-library noise unless user asks about shadow libraries
+    noisy = [
+        SimpleNamespace(title="Shadow library", content="Library Genesis and Sci-Hub"),
+        SimpleNamespace(title="Other", content="Unrelated database note"),
+    ]
+    cleaned = filter_relevant_evidence("Docs for SuperHyperFakeDB 99.0", noisy)
+    assert len(cleaned) == 1 and cleaned[0].title == "Other"
+    assert len(filter_relevant_evidence("What is Library Genesis?", noisy)) == 2
+
+    # W50 + P435: domain disambiguation notes
+    lora_note = domain_disambiguation_note("Compare LoRA vs full fine-tuning VRAM requirements.")
+    assert "Low-Rank Adaptation" in lora_note
+    assert domain_disambiguation_note("Compare LoRa wireless range vs Wi-Fi.") == ""
+    ratio_note = domain_disambiguation_note("Verify bare except count stays 0/0 (check #7).")
+    assert "count ratio" in ratio_note
+
+
+def test_dispatch_by_category_suppresses_fallback_for_docs_github_and_disabled_mcp():
+    from types import SimpleNamespace
+    from core.deterministic_handlers import dispatch_by_category
+
+    baxx = SimpleNamespace(tool_gate=SimpleNamespace(mode="enforce"), mcp_manager=None)
+    assert dispatch_by_category(baxx, "security_contract", "Check official documentation for bubblewrap --unshare-net isolation.") is None
+    assert dispatch_by_category(baxx, "mcp_status", "Search GitHub for Model Context Protocol") is None
+    assert dispatch_by_category(baxx, "mcp_status", "Call disabled tool mcp:srv1:noop.") is None

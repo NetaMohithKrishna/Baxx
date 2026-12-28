@@ -118,6 +118,10 @@ def build_llm_prompt(
         system = f"{base_system}\n\n[Current Date: {today_str}]"
 
     parts = [system]
+    from core.research.grounding import domain_disambiguation_note
+    _disambig = domain_disambiguation_note(user_input)
+    if _disambig:
+        parts.append(_disambig)
 
     persona_mgr = getattr(baxx, "persona", None)
     _intent_low = (intent or "").lower()
