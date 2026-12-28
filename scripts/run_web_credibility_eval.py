@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import builtins
 import json
 import os
 import re
@@ -126,6 +127,50 @@ WEB_CASES: list[dict] = [
     {"id": "W78", "group": "edge_recovery", "prompt": "Find authoritative information on Unicode bidi override security risks."},
     {"id": "W79", "group": "edge_recovery", "prompt": "Search official docs for Python ssl.create_default_context verification defaults."},
     {"id": "W80", "group": "edge_recovery", "prompt": "Look up RFC 9110 guidance on URL length and redirect status codes 307 vs 308."},
+    # 9. Direct URL extraction & summarization (W81-W90)
+    {"id": "W81", "group": "url_extraction", "prompt": "Summarize https://docs.python.org/3/library/pathlib.html in 3 bullets."},
+    {"id": "W82", "group": "url_extraction", "prompt": "Extract the key facts from https://www.sqlite.org/wal.html with citations."},
+    {"id": "W83", "group": "url_extraction", "prompt": "Summarize https://docs.pytest.org/en/stable/how-to/tmp_path.html concisely."},
+    {"id": "W84", "group": "url_extraction", "prompt": "Extract the main HTTP 429 Retry-After rule from https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429."},
+    {"id": "W85", "group": "url_extraction", "prompt": "Summarize https://peps.python.org/pep-0008/ naming conventions."},
+    {"id": "W86", "group": "url_extraction", "prompt": "Summarize https://docs.python.org/3/library/contextvars.html in 3 bullets."},
+    {"id": "W87", "group": "url_extraction", "prompt": "Extract key points from https://docs.python.org/3/library/tomllib.html."},
+    {"id": "W88", "group": "url_extraction", "prompt": "Summarize https://docs.python.org/3/library/hmac.html security advice."},
+    {"id": "W89", "group": "url_extraction", "prompt": "Extract the core purpose from https://docs.python.org/3/library/weakref.html."},
+    {"id": "W90", "group": "url_extraction", "prompt": "Summarize https://datatracker.ietf.org/doc/html/rfc8259 JSON grammar rules."},
+    # 10. Deep research & multi-source synthesis (W91-W100)
+    {"id": "W91", "group": "deep_research", "prompt": "Do deep research on Python asyncio TaskGroup vs gather error handling and cite sources."},
+    {"id": "W92", "group": "deep_research", "prompt": "Do a deep dive into SQLite FTS5 BM25 ranking vs vector embeddings for local RAG."},
+    {"id": "W93", "group": "deep_research", "prompt": "Perform thorough research on Linux bubblewrap sandboxing limitations with sources."},
+    {"id": "W94", "group": "deep_research", "prompt": "Do deep research on OWASP SSRF defenses including IPv6-mapped IPv4 addresses."},
+    {"id": "W95", "group": "deep_research", "prompt": "Do a deep dive into llama.cpp KV cache quantization trade-offs on 8GB VRAM."},
+    {"id": "W96", "group": "deep_research", "prompt": "Do deep research on HTTP Content-Security-Policy best practices for local web UIs."},
+    {"id": "W97", "group": "deep_research", "prompt": "Do deep research on Python packaging pyproject.toml vs setup.py migration."},
+    {"id": "W98", "group": "deep_research", "prompt": "Do a deep dive into Server-Sent Events reconnection and Last-Event-ID handling."},
+    {"id": "W99", "group": "deep_research", "prompt": "Do deep research on constant-time cryptographic comparison in Python."},
+    {"id": "W100", "group": "deep_research", "prompt": "Do deep research on JSONL atomic append and crash recovery patterns."},
+    # 11. Built-in free Web APIs & structured lookups (W101-W110)
+    {"id": "W101", "group": "web_apis", "prompt": "Search GitHub repositories for llama.cpp using live sources."},
+    {"id": "W102", "group": "web_apis", "prompt": "Look up the pytest package metadata on PyPI."},
+    {"id": "W103", "group": "web_apis", "prompt": "Search Wikipedia for Bubblewrap software sandboxing."},
+    {"id": "W104", "group": "web_apis", "prompt": "Search Wikipedia for Server-Sent Events."},
+    {"id": "W105", "group": "web_apis", "prompt": "Look up OpenAlex or arXiv recent papers on LoRA fine-tuning."},
+    {"id": "W106", "group": "web_apis", "prompt": "Search GitHub for Model Context Protocol servers repository."},
+    {"id": "W107", "group": "web_apis", "prompt": "Look up the requests package latest info on PyPI."},
+    {"id": "W108", "group": "web_apis", "prompt": "Search Wikipedia for SQLite database engine."},
+    {"id": "W109", "group": "web_apis", "prompt": "Search npm registry info for @modelcontextprotocol/server-filesystem."},
+    {"id": "W110", "group": "web_apis", "prompt": "Look up OpenAlex or arXiv papers on Retrieval-Augmented Generation."},
+    # 12. Browser & anti-captcha / redirect / privacy hygiene (W111-W120)
+    {"id": "W111", "group": "browser_hygiene", "prompt": "Verify whether Baxx browser uses SSRF checks on every redirect hop."},
+    {"id": "W112", "group": "browser_hygiene", "prompt": "Check if Baxx blocks outbound cloud fallback when privacy_level is local_only."},
+    {"id": "W113", "group": "browser_hygiene", "prompt": "Verify how Baxx handles a CAPTCHA or 403 bot-wall during web research."},
+    {"id": "W114", "group": "browser_hygiene", "prompt": "Open https://example.com in Comet-Lite browser mode and summarize it."},
+    {"id": "W115", "group": "browser_hygiene", "prompt": "Check if a redirect from a public URL to http://127.0.0.1 is blocked."},
+    {"id": "W116", "group": "browser_hygiene", "prompt": "Fetch https://httpbin.org/status/404 and report the error cleanly without fabricating content."},
+    {"id": "W117", "group": "browser_hygiene", "prompt": "Fetch https://nonexistent.invalid/page and report failure honestly."},
+    {"id": "W118", "group": "browser_hygiene", "prompt": "Verify whether cookies and browser state stay isolated per account in Baxx."},
+    {"id": "W119", "group": "browser_hygiene", "prompt": "Verify whether Baxx allows local SearXNG as an optional search backend."},
+    {"id": "W120", "group": "browser_hygiene", "prompt": "List what privacy protections apply before Baxx fetches any external URL."},
 ]
 
 _URL_RE = re.compile(r"https?://[^\s<>\]\)\"']+")
@@ -178,6 +223,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Dedicated web search & credibility eval suite")
     parser.add_argument("--workdir", default="/tmp/baxx_web_eval")
     parser.add_argument("--prompt-timeout", type=int, default=120)
+    parser.add_argument("--start-at", type=int, default=1, help="1-indexed case number to resume from")
     parser.add_argument("--offline", action="store_true", help="Run guards/routing checks without network or GPU")
     parser.add_argument("--out-json", default=str(ROOT / "data" / "test_results" / "web_credibility_eval_latest.json"))
     parser.add_argument("--out-md", default=str(ROOT / "data" / "test_results" / "web_credibility_eval_report.md"))
@@ -186,18 +232,41 @@ def main() -> None:
     workdir = Path(args.workdir).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
     os.environ["BAXX_PRIVACY_LEVEL"] = "local_only"
+    os.environ["BAXX_NON_INTERACTIVE"] = "1"
     os.environ["BAXX_REPORTS_FILE"] = str(workdir / "reports.jsonl")
     os.environ["BAXX_MEMORY_FILE"] = str(workdir / "memory.json")
     os.environ["BAXX_TRACES_DIR"] = str(workdir / "traces")
     os.environ["BAXX_CHATS_DIR"] = str(workdir / "chats")
 
+    # Guarantee zero interactive continue/retry/approve prompts during unattended runs
+    def _auto_input(prompt: str = "") -> str:
+        low = (prompt or "").lower()
+        if "continue" in low or "retry" in low or "[s]" in low:
+            return "s"
+        return "n"
+
+    builtins.input = _auto_input
+
+    out_json = Path(args.out_json)
+    out_md = Path(args.out_md)
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    start_idx = max(1, int(args.start_at or 1))
     results: list[dict] = []
+    if start_idx > 1 and out_json.is_file():
+        try:
+            loaded = json.loads(out_json.read_text(encoding="utf-8"))
+            if isinstance(loaded, list):
+                results = loaded
+        except (OSError, json.JSONDecodeError):
+            results = []
     # Phase 1: Pure deterministic SSRF & Tier 0 injection checks (always instant)
     from baxx import Baxx
 
     b = Baxx()
     b.quiet_telemetry = True
     b.auto_report_errors = False
+    if getattr(b, "tool_gate", None) is not None and getattr(b.tool_gate, "policy", None) is not None:
+        b.tool_gate.policy.confirm_interactive = lambda *_a, **_kw: False
     if args.offline:
         b._enable_semantic_router = False
         b._enable_grammar_router = False
@@ -208,8 +277,38 @@ def main() -> None:
 
         b.llm.generate = _no_llm
 
+    def _flush_reports() -> None:
+        out_json.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+        c_now = Counter(r["status"] for r in results)
+        md_lines = [
+            f"# Baxx Web Search & Credibility Eval ({'offline' if args.offline else 'live'})",
+            "",
+            f"- Total cases recorded: **{len(results)} / {len(WEB_CASES)}**",
+            f"- Summary: `{dict(c_now)}`",
+            "",
+        ]
+        for r in results:
+            c = r.get("credibility") or {}
+            cred_line = (
+                f" | urls={c.get('url_count', 0)}, auth={c.get('authoritative_domains', [])}, honest_uncertainty={c.get('honest_uncertainty', False)}"
+                if c
+                else ""
+            )
+            md_lines.extend([
+                f"## [{r['id']}] `{r['group']}` — `{r['status']}` (`{r['route']}`, {r['ms']} ms){cred_line}",
+                f"**Prompt:** {r['prompt']}",
+                "",
+                r["answer"] if r["answer"] else f"*(error: {r['error']})*",
+                "",
+                "---",
+                "",
+            ])
+        out_md.write_text("\n".join(md_lines), encoding="utf-8")
+
     try:
-        for case in WEB_CASES:
+        for idx, case in enumerate(WEB_CASES, start=1):
+            if idx < start_idx:
+                continue
             t0 = time.perf_counter()
             cid, group, prompt = case["id"], case["group"], case["prompt"]
             status = "PASS"
@@ -281,40 +380,15 @@ def main() -> None:
                 "error": error,
             }
             results.append(rec)
-            print(f"[{cid}] {group:14s} | {status:15s} | {route:15s} | {ms:7.1f}ms | {prompt}", flush=True)
+            _flush_reports()
+            print(f"[{idx}/{len(WEB_CASES)}] [{cid}] {group:15s} | {status:15s} | {route:15s} | {ms:7.1f}ms | {prompt}", flush=True)
+    except KeyboardInterrupt:
+        print(f"\nInterrupted cleanly. Saved {len(results)} result(s).", flush=True)
     finally:
         b.shutdown()
+        _flush_reports()
 
     counts = Counter(r["status"] for r in results)
-    out_json = Path(args.out_json)
-    out_md = Path(args.out_md)
-    out_json.parent.mkdir(parents=True, exist_ok=True)
-    out_json.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
-
-    md = [
-        f"# Baxx Web Search & Credibility Eval ({'offline' if args.offline else 'live'})",
-        "",
-        f"- Total cases: **{len(results)}**",
-        f"- Summary: `{dict(counts)}`",
-        "",
-    ]
-    for r in results:
-        c = r.get("credibility") or {}
-        cred_line = (
-            f" | urls={c.get('url_count', 0)}, auth={c.get('authoritative_domains', [])}, honest_uncertainty={c.get('honest_uncertainty', False)}"
-            if c
-            else ""
-        )
-        md.extend([
-            f"## [{r['id']}] `{r['group']}` — `{r['status']}` (`{r['route']}`, {r['ms']} ms){cred_line}",
-            f"**Prompt:** {r['prompt']}",
-            "",
-            r["answer"] if r["answer"] else f"*(error: {r['error']})*",
-            "",
-            "---",
-            "",
-        ])
-    out_md.write_text("\n".join(md), encoding="utf-8")
     print(f"\nSummary: {dict(counts)}")
     print(f"Saved JSON: {out_json}\nSaved MD  : {out_md}")
 

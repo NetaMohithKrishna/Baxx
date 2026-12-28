@@ -205,6 +205,8 @@ class _VerificationMixin:
             item.needs_user(item.error or "unhandled")
 
     def _confirm_continue(self, item: TodoItem) -> bool:
+        if not self.interactive:
+            return False
         try:
             choice = input(
                 f"\nTask {item.id} needs input. "

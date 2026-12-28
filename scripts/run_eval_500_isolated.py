@@ -21,6 +21,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import builtins
 import json
 import os
 import shutil
@@ -41,6 +42,19 @@ class _PromptTimeoutError(TimeoutError):
     """Raised when a single prompt exceeds the configured wall-clock cap."""
 
 
+def _install_non_interactive_input() -> None:
+    """Guarantee zero blocking prompts for retry/continue/approval inside this isolated eval."""
+    def _auto_input(prompt: str = "") -> str:
+        low = (prompt or "").lower()
+        if "approve" in low or "[y]" in low:
+            return "y"
+        if "continue" in low or "retry" in low or "[s]" in low:
+            return "s"
+        return ""
+
+    builtins.input = _auto_input
+
+
 def _install_isolated_env(workdir: Path) -> None:
     """Redirect all mutable Baxx state into `workdir` and enforce local_only."""
     workdir.mkdir(parents=True, exist_ok=True)
@@ -48,6 +62,7 @@ def _install_isolated_env(workdir: Path) -> None:
         (workdir / sub).mkdir(parents=True, exist_ok=True)
 
     os.environ["BAXX_PRIVACY_LEVEL"] = "local_only"
+    os.environ["BAXX_NON_INTERACTIVE"] = "1"
     os.environ["BAXX_MEMORY_FILE"] = str(workdir / "memory.json")
     os.environ["BAXX_PERSONA_FILE"] = str(workdir / "persona.json")
     os.environ["BAXX_REPORTS_FILE"] = str(workdir / "reports.jsonl")
@@ -178,6 +193,7 @@ def main() -> None:
     if args.fresh and workdir.exists():
         shutil.rmtree(workdir)
     _install_isolated_env(workdir)
+    _install_non_interactive_input()
 
     cats = {c.strip() for c in args.categories.split(",") if c.strip()} or None
     rows = _load_prompts(Path(args.dataset), categories=cats, round_num=args.round, limit=args.limit)
@@ -210,6 +226,18 @@ def main() -> None:
     # Auto-approve tool prompts ONLY inside this isolated scratch runner
     if getattr(b, "tool_gate", None) is not None and getattr(b.tool_gate, "policy", None) is not None:
         b.tool_gate.policy.confirm_interactive = lambda *_a, **_kw: True
+    # Force coding_agent AgentExecutor to run non-interactively (never prompt retry/continue)
+    try:
+        from core.agents.agent_executor import AgentExecutor as _AE
+        _orig_ae_init = _AE.__init__
+
+        def _non_interactive_ae_init(self, *a, **kw):
+            kw["interactive"] = False
+            return _orig_ae_init(self, *a, **kw)
+
+        _AE.__init__ = _non_interactive_ae_init
+    except (ImportError, AttributeError):
+        pass
 
     if args.offline:
         b._enable_semantic_router = False
