@@ -1,6 +1,7 @@
 """Test execution, static Python checks, failure summarization, and escalation."""
 
 from __future__ import annotations
+from core.output import emit
 
 import logging
 import re
@@ -179,13 +180,13 @@ class _VerificationMixin:
             item.needs_user(item.error or "failed")
             return
 
-        print(f"\n[!] Task {item.id} failed: {item.description}")
-        print(f"    {item.error or '(no error message)'}")
-        print()
-        print("  [r] Retry")
-        print("  [s] Skip this item")
-        print("  [a] Abort plan")
-        print("  [q] Quit")
+        emit(f"\n[!] Task {item.id} failed: {item.description}")
+        emit(f"    {item.error or '(no error message)'}")
+        emit()
+        emit("  [r] Retry")
+        emit("  [s] Skip this item")
+        emit("  [a] Abort plan")
+        emit("  [q] Quit")
 
         try:
             choice = input("> ").strip().lower()

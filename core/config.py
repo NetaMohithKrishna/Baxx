@@ -1,3 +1,4 @@
+from core.output import emit
 import os
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 # Prevent sentence-transformers from reaching HuggingFace Hub;
@@ -96,10 +97,10 @@ def validate():
 if __name__ == "__main__":
     validate()
 
-    print(f"{APP_NAME} v{APP_VERSION}")
-    print(f"Base directory : {BASE_DIR}")
-    print(f"LLM server     : {LLM_SERVER_URL}")
-    print(f"Context size   : {CONTEXT_SIZE}")
-    print(f"Max tokens     : {MAX_TOKENS}")
-    print(f"Memory         : {MEMORY_ENABLED}")
-    print(f"Telemetry      : {TELEMETRY_ENABLED}")
+    emit(f"{APP_NAME} v{APP_VERSION}")
+    emit(f"Base directory : {BASE_DIR}")
+    emit(f"LLM server     : {LLM_SERVER_URL}")
+    emit(f"Context size   : {CONTEXT_SIZE}")
+    emit(f"Max tokens     : {MAX_TOKENS}")
+    emit(f"Memory         : {MEMORY_ENABLED}")
+    emit(f"Telemetry      : {TELEMETRY_ENABLED}")

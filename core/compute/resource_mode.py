@@ -1,6 +1,7 @@
 """User-selectable resource priority profiles (low / mid / high) for Baxx."""
 
 from __future__ import annotations
+from core.output import emit
 
 import json
 import os
@@ -143,17 +144,17 @@ def prompt_resource_mode_cli(input_fn: Callable[[str], str] | None = None) -> st
     if input_fn is None and not sys.stdin.isatty():
         return resolve_resource_mode()
     reader = input_fn or input
-    print("Resource priority (change anytime with `/priority low|mid|high`):")
-    print("  [1] Low  — background/gaming (CPU-only, fewer threads, nice=15, 2048 ctx, headless browser)")
-    print("  [2] Mid  — balanced default (GPU-first, moderate threads, nice=5, 4096 ctx)")
-    print("  [3] High — full speed (GPU-first, max threads, nice=0, 8192 ctx, GPU embeddings)")
+    emit("Resource priority (change anytime with `/priority low|mid|high`):")
+    emit("  [1] Low  — background/gaming (CPU-only, fewer threads, nice=15, 2048 ctx, headless browser)")
+    emit("  [2] Mid  — balanced default (GPU-first, moderate threads, nice=5, 4096 ctx)")
+    emit("  [3] High — full speed (GPU-first, max threads, nice=0, 8192 ctx, GPU embeddings)")
     try:
         raw = str(reader("Choose priority [1-3] (default 2): ") or "").strip()
     except (EOFError, KeyboardInterrupt):
-        print()
+        emit()
         return DEFAULT_MODE
     chosen = _normalize_mode(raw) or DEFAULT_MODE
     save_resource_mode(chosen)
     prof = get_resource_profile(chosen)
-    print(f"Saved resource priority: {prof['label']} (threads={prof['threads']}, ctx={prof['context_size']}, nice={prof['nice_level']})\n")
+    emit(f"Saved resource priority: {prof['label']} (threads={prof['threads']}, ctx={prof['context_size']}, nice={prof['nice_level']})\n")
     return chosen

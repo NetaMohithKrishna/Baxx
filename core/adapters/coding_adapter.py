@@ -1,6 +1,7 @@
 """Narrow, lazy-loaded CodingAdapter contract decoupling Aider/DirectCodeBackend from the core."""
 
 from __future__ import annotations
+from core.output import emit
 
 import logging
 import os
@@ -63,12 +64,12 @@ class DefaultCodingAdapter:
                 if callable(getattr(rt, "is_using_worker_model", None)) and rt.is_using_worker_model():
                     rt.restore_primary_model()
                 if not rt.is_healthy():
-                    print("[agent] starting 7B llama-server for task segmentation...")
+                    emit("[agent] starting 7B llama-server for task segmentation...")
                     rt.start()
             except Exception as exc:
-                print(f"[agent] warning: llama-server not startable: {exc}")
+                emit(f"[agent] warning: llama-server not startable: {exc}")
 
-        print("[agent] decomposing on 7B (with past coding lessons)...")
+        emit("[agent] decomposing on 7B (with past coding lessons)...")
         try:
             todo = TaskDecomposer(
                 report_manager=getattr(self.baxx, "report_manager", None),
@@ -81,7 +82,7 @@ class DefaultCodingAdapter:
                 output=f"[agent] decomposer failed: {exc}",
             )
 
-        print(f"[agent] plan: {len(todo.items)} item(s)")
+        emit(f"[agent] plan: {len(todo.items)} item(s)")
         try:
             from core.trace_store import emit_trace_step
             emit_trace_step(
@@ -101,7 +102,7 @@ class DefaultCodingAdapter:
         for item in todo.items:
             deps_str = f" deps={item.depends_on}" if getattr(item, "depends_on", None) else ""
             files_str = f" files={item.files}" if getattr(item, "files", None) else ""
-            print(f"  [{item.id}] ({item.kind.value}{deps_str}{files_str}) {item.description}")
+            emit(f"  [{item.id}] ({item.kind.value}{deps_str}{files_str}) {item.description}")
 
         from core.installer.guard import autonomous_turn_guard
 
@@ -110,7 +111,7 @@ class DefaultCodingAdapter:
             and not getattr(self.baxx, "_in_web_ui", False)
             and getattr(self.baxx, "_ui_server", None) is None
         )
-        print(f"[agent] executing (interactive={interactive})...")
+        emit(f"[agent] executing (interactive={interactive})...")
         use_low_res_worker = os.environ.get("BAXX_LOW_RESOURCE", "").strip().lower() in ("1", "true", "yes")
         try:
             _ap = getattr(self.baxx, "account_paths", None)
@@ -144,7 +145,7 @@ class DefaultCodingAdapter:
                     logger.debug("Primary model restore skipped: %s", exc)
 
         if getattr(result, "report_id", None):
-            print(f"[agent] failure report stashed: {result.report_id} (check `/report show {result.report_id}` or Debug Reports UI)")
+            emit(f"[agent] failure report stashed: {result.report_id} (check `/report show {result.report_id}` or Debug Reports UI)")
         try:
             from core.trace_store import emit_trace_step
             emit_trace_step(

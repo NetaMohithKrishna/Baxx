@@ -1,3 +1,4 @@
+from core.output import emit
 import time
 from dataclasses import dataclass, field
 from typing import Optional
@@ -99,23 +100,23 @@ class RequestTelemetry:
         }
 
     def print_summary(self):
-        print("\n----- TELEMETRY -----")
-        print(f"Request       : #{self.request_id}")
-        print(f"Route         : {self.route or 'unknown'}")
-        print(f"AI Provider   : {self.format_ai_source()}")
-        print(f"LLM calls     : {self.llm_calls}")
-        print(f"Prompt tokens : {self.prompt_tokens}")
-        print(f"Output tokens : {self.generated_tokens}")
-        print(f"Total tokens  : {self.total_tokens}")
-        print(f"Prompt time   : {self.prompt_time_ms:.2f} ms")
-        print(f"Generation    : {self.generation_time_ms:.2f} ms")
-        print(f"Total time    : {self.total_time_ms:.2f} ms")
-        print(f"Generation    : {self.generation_tokens_per_second:.2f} tok/s")
+        emit("\n----- TELEMETRY -----")
+        emit(f"Request       : #{self.request_id}")
+        emit(f"Route         : {self.route or 'unknown'}")
+        emit(f"AI Provider   : {self.format_ai_source()}")
+        emit(f"LLM calls     : {self.llm_calls}")
+        emit(f"Prompt tokens : {self.prompt_tokens}")
+        emit(f"Output tokens : {self.generated_tokens}")
+        emit(f"Total tokens  : {self.total_tokens}")
+        emit(f"Prompt time   : {self.prompt_time_ms:.2f} ms")
+        emit(f"Generation    : {self.generation_time_ms:.2f} ms")
+        emit(f"Total time    : {self.total_time_ms:.2f} ms")
+        emit(f"Generation    : {self.generation_tokens_per_second:.2f} tok/s")
 
         if self.error:
-            print(f"Error         : {self.error}")
+            emit(f"Error         : {self.error}")
 
-        print("---------------------")
+        emit("---------------------")
 
 
 class TelemetryManager:
@@ -164,4 +165,4 @@ if __name__ == "__main__":
 
     request.print_summary()
 
-    print("\nTELEMETRY OK")
+    emit("\nTELEMETRY OK")

@@ -1,6 +1,7 @@
 """Autonomous coding-task intake and workspace orchestration for Baxx."""
 
 from __future__ import annotations
+from core.output import emit
 
 import os
 import re
@@ -138,7 +139,7 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
                 "Warning: No native Android/iOS SDK (gradle, adb, flutter, ANDROID_HOME) "
                 "detected on this machine. Building a standalone Python prototype instead of a compiled APK/IPA."
             )
-            print(f"[agent] {mobile_notice}")
+            emit(f"[agent] {mobile_notice}")
 
     from core.config import BASE_DIR
 
@@ -163,7 +164,7 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
     else:
         workspace = os.getcwd()
 
-    print(f"\n[agent] workspace: {workspace}")
+    emit(f"\n[agent] workspace: {workspace}")
 
     from core.adapters import get_coding_adapter
     from core.contracts import CodingRequest
@@ -178,14 +179,14 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
     )
     if res.blocked:
         _record_coding_trace_output(baxx, res.output)
-        print(f"Baxx: {res.output}")
+        emit(f"Baxx: {res.output}")
         return
     if not res.ok and res.output.startswith("[agent]"):
         _record_coding_trace_output(baxx, res.output)
-        print(res.output)
+        emit(res.output)
         return
-    print()
+    emit()
     prefix = f"{mobile_notice}\n\n" if mobile_notice else ""
     final_out = f"{prefix}{res.output}"
     _record_coding_trace_output(baxx, final_out)
-    print(f"Baxx:\n{final_out}")
+    emit(f"Baxx:\n{final_out}")

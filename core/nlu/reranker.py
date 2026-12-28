@@ -1,4 +1,5 @@
 from __future__ import annotations
+from core.output import emit
 
 from functools import lru_cache
 import logging
@@ -130,7 +131,7 @@ def _load_model():
         if _QUIET_WARMUP:
             logger.debug("[RERANKER] Background-loading %s on %s", MODEL_NAME, device)
         else:
-            print(f"[RERANKER] Loading {MODEL_NAME} on {device}")
+            emit(f"[RERANKER] Loading {MODEL_NAME} on {device}")
 
         return SentenceTransformer(
             MODEL_NAME,

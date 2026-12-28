@@ -1,3 +1,4 @@
+from core.output import emit
 import json
 import logging
 import re
@@ -542,32 +543,32 @@ def test_memory():
         category="project",
     )
 
-    print("===== MEMORY TEST =====")
+    emit("===== MEMORY TEST =====")
 
-    print("\nVery-short:")
-    print(
+    emit("\nVery-short:")
+    emit(
         memory.current()["very_short"]
     )
 
-    print("\nShort:")
-    print(
+    emit("\nShort:")
+    emit(
         memory.current()["short"]
     )
 
-    print("\nLong:")
-    print(
+    emit("\nLong:")
+    emit(
         memory.current()["long"]
     )
 
-    print("\nRetrieved:")
-    print(
+    emit("\nRetrieved:")
+    emit(
         memory.retrieve(
             "What communication hardware does my robot use?"
         )
     )
 
-    print("\nLLM context:")
-    print(
+    emit("\nLLM context:")
+    emit(
         memory.build_context(
             "What communication hardware does my robot use?"
         )

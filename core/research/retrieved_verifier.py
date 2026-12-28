@@ -1,4 +1,5 @@
 from __future__ import annotations
+from core.output import emit
 
 import re
 from dataclasses import dataclass
@@ -133,7 +134,7 @@ class RetrievedEvidenceVerifier:
 
         if self._embedding_model is None:
 
-            print(
+            emit(
                 "Retrieved verifier embedding device:",
                 self.device,
             )
@@ -147,7 +148,7 @@ class RetrievedEvidenceVerifier:
 
         if self._nli_model is None:
 
-            print(
+            emit(
                 "Retrieved verifier NLI device:",
                 self.device,
             )

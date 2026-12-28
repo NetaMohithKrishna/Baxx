@@ -10,6 +10,7 @@ Runs entirely inside an isolated temporary workspace so real user data is never 
 """
 
 from __future__ import annotations
+from core.output import emit
 
 import io
 import json
@@ -412,12 +413,12 @@ def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[2]
     out = (repo_root / "data" / "adaptive" / "training" / "benchmark_history.jsonl") if "--save" in args else None
     rep = run_benchmark_20(live_llm=live, out_path=out, seed=seed)
-    print(f"=== BAXX 26-TASK BENCHMARK ({'LIVE' if live else 'OFFLINE'}, seed={seed}) ===")
-    print(f"Score: {rep['passed_count']}/{rep['total_count']} ({rep['score']*100:.1f}%) | Total: {rep['total_latency_ms']:.0f} ms")
-    print("By category:", rep["by_category"])
+    emit(f"=== BAXX 26-TASK BENCHMARK ({'LIVE' if live else 'OFFLINE'}, seed={seed}) ===")
+    emit(f"Score: {rep['passed_count']}/{rep['total_count']} ({rep['score']*100:.1f}%) | Total: {rep['total_latency_ms']:.0f} ms")
+    emit("By category:", rep["by_category"])
     for r in rep["results"]:
         mark = "PASS" if r["passed"] else "FAIL"
-        print(f"  [{mark}] {r['task_id']} ({r['category']}) {r['latency_ms']}ms route={r['route']} :: {r['detail'][:90]}")
+        emit(f"  [{mark}] {r['task_id']} ({r['category']}) {r['latency_ms']}ms route={r['route']} :: {r['detail'][:90]}")
     return 0 if rep["passed_count"] == rep["total_count"] else 1
 
 

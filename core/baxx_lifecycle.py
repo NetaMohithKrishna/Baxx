@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import os
 
+from core.output import emit
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,12 +48,12 @@ def close_ui_server(self, quiet: bool = False) -> None:
             srv.server_close()
         except Exception as exc:
             if not quiet:
-                print(f"UI server shutdown error: {exc}")
+                emit(f"UI server shutdown error: {exc}")
         self._ui_server = None
         self._ui_url = None
         self._ui_keep = False
         if not quiet:
-            print("[UI] Closed local Web UI (port freed).")
+            emit("[UI] Closed local Web UI (port freed).")
 
 
 def start_baxx(
@@ -108,7 +110,7 @@ def start_baxx(
         self.loop()
 
     except KeyboardInterrupt:
-        print()
+        emit()
 
     finally:
         self.shutdown()
@@ -127,7 +129,7 @@ def loop_baxx(self):
             break
 
         except KeyboardInterrupt:
-            print()
+            emit()
             break
 
         if not user_input:
@@ -177,7 +179,7 @@ def shutdown_baxx(self):
         if hasattr(self, "mcp_manager") and self.mcp_manager:
             self.mcp_manager.close_all()
     except Exception as exc:
-        print(f"MCP shutdown error: {exc}")
+        emit(f"MCP shutdown error: {exc}")
 
     try:
 
@@ -185,13 +187,13 @@ def shutdown_baxx(self):
 
     except Exception as exc:
 
-        print(
+        emit(
             f"Runtime shutdown error: {exc}"
         )
 
     self.running = False
 
-    print(
+    emit(
         "Baxx stopped."
     )
 

@@ -7,6 +7,7 @@ import os
 import re
 
 from core.config import MAX_TOKENS, MEMORY_ENABLED
+from core.output import emit
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,7 @@ def ask_llm(
         intent=intent,
     )
 
-    print("Thinking...")
+    emit("Thinking...")
 
     # Runtime is lazy:
     # it starts only for a real LLM request.

@@ -1,3 +1,4 @@
+from core.output import emit
 import os
 from pathlib import Path
 import shutil
@@ -269,14 +270,14 @@ class LLMRuntime:
             str(self._port),
         ])
 
-        print("Compute plan:", compute_plan.summary())
+        emit("Compute plan:", compute_plan.summary())
 
         if not getattr(self, "_atexit_registered", False):
             import atexit
             atexit.register(self.stop)
             self._atexit_registered = True
 
-        print("Starting local LLM runtime...")
+        emit("Starting local LLM runtime...")
 
         start_time = time.perf_counter()
 
@@ -348,7 +349,7 @@ class LLMRuntime:
 
                 elapsed = time.perf_counter() - start_time
 
-                print(
+                emit(
                     f"Local LLM ready in {elapsed:.2f}s"
                 )
 
@@ -367,7 +368,7 @@ class LLMRuntime:
         if self.process is None:
             return
 
-        print("Stopping local LLM runtime...")
+        emit("Stopping local LLM runtime...")
 
         try:
             self.process.terminate()

@@ -1,3 +1,4 @@
+from core.output import emit
 import logging
 
 logger = logging.getLogger(__name__)
@@ -544,7 +545,7 @@ def test_llm():
 
     llm = LLM()
 
-    print(
+    emit(
         "Connecting to local LLM server..."
     )
 
@@ -563,16 +564,16 @@ def test_llm():
             - start
         )
 
-        print("\nLLM RESPONSE:")
-        print(response)
+        emit("\nLLM RESPONSE:")
+        emit(response)
 
-        print(
+        emit(
             f"\nWall time: {elapsed:.3f} seconds"
         )
 
     except LLMError as exc:
 
-        print(
+        emit(
             f"\nLLM ERROR: {exc}"
         )
 

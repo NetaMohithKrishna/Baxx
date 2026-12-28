@@ -1,6 +1,7 @@
 """Initialization, parallel wave scheduling, checkpointing, and dispatch loop."""
 
 from __future__ import annotations
+from core.output import emit
 
 import logging
 import os
@@ -398,7 +399,7 @@ class _WavesMixin:
         if not self.interactive:
             item.needs_user(item.description)
             return
-        print(f"\n[Q] {item.description}")
+        emit(f"\n[Q] {item.description}")
         try:
             reply = input("> ").strip()
         except (EOFError, KeyboardInterrupt):

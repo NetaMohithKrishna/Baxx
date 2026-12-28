@@ -1,3 +1,4 @@
+from core.output import emit
 from dataclasses import dataclass
 from typing import List
 
@@ -218,19 +219,19 @@ def test_conversation():
         "Yes."
     )
 
-    print("===== MESSAGES =====")
+    emit("===== MESSAGES =====")
 
     for message in conversation.get_messages():
-        print(message)
+        emit(message)
 
-    print("\n===== PROMPT =====")
-    print(conversation.build_prompt())
+    emit("\n===== PROMPT =====")
+    emit(conversation.build_prompt())
 
-    print("\n===== LAST USER =====")
-    print(conversation.last_user_message())
+    emit("\n===== LAST USER =====")
+    emit(conversation.last_user_message())
 
-    print("\n===== LENGTH =====")
-    print(len(conversation))
+    emit("\n===== LENGTH =====")
+    emit(len(conversation))
 
 
 if __name__ == "__main__":

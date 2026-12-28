@@ -1,4 +1,5 @@
 from __future__ import annotations
+from core.output import emit
 
 import logging
 
@@ -237,7 +238,7 @@ class DeepResearchManager:
             queries_to_run,
             start=1,
         ):
-            print(
+            emit(
                 f"[deep] research question {question_index}/{len(queries_to_run)}: {question}"
             )
 
@@ -250,7 +251,7 @@ class DeepResearchManager:
                     top_k=4,
                 )
             except (TimeoutError, OSError, RuntimeError) as exc:
-                print(
+                emit(
                     f"[deep] skipped question {question_index}: {exc}"
                 )
                 continue

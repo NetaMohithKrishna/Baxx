@@ -1,6 +1,7 @@
 """URL context gathering and automatic browser research escalation helpers."""
 
 from __future__ import annotations
+from core.output import emit
 
 import json as _json
 import logging
@@ -272,7 +273,7 @@ def maybe_auto_browser_research(
         why="Local LLM indicated missing, unverified, or real-time information",
         details={"query": query, "intent": intent},
     )
-    print("Baxx: Checking live web APIs & browser for verified information...")
+    emit("Baxx: Checking live web APIs & browser for verified information...")
     try:
         ans = baxx._get_research_manager().research(query)
     except CaptchaChallengeError as exc:

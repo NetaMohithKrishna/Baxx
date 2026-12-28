@@ -1,4 +1,5 @@
 from __future__ import annotations
+from core.output import emit
 
 import re
 from dataclasses import dataclass
@@ -70,7 +71,7 @@ class EvidenceSelector:
                 passages,
             )
         except Exception as exc:
-            print(
+            emit(
                 "Evidence semantic ranking unavailable; "
                 f"using lexical fallback: {exc}"
             )
@@ -204,7 +205,7 @@ class EvidenceSelector:
             else "cpu"
         )
 
-        print(
+        emit(
             "Evidence model device:",
             self._device,
         )

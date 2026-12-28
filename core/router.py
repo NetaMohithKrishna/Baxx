@@ -1,3 +1,4 @@
+from core.output import emit
 import re
 
 from core.facts import BAXX_CAPABILITIES_INFO, get_direct_answer, is_capabilities_query, is_live_status_query
@@ -458,7 +459,7 @@ if __name__ == "__main__":
         ),
     ]
 
-    print("===== ROUTER TEST =====")
+    emit("===== ROUTER TEST =====")
 
     for text, previous_user, previous_intent in tests:
 
@@ -468,7 +469,7 @@ if __name__ == "__main__":
             previous_intent=previous_intent,
         )
 
-        print(
+        emit(
             f"{text!r:50} -> "
             f"{route:15} {data}"
         )
