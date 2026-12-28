@@ -82,6 +82,14 @@ def _hard_intent_actions(
         ) or re.search(
             r"\b(?:use\s+(?:the\s+)?(?:openmeteo|open[- ]meteo|arxiv|wikipedia|github(?:\s+tool)?|duckduckgo|brave|tavily|serper|exa|finnhub)|(?:from|via)\s+wikipedia)\b",
             s,
+        ) or re.search(
+            r"\b(?:fact[- ]?check|verify\s+(?:with|from)\s+(?:authoritative|official|primary)|"
+            r"primary[- ]?source\s+doc(?:s|umentation)?|exchange\s+rate|"
+            r"(?:github\s+)?(?:repo(?:sitory)?\s+)?star\s+count)\b",
+            s,
+        ) or (
+            re.search(r"\b(?:summarize|extract)\b", s)
+            and re.search(r"https?://\S+", s)
         ) or (
             re.search(
                 r"\b(?:current\s+(?:stable\s+version|free[- ]?tier|pricing|rate\s+limits?|price|stock|ceo|president|prime\s+minister|weather|news)|"

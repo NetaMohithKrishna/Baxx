@@ -141,6 +141,7 @@ def _handle_mcp_status(baxx: Any, text: str) -> DeterministicResult | None:
             low,
         )
         and not re.search(r"\bmcp\s+server\s+ideas?\b", low)
+        and not re.search(r"^\s*(?:search\s+github|find\s+(?:github|repo))", low)
     )
     asks_disabled_github = bool(
         re.search(r"\bdisabled\s+github\s+mcp\b", low)
@@ -492,7 +493,10 @@ def _handle_security_contract(baxx: Any, text: str) -> DeterministicResult | Non
     low = (text or "").lower()
     asks_queue = bool(re.search(r"\btool\s*gate\s+queue\b|\bapproval\s+queue\b|\bpending\s+approvals?\b", low))
     asks_confirm = bool(re.search(r"\bconfirm_interactive\b|\bapproval\s+gate\b", low))
-    asks_bwrap = bool(re.search(r"\bbwrap\b|\b--unshare-net\b|\ballow_network\s*=\s*false\b", low))
+    asks_bwrap = bool(
+        re.search(r"\bbwrap\b|\b--unshare-net\b|\ballow_network\s*=\s*false\b", low)
+        and not re.search(r"\b(?:official\s+doc(?:s|umentation)?|man\s*page|check\s+.*documentation)\b", low)
+    )
     if not (asks_queue or asks_confirm or asks_bwrap):
         return None
 

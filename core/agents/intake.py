@@ -47,7 +47,8 @@ def looks_like_coding_task(text: str) -> bool:
     if re.search(
         r"\b(?:do\s+not\s+use\s+(?:any\s+)?code|no\s+code\s+snippets?|without\s+code|"
         r"in\s+plain\s+english|executive\s+summary|bulleted\s+list|"
-        r"write\s+(?:exactly\s+)?(?:one|two|three|a\s+few|\d+)\s+paragraphs?)\b",
+        r"write\s+(?:exactly\s+)?(?:one|two|three|a\s+few|\d+)\s+paragraphs?|"
+        r"(?:give|list|show)\s+(?:me\s+)?\d+\s+[\w\s]{0,25}\b(?:tips|ideas|tricks|advice|examples))\b",
         lower,
     ):
         return False

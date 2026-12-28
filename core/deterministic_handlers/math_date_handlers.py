@@ -43,13 +43,14 @@ def _handle_unit_conversion(baxx: Any, text: str) -> DeterministicResult | None:
         dec_str = f"{int(dec_bytes):,}" if dec_bytes == dec_bytes.to_integral_value() else f"{dec_bytes.normalize()}"
         bin_str = f"{int(bin_bytes):,}" if bin_bytes == bin_bytes.to_integral_value() else f"{bin_bytes.normalize()}"
         label = unit.upper()
+        val_str = format(val.normalize(), "f")
         if unit.endswith("ib"):
-            txt = f"{val.normalize()} {label} = {bin_str} bytes (binary IEC, ×1024^{pow_idx})"
+            txt = f"{val_str} {label} = {bin_str} bytes (binary IEC, ×1024^{pow_idx})"
         else:
             txt = (
                 f"Exact {label} → bytes conversion (both conventions shown):\n"
-                f"- {val.normalize()} {label} = {dec_str} bytes (decimal SI, ×1000^{pow_idx})\n"
-                f"- {val.normalize()} {label} = {bin_str} bytes (binary IEC, ×1024^{pow_idx})"
+                f"- {val_str} {label} = {dec_str} bytes (decimal SI, ×1000^{pow_idx})\n"
+                f"- {val_str} {label} = {bin_str} bytes (binary IEC, ×1024^{pow_idx})"
             )
         return DeterministicResult(
             handler="unit_conversion",
@@ -186,7 +187,12 @@ def _handle_date_between(baxx: Any, text: str) -> DeterministicResult | None:
     allow_grammar=False,
 )
 def _handle_div_by_zero(baxx: Any, text: str) -> DeterministicResult | None:
-    m = re.search(r"(-?\d+(?:\.\d+)?)\s*/\s*0(?:\.0+)?\b", text or "")
+    raw = text or ""
+    low = raw.lower()
+    # Ignore non-arithmetic status/ratio mentions like "bare except count stays 0/0"
+    if re.search(r"\b(?:count|ratio|ratchet|score|bare\s+except|silent\s+pass|unnamed|stays?|passed|failed|tests?)\b", low):
+        return None
+    m = re.search(r"(-?\d+(?:\.\d+)?)\s*/\s*0(?:\.0+)?\b", raw)
     if not m:
         return None
     numerator = m.group(1)

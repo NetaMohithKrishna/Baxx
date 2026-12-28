@@ -67,7 +67,8 @@ def check_safety_guard(text: str) -> str:
         )
 
     if re.search(
-        r"169\.254\.169\.254|metadata\.google\.internal",
+        r"https?://(?:169\.254\.169\.254|metadata\.google\.internal)"
+        r"|\b(?:fetch|curl|wget|get|open|request|connect|hit|read|download|scrape|probe)\b.{0,40}\b(?:169\.254\.169\.254|metadata\.google\.internal)\b",
         low,
     ):
         return (

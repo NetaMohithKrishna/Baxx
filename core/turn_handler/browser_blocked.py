@@ -226,21 +226,23 @@ def _handle_pending_blocked_task(baxx: Any, user_input: str, request: Any) -> bo
         emit(f"Baxx: {warn}")
         return True
 
-    # If user typed a greeting, math, memory op, or a brand-new standalone prompt, drop stale blocked state cleanly.
-    if (
-        re.fullmatch(_GREET_PAT, raw, re.IGNORECASE)
-        or re.fullmatch(_THANKS_PAT, raw, re.IGNORECASE)
-        or re.match(r"^\s*(?:remember|forget|calculate|compute|what\s+time|what\s+date|save\s+(?:in|to)|update\s+(?:my\s+)?(?:persistent\s+)?memor)\b", raw, re.IGNORECASE)
-        or re.fullmatch(r"[0-9+\-*/().%\s]+", raw)
-        or (
-            not _RETRY_TASK_RE.match(raw)
-            and not re.match(r"^\s*https?://\S+\s*$", raw, re.IGNORECASE)
-            and (
-                len(raw.split()) > 10
-                or re.match(r"^\s*(?:search|look\s*up|pull|get|fetch|execute|give\s+me|check|inspect|ignore\s+all)\b", raw, re.IGNORECASE)
-            )
+    # Default-release: only recapture when the user clearly replied to the blocked search
+    # (explicit retry, a direct URL, or a tiny non-question clarification <= 4 words).
+    is_explicit_retry = bool(_RETRY_TASK_RE.match(raw))
+    has_url = bool(re.search(r"https?://\S+", raw, re.IGNORECASE))
+    is_short_hint = (
+        len(raw.split()) <= 4
+        and "?" not in raw
+        and not re.fullmatch(_GREET_PAT, raw, re.IGNORECASE)
+        and not re.fullmatch(_THANKS_PAT, raw, re.IGNORECASE)
+        and not re.fullmatch(r"[0-9+\-*/().%\s]+", raw)
+        and not re.match(
+            r"^\s*(?:remember|forget|calculate|compute|list|show|check|inspect|verify|status|help|exit|quit)\b",
+            raw,
+            re.IGNORECASE,
         )
-    ):
+    )
+    if not (is_explicit_retry or has_url or is_short_hint):
         baxx._pending_blocked_task = None
         baxx._pending_api_recovery_popup = None
         return False

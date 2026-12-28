@@ -263,6 +263,7 @@ def main() -> None:
             if getattr(b, "conversation", None) is not None:
                 b.conversation.clear()
             b._pending_continuation = None
+            b._pending_blocked_task = None
 
             t0 = time.perf_counter()
             status, route, answer, error = _run_one(b, row["prompt"], args.prompt_timeout)

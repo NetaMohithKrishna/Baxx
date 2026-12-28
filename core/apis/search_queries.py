@@ -212,6 +212,13 @@ class _SearchQueriesMixin:
                 if m_loc:
                     loc = m_loc.group(1).strip(" ,.\"'")
                     loc = re.sub(r"^(?:the\s+)?(?:current\s+)?(?:weather|temperature|forecast)\s+(?:in|for|at)\s+", "", loc, flags=re.IGNORECASE).strip()
+                if loc:
+                    loc = re.sub(
+                        r"\s+(?:right\s+now|now|today|tonight|tomorrow|currently|live|please|this\s+(?:morning|afternoon|evening|week|weekend))\s*$",
+                        "",
+                        loc,
+                        flags=re.IGNORECASE,
+                    ).strip(" ,.\"'")
                 if not loc:
                     m_q = re.search(r'["“]([^"”]{2,60})["”]', q)
                     if m_q:
@@ -225,6 +232,18 @@ class _SearchQueriesMixin:
                         )
                         gdata = geo.get("data") if isinstance(geo.get("data"), dict) else {}
                         gresults = list(gdata.get("results") or [])
+                        if not gresults and " " in loc and "," not in loc:
+                            trimmed_loc = loc.rsplit(" ", 1)[0].strip()
+                            if len(trimmed_loc) >= 2:
+                                geo_fb = self._call_json(
+                                    "open_meteo",
+                                    "https://geocoding-api.open-meteo.com/v1/search",
+                                    params={"name": trimmed_loc, "count": 1, "language": "en", "format": "json"},
+                                )
+                                gfb_data = geo_fb.get("data") if isinstance(geo_fb.get("data"), dict) else {}
+                                gresults = list(gfb_data.get("results") or [])
+                                if gresults:
+                                    loc = trimmed_loc
                         if not gresults and "," in loc:
                             city_only, region_hint = [part.strip() for part in loc.split(",", 1)]
                             geo2 = self._call_json(
