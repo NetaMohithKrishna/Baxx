@@ -10,6 +10,7 @@ Mirrors the two-layer memory pattern used by modern cloud assistants locally:
 from __future__ import annotations
 
 import re
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,7 @@ _STOPWORDS = frozenset({
     "recall", "remember", "find", "show", "exact", "value", "said",
 })
 
-_PROFILE_CACHE: dict[int, tuple[tuple[int, int, int, int, int], str]] = {}
+_PROFILE_CACHE: weakref.WeakKeyDictionary[Any, tuple[tuple[int, int, int, int, int], str]] = weakref.WeakKeyDictionary()
 
 
 def _stat_mtime_ns(obj: Any) -> int:
@@ -80,7 +81,6 @@ def build_compact_profile_summary(
     if persona_mgr is None and memory is None:
         return ""
 
-    cache_key = id(baxx)
     stamp = (
         _stat_mtime_ns(persona_mgr),
         _stat_mtime_ns(memory),
@@ -88,7 +88,10 @@ def build_compact_profile_summary(
         max_facts,
         len((memory.current().get("long") or [])) if memory is not None and callable(getattr(memory, "current", None)) else 0,
     )
-    cached = _PROFILE_CACHE.get(cache_key)
+    try:
+        cached = _PROFILE_CACHE.get(baxx)
+    except TypeError:
+        cached = None
     if cached is not None and cached[0] == stamp:
         return cached[1]
 
@@ -135,7 +138,10 @@ def build_compact_profile_summary(
                 added_facts += 1
 
     if not bullets:
-        _PROFILE_CACHE[cache_key] = (stamp, "")
+        try:
+            _PROFILE_CACHE[baxx] = (stamp, "")
+        except TypeError:
+            pass
         return ""
 
     out_lines: list[str] = []
@@ -148,7 +154,10 @@ def build_compact_profile_summary(
         used += len(entry) + 1
 
     result = "\n".join(out_lines)
-    _PROFILE_CACHE[cache_key] = (stamp, result)
+    try:
+        _PROFILE_CACHE[baxx] = (stamp, result)
+    except TypeError:
+        pass
     return result
 
 
