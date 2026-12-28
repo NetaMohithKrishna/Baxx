@@ -397,6 +397,9 @@ class SecurityAuditLogger:
             pass
 
 
+_BUILTIN_LOCAL_INFERENCE_TOOLS: frozenset[str] = frozenset({"baxx_qwen7b"})
+
+
 class PermissionPolicy:
     """Enforces allow / ask / deny policies loaded from permissions.json."""
 
@@ -466,6 +469,8 @@ class PermissionPolicy:
                 return self.tools[wildcard]
         if "*" in self.tools:
             return self.tools["*"]
+        if tool in _BUILTIN_LOCAL_INFERENCE_TOOLS:
+            return "allow"
         return self.default_policy
 
     def set_tool_policy(self, tool: str, policy: str, persist: bool = True) -> None:

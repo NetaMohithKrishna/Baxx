@@ -128,3 +128,17 @@ def test_invariant_bulk_list_tips_never_route_to_coding():
         "Write 40 refactoring examples for Python services.",
     ):
         assert eng.classify(q).intent != "coding", q
+
+
+def test_builtin_local_inference_defaults_allow_without_weakening_deny_default(tmp_path):
+    from core.integration.security import PermissionPolicy
+
+    pol = PermissionPolicy(path=tmp_path / "permissions.json")
+    assert pol.default_policy == "deny"
+    assert pol.resolve("baxx_qwen7b") == "allow"
+    assert pol.resolve("mcp:unknown:tool") == "deny"
+    assert pol.resolve("some_plugin") == "deny"
+
+    # Explicit user override still takes precedence.
+    pol.set_tool_policy("baxx_qwen7b", "deny", persist=False)
+    assert pol.resolve("baxx_qwen7b") == "deny"
