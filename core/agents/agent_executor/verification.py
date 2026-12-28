@@ -49,6 +49,14 @@ class _VerificationMixin:
                             matched_tests.append(tf.name)
 
         if matched_tests:
+            existing_src = [
+                f for f in target_files
+                if f.endswith(".py") and not _is_test_name(f) and (self.workspace / f).is_file()
+            ]
+            if existing_src:
+                static_res = self._check_python_static(existing_src)
+                if not static_res.passed:
+                    return static_res
             quoted = " ".join(shlex.quote(t) for t in matched_tests)
             return self.tester.run(
                 command=f"{sys.executable} -m pytest --tb=short -v {quoted}",
@@ -126,15 +134,19 @@ class _VerificationMixin:
         return "\n".join(lines)
 
     def _check_python_static(self, py_files: list[str], task: str = ""):
-        """Validate AST safety guardrails and undefined names in Python files."""
+        """Validate AST safety guardrails, undefined names, and optional ruff check."""
+        import shutil
+        import subprocess
         from ..guardrails import validate_generated_python
         from ..test_runner import TestResult
 
         all_issues: list[str] = []
+        existing_paths: list[str] = []
         for rel in py_files:
             fp = self.workspace / rel
             if not fp.is_file():
                 continue
+            existing_paths.append(rel)
             code = fp.read_text(encoding="utf-8", errors="replace")
             ok_g, issues = validate_generated_python(
                 code,
@@ -145,14 +157,33 @@ class _VerificationMixin:
             if not ok_g:
                 all_issues.extend(issues)
 
+        ruff_bin = shutil.which("ruff")
+        if ruff_bin and existing_paths and not all_issues:
+            try:
+                proc = subprocess.run(
+                    [ruff_bin, "check", "--select=E9,F63,F7,F82", "--output-format=concise", *existing_paths],
+                    cwd=str(self.workspace),
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    out = (proc.stdout or proc.stderr or "").strip()
+                    if out:
+                        all_issues.extend(out.splitlines()[:20])
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+        label = "guardrails+pyflakes+ruff" if ruff_bin else "guardrails+pyflakes"
         if all_issues:
             return TestResult(
                 passed=False,
-                command="guardrails+pyflakes",
+                command=label,
                 output="\n".join(all_issues),
                 returncode=1,
             )
-        return TestResult(passed=True, command="guardrails+pyflakes", output="Static checks OK.", returncode=0)
+        return TestResult(passed=True, command=label, output="Static checks OK.", returncode=0)
 
     def _run_tests(self):
         return self.tester.run(

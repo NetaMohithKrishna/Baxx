@@ -51,6 +51,13 @@ def _hard_intent_domain(
             )
         )
     ):
+        if re.search(
+            r"\b(?:with\s+(?:sources?|docs?|links?|urls?|citations?)"
+            r"|citing\s+(?:official\s+)?(?:docs?|sources?|standards?)"
+            r"|(?:credible|primary|authoritative)\s+sources?)\b",
+            s,
+        ):
+            return IntentResult("search_request", "hard", 0.99)
         return IntentResult(
             "comparison",
             "hard",

@@ -168,3 +168,12 @@ def test_dispatch_by_category_suppresses_fallback_for_docs_github_and_disabled_m
     assert dispatch_by_category(baxx, "security_contract", "Check official documentation for bubblewrap --unshare-net isolation.") is None
     assert dispatch_by_category(baxx, "mcp_status", "Search GitHub for Model Context Protocol") is None
     assert dispatch_by_category(baxx, "mcp_status", "Call disabled tool mcp:srv1:noop.") is None
+
+
+def test_intent_bulk_tips_not_coding_and_sourced_comparison_routes_to_search():
+    eng = IntentEngine()
+    assert eng.classify("Give me 50 Python CLI tips (batch #1).").intent != "coding"
+    assert eng.classify("Write 40 refactoring ideas for service_1.").intent != "coding"
+    assert eng.classify("Compare DuckDuckGo vs SearXNG for privacy-focused meta-search with sources.").intent == "search_request"
+    assert eng.classify("Compare LoRA vs full fine-tuning VRAM requirements using primary sources.").intent == "search_request"
+    assert eng.classify("Compare SQLite WAL vs rollback journal mode").intent == "comparison"

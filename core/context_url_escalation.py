@@ -255,9 +255,10 @@ def maybe_auto_browser_research(
     from core.facts import is_capabilities_query, is_self_analysis_query
     if is_self_analysis_query(user_input) or is_capabilities_query(user_input):
         return False, "", ""
-    # Do not escalate local missing-file/attachment prompts to web search
+    # Do not escalate local missing-file/attachment/line-count prompts to web search
     if re.search(
-        r"(?:^|\s)\.?/(?:[\w.-]+/)+[\w.-]+|\battached\s+(?:log\s+)?file\b|\bnonexistent_\w+",
+        r"(?:^|\s)\.?/(?:[\w.-]+/)+[\w.-]+|\battached\s+(?:log\s+)?file\b|\bnonexistent_\w+"
+        r"|\b(?:how\s+many\s+lines|line\s+count|lines?\s+are\s+in)\b.{0,40}\b[\w.-]+\.(?:py|md|json|txt|ya?ml|toml|js|ts)\b",
         user_input or "",
         re.IGNORECASE,
     ) and not re.search(r"https?://", user_input or "", re.IGNORECASE):

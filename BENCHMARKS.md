@@ -52,6 +52,6 @@ Observed:
 | `tests/test_semantic_router_heldout.py` | **9/12 strict recall, 0/12 false positives** | Out-of-sample on real `all-MiniLM-L6-v2` (3 misses ranked #1; 1 hit `clarify` -> Tier 3) |
 | `scripts/smoke_live_behaviors.py` | **4/4 passed** | Live Qwen2.5-7B (`~13.5–14.4 tok/s`), Tier 3 `GrammarRouter`, bulk-list + in-place `continue` |
 | `scripts/check_bare_except_ratchet.py` | **`unnamed=0/0 silent_pass=0/0`** | Zero silent broad `except Exception:` blocks |
-| `scripts/check_file_size_ratchet.py` | **235 files OK** | `0` grandfathered, `600`-line default ceiling across all modules |
+| `scripts/check_file_size_ratchet.py` | **244 files OK** | `0` grandfathered, `600`-line default ceiling across all modules |
 | `flake8` (`E9,F63,F7,F82,F811`) | **0 errors/warnings** | Includes `baxx.py`, `core/`, `tools/`, `scripts/`, `tests/` |
 | `scripts/doctor.py` | **Healthy** | `local_only`, `MiniLM cache: OK`, `Trace >1h: 0`, `Handlers: 11 enabled (collisions=0)`, `Plugins: disabled` |

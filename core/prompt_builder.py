@@ -482,7 +482,8 @@ def build_llm_prompt(
 
     if is_bulk_list_request(user_input):
         parts.append(
-            "[Bulk List Paging Rule: Output only the first 15-20 concrete, distinct items "
+            "[Bulk List Paging Rule: Start immediately with item `1.` as a numbered list. "
+            "Do not ask clarifying questions. Output only the first 15-20 concrete, distinct items "
             "(grouped briefly if helpful) and stop cleanly. Do not try to output all items at once.]"
         )
 

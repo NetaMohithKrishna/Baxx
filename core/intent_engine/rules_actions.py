@@ -155,6 +155,11 @@ def _hard_intent_actions(
             or re.search(r"\b(program|source\s+code)\b", s)
             or re.search(r"\bin\s+(?:c|go|rust|java|python|js|bash)\b", s)
         ):
+            if re.search(
+                r"\b(?:give|list|show|write)\s+(?:me\s+)?\d+\s+[\w\s]{0,25}\b(?:tips|ideas|tricks|advice|examples|checks|cases)\b",
+                s,
+            ):
+                return None
             return IntentResult("coding", "hard", 0.99)
 
     if (
@@ -261,6 +266,13 @@ def _hard_intent_actions(
         )
         or re.search(r"\bvs\.?(?!\s+code\b)", s)
     ):
+        if re.search(
+            r"\b(?:with\s+(?:sources?|docs?|links?|urls?|citations?)"
+            r"|citing\s+(?:official\s+)?(?:docs?|sources?|standards?)"
+            r"|(?:credible|primary|authoritative)\s+sources?)\b",
+            s,
+        ):
+            return IntentResult("search_request", "hard", 0.99)
         return IntentResult("comparison", "hard", 0.99)
 
     if " different from " in s and (

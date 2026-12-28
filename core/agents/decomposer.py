@@ -198,7 +198,11 @@ class TaskDecomposer:
         missing = [fn for fn in mentioned if fn.lower() not in covered_text and Path(fn).name.lower() not in covered_text]
         out = list(items)
         # Ensure explicit "Create/Write <mod>.py ... and tests" prompts have a CODE item creating <mod>.py BEFORE TEST items.
-        if any(it.kind == TodoKind.TEST for it in out) and re.search(r"\b(?:create|write|implement|build|add)\b", task or "", re.IGNORECASE):
+        # Do NOT force a stub CODE item on test-only prompts (e.g. "Write a pytest unit test for helper_1.py").
+        is_test_only_ask = bool(
+            re.match(r"^\s*(?:write|add|create)\s+(?:a\s+)?(?:pytest\s+|unit\s+)?tests?\b", task or "", re.IGNORECASE)
+        )
+        if not is_test_only_ask and any(it.kind == TodoKind.TEST for it in out) and re.search(r"\b(?:create|write|implement|build|add)\b", task or "", re.IGNORECASE):
             src_mentioned = [
                 fn for fn in mentioned
                 if fn.lower().endswith(".py") and not (Path(fn).name.lower().startswith("test_") or fn.lower().endswith("_test.py"))
