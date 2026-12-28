@@ -113,6 +113,10 @@ Calculator, date/time, memory, hardware facts, Obsidian notes, and RAG work **wi
 
 ## How It Works
 
+[![Baxx v4.0.0 Full Ecosystem Architecture](docs/baxx_ecosystem.png)](docs/baxx_ecosystem.png)
+
+*Click the diagram for full resolution (`2600×1740`).* **5-layer flow:** CLI/Web UI → Turn Handler & Tiered Routing (Tier 0 Safety Guard → Tier 1 deterministic handlers → Tier 2 MiniLM → Tier 3 GBNF) → centralized fail-closed `ToolGate` / `bwrap` / SecretVault chokepoint → 4 subsystems (Memory & Continuity, Knowledge & RAG, Web/APIs/Browser, Tools/MCP/Coding Agent) → Local `llama.cpp` inference, `FactsBundle` grounding guard, and live SSE traces. Verify the diagram's claims directly via [`check_file_size_ratchet.py`](scripts/check_file_size_ratchet.py) (`235` modules, `0` grandfathered), [`check_bare_except_ratchet.py`](scripts/check_bare_except_ratchet.py) (`0/0`), [`tests/test_recipes.py`](tests/test_recipes.py) (`1,100` recipes), and [`tests/test_eval_audit_regressions.py`](tests/test_eval_audit_regressions.py).
+
 [![Architecture diagram of netamohithkrishna/baxx](https://gitdiagram.com/netamohithkrishna/baxx/diagram.png)](https://gitdiagram.com/netamohithkrishna/baxx?utm_source=readme&utm_medium=picture)
 
 ```mermaid
