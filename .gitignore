@@ -94,4 +94,6 @@ data/providers/quota.json
 data/providers/health.json
 data/activation/
 data/integrations/registry.json
+data/integrations/capabilities.json
+data/providers/registry.json
 data/management/packages.json
