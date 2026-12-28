@@ -113,6 +113,8 @@ Calculator, date/time, memory, hardware facts, Obsidian notes, and RAG work **wi
 
 ## How It Works
 
+[![Architecture diagram of netamohithkrishna/baxx](https://gitdiagram.com/netamohithkrishna/baxx/diagram.png)](https://gitdiagram.com/netamohithkrishna/baxx?utm_source=readme&utm_medium=picture)
+
 ```mermaid
 flowchart TD
     User["User Input"] --> NLU["Intent Router / Fast-Path"]
