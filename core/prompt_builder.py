@@ -182,6 +182,15 @@ def build_llm_prompt(
         if persona_ctx:
             parts.append("Personalization & style:\n" + persona_ctx)
 
+    if _intent_low not in ("coding", "calculation", "date_time"):
+        from core.memory_profile import build_compact_profile_summary, recall_cross_chat
+        profile_summary = build_compact_profile_summary(baxx)
+        if profile_summary and not memory_context:
+            parts.append("User profile & saved facts:\n" + profile_summary)
+        cross_chat_ctx = recall_cross_chat(baxx, user_input)
+        if cross_chat_ctx:
+            parts.append("Relevant excerpts from earlier chats:\n" + cross_chat_ctx)
+
     if reference:
         parts.append("Trusted reference:\n" + reference)
 
