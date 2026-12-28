@@ -144,7 +144,7 @@ def loop_baxx(self):
 
         try: self.handle(user_input)
         except KeyboardInterrupt:
-            from core.cli_theme import badge; from core.output import emit
+            from core.cli_theme import badge
             self._pending_continuation = None; emit(f"\n{badge('warn')} Cancelled current turn."); continue
         from core.terminal_popup import handle_cli_popups
         handle_cli_popups(self)

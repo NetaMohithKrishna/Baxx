@@ -157,7 +157,8 @@ class _VerificationMixin:
             if not ok_g:
                 all_issues.extend(issues)
 
-        ruff_bin = shutil.which("ruff")
+        venv_ruff = Path(sys.executable).with_name("ruff")
+        ruff_bin = str(venv_ruff) if venv_ruff.is_file() else shutil.which("ruff")
         if ruff_bin and existing_paths and not all_issues:
             try:
                 proc = subprocess.run(
