@@ -20,20 +20,69 @@ _SHADOW_LIB_NOISE_RE = re.compile(
     r"\b(?:library\s+genesis|libgen|sci-?hub|shadow\s+librar(?:y|ies)|z-?library)\b",
     re.IGNORECASE,
 )
+_BAXX_SELF_TOPIC_RE = re.compile(
+    r"\b(?:searxng|privacy|local_only|cloud\s+fallback|cookies?|browser(?:\s+state)?|"
+    r"sandbox(?:ing)?|bwrap|ssrf|redirect|captcha|bot[- ]?wall|toolgate|env(?:ironment)?\s+var|"
+    r"config(?:uration)?|isolated|account|vault|search\s+backend)\b",
+    re.IGNORECASE,
+)
+_COMPARISON_OTHER_RE = re.compile(r"\b(?:vs\.?|versus|compare(?:d\s+to)?|contrast)\b", re.IGNORECASE)
+
 _METRIC_SPEC_RE: tuple[tuple[str, re.Pattern[str], re.Pattern[str], re.Pattern[str]], ...] = (
     (
         "star count",
         re.compile(r"\b(?:star\s+count|how\s+many\s+stars|github\s+stars?|stargazers?)\b", re.IGNORECASE),
         re.compile(r"(?:\b(?:is|are|at|shows?|has|have|currently)\s+0(?:\s+stars?)?\b|\b0\s+stars?\b)", re.IGNORECASE),
-        re.compile(r"(?:\bstars?\b.{0,40}\b0\b|\b0\b.{0,40}\bstars?\b|stargazers?.{0,40}\b0\b)", re.IGNORECASE),
+        re.compile(r'(?:"stargazers_count"\s*:\s*0\b|\bstargazers_count\s*[:=]\s*0\b|\bstars\s*[:=]\s*0\b)', re.IGNORECASE),
     ),
     (
         "fork count",
         re.compile(r"\b(?:fork\s+count|how\s+many\s+forks|github\s+forks?)\b", re.IGNORECASE),
         re.compile(r"(?:\b(?:is|are|at|shows?|has|have|currently)\s+0(?:\s+forks?)?\b|\b0\s+forks?\b)", re.IGNORECASE),
-        re.compile(r"(?:\bforks?\b.{0,40}\b0\b|\b0\b.{0,40}\bforks?\b)", re.IGNORECASE),
+        re.compile(r'(?:"forks_count"\s*:\s*0\b|\bforks_count\s*[:=]\s*0\b|\bforks\s*[:=]\s*0\b)', re.IGNORECASE),
     ),
 )
+
+
+def is_pure_baxx_self_query(query: str) -> bool:
+    """True for questions solely about Baxx's own config/security/browser (not comparisons)."""
+    text = (query or "").strip()
+    if not text or not re.search(r"\bbaxx\b", text, re.IGNORECASE):
+        return False
+    if _COMPARISON_OTHER_RE.search(text):
+        return False
+    return bool(_BAXX_SELF_TOPIC_RE.search(text))
+
+
+def build_baxx_self_answer(query: str) -> str:
+    """Return a concise, verified runtime-facts answer without citing third-party repos."""
+    low = (query or "").lower()
+    if "searxng" in low:
+        return (
+            "Yes — Baxx supports an optional local SearXNG instance via the "
+            "`BAXX_SEARXNG_URL` environment variable (configured in Baxx's runtime environment, "
+            "not third-party config files). It stays local-first and never enables cloud fallback."
+        )
+    if "ssrf" in low or "redirect" in low:
+        return (
+            "Baxx validates URLs with `validate_public_url()` (blocking loopback, link-local "
+            "`169.254.169.254`, and private IPs) and re-checks redirect hops before fetching."
+        )
+    if "captcha" in low or "bot-wall" in low or "bot wall" in low:
+        return (
+            "Baxx fails closed on CAPTCHAs and bot-walls by raising `CaptchaChallengeError` "
+            "and asking the user directly instead of bypassing challenges."
+        )
+    if "cookie" in low or "isolated" in low or "account" in low:
+        return (
+            "Baxx isolates cookies, browser profile directories, memory, chats, and traces "
+            "per account under each account's own directory."
+        )
+    return (
+        "Baxx enforces `privacy_level=local_only` (blocking cloud fallbacks), "
+        "fail-closed `ToolGate` approvals, URL SSRF checks (`validate_public_url()`), "
+        "and optional local SearXNG via `BAXX_SEARXNG_URL`."
+    )
 
 
 def domain_disambiguation_note(query: str) -> str:
@@ -69,20 +118,33 @@ def filter_relevant_evidence(query: str, evidence: list[Any]) -> list[Any]:
     return filtered
 
 
+def _has_structured_source(item: Any) -> bool:
+    """True when an evidence item comes from a structured API rather than raw HTML scraping."""
+    ev_level = str(getattr(item, "evidence_level", "") or "").lower()
+    src = str(getattr(item, "source", "") or "").lower()
+    url = str(getattr(item, "url", "") or getattr(item, "href", "") or "").lower()
+    return ev_level == "api" or src in ("api", "github_api", "api_json") or "api.github.com" in url
+
+
 def guard_ungrounded_zero_metrics(query: str, answer: str, evidence: list[Any]) -> str:
-    """Block fabricated '0 stars' / '0 forks' claims when fetched evidence never confirms 0."""
+    """Block fabricated '0 stars' / '0 forks' claims unless structured API evidence confirms 0."""
     q = (query or "").strip()
     a = (answer or "").strip()
     if not q or not a:
         return answer
-    corpus = "\n".join(
+    structured_corpus = "\n".join(
         f"{getattr(item, 'title', '')} {getattr(item, 'content', '')}"
         for item in (evidence or [])
+        if _has_structured_source(item) or re.search(
+            r'(?:"(?:stargazers_count|forks_count)"\s*:\s*0\b|\b(?:stargazers_count|forks_count)\s*[:=]\s*0\b)',
+            f"{getattr(item, 'title', '')} {getattr(item, 'content', '')}",
+            re.IGNORECASE,
+        )
     )
     for label, q_re, a_zero_re, ev_zero_re in _METRIC_SPEC_RE:
-        if q_re.search(q) and a_zero_re.search(a) and not ev_zero_re.search(corpus):
+        if q_re.search(q) and a_zero_re.search(a) and not (structured_corpus and ev_zero_re.search(structured_corpus)):
             return (
-                f"The fetched sources did not expose the current {label} for this query, "
+                f"The fetched sources did not expose a verified structured {label} for this query, "
                 "so I cannot verify it without guessing."
             )
     return answer

@@ -138,8 +138,8 @@ def test_evidence_gate_zero_metric_noise_filter_and_disambiguation():
     )
     assert "cannot verify" in guarded.lower()
 
-    # Keep genuine 0 stars when evidence explicitly states it
-    ev_zero = [SimpleNamespace(title="newrepo", content="Repository stats: 0 stars, 0 forks.")]
+    # Keep genuine 0 stars ONLY when structured API evidence explicitly states it
+    ev_zero = [SimpleNamespace(title="newrepo", content='{"stargazers_count": 0, "forks_count": 0}', evidence_level="api")]
     kept = guard_ungrounded_zero_metrics("Check star count for org/newrepo.", "It has 0 stars.", ev_zero)
     assert "0 stars" in kept
 

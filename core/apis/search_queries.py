@@ -14,6 +14,7 @@ from urllib.request import Request
 logger = logging.getLogger(__name__)
 
 
+from .provider_result import classify_json_response
 from .search_keyed import _SearchKeyedMixin
 
 
@@ -70,8 +71,8 @@ class _SearchQueriesMixin(_SearchKeyedMixin):
                             "https://geocoding-api.open-meteo.com/v1/search",
                             params={"name": loc, "count": 1, "language": "en", "format": "json"},
                         )
-                        gdata = geo.get("data") if isinstance(geo.get("data"), dict) else {}
-                        gresults = list(gdata.get("results") or [])
+                        geo_state = classify_json_response("open_meteo", geo, results_key="results")
+                        gresults = list(geo_state.data or []) if geo_state.is_found else []
                         if not gresults and " " in loc and "," not in loc:
                             trimmed_loc = loc.rsplit(" ", 1)[0].strip()
                             if len(trimmed_loc) >= 2:
@@ -80,10 +81,11 @@ class _SearchQueriesMixin(_SearchKeyedMixin):
                                     "https://geocoding-api.open-meteo.com/v1/search",
                                     params={"name": trimmed_loc, "count": 1, "language": "en", "format": "json"},
                                 )
-                                gfb_data = geo_fb.get("data") if isinstance(geo_fb.get("data"), dict) else {}
-                                gresults = list(gfb_data.get("results") or [])
+                                fb_state = classify_json_response("open_meteo", geo_fb, results_key="results")
+                                gresults = list(fb_state.data or []) if fb_state.is_found else []
                                 if gresults:
                                     loc = trimmed_loc
+                                    geo_state = fb_state
                         if not gresults and "," in loc:
                             city_only, region_hint = [part.strip() for part in loc.split(",", 1)]
                             geo2 = self._call_json(
@@ -91,7 +93,8 @@ class _SearchQueriesMixin(_SearchKeyedMixin):
                                 "https://geocoding-api.open-meteo.com/v1/search",
                                 params={"name": city_only, "count": 5, "language": "en", "format": "json"},
                             )
-                            cand_list = list((geo2.get("data") or {}).get("results") or []) if isinstance(geo2.get("data"), dict) else []
+                            state2 = classify_json_response("open_meteo", geo2, results_key="results")
+                            cand_list = list(state2.data or []) if state2.is_found else []
                             reg_low = region_hint.lower()
                             if reg_low:
                                 gresults = [
@@ -103,10 +106,12 @@ class _SearchQueriesMixin(_SearchKeyedMixin):
                                 ]
                             else:
                                 gresults = cand_list[:1]
+                            if not gresults:
+                                geo_state = state2
                         if not gresults:
-                            # If the geocoding request itself failed (network/offline/timeout),
-                            # fall through to web search instead of falsely claiming 'not found'.
-                            if geo.get("ok") is False:
+                            # Only EMPTY_CONFIRMED may emit "not found".
+                            # UNAVAILABLE (network/timeout/schema/rate-limit) falls through to web search.
+                            if geo_state.is_unavailable:
                                 return []
                             return [{
                                 "title": f"Location '{loc}' not found",
