@@ -8,6 +8,14 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+_RECALL_FILLER = frozenset({
+    "recall", "remember", "remembered", "exact", "value", "earlier",
+    "before", "saved", "stored", "memory", "memories", "from", "session",
+    "previous", "previously", "told", "about", "what", "which", "please",
+    "use", "used", "using", "current", "currently",
+})
+
+
 def recall_memory_entries(baxx: Any, user_input: str) -> str:
     """Shared memory recall helper supporting both topic search and full memory dump."""
     data = baxx.memory.current()
@@ -22,11 +30,12 @@ def recall_memory_entries(baxx: Any, user_input: str) -> str:
     else:
         query_words = {
             word.lower()
-            for word in re.findall(r"[A-Za-z0-9]+", user_input)
-            if len(word) >= 3
+            for word in re.findall(r"[A-Za-z0-9_]+", user_input)
+            if len(word) >= 3 or any(ch.isdigit() for ch in word)
         }
         from core.dispatcher import _STOPWORDS
         query_words -= _STOPWORDS
+        query_words -= _RECALL_FILLER
 
     if not query_words:
         lines: list[str] = []
@@ -52,6 +61,7 @@ def recall_memory_entries(baxx: Any, user_input: str) -> str:
             return "I remember:\n" + "\n".join(lines[:25])
         return "My long-term memory is currently empty (nothing has been saved yet)."
 
+    id_tokens = {w for w in query_words if "_" in w or any(ch.isdigit() for ch in w)}
     required_matches = 2 if len(query_words) >= 2 else 1
     matches: list[tuple[int, str, str]] = []
     seen: set[str] = set()
@@ -75,10 +85,14 @@ def recall_memory_entries(baxx: Any, user_input: str) -> str:
         if key in seen:
             continue
         seen.add(key)
-        text_words = {word.lower() for word in re.findall(r"[A-Za-z0-9]+", text)}
-        score = len(query_words & text_words)
-        if score >= required_matches:
-            matches.append((score, str(category), text))
+        text_words = {word.lower() for word in re.findall(r"[A-Za-z0-9_]+", text)}
+        overlap = query_words & text_words
+        score = len(overlap)
+        has_exact_id = bool(id_tokens & overlap)
+        if has_exact_id or score >= required_matches:
+            # Prioritize exact identifier hits above generic word overlap
+            rank_score = score + (10 if has_exact_id else 0)
+            matches.append((rank_score, str(category), text))
 
     matches.sort(key=lambda item: item[0], reverse=True)
     if matches:
