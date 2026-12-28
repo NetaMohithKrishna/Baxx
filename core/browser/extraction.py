@@ -160,7 +160,7 @@ class _ExtractionMixin:
             engine = self._get_automated_engine()
             emit_trace_step(
                 "browser",
-                "core/browser.py:BrowserProfileManager.fetch_rendered",
+                "core/browser/:BrowserProfileManager.fetch_rendered",
                 f"Playwright {engine} opening {url}",
                 why="Rendering JS page in isolated warm browser profile (--disable-gpu)",
                 details={"url": url, "engine": engine, "headless": True},
@@ -182,7 +182,7 @@ class _ExtractionMixin:
                     captcha = self._has_captcha_gate(snap.get("title", ""), snap.get("text", ""))
                     emit_trace_step(
                         "browser",
-                        "core/browser.py:BrowserProfileManager._extract_dom_snapshot",
+                        "core/browser/:BrowserProfileManager._extract_dom_snapshot",
                         ("CAPTCHA detected — stopping" if captcha else f"Extracted DOM ({len(snap.get('text', ''))} chars, {len(snap.get('refs', []))} refs)"),
                         why=("Human verification gate present; pausing instead of bypassing" if captcha else "Captured rendered DOM text and interactive link refs"),
                         details={"url": snap.get("url", url), "title": snap.get("title", ""), "captcha_blocked": captcha, "refs": len(snap.get("refs", [])), "engine": _eng},
@@ -293,7 +293,7 @@ class _ExtractionMixin:
             use_headless = not (getattr(self, "_watch_mode", "auto") == "visible" and has_display)
             emit_trace_step(
                 "browser",
-                "core/browser.py:BrowserProfileManager.search_via_browser",
+                "core/browser/:BrowserProfileManager.search_via_browser",
                 f"Browser searching via {engine} ({'headless' if use_headless else 'visible'}): {q}",
                 why=(
                     "Navigating isolated warm headless browser to search engine page"
@@ -377,7 +377,7 @@ class _ExtractionMixin:
                         self._save_effective_storage_state(context.storage_state())
                     emit_trace_step(
                         "browser",
-                        "core/browser.py:BrowserProfileManager.search_via_browser",
+                        "core/browser/:BrowserProfileManager.search_via_browser",
                         f"Extracted {len(results)} search link(s)",
                         why="Parsed & SSRF-validated search result anchors in browser DOM",
                         details={"query": q, "urls": [r["href"] for r in results], "engine": _eng},
@@ -423,7 +423,7 @@ class _ExtractionMixin:
             engine = self._get_automated_engine()
             emit_trace_step(
                 "browser",
-                "core/browser.py:BrowserProfileManager.surf_and_extract",
+                "core/browser/:BrowserProfileManager.surf_and_extract",
                 f"Starting multi-page {engine} browser surf at {start_url}",
                 why="Visiting target URL and scoring relevant links in isolated ephemeral browser context" if not use_storage_state else "Visiting target URL with explicit session storage_state",
                 details={"start_url": start_url, "query": query, "max_pages": max_pages, "engine": engine, "use_storage_state": bool(use_storage_state)},
@@ -462,7 +462,7 @@ class _ExtractionMixin:
                         if self._has_captcha_gate(title, text):
                             emit_trace_step(
                                 "browser",
-                                "core/browser.py:BrowserProfileManager.surf_and_extract",
+                                "core/browser/:BrowserProfileManager.surf_and_extract",
                                 f"CAPTCHA gate encountered at {final_u}",
                                 why="Stopping automated surfing to ask user to verify human check",
                                 details={"url": final_u, "title": title, "engine": _eng},
@@ -480,7 +480,7 @@ class _ExtractionMixin:
                             break
                         emit_trace_step(
                             "browser",
-                            "core/browser.py:BrowserProfileManager.surf_and_extract",
+                            "core/browser/:BrowserProfileManager.surf_and_extract",
                             f"Surfed page {len(pages_out) + 1}: {final_u}",
                             why="Extracted rendered DOM text & clickable refs",
                             details={"url": final_u, "title": title, "chars": len(text), "refs": len(snap.get("refs") or []), "engine": _eng},

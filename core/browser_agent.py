@@ -86,10 +86,14 @@ def extract_comet_lite_target(user_input: str) -> tuple[str, str] | None:
     url_matches = re.findall(r"https?://[^\s<>'\"\)\]\},]+", text, flags=re.IGNORECASE)
     if url_matches:
         target_u = url_matches[0].rstrip(".,;:!?")
-        if _INTERACTIVE_INTENT_RE.search(text) or re.search(
-            r"\b(?:open|go\s+to|visit)\s+https?://\S+\s+(?:and|then)\s+\w+",
-            text,
-            flags=re.IGNORECASE,
+        if (
+            _INTERACTIVE_INTENT_RE.search(text)
+            or _EXPLICIT_BROWSER_CHANNEL_RE.search(text)
+            or re.search(
+                r"\b(?:open|go\s+to|visit)\s+https?://\S+\s+(?:and|then)\s+\w+",
+                text,
+                flags=re.IGNORECASE,
+            )
         ):
             return target_u, text
         return None

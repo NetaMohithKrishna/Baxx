@@ -188,7 +188,7 @@ class _ActionsMixin:
             engine = self._get_automated_engine()
             emit_trace_step(
                 "browser",
-                "core/browser.py:BrowserProfileManager.run_actions",
+                "core/browser/:BrowserProfileManager.run_actions",
                 f"Interactive {engine} browser session at {url} ({len(steps)} action(s))",
                 why="Executing explicit multi-step browser actions in isolated warm profile",
                 details={"url": url, "actions_count": len(steps), "allow_submit": allow_submit, "engine": engine},
@@ -272,7 +272,7 @@ class _ActionsMixin:
             engine = self._get_automated_engine()
             emit_trace_step(
                 "browser",
-                "core/browser.py:BrowserProfileManager.run_interactive_session",
+                "core/browser/:BrowserProfileManager.run_interactive_session",
                 f"Starting Comet-Lite {engine} session at {url} (headless={use_headless}, reason={vis_reason})",
                 why="Running stateful interactive DOM-ref loop locally in isolated browser profile",
                 details={"url": url, "max_steps": capped_steps, "headless": use_headless, "visibility_reason": vis_reason, "engine": engine},
@@ -315,7 +315,7 @@ class _ActionsMixin:
                             stopped_reason = "captcha_blocked"
                             emit_trace_step(
                                 "browser",
-                                "core/browser.py:BrowserProfileManager.run_interactive_session",
+                                "core/browser/:BrowserProfileManager.run_interactive_session",
                                 f"Step {step_idx}/{capped_steps}: CAPTCHA gate at {cur_u}",
                                 why="Pausing Comet-Lite loop for manual human verification",
                                 details={"step": step_idx, "url": cur_u, "title": title, "engine": active_engine},
@@ -338,7 +338,7 @@ class _ActionsMixin:
                                 stopped_reason = "stall_detected"
                                 emit_trace_step(
                                     "browser",
-                                    "core/browser.py:BrowserProfileManager.run_interactive_session",
+                                    "core/browser/:BrowserProfileManager.run_interactive_session",
                                     f"Step {step_idx}/{capped_steps}: DOM unchanged for 2 attempts at {cur_u}; stopping cleanly",
                                     why="Loop/stall guard prevented redundant clicks",
                                     details={"step": step_idx, "url": cur_u, "stall_count": stall_count},
@@ -362,7 +362,7 @@ class _ActionsMixin:
                             stopped_reason = str(plan.get("reason") or "goal_satisfied")
                             emit_trace_step(
                                 "browser",
-                                "core/browser.py:BrowserProfileManager.run_interactive_session",
+                                "core/browser/:BrowserProfileManager.run_interactive_session",
                                 f"Step {step_idx}/{capped_steps}: Finished browsing at {cur_u}",
                                 why=reason or "Planner indicated extracted content satisfies the goal",
                                 details={
@@ -389,7 +389,7 @@ class _ActionsMixin:
                             approval_url = exc.url or cur_u
                             emit_trace_step(
                                 "browser",
-                                "core/browser.py:BrowserProfileManager.run_interactive_session",
+                                "core/browser/:BrowserProfileManager.run_interactive_session",
                                 f"Step {step_idx}/{capped_steps}: Paused on confirmation gate ({approval_detail})",
                                 why="Submit/login/purchase actions require explicit user approval",
                                 details={"step": step_idx, "url": approval_url, "action": approval_detail},
@@ -407,7 +407,7 @@ class _ActionsMixin:
                         steps_log.append(step_rec)
                         emit_trace_step(
                             "browser",
-                            "core/browser.py:BrowserProfileManager.run_interactive_session",
+                            "core/browser/:BrowserProfileManager.run_interactive_session",
                             f"Step {step_idx}/{capped_steps}: Executed {len(executed)} action(s) at {cur_u}",
                             why=reason or "Advancing interactive Comet-Lite browser session",
                             details={**step_rec, "refs_count": len(ref_map), "headless": use_headless},

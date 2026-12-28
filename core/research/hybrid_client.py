@@ -279,7 +279,7 @@ class HybridResearchClient:
                     browser_tries += 1
                     emit_trace_step(
                         "http_fetch",
-                        "core/research/hybrid_client.py -> core/browser.py:fetch_rendered",
+                        "core/research/hybrid_client.py -> core/browser/:fetch_rendered",
                         f"Escalating {source.get('url', '')} to Playwright browser",
                         why="Static HTTP fetch failed or returned a thin/empty JS shell (<40 chars)",
                         details={"url": source.get("url", ""), "static_chars": len(raw_txt)},

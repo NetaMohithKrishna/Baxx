@@ -463,7 +463,7 @@ class WebSearchProvider(_WikipediaSearchMixin):
                 emit_trace_step("web_search", "core/research/web.py:_wikipedia_fallback", f"Wikipedia fallback: {len(raw_results)} hit(s)", why="General web/instant yielded no hits; fell back to Wikipedia API", details={"query": query})
         if not raw_results and self.browser_manager is not None and callable(getattr(self.browser_manager, "search_via_browser", None)):
             from core.browser import CaptchaChallengeError
-            emit_trace_step("web_search", "core/browser.py:BrowserProfileManager.search_via_browser", f"Escalating search to Playwright Chromium browser: {query}", why="All HTTP/API search backends returned 0 results", details={"query": query})
+            emit_trace_step("web_search", "core/browser/:BrowserProfileManager.search_via_browser", f"Escalating search to Playwright Chromium browser: {query}", why="All HTTP/API search backends returned 0 results", details={"query": query})
             try:
                 bres = self.browser_manager.search_via_browser(query, max_results=max_results)
                 if isinstance(bres, dict) and bres.get("captcha_blocked"):

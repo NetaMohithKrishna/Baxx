@@ -40,7 +40,7 @@ BAXX_CAPABILITIES_INFO = (
     "• Hardware Facts: trusted reference definitions for ESP32, LoRa, and STM32\n"
     "• Hybrid Local RAG: SQLite FTS5 BM25 + MiniLM vector search with PDF/DOCX/MD/code upload (/rag)\n"
     "• Obsidian Notes: per-account markdown notes & daily journal (/obsidian)\n"
-    "• Live Web & Deep Research: multi-source search (SearXNG/APIs/DDGS), trafilatura Markdown extraction, & Playwright Firefox/Chromium Comet-Lite Browser (/research, /browser)\n"
+    "• Live Web & Deep Research: multi-source search (SearXNG via BAXX_SEARXNG_URL / APIs / DDGS), trafilatura Markdown extraction, & Playwright Firefox/Chromium Comet-Lite Browser (/research, /browser)\n"
     "• Autonomous Coding Agent: multi-worker planning, code edits, tests, & guardrails (/agents)\n"
     "• MCP & Repo Installer: stdio/HTTP MCP servers & sandboxed GitHub/archive tool imports (/mcp, /integration)\n"
     "• Encrypted SecretVault & Web APIs: AES-256-GCM credential store & managed API connectors (/vault, /api)\n"

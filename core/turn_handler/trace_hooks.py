@@ -160,7 +160,7 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
             if callable(getattr(baxx, "_trace_step", None)):
                 baxx._trace_step(
                     "finalize",
-                    "core/turn_handler.py",
+                    "core/turn_handler/",
                     f"Finalized turn (route={baxx._current_trace.get('route')})",
                     why="Recorded final output and telemetry before persisting turn trace",
                     details={

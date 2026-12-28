@@ -53,7 +53,7 @@ def _try_open_browser_route(baxx: Any, user_input: str, request: Any) -> tuple[b
     if callable(getattr(baxx, "_trace_step", None)):
         baxx._trace_step(
             "browser",
-            "core/browser.py:BrowserProfileManager.open_url_in_ai_profile",
+            "core/browser/:BrowserProfileManager.open_url_in_ai_profile",
             f"Opened Baxx AI browser at {target_u}" if res.get("ok") else f"Failed to open Baxx AI browser: {res.get('error')}",
             why="User explicitly requested opening the browser",
             details={"url": target_u, "ok": bool(res.get("ok")), "already_open": bool(res.get("already_open"))},
@@ -133,7 +133,7 @@ def build_blocked_search_prompt(
     if callable(getattr(baxx, "_trace_step", None)):
         baxx._trace_step(
             "search_recovery",
-            "core/turn_handler.py:build_blocked_search_prompt",
+            "core/turn_handler/:build_blocked_search_prompt",
             "Search/API task needs user input or missing prerequisite",
             why=err_clean[:180],
             details=dict(baxx._pending_blocked_task),
@@ -183,7 +183,7 @@ def drop_blocked_task(baxx: Any, *, user_trigger: str = "drop") -> tuple[bool, s
     if callable(getattr(baxx, "_trace_step", None)):
         baxx._trace_step(
             "search_recovery",
-            "core/turn_handler.py:drop_blocked_task",
+            "core/turn_handler/:drop_blocked_task",
             f"Dropped task cleanly: {orig[:80]}",
             why=f"User indicated requirement is not possible ({user_trigger})",
             details={"feedback_recorded": fb_recorded, "needed": needed},
@@ -258,7 +258,7 @@ def _handle_pending_blocked_task(baxx: Any, user_input: str, request: Any) -> bo
     if callable(getattr(baxx, "_trace_step", None)):
         baxx._trace_step(
             "search_recovery",
-            "core/turn_handler.py:_handle_pending_blocked_task",
+            "core/turn_handler/:_handle_pending_blocked_task",
             f"Retrying blocked task with user input: {resumed[:90]}",
             why="User provided missing context/URL/API/retry directive",
         )

@@ -172,7 +172,7 @@ def _resolve_route_and_prechecks(
         request.route = "empty_prompt"
         baxx._trace_step(
             "intake",
-            "core/turn_handler.py",
+            "core/turn_handler/",
             "Short-circuited empty/punctuation-only prompt",
             why="No alphanumeric or Unicode content detected",
         )
