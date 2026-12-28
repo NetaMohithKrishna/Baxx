@@ -140,9 +140,11 @@ class _WikipediaSearchMixin:
         query: str,
         max_results: int,
     ) -> list[dict]:
-        # Never substitute Wikipedia encyclopedia articles for live weather/finance/GitHub/ArXiv queries
+        # Never substitute Wikipedia encyclopedia articles for live weather/finance/GitHub/ArXiv,
+        # version/release lookups, or fictional/unverified package doc queries.
         if re.search(
-            r"\b(?:open[- ]?meteo|weather|forecast|temperature|stock\s+price|ticker|arxiv|github)\b|"
+            r"\b(?:open[- ]?meteo|weather|forecast|temperature|stock\s+price|ticker|arxiv|github|"
+            r"latest\s+(?:stable\s+)?(?:release|version)|release\s+(?:version|notes)|fictional|nonexistent|official\s+docs?)\b|"
             r"\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\b",
             query,
             re.IGNORECASE,

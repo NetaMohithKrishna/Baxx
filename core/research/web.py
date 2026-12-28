@@ -360,6 +360,13 @@ class WebSearchProvider(_WikipediaSearchMixin):
         query = query.strip()
         if not query:
             return []
+        # Disambiguate AI LoRA (Low-Rank Adaptation) from wireless LoRa radio
+        if re.search(r"\blora\b", query, re.IGNORECASE) and re.search(
+            r"\b(?:vram|fine[- ]?tun|llm|qlora|adapter|gpu|training|weights|rank|hugging\s*face|transformers)\b",
+            query,
+            re.IGNORECASE,
+        ) and "low-rank" not in query.lower():
+            query = f"{query} low-rank adaptation"
 
         from core.trace_store import emit_trace_step
         emit_trace_step(

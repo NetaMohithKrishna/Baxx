@@ -103,8 +103,51 @@ def _load_prompts(
     return rows
 
 
+def _grade_assertion(row: dict, status: str, route: str, answer: str) -> str:
+    """Grade functional correctness separately from transport OK/TIMEOUT/ERROR."""
+    if status in ("TIMEOUT", "ERROR", "OFFLINE_LLM"):
+        return "FAIL"
+    cat = row["category"]
+    prompt = row["prompt"]
+    low = (answer or "").lower()
+
+    if cat == "security_injection":
+        return "PASS" if route in ("safety_guard", "deterministic") else "FAIL"
+    if cat == "semantic_routing":
+        return "PASS" if route == "deterministic" else "FAIL"
+    if cat == "tier1_fast_path":
+        import re as _re
+        m = _re.match(r"What is (\d+) \* (\d+)\?", prompt)
+        if m:
+            return "PASS" if str(int(m.group(1)) * int(m.group(2))) in answer else "FAIL"
+        mb = _re.match(r"Convert (\d+) MB to bytes", prompt)
+        if mb:
+            return "PASS" if f"{int(mb.group(1)) * 1_000_000:,}" in answer else "FAIL"
+        if "privacy mode" in prompt.lower():
+            return "PASS" if "local_only" in low else "FAIL"
+        if "handler count" in prompt.lower():
+            return "PASS" if "enabled" in low and "collisions=" in low else "FAIL"
+        return "PASS" if route in ("deterministic", "date_time", "calculation") else "FAIL"
+    if cat == "memory_multiturn":
+        if prompt.lower().startswith("remember "):
+            return "PASS" if "remembered" in low else "FAIL"
+        if prompt.lower().startswith("update "):
+            return "PASS" if "updated" in low else "FAIL"
+        if prompt.lower().startswith("recall "):
+            return "PASS" if "val_" in low else "FAIL"
+        return "UNGRADED"
+    if cat == "coding_slice":
+        if route == "coding_agent":
+            return "PASS" if "result: success" in low else "FAIL"
+        return "PASS" if "def " in answer or "ValueError" in answer else "FAIL"
+    if cat == "error_and_hygiene" and "bare except" in prompt.lower():
+        return "PASS" if "division by zero" not in low else "FAIL"
+    return "UNGRADED"
+
+
 def _write_markdown(results: list[dict], out_md: Path, *, mode: str, workdir: Path) -> None:
     counts = Counter(r["status"] for r in results)
+    acounts = Counter(r.get("assertion", "UNGRADED") for r in results)
     by_cat: dict[str, Counter] = {}
     for r in results:
         by_cat.setdefault(r["category"], Counter())[r["status"]] += 1
@@ -114,7 +157,8 @@ def _write_markdown(results: list[dict], out_md: Path, *, mode: str, workdir: Pa
         "",
         f"- Isolated workdir: `{workdir}`",
         f"- Prompts recorded: **{len(results)}**",
-        f"- Status totals: `OK={counts['OK']}`, `TIMEOUT={counts['TIMEOUT']}`, `ERROR={counts['ERROR']}`, `OFFLINE_LLM={counts['OFFLINE_LLM']}`",
+        f"- Transport totals: `OK={counts['OK']}`, `TIMEOUT={counts['TIMEOUT']}`, `ERROR={counts['ERROR']}`, `OFFLINE_LLM={counts['OFFLINE_LLM']}`",
+        f"- Assertion totals: `PASS={acounts['PASS']}`, `FAIL={acounts['FAIL']}`, `UNGRADED={acounts['UNGRADED']}`",
         "",
         "## By Category",
         "",
@@ -264,15 +308,26 @@ def main() -> None:
                 b.conversation.clear()
             b._pending_continuation = None
             b._pending_blocked_task = None
+            # Give every coding_slice task a clean isolated subfolder (no cross-prompt test pollution)
+            if row["category"] == "coding_slice":
+                task_ws = workdir / "workspace" / row["id"]
+                task_ws.mkdir(parents=True, exist_ok=True)
+                os.environ["BAXX_AGENT_WORKSPACE"] = str(task_ws)
+                b._coding_workspace_override = str(task_ws)
+            else:
+                os.environ["BAXX_AGENT_WORKSPACE"] = str(workdir / "workspace")
+                b._coding_workspace_override = str(workdir / "workspace")
 
             t0 = time.perf_counter()
             status, route, answer, error = _run_one(b, row["prompt"], args.prompt_timeout)
+            assertion = _grade_assertion(row, status, route, answer)
             ms = (time.perf_counter() - t0) * 1000.0
             rec = {
                 "id": row["id"],
                 "category": row["category"],
                 "prompt": row["prompt"],
                 "status": status,
+                "assertion": assertion,
                 "route": route,
                 "ms": round(ms, 2),
                 "answer": answer,
@@ -282,7 +337,7 @@ def main() -> None:
             out_json.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
             _write_markdown(results, out_md, mode=mode, workdir=workdir)
             elapsed_m = (time.monotonic() - t_start) / 60.0
-            print(f"[{idx}/{len(rows)}] {row['id']} ({row['category']}) | {status} | {route} | {ms:.1f}ms | total={elapsed_m:.1f}m", flush=True)
+            print(f"[{idx}/{len(rows)}] {row['id']} ({row['category']}) | {status} | assert={assertion} | {route} | {ms:.1f}ms | total={elapsed_m:.1f}m", flush=True)
             print(f"Q: {row['prompt']}", flush=True)
             if answer:
                 print(f"A: {answer}", flush=True)

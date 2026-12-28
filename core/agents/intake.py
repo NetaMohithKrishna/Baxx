@@ -142,7 +142,7 @@ def handle_coding_task(baxx: Any, user_input: str) -> None:
 
     from core.config import BASE_DIR
 
-    env_ws = (os.environ.get("BAXX_AGENT_WORKSPACE") or "").strip()
+    env_ws = (os.environ.get("BAXX_AGENT_WORKSPACE") or getattr(baxx, "_coding_workspace_override", "") or "").strip()
     m_ws_hint = re.search(
         r"\b(?:in|under|inside)\s+(agent-sandbox|workspace/aider)\b",
         user_input or "",
