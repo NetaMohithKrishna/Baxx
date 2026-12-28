@@ -95,9 +95,12 @@ def recall_memory_entries(baxx: Any, user_input: str) -> str:
             matches.append((rank_score, str(category), text))
 
     matches.sort(key=lambda item: item[0], reverse=True)
+    from core.turn_telemetry import record_memory_hits
     if matches:
+        record_memory_hits([txt[:48] for _, _, txt in matches[:5]])
         lines = [f"Memory ({cat}): {txt}" for _, cat, txt in matches[:5]]
         return "I remember:\n" + "\n".join(lines)
+    record_memory_hits([])
     return "I don't have any saved memory matching that."
 
 

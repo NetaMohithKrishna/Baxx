@@ -49,20 +49,26 @@ class _VerificationMixin:
                             matched_tests.append(tf.name)
 
         if matched_tests:
+            from core.turn_telemetry import record_coding_phase
             existing_src = [
                 f for f in target_files
                 if f.endswith(".py") and not _is_test_name(f) and (self.workspace / f).is_file()
             ]
             if existing_src:
+                t_stat = time.perf_counter()
                 static_res = self._check_python_static(existing_src)
+                record_coding_phase("static_check", (time.perf_counter() - t_stat) * 1000.0)
                 if not static_res.passed:
                     return static_res
             quoted = " ".join(shlex.quote(t) for t in matched_tests)
-            return self.tester.run(
+            t_py = time.perf_counter()
+            py_res = self.tester.run(
                 command=f"{sys.executable} -m pytest --tb=short -v {quoted}",
                 cwd=str(self.workspace),
                 timeout=60,
             )
+            record_coding_phase("pytest", (time.perf_counter() - t_py) * 1000.0)
+            return py_res
 
         if kind == TodoKind.CODE:
             existing_py = [

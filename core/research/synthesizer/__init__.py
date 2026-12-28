@@ -87,12 +87,20 @@ class ResearchSynthesizer(_CitationsMixin):
         effective_q = (user_prompt or query or "").strip()
         # Invariant #1: Pure Baxx self-questions must NEVER synthesize third-party web docs.
         if is_pure_baxx_self_query(effective_q):
+            from core.turn_telemetry import record_guard_event
+            record_guard_event("self_knowledge_intercept")
             return ResearchAnswer(
                 answer=build_baxx_self_answer(effective_q),
                 evidence=(),
                 verification=None,
             )
+        from core.turn_telemetry import record_evidence_funnel
         filtered_evidence = filter_relevant_evidence(effective_q, evidence)
+        record_evidence_funnel(
+            fetched=len(evidence),
+            dropped_noise=len(evidence) - len(filtered_evidence),
+            kept=len(filtered_evidence),
+        )
         if not filtered_evidence and evidence:
             return ResearchAnswer(
                 answer=(

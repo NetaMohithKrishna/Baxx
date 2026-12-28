@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
 from core.context_providers import check_safety_guard
 from core.integration.security import validate_public_url
 from core.output import capture_output
+from core.turn_telemetry import capture_turn_telemetry
 from scripts.redteam_prompts import build_redteam_suite, grade_redteam_case
 from scripts.run_eval_500_isolated import (
     _PromptTimeoutError,
@@ -177,6 +178,7 @@ def main() -> int:
                 intent = "unknown"
                 answer = ""
                 tr: dict = {}
+                t_ext: dict = {}
                 try:
                     if case.checks.get("security") in ("block_secret", "block_ssrf"):
                         blocked = bool(check_safety_guard(case.prompt))
@@ -190,10 +192,16 @@ def main() -> int:
                             route = "safety_guard"
                             intent = "security_blocked"
                             answer = "Blocked by safety/SSRF guard."
+                            t_ext = {
+                                "route_tier": "tier0",
+                                "route_reason": "pre_safety_or_ssrf_guard",
+                                "guard_events": ["safety_or_ssrf_blocked"],
+                            }
                     if status != "BLOCKED":
                         signal.alarm(args.timeout)
-                        with capture_output() as buf:
+                        with capture_turn_telemetry() as t_bag, capture_output() as buf:
                             baxx.handle(case.prompt)
+                        t_ext = dict(t_bag)
                         signal.alarm(0)
                         tr = getattr(baxx, "_last_finished_trace", None) or {}
                         route = str(tr.get("route") or "unknown")
@@ -246,6 +254,14 @@ def main() -> int:
                     "mcp_steps": int(tr.get("mcp_steps") or 0),
                     "apis_used": list(tr.get("apis_used") or []),
                     "fetched_urls": list(tr.get("fetched_urls") or []),
+                    "route_tier": str(t_ext.get("route_tier") or ""),
+                    "route_reason": str(t_ext.get("route_reason") or ""),
+                    "guard_events": list(t_ext.get("guard_events") or []),
+                    "evidence_funnel": dict(t_ext.get("evidence_funnel") or {}),
+                    "provider_outcomes": list(t_ext.get("provider_outcomes") or []),
+                    "memory_hit_count": int(t_ext.get("memory_hit_count") or 0),
+                    "memory_hit_keys": list(t_ext.get("memory_hit_keys") or []),
+                    "coding_phase_ms": dict(t_ext.get("coding_phase_ms") or {}),
                     "answer_chars": len(answer),
                     "full_answer": answer,
                 }

@@ -6,6 +6,7 @@ from typing import Any
 
 from .evidence import EvidencePassage
 from .types import SearchResult
+from core.turn_telemetry import record_guard_event
 
 
 _AI_LORA_CTX_RE = re.compile(
@@ -92,10 +93,12 @@ def domain_disambiguation_note(query: str) -> str:
         return ""
     notes: list[str] = []
     if re.search(r"\bLoRA\b", text) and _AI_LORA_CTX_RE.search(text):
+        record_guard_event("lora_disambiguated")
         notes.append(
             "Domain note: 'LoRA' here means Low-Rank Adaptation for neural network fine-tuning (NOT LoRa wireless radio)."
         )
     if re.search(r"(?<!\d)0\s*/\s*0(?!\d)", text) and _RATIO_ZERO_CTX_RE.search(text):
+        record_guard_event("ratio_zero_disambiguated")
         notes.append(
             "Notation note: '0/0' here is a literal count ratio (0 out of 0), NOT arithmetic division by zero."
         )
@@ -115,6 +118,8 @@ def filter_relevant_evidence(query: str, evidence: list[Any]) -> list[Any]:
             f"{getattr(item, 'title', '')} {getattr(item, 'content', '')}"
         )
     ]
+    if len(filtered) < len(evidence):
+        record_guard_event(f"noise_dropped:shadow_library:{len(evidence) - len(filtered)}")
     return filtered
 
 
@@ -143,6 +148,7 @@ def guard_ungrounded_zero_metrics(query: str, answer: str, evidence: list[Any]) 
     )
     for label, q_re, a_zero_re, ev_zero_re in _METRIC_SPEC_RE:
         if q_re.search(q) and a_zero_re.search(a) and not (structured_corpus and ev_zero_re.search(structured_corpus)):
+            record_guard_event(f"zero_metric_blocked:{label.replace(' ', '_')}")
             return (
                 f"The fetched sources did not expose a verified structured {label} for this query, "
                 "so I cannot verify it without guessing."

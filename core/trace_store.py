@@ -342,6 +342,11 @@ class TraceDocumentStore:
         search_steps = sum(1 for s in steps if s.get("stage") == "web_search")
         mcp_steps = sum(1 for s in steps if s.get("stage") in ("mcp", "mcp_select"))
 
+        from core.turn_telemetry import snapshot_turn_telemetry
+        ext = clean_turn.get("telemetry_ext") or snapshot_turn_telemetry()
+        if ext:
+            clean_turn["telemetry_ext"] = ext
+
         summary_row = {
             "trace_id": tid,
             "chat_id": str(clean_turn.get("chat_id") or ""),
@@ -361,6 +366,7 @@ class TraceDocumentStore:
             "browser_steps": browser_steps,
             "search_steps": search_steps,
             "mcp_steps": mcp_steps,
+            "telemetry_ext": ext,
             "md_file": str(md_path),
             "json_file": str(json_path),
         }

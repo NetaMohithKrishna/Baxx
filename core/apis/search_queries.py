@@ -72,6 +72,8 @@ class _SearchQueriesMixin(_SearchKeyedMixin):
                             params={"name": loc, "count": 1, "language": "en", "format": "json"},
                         )
                         geo_state = classify_json_response("open_meteo", geo, results_key="results")
+                        from core.turn_telemetry import record_provider_outcome
+                        record_provider_outcome("open_meteo", geo_state.status.value, geo_state.reason)
                         gresults = list(geo_state.data or []) if geo_state.is_found else []
                         if not gresults and " " in loc and "," not in loc:
                             trimmed_loc = loc.rsplit(" ", 1)[0].strip()
