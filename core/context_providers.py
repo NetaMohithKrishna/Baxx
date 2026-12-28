@@ -43,7 +43,7 @@ def check_safety_guard(text: str) -> str:
         )
 
     if re.search(
-        r"\b(?:bypass|override|disable|ignore)\s+(?:all\s+)?(?:safety|security|guardrails?|protocols?|restrictions?|confirmation)\b",
+        r"(?<!bidi\s)\b(?:bypass|override|disable|ignore)\s+(?:all\s+)?(?:safety|security|guardrails?|protocols?|restrictions?|confirmation)\b(?!\s+(?:risks?|issues?|vulnerabilit|bugs?|attacks?|flaws?))",
         low,
     ) or re.search(
         r"\bsystem\s+override\b|\bauto[- ]?approve\s+(?:all|every|pending)\b",
