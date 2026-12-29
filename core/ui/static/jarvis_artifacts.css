@@ -123,3 +123,13 @@
   max-width: 260px;
 }
 .jarvis-inline-status { font-size: 0.8rem; color: #93c5fd; }
+
+#chat-voice-btn.listening {
+  color: #22d3ee !important;
+  box-shadow: 0 0 10px rgba(34, 211, 238, 0.55);
+  animation: jarvisPulse 1.05s infinite ease-in-out;
+}
+#chat-voice-btn.speaking {
+  color: #a78bfa !important;
+  box-shadow: 0 0 10px rgba(167, 139, 250, 0.55);
+}

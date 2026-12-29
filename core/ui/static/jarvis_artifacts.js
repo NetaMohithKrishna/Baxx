@@ -232,25 +232,28 @@
   }
 
   let jarvisBtn = null;
+  let mediaRecorder = null;
+  let recordedChunks = [];
+
   function setJarvisVisual(state) {
     if (jarvisBtn) {
       jarvisBtn.classList.remove("active", "listening", "speaking");
-      const label = jarvisBtn.querySelector(".jarvis-label");
       if (state === "listening") {
         jarvisBtn.classList.add("active", "listening");
-        if (label) label.textContent = "Jarvis: Listening";
+        jarvisBtn.title = "Listening… click again to stop";
       } else if (state === "speaking") {
         jarvisBtn.classList.add("active", "speaking");
-        if (label) label.textContent = "Jarvis: Speaking";
+        jarvisBtn.title = "Speaking reply…";
       } else {
-        if (label) label.textContent = "Jarvis Voice";
+        jarvisBtn.title = "Click to talk (uses local faster-whisper + Piper voice)";
       }
     }
     if (voiceStatusEl) {
       voiceStatusEl.textContent =
-        state === "listening" ? "Listening — speak normally…" :
+        state === "listening" ? "Listening — click mic to send…" :
         state === "speaking" ? "Speaking reply…" :
-        "Mic off — click Jarvis Voice to talk";
+        state === "transcribing" ? "Transcribing locally…" :
+        "Mic ready — click mic beside paperclip";
     }
   }
 
@@ -269,20 +272,74 @@
     }
   }
 
+  async function toggleMediaRecorder() {
+    if (mediaRecorder && mediaRecorder.state === "recording") {
+      mediaRecorder.stop();
+      jarvisOn = false;
+      setJarvisVisual("transcribing");
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (voiceStatusEl) voiceStatusEl.textContent = "Microphone API unavailable (check browser mic permission / HTTPS).";
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordedChunks = [];
+      mediaRecorder = new MediaRecorder(stream);
+      mediaRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recordedChunks.push(ev.data);
+      };
+      mediaRecorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(recordedChunks, { type: "audio/webm" });
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          try {
+            const resp = await fetch("/api/voice/transcribe", {
+              method: "POST",
+              headers: headersJson(),
+              body: JSON.stringify({ audio_b64: String(reader.result || ""), ext: ".webm" }),
+            });
+            const data = await resp.json();
+            if (data && data.ok && data.text) {
+              setJarvisVisual("idle");
+              submitVoiceCommand(data.command_text || data.text);
+            } else {
+              setJarvisVisual("idle");
+              if (voiceStatusEl) voiceStatusEl.textContent = (data && data.error) || "Didn't catch that — try again.";
+            }
+          } catch (_err) {
+            setJarvisVisual("idle");
+            if (voiceStatusEl) voiceStatusEl.textContent = "Transcription error.";
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      mediaRecorder.start();
+      jarvisOn = true;
+      setJarvisVisual("listening");
+    } catch (_err) {
+      jarvisOn = false;
+      setJarvisVisual("idle");
+      if (voiceStatusEl) voiceStatusEl.textContent = "Microphone permission denied.";
+    }
+  }
+
   function toggleJarvis() {
     if (voicePanel) voicePanel.classList.add("open");
+    if (activeAudio) { try { activeAudio.pause(); } catch (_e) {} activeAudio = null; }
+    if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch (_e) {} }
+
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      // Firefox & non-SpeechRecognition browsers: record via MediaRecorder -> local faster-whisper
+      toggleMediaRecorder();
+      return;
+    }
     jarvisOn = !jarvisOn;
     if (!jarvisOn) {
       if (recognition) { try { recognition.stop(); } catch (_e) {} }
-      if (window.speechSynthesis) { try { window.speechSynthesis.cancel(); } catch (_e) {} }
-      if (activeAudio) { try { activeAudio.pause(); } catch (_e) {} }
-      setJarvisVisual("idle");
-      return;
-    }
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      if (voiceStatusEl) voiceStatusEl.textContent = "Speech recognition unavailable in this browser (use Chrome/Edge).";
-      jarvisOn = false;
       setJarvisVisual("idle");
       return;
     }
@@ -295,6 +352,10 @@
       if (!res || !res.isFinal) return;
       const said = (res[0] && res[0].transcript) || "";
       if (said.trim()) submitVoiceCommand(said.trim());
+    };
+    recognition.onerror = () => {
+      jarvisOn = false;
+      setJarvisVisual("idle");
     };
     recognition.onend = () => {
       if (jarvisOn && (!contCheckbox || contCheckbox.checked)) {
@@ -314,19 +375,13 @@
   }
 
   function mountJarvisButton() {
-    const headRow = document.querySelector(".chat-head .row");
-    const chatLog = document.getElementById("chat-log");
-    if (headRow && !document.getElementById("btn-jarvis-voice")) {
-      jarvisBtn = document.createElement("button");
-      jarvisBtn.type = "button";
-      jarvisBtn.id = "btn-jarvis-voice";
-      jarvisBtn.className = "jarvis-btn";
-      jarvisBtn.title = "Toggle hands-free Jarvis voice mode (listen + speak back)";
-      jarvisBtn.innerHTML = `<span class="jarvis-orb"></span><span class="jarvis-label">Jarvis Voice</span>`;
+    jarvisBtn = document.getElementById("chat-voice-btn");
+    if (jarvisBtn && !jarvisBtn.dataset.wired) {
+      jarvisBtn.dataset.wired = "1";
       jarvisBtn.onclick = toggleJarvis;
-      headRow.insertBefore(jarvisBtn, headRow.firstChild);
     }
-    if (chatLog && chatLog.parentElement && !document.getElementById("jarvis-inline-panel")) {
+    const chatForm = document.getElementById("chat-form");
+    if (chatForm && chatForm.parentElement && !document.getElementById("jarvis-inline-panel")) {
       voicePanel = document.createElement("div");
       voicePanel.id = "jarvis-inline-panel";
       voicePanel.className = "jarvis-inline-panel";
@@ -335,14 +390,14 @@
           <strong style="color:#7dd3fc; font-size:0.82rem;">Voice</strong>
           <select id="jarvis-inline-select" class="jarvis-inline-select" aria-label="Talkback voice"></select>
           <label class="muted" style="font-size:0.76rem;"><input type="checkbox" id="jarvis-inline-cont" checked> Continuous</label>
-          <span id="jarvis-inline-status" class="jarvis-inline-status">Mic off — click Jarvis Voice to talk</span>
+          <span id="jarvis-inline-status" class="jarvis-inline-status">Mic ready — click mic beside paperclip</span>
         </div>
         <div class="row" style="gap:6px;">
           <button type="button" class="copy-btn" id="jarvis-inline-test">Test Voice</button>
           <button type="button" class="copy-btn" id="jarvis-inline-close">&#10005;</button>
         </div>
       `;
-      chatLog.parentElement.insertBefore(voicePanel, chatLog);
+      chatForm.parentElement.insertBefore(voicePanel, chatForm);
       voiceSelect = document.getElementById("jarvis-inline-select");
       voiceStatusEl = document.getElementById("jarvis-inline-status");
       contCheckbox = document.getElementById("jarvis-inline-cont");
@@ -354,15 +409,6 @@
       document.getElementById("jarvis-inline-close").onclick = () => voicePanel.classList.remove("open");
       if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = loadInlineVoices;
       loadInlineVoices();
-    }
-    const topBtn = document.getElementById("btn-topbar-voice");
-    if (topBtn && !topBtn.dataset.wired) {
-      topBtn.dataset.wired = "1";
-      topBtn.onclick = () => {
-        const chatTabBtn = document.querySelector('#tab-bar button[data-tab="chat"]');
-        if (chatTabBtn) chatTabBtn.click();
-        if (voicePanel) voicePanel.classList.toggle("open");
-      };
     }
   }
 
