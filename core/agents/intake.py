@@ -49,7 +49,7 @@ def looks_like_coding_task(text: str) -> bool:
         r"\b(?:do\s+not\s+use\s+(?:any\s+)?code|no\s+code\s+snippets?|without\s+code|"
         r"in\s+plain\s+english|executive\s+summary|bulleted\s+list|"
         r"write\s+(?:exactly\s+)?(?:one|two|three|a\s+few|\d+)\s+paragraphs?|"
-        r"(?:give|list|show|write)\s+(?:me\s+)?\d+\s+[\w\s]{0,25}\b(?:tips|ideas|tricks|advice|examples|checks|cases))\b",
+        r"(?:give|list|show|write)\s+(?:me\s+)?\d+\s+[\w\s]{0,45}\b(?:tips|ideas|tricks|advice|examples|checks|cases|pitfalls))\b",
         lower,
     ):
         return False

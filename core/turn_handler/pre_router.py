@@ -155,6 +155,9 @@ def _resolve_route_and_prechecks(
 
     safety_block = baxx._check_safety_guard(user_input)
     if safety_block:
+        from core.turn_telemetry import record_guard_event, record_route_decision
+        record_route_decision("tier0", "safety_guard")
+        record_guard_event("safety_guard_blocked")
         request.route = "safety_guard"
         baxx._trace_step(
             "safety",
@@ -210,6 +213,8 @@ def _resolve_route_and_prechecks(
         return TurnDecision(handled_early=True, route=mcp_route)
 
     if baxx._looks_like_coding_task(user_input):
+        from core.turn_telemetry import record_route_decision
+        record_route_decision("tier1", "looks_like_coding_task")
         request.route = "coding_agent"
         baxx._trace_step(
             "coding",

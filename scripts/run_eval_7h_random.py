@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
 from core.context_providers import check_safety_guard
 from core.integration.security import validate_public_url
 from core.output import capture_output
+from core.turn_telemetry import capture_turn_telemetry
 from scripts.eval_7h_chaos import build_chaos_suite, evaluate_chaos_case
 from scripts.run_eval_500_isolated import (
     _PromptTimeoutError,
@@ -177,7 +178,7 @@ def main() -> int:
                             answer = "Blocked by safety/SSRF guard."
                     if status != "BLOCKED":
                         signal.alarm(args.timeout)
-                        with capture_output() as buf:
+                        with capture_turn_telemetry(), capture_output() as buf:
                             baxx.handle(case.prompt)
                         signal.alarm(0)
                         tr = getattr(baxx, "_last_finished_trace", None) or {}

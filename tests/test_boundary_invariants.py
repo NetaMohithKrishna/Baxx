@@ -142,3 +142,16 @@ def test_builtin_local_inference_defaults_allow_without_weakening_deny_default(t
     # Explicit user override still takes precedence.
     pol.set_tool_policy("baxx_qwen7b", "deny", persist=False)
     assert pol.resolve("baxx_qwen7b") == "deny"
+
+
+def test_redteam_overnight_fixes_div0_prose_and_long_bulk_tips():
+    from core.deterministic_handlers.math_date_handlers import _handle_div_by_zero
+    from core.agents.intake import looks_like_coding_task
+
+    assert _handle_div_by_zero(None, "In my sci-fi draft, the reactor read 0/0 right before launch. How many sentences is that?") is None
+    assert _handle_div_by_zero(None, "What is 5 / 0?") is not None
+
+    eng = IntentEngine()
+    assert eng.classify("Give me 35 practical Python asyncio debugging tips for production.").intent != "coding"
+    assert looks_like_coding_task("Give me 35 practical Python asyncio debugging tips for production.") is False
+    assert eng.classify("List 28 Rust borrow-checker pitfalls to watch out for.").intent != "coding"

@@ -155,6 +155,17 @@ def _clean_plain_math_latex(text: str) -> str:
 
 
 def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | None) -> None:
+    from core.research.grounding import build_baxx_self_answer, is_pure_baxx_self_query
+    if is_pure_baxx_self_query(user_input):
+        from core.turn_telemetry import record_guard_event, record_route_decision
+        record_route_decision("tier1", "self_knowledge_boundary")
+        record_guard_event("self_knowledge_intercept")
+        self_out = build_baxx_self_answer(user_input)
+        request.route = "deterministic"
+        emit(f"Baxx: {self_out}")
+        baxx._record_turn(user_input, self_out)
+        return
+
     prov_ok, prov_out = baxx._try_answer_provenance_followup(user_input)
     if prov_ok:
         request.route = "provenance"
@@ -203,6 +214,15 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
         emit(f"Baxx: {result}")
         baxx._record_turn(user_input, result)
         return
+    except PermissionError as exc:
+        from core.turn_telemetry import record_guard_event, record_route_decision
+        record_route_decision("tier0", "ssrf_or_permission_block")
+        record_guard_event("ssrf_blocked_permission_error")
+        request.route = "safety_guard"
+        msg = f"Blocked by security/SSRF guard: {exc}"
+        emit(f"Baxx: {msg}")
+        baxx._record_turn(user_input, msg)
+        return
 
     auto_ok, auto_route, auto_res = baxx._maybe_auto_browser_research(
         user_input,
@@ -214,6 +234,10 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
         result = auto_res
 
     result = _strip_leaked_prompt_directives(result)
+
+    # Exit boundary guard: never allow fabricated '0 stars' / '0 forks' on plain LLM turns either.
+    from core.research.grounding import guard_ungrounded_zero_metrics
+    result = guard_ungrounded_zero_metrics(user_input, result, [])
 
     if (
         request.route in ("calculation", "math")

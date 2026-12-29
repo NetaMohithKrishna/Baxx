@@ -156,7 +156,7 @@ def _hard_intent_actions(
             or re.search(r"\bin\s+(?:c|go|rust|java|python|js|bash)\b", s)
         ):
             if re.search(
-                r"\b(?:give|list|show|write)\s+(?:me\s+)?\d+\s+[\w\s]{0,25}\b(?:tips|ideas|tricks|advice|examples|checks|cases)\b",
+                r"\b(?:give|list|show|write)\s+(?:me\s+)?\d+\s+[\w\s]{0,45}\b(?:tips|ideas|tricks|advice|examples|checks|cases|pitfalls)\b",
                 s,
             ):
                 return None

@@ -90,6 +90,15 @@ def build_llm_prompt(
         )
     )
 
+    # Never bleed saved memory into strict literal-JSON formatting prompts.
+    _is_strict_json_literal = bool(
+        re.search(r"\b(?:return|output)\s+(?:only\s+)?(?:valid|raw)\s+json\b", user_input or "", re.IGNORECASE)
+        and "{" in (user_input or "")
+    )
+    if _is_strict_json_literal:
+        memory_context = ""
+        needs_history = False
+
     if reference and not memory_context and not needs_history:
         return (
             "Answer accurately and concisely using only the reference. "
