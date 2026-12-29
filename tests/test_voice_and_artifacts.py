@@ -84,6 +84,8 @@ def test_multi_voice_catalog_and_pwa_assets() -> None:
 
 
 def test_ui_server_serves_voice_and_artifact_assets_200() -> None:
+    import json
+    import re
     import urllib.request
     from core.ui.server import start_ui_server
 
@@ -92,6 +94,20 @@ def test_ui_server_serves_voice_and_artifact_assets_200() -> None:
         for path in ("/", "/voice", "/manifest.json", "/static/jarvis_artifacts.css", "/static/jarvis_artifacts.js", "/api/voice/voices"):
             with urllib.request.urlopen(url + path, timeout=5) as r:
                 assert r.status == 200, path
+        with urllib.request.urlopen(url + "/voice", timeout=5) as r:
+            vhtml = r.read().decode("utf-8")
+        m = re.search(r'name="baxx-csrf" content="([^"]+)"', vhtml)
+        assert m is not None and m.group(1) != "__BAXX_CSRF__"
+        req = urllib.request.Request(
+            url + "/api/voice/speak",
+            data=json.dumps({"text": "System check complete.", "voice_id": "en_GB-alan-medium"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Baxx-CSRF": m.group(1)},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as r:
+            assert r.status == 200
+            payload = json.loads(r.read().decode("utf-8"))
+            assert payload["ok"] is True and payload.get("wav_b64")
     finally:
         httpd.shutdown()
         httpd.server_close()

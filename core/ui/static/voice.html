@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0ea5e9">
+<meta name="baxx-csrf" content="__BAXX_CSRF__">
 <link rel="manifest" href="/manifest.json">
 <title>Baxx Voice Satellite</title>
 <style>
@@ -74,6 +75,12 @@
   const replyEl = document.getElementById("reply");
   const sel = document.getElementById("voice-select");
   const contEl = document.getElementById("continuous");
+  const csrfMeta = document.querySelector('meta[name="baxx-csrf"]');
+  const csrfHeaders = () => {
+    const h = { "Content-Type": "application/json" };
+    if (csrfMeta && csrfMeta.content && csrfMeta.content !== "__BAXX_CSRF__") h["X-Baxx-CSRF"] = csrfMeta.content;
+    return h;
+  };
 
   let active = false;
   let rec = null;
@@ -146,7 +153,7 @@
     const voiceId = val.startsWith("piper:") ? val.slice(6) : "";
     try {
       const r = await fetch("/api/voice/speak", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: csrfHeaders(),
         body: JSON.stringify({ text, voice_id: voiceId }),
       });
       const d = await r.json();
@@ -169,7 +176,7 @@
     setState("idle", "Thinking…");
     try {
       const r = await fetch("/api/chat", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: csrfHeaders(),
         body: JSON.stringify({ message: text }),
       });
       const d = await r.json();

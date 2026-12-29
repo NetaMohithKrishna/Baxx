@@ -39,7 +39,19 @@ def handle_voice_get(handler: Any, _app: Any, path: str) -> bool:
         handler._send_json({"voices": list_available_voices()})
         return True
     if path == "/voice":
-        return _send_static(handler, _STATIC_DIR / "voice.html", "text/html; charset=utf-8")
+        file_path = _STATIC_DIR / "voice.html"
+        if not file_path.is_file():
+            handler._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+            return True
+        html_text = file_path.read_text(encoding="utf-8").replace("__BAXX_CSRF__", getattr(_app, "csrf_token", ""))
+        body = html_text.encode("utf-8")
+        handler.send_response(HTTPStatus.OK)
+        handler.send_header("Content-Type", "text/html; charset=utf-8")
+        handler.send_header("Content-Length", str(len(body)))
+        handler._send_security_headers()
+        handler.end_headers()
+        handler.wfile.write(body)
+        return True
     if path == "/manifest.json":
         return _send_static(handler, _STATIC_DIR / "manifest.json", "application/manifest+json; charset=utf-8")
     return False
