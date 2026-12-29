@@ -50,7 +50,9 @@ def recover_with_live_research(
     """
     if not looks_like_fake_search(draft_output):
         return None
-    query = str(user_input or "").strip()
+    from core.turn_handler.followup_query import resolve_followup_query
+
+    query = resolve_followup_query(user_input, baxx)
     if not query:
         return None
     get_rm = getattr(baxx, "_get_research_manager", None)

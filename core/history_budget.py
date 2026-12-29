@@ -45,10 +45,10 @@ def history_budget_for_prompt(user_input: str, intent: str = "") -> dict[str, in
         }
 
     return {
-        "recent_messages": 4,
-        "recent_total_chars": 900,
-        "recent_assistant_chars": 180,
-        "max_summary_chars": 360,
-        "max_recall_turns": 2,
-        "max_recall_chars": 420,
+        "recent_messages": 6,
+        "recent_total_chars": 2000,
+        "recent_assistant_chars": 500,
+        "max_summary_chars": 500,
+        "max_recall_turns": 3,
+        "max_recall_chars": 700,
     }

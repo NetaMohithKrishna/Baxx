@@ -23,14 +23,16 @@ class DefaultSearchAdapter:
     def execute(self, request: SearchRequest) -> SearchResultContract:
         # Import lazily so idle Baxx startup never loads HTTP/scraping/trafilatura stacks.
         from core.browser import CaptchaChallengeError
+        from core.turn_handler.followup_query import resolve_followup_query
 
-        user_prompt = request.user_prompt or request.query
+        resolved_query = resolve_followup_query(request.query, self.baxx)
+        user_prompt = request.user_prompt or resolved_query
         try:
             if request.depth == "deep":
                 dm = self.baxx._get_deep_research_manager()
                 dm._synthesis_user_prompt = user_prompt
                 try:
-                    deep_result = dm.research(request.query)
+                    deep_result = dm.research(resolved_query)
                 finally:
                     dm._synthesis_user_prompt = None
                 urls = [
@@ -48,7 +50,7 @@ class DefaultSearchAdapter:
             rm = self.baxx._get_research_manager()
             rm._synthesis_user_prompt = user_prompt
             try:
-                research_result = rm.research(request.query)
+                research_result = rm.research(resolved_query)
             finally:
                 rm._synthesis_user_prompt = None
             urls = [
