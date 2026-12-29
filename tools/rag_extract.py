@@ -178,16 +178,39 @@ def extract_text_from_upload(filename: str, raw_bytes: bytes) -> str:
     if ext == ".xlsx":
         return _extract_xlsx_text(raw_bytes)
     if ext == ".pdf":
+        joined = ""
         try:
-            import pypdf  # type: ignore
-        except ImportError as exc:
-            raise ValueError("PDF upload requires 'pypdf' in the active Python environment.") from exc
-        try:
-            reader = pypdf.PdfReader(io.BytesIO(raw_bytes))
-            pages = [(pg.extract_text() or "").strip() for pg in reader.pages]
-            joined = "\n\n".join(p for p in pages if p)
+            import pymupdf  # type: ignore
+            import pymupdf4llm  # type: ignore
+
+            doc = pymupdf.open(stream=raw_bytes, filetype="pdf")
+            try:
+                md_text = pymupdf4llm.to_markdown(doc)
+            finally:
+                doc.close()
+            if isinstance(md_text, str) and len(md_text.strip()) >= 40:
+                return md_text.strip()
+            joined = (md_text or "").strip() if isinstance(md_text, str) else ""
+        except ImportError:
+            pass
         except Exception as exc:
-            raise ValueError(f"Could not parse PDF file: {exc}") from exc
+            logger.debug("pymupdf4llm extraction skipped, falling back to pypdf: %s", exc)
+        if len(joined) < 40:
+            try:
+                import pypdf  # type: ignore
+            except ImportError as exc:
+                if joined:
+                    return joined
+                raise ValueError("PDF upload requires 'pymupdf4llm' or 'pypdf' in the active Python environment.") from exc
+            try:
+                reader = pypdf.PdfReader(io.BytesIO(raw_bytes))
+                pages = [(pg.extract_text() or "").strip() for pg in reader.pages]
+                pypdf_joined = "\n\n".join(p for p in pages if p)
+                if len(pypdf_joined.strip()) > len(joined):
+                    joined = pypdf_joined
+            except Exception as exc:
+                if not joined:
+                    raise ValueError(f"Could not parse PDF file: {exc}") from exc
         # Automatic local OCR fallback for scanned PDFs with little/no embedded text
         if len(joined.strip()) < 40:
             try:

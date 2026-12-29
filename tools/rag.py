@@ -42,6 +42,12 @@ from tools.rag_extract import (
     _scoped_source,
     extract_text_from_upload,
 )
+from tools.rag_vec import (
+    delete_chunk_vecs,
+    ensure_vec_table,
+    load_sqlite_vec,
+    upsert_chunk_vec,
+)
 
 
 class LocalRAG:
@@ -133,6 +139,7 @@ class LocalRAG:
                     )
             except sqlite3.OperationalError:
                 self._has_fts5 = False
+            self._has_vec = ensure_vec_table(conn)
             conn.commit()
         # Ensure 0600 permissions
         try:
@@ -179,14 +186,19 @@ class LocalRAG:
         embeddings = self._embed(chunks)
 
         with sqlite3.connect(self.db_path) as conn:
+            has_vec = getattr(self, "_has_vec", False) and load_sqlite_vec(conn)
             # Delete old doc + FTS entries if re-indexing within the same scope
             old_ids = [
                 r[0]
                 for r in conn.execute("SELECT id FROM documents WHERE source = ?", (stored_source,)).fetchall()
             ]
-            if old_ids and getattr(self, "_has_fts5", False):
+            if old_ids:
                 for oid in old_ids:
-                    conn.execute("DELETE FROM chunks_fts WHERE CAST(doc_id AS INTEGER) = ?", (oid,))
+                    if getattr(self, "_has_fts5", False):
+                        conn.execute("DELETE FROM chunks_fts WHERE CAST(doc_id AS INTEGER) = ?", (oid,))
+                    if has_vec:
+                        old_cids = [r[0] for r in conn.execute("SELECT id FROM chunks WHERE doc_id = ?", (oid,)).fetchall()]
+                        delete_chunk_vecs(conn, old_cids)
             conn.execute("DELETE FROM documents WHERE source = ?", (stored_source,))
             cursor = conn.cursor()
             cursor.execute(
@@ -207,6 +219,8 @@ class LocalRAG:
                         "INSERT INTO chunks_fts (chunk_id, doc_id, title, content) VALUES (?, ?, ?, ?)",
                         (chunk_row_id, doc_id, doc_title, chunk),
                     )
+                if has_vec and chunk_row_id is not None:
+                    upsert_chunk_vec(conn, int(chunk_row_id), emb)
             conn.commit()
         return len(chunks)
 
@@ -445,9 +459,13 @@ class LocalRAG:
                 ).fetchall()
             if not rows:
                 return False
+            has_vec = getattr(self, "_has_vec", False) and load_sqlite_vec(conn)
             for (doc_id,) in rows:
                 if getattr(self, "_has_fts5", False):
                     conn.execute("DELETE FROM chunks_fts WHERE CAST(doc_id AS INTEGER) = ?", (doc_id,))
+                if has_vec:
+                    cids = [r[0] for r in conn.execute("SELECT id FROM chunks WHERE doc_id = ?", (doc_id,)).fetchall()]
+                    delete_chunk_vecs(conn, cids)
                 conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
                 conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
             conn.commit()
@@ -460,10 +478,14 @@ class LocalRAG:
             return 0
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("PRAGMA foreign_keys = ON")
+            has_vec = getattr(self, "_has_vec", False) and load_sqlite_vec(conn)
             rows = conn.execute("SELECT id FROM documents WHERE chat_id = ?", (cid,)).fetchall()
             for (doc_id,) in rows:
                 if getattr(self, "_has_fts5", False):
                     conn.execute("DELETE FROM chunks_fts WHERE CAST(doc_id AS INTEGER) = ?", (doc_id,))
+                if has_vec:
+                    cids = [r[0] for r in conn.execute("SELECT id FROM chunks WHERE doc_id = ?", (doc_id,)).fetchall()]
+                    delete_chunk_vecs(conn, cids)
                 conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
                 conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
             conn.commit()
