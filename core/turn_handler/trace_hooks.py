@@ -182,6 +182,18 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
             )
             if fin_turn is not None:
                 baxx._last_finished_trace = fin_turn
+                _route_fin = str(fin_turn.get("route") or "")
+                if _route_fin in ("llm", "comparison", "factual_question", "research", "coding_agent"):
+                    try:
+                        from core.compute.draft_ab_trial import record_draft_trial_turn
+                        record_draft_trial_turn(
+                            getattr(baxx, "runtime", None),
+                            route=_route_fin,
+                            latency_ms=float(fin_turn.get("duration_ms") or 0.0),
+                            output_chars=len(str(fin_turn.get("output") or "")),
+                        )
+                    except Exception as exc:
+                        logger.debug("Draft A/B trial hook skipped: %s", exc)
                 if not getattr(baxx, "_in_web_ui", False) and getattr(baxx, "trace_store", None) is not None:
                     try:
                         baxx.trace_store.save_turn(fin_turn)

@@ -275,24 +275,20 @@ class LLMRuntime:
                 "--cache-reuse",
                 str(_cache_reuse),
             ])
-        _draft_env = os.environ.get("BAXX_DRAFT_MODEL", "").strip()
-        if _draft_env and _draft_env.lower() not in ("0", "off", "false", "none"):
-            _draft_path = (
-                (BASE_DIR / "models" / "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf")
-                if _draft_env.lower() in ("1", "true", "on", "auto")
-                else Path(_draft_env)
-            )
-            if _draft_path.is_file():
+        from core.compute.draft_ab_trial import resolve_active_draft_path
+
+        _draft_path = resolve_active_draft_path()
+        if _draft_path is not None and _draft_path.is_file():
+            command.extend([
+                "--model-draft",
+                str(_draft_path),
+            ])
+            _draft_n_max = int(os.environ.get("BAXX_DRAFT_N_MAX", "8") or "0")
+            if _draft_n_max > 0:
                 command.extend([
-                    "--model-draft",
-                    str(_draft_path),
+                    "--spec-draft-n-max",
+                    str(_draft_n_max),
                 ])
-                _draft_n_max = int(os.environ.get("BAXX_DRAFT_N_MAX", "8") or "0")
-                if _draft_n_max > 0:
-                    command.extend([
-                        "--spec-draft-n-max",
-                        str(_draft_n_max),
-                    ])
 
         emit("Compute plan:", compute_plan.summary())
 
