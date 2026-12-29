@@ -29,7 +29,7 @@ FACTS = {
 
 
 BAXX_CAPABILITIES_INFO = (
-    "Baxx v4.0.0 — a local-first, privacy-focused Python AI assistant created by Neta Mohith Krishna "
+    "Baxx v5.0.0 — a local-first, privacy-focused Python AI assistant created by Neta Mohith Krishna "
     "(repository: https://github.com/NetaMohithKrishna/Baxx, branch: master, started 2026-07-13, MIT License).\n"
     "Built with Python 3.10+, llama.cpp (Qwen2.5-7B / 1.5B GGUF), SQLite FTS5 + MiniLM RAG, Playwright, SymPy, "
     "AES-256-GCM SecretVault, bwrap sandboxing, and a local Web Workbench (/ui & /inspector).\n\n"
@@ -220,7 +220,7 @@ def build_live_capabilities_summary(baxx: Any = None, *, compact: bool = False) 
     if compact:
         return (
             "[Live Baxx Self-Manifest — Verified Runtime State]\n"
-            "• Identity & Repo: Baxx v4.0.0 by Neta Mohith Krishna | GitHub: https://github.com/NetaMohithKrishna/Baxx (branch: master, started 2026-07-13, MIT License)\n"
+            "• Identity & Repo: Baxx v5.0.0 by Neta Mohith Krishna | GitHub: https://github.com/NetaMohithKrishna/Baxx (branch: master, started 2026-07-13, MIT License)\n"
             "• Stack: Python 3.10+, llama.cpp (Qwen2.5 GGUF), SQLite FTS5 + MiniLM RAG, Playwright, SymPy, trafilatura, AES-256-GCM Vault, bwrap, local HTML/JS Web Workbench\n"
             + "\n".join(live_lines)
             + "\nCore Built-ins: Calculator, Date/Time, Persistent Memory, Persona, Hardware Facts (ESP32/LoRa/STM32 only), "

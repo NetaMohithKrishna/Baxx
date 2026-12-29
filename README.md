@@ -4,7 +4,7 @@
 
 **A private, local-first AI assistant in Python.** Run math, memory, notes, chat-scoped document search, web research, MCP tools, coding tasks, and an isolated browser directly on your machine—with fail-closed permissions and live trace inspection.
 
-> **Version:** 4.0.0  
+> **Version:** 5.0.0  
 > **Latency Policy:** 0 LLM calls for deterministic tools; 1 local `llama.cpp` call for chat/reasoning.  
 > **Security Model:** Default-deny `ToolGate` (`enforce`), `bwrap` OS sandboxing, AES-256-GCM SecretVault, `0600` local state.
 
@@ -113,7 +113,7 @@ Calculator, date/time, memory, hardware facts, Obsidian notes, and RAG work **wi
 
 ## How It Works
 
-[![Baxx v4.0.0 Full Ecosystem Architecture](docs/baxx_ecosystem.png)](docs/baxx_ecosystem.png)
+[![Baxx v5.0.0 Full Ecosystem Architecture](docs/baxx_ecosystem.png)](docs/baxx_ecosystem.png)
 
 *Click the diagram for full resolution (`2600×1740`).* **5-layer flow:** CLI/Web UI → Turn Handler & Tiered Routing (Tier 0 Safety Guard → Tier 1 deterministic handlers → Tier 2 MiniLM → Tier 3 GBNF) → centralized fail-closed `ToolGate` / `bwrap` / SecretVault chokepoint → 4 subsystems (Memory & Continuity, Knowledge & RAG, Web/APIs/Browser, Tools/MCP/Coding Agent) → Local `llama.cpp` inference, `FactsBundle` grounding guard, and live SSE traces. Verify the diagram's claims directly via [`check_file_size_ratchet.py`](scripts/check_file_size_ratchet.py) (`255` modules, `0` grandfathered), [`check_bare_except_ratchet.py`](scripts/check_bare_except_ratchet.py) (`0/0`), [`tests/test_recipes.py`](tests/test_recipes.py) (`1,100` recipes), and [`tests/test_eval_audit_regressions.py`](tests/test_eval_audit_regressions.py).
 
@@ -212,7 +212,7 @@ All suites run isolated against temporary state and are verified in GitHub Actio
 
 **What it is:** Baxx is a private, local-first personal AI assistant built to run directly on your own computer—combining fast deterministic Python tools (`0` LLM calls), local GGUF inference via `llama.cpp`, sandboxed MCP tools, chat-scoped document search, web/browser research, and an autonomous coding loop under strict fail-closed security.
 
-**How it was created:** Started on **July 13, 2026** (`51d7cf5`) as a portable local AI CLI (`v1.0-alpha`), Baxx grew iteratively over **225 commits** into **v4.0.0** around a single design goal: keep everyday actions instant, private, inspectable, and safely gated even on consumer laptop hardware.
+**How it was created:** Started on **July 13, 2026** (`51d7cf5`) as a portable local AI CLI (`v1.0-alpha`), Baxx grew iteratively over **370+ commits** into **v5.0.0** around a single design goal: keep everyday actions instant, private, inspectable, and safely gated even on consumer laptop hardware.
 
 | Layer | Built With |
 |:---|:---|
@@ -229,7 +229,7 @@ All suites run isolated against temporary state and are verified in GitHub Actio
 - **GitHub Repository:** [https://github.com/NetaMohithKrishna/Baxx](https://github.com/NetaMohithKrishna/Baxx)
 - **Clone URL:** `https://github.com/NetaMohithKrishna/Baxx.git`
 - **Default Branch:** `master`
-- **Current Version:** `4.0.0` (MIT License)
+- **Current Version:** `5.0.0` (MIT License)
 - **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [CI Workflow](.github/workflows/ci.yml) · [License](LICENSE)
 
 ---

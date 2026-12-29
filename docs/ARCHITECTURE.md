@@ -1,4 +1,4 @@
-# Baxx v4.0.0 Architecture
+# Baxx v5.0.0 Architecture
 
 ## 1. System Goal
 
