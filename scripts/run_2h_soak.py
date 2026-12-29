@@ -1,11 +1,14 @@
 """Focused 2-hour config-confirmation & soak suite for Baxx.
 
 Phases (time-budgeted, incremental JSONL + MD report after each phase):
-  1. llm    (~20m) : A_base vs B_cache256 vs B_cache512 vs D_draft8 (12 prompts)
+  1. unit   (~2m)  : Full pytest suite + ruff + file-size & bare-except ratchets.
+  2. rag    (~1m)  : PDF extraction (pymupdf4llm vs pypdf), sqlite-vec KNN, vision status.
+  3. llm    (~20m) : A_base vs B_cache256 vs B_cache512 vs D_draft8 (12 prompts)
                      Reads exact tok/s and prompt-eval ms from logs/llama-server.log.
-  2. coding (~45m) : A_general_7b vs B_coder_7b (6 tasks, clean workspace + real pytest check).
-  3. check  (~10m) : Runs scripts/run_minimal_full_check.py under candidate default env.
-  4. soak   (~40m) : Time-boxed seeded randomized soak (memory canaries, routing traps,
+  4. coding (~40m) : A_general_7b vs B_coder_7b (6 tasks, clean workspace + real pytest check).
+  5. web    (~15m) : Web/fetch A/B matrix (scripts/ab_matrix_web.py).
+  6. check  (~8m)  : Runs scripts/run_minimal_full_check.py under candidate default env.
+  7. soak   (~30m) : Time-boxed seeded randomized soak (memory canaries, routing traps,
                      web/SearXNG citations, SSRF fail-closed, strict JSON/feral noise).
 
 Usage:
@@ -149,6 +152,54 @@ def _pctl(vals: list[float], p: float) -> float:
         return 0.0
     s = sorted(vals)
     return round(s[min(len(s) - 1, max(0, int(round((len(s) - 1) * p))))], 2)
+
+
+def phase_unit() -> list[str]:
+    print("\n================ PHASE 1: UNIT TESTS + STATIC GATES ================")
+    cmds = [
+        ("pytest", [sys.executable, "-m", "pytest", "-rs", "-q", "--tb=short", "tests/"]),
+        ("ruff", [str(ROOT / ".venv-trial" / "bin" / "ruff"), "check", "--select=E9,F63,F7,F82,F811", "--output-format=concise", "baxx.py", "core/", "tools/", "scripts/", "tests/"]),
+        ("file_size_ratchet", [sys.executable, "scripts/check_file_size_ratchet.py"]),
+        ("bare_except_ratchet", [sys.executable, "scripts/check_bare_except_ratchet.py"]),
+    ]
+    lines = ["## 1. Unit Tests & Static Gates", "| Check | Exit | Time (s) |", "|---|---:|---:|"]
+    for name, cmd in cmds:
+        t0 = time.perf_counter()
+        proc = subprocess.run(cmd, cwd=str(ROOT), text=True)
+        dt_s = round(time.perf_counter() - t0, 1)
+        _append_jsonl({"phase": "unit", "check": name, "rc": proc.returncode, "s": dt_s})
+        lines.append(f"| `{name}` | `{proc.returncode}` | {dt_s} |")
+    lines.append("")
+    return lines
+
+
+def phase_rag() -> list[str]:
+    print("\n================ PHASE 2: RAG, PDF, SQLITE-VEC & VISION ================")
+    t0 = time.perf_counter()
+    proc = subprocess.run([sys.executable, "scripts/ab_matrix_stack.py", "--suite", "rag"], cwd=str(ROOT), text=True)
+    dt_s = round(time.perf_counter() - t0, 1)
+    from core.media.vision import vision_status
+    from tools.rag_vec import sqlite_vec_available
+
+    vec_ok = sqlite_vec_available()
+    vis = vision_status()
+    vis_ok = bool(vis.get("vision_available"))
+    _append_jsonl({"phase": "rag", "rc": proc.returncode, "s": dt_s, "sqlite_vec": vec_ok, "vision_available": vis_ok})
+    return [
+        "## 2. RAG, PDF, sqlite-vec & Vision",
+        f"- PDF matrix exit: `{proc.returncode}` in `{dt_s}s` (see `ab_matrix_stack_report.md`)",
+        f"- `sqlite-vec` available: `{vec_ok}` | `Qwen2.5-VL-3B` vision available: `{vis_ok}`",
+        "",
+    ]
+
+
+def phase_web() -> list[str]:
+    print("\n================ PHASE 5: WEB / FETCH A/B MATRIX ================")
+    t0 = time.perf_counter()
+    proc = subprocess.run([sys.executable, "scripts/ab_matrix_web.py"], cwd=str(ROOT), text=True)
+    dt_s = round(time.perf_counter() - t0, 1)
+    _append_jsonl({"phase": "web", "rc": proc.returncode, "s": dt_s})
+    return ["## 5. Web / Fetch A/B Matrix", f"- Exit code: `{proc.returncode}` in `{dt_s}s`", ""]
 
 
 def phase_llm() -> list[str]:
@@ -379,22 +430,31 @@ def phase_soak(minutes: float, seed: int) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="2-hour Baxx config confirmation & soak suite.")
-    parser.add_argument("--phases", default="llm,coding,check,soak")
-    parser.add_argument("--soak-minutes", type=float, default=40.0)
+    parser = argparse.ArgumentParser(description="2-hour comprehensive Baxx test & soak suite.")
+    parser.add_argument("--phases", default="unit,rag,llm,coding,web,check,soak")
+    parser.add_argument("--soak-minutes", type=float, default=30.0)
     parser.add_argument("--seed", type=int, default=20261229)
     args = parser.parse_args()
 
     wanted = {p.strip().lower() for p in args.phases.split(",") if p.strip()}
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     OUT_JSONL.write_text("", encoding="utf-8")
-    sections = ["# Baxx 2-Hour Config & Soak Report", ""]
+    sections = ["# Baxx 2-Hour Comprehensive Test & Soak Report", ""]
 
+    if "unit" in wanted:
+        sections.extend(phase_unit())
+        _write_md(sections)
+    if "rag" in wanted:
+        sections.extend(phase_rag())
+        _write_md(sections)
     if "llm" in wanted:
         sections.extend(phase_llm())
         _write_md(sections)
     if "coding" in wanted:
         sections.extend(phase_coding())
+        _write_md(sections)
+    if "web" in wanted:
+        sections.extend(phase_web())
         _write_md(sections)
     if "check" in wanted:
         sections.extend(phase_check())
