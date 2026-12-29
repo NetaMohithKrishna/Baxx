@@ -127,6 +127,7 @@ def run_chat_turn(
             assert prev_coding_fn is not None
             return prev_coding_fn(prompt_text, *a, **kw)
 
+        turn_tel: dict[str, Any] = {}
         try:
             _emit("status", {"phase": "routing", "message": "Analyzing prompt & tools…"})
             app.baxx.quiet_telemetry = True
@@ -153,7 +154,8 @@ def run_chat_turn(
             if emit is not None and prev_coding_fn is not None:
                 app.baxx._handle_coding_task = _coding_hook
 
-            with contextlib.redirect_stdout(buf):
+            from core.turn_telemetry import capture_turn_telemetry
+            with capture_turn_telemetry() as turn_tel, contextlib.redirect_stdout(buf):
                 app.baxx.handle(msg)
         finally:
             app.baxx.quiet_telemetry = prev_quiet
@@ -219,6 +221,8 @@ def run_chat_turn(
             elif approved_once and chat_id_key in app._pending_approval_traces:
                 fin_turn["parent_trace_id"] = app._pending_approval_traces.pop(chat_id_key)
                 fin_turn["approval_stage"] = "approved_execution"
+            if turn_tel and not fin_turn.get("telemetry_ext"):
+                fin_turn["telemetry_ext"] = dict(turn_tel)
             saved_doc = app.trace_store.save_turn(fin_turn)
             saved_trace_id = saved_doc.get("trace_id")
             if pending_approval is not None and saved_trace_id and chat_id_key:
@@ -248,6 +252,7 @@ def run_chat_turn(
         "active_chat_title": saved_chat.get("title", "New Chat") if saved_chat else None,
         "chats_view": app.chats.list_view(),
         "telemetry": tel_summary,
+        "telemetry_ext": dict(turn_tel) if turn_tel else None,
         "duration_ms": duration_ms,
         "trace_id": saved_trace_id,
     }
