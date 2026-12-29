@@ -95,6 +95,8 @@ def main() -> int:
         shutil.rmtree(workdir, ignore_errors=True)
     _install_isolated_env(workdir)
     _install_non_interactive_input()
+    import os
+    os.environ["BAXX_AGENT_WORKSPACE"] = str(workdir / "workspace" / "coding")
 
     from baxx import Baxx
 

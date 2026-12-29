@@ -112,7 +112,7 @@ def build_diagram(out_path: Path) -> None:
 
     bx = 64
     for label, col in [
-        ("244 .py Modules (all ≤600L)", ACCENT_BLUE),
+        ("247 .py Modules (all ≤600L)", ACCENT_BLUE),
         ("12 Built-in Handlers (0 collisions)", ACCENT_TEAL),
         ("1,100 Verified Recipes (<0.5 ms)", ACCENT_GREEN),
         ("0/0 Bare Excepts", ACCENT_PURPLE),

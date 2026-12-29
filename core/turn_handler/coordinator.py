@@ -149,6 +149,13 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                 emit(f"Baxx: {combined}")
                 baxx._record_turn(user_input, combined)
                 return
+            from core.route_decision import make_decision
+            make_decision(
+                str(route or "capability"),
+                "tier1",
+                f"capability_dispatch:{route or 'unknown'}",
+                evidence_required="memory" if str(route or "").startswith("memory_") else "tool_verified",
+            )
             if route not in ("memory_write", "memory_delete"):
                 emit(f"Baxx: {cap_result}")
             baxx._record_turn(user_input, cap_result)
@@ -232,6 +239,8 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             return
 
         if route == "calculator":
+            from core.route_decision import make_decision
+            make_decision("calculation", "tier1", "route:calculator", evidence_required="tool_verified")
             try:
                 result = format_result(calculate(data["expression"]))
             except CalculatorError as exc:
