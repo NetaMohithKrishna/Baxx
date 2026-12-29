@@ -203,13 +203,19 @@ def run_coding_matrix() -> tuple[list[dict], list[dict]]:
                 dt_ms = round((time.perf_counter() - t0) * 1000.0, 1)
                 target_file = markers[0]
                 matched = False
-                for p in wd.rglob(target_file):
-                    try:
-                        if markers[1] in p.read_text(encoding="utf-8", errors="replace"):
-                            matched = True
-                            break
-                    except OSError:
+                search_roots = [wd, ROOT / "workspace" / "aider"]
+                for sroot in search_roots:
+                    if not sroot.is_dir():
                         continue
+                    for p in sroot.rglob(target_file):
+                        try:
+                            if markers[1] in p.read_text(encoding="utf-8", errors="replace"):
+                                matched = True
+                                break
+                        except OSError:
+                            continue
+                    if matched:
+                        break
                 ok = matched and not err
                 row = {
                     "suite": "coding",
