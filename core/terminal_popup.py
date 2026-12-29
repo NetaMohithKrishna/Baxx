@@ -166,34 +166,41 @@ def _handle_captcha_popup(baxx: Any, cap: dict[str, Any], reader: Callable[[str]
     url = str(cap.get("url") or "").strip()
     title = str(cap.get("title") or "").strip()
     engine = str(cap.get("engine") or "browser").strip()
+    reason = str(cap.get("reason") or "CAPTCHA / bot verification or login required").strip()
     last_prompt = baxx.conversation.last_user_message() if getattr(baxx, "conversation", None) else ""
 
     lines = [
         f"Target : {url or '(unknown URL)'}" + (f" — {title}" if title else ""),
+        f"Reason : {reason}",
         f"Engine : {engine} (isolated BAXX AI PROFILE)",
-        "Solve the check in the Baxx AI browser window, then press [r] to continue.",
+        "Cookies are encrypted per account in SecretVault after manual sign-in.",
     ]
     print(
         _render_popup_box(
-            "[!] Human Verification Required (CAPTCHA)",
+            "[!] Human Verification / Login Required",
             lines,
-            ["[r] Continue / Retry after solving   [o] Re-open URL   [Enter] Dismiss"],
+            ["[o] Open Baxx browser   [r] Retry after solving   [s/Enter] Skip"],
             tone="danger",
         )
     )
     _flush_stale_input()
     try:
-        choice = str(reader("Verification choice [r/o/Enter]: ") or "").strip().lower()
+        choice = str(reader("Verification choice [o/r/s]: ") or "").strip().lower()
     except (EOFError, KeyboardInterrupt):
         print()
         return
 
     bm = getattr(baxx, "browser_manager", None)
     if choice in ("o", "open") and bm is not None and url:
-        res = bm.open_captcha_in_ai_profile(url)
+        if callable(getattr(bm, "open_captcha_in_ai_profile", None)):
+            res = bm.open_captcha_in_ai_profile(url)
+        elif callable(getattr(bm, "open_login_session", None)):
+            res = bm.open_login_session(url)
+        else:
+            res = {"note": f"Run `/browser login {url}` to sign in manually."}
         print(" ", res.get("note") or res)
         try:
-            choice = str(reader("Press [r] once solved to retry, or [Enter] to dismiss: ") or "").strip().lower()
+            choice = str(reader("Press [r] once done to retry, or [s/Enter] to skip: ") or "").strip().lower()
         except (EOFError, KeyboardInterrupt):
             print()
             return

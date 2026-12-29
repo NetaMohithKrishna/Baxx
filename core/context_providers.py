@@ -341,31 +341,63 @@ def extract_verified_tool_facts(baxx: Any, user_input: str) -> list[str]:
     return blocks
 
 
-def handle_captcha_challenge(baxx: Any, exc: Any) -> str:
-    """Pause automated browsing cleanly and surface CAPTCHA verification state for manual completion."""
+def handle_captcha_challenge(
+    baxx: Any,
+    exc: Any,
+    *,
+    reason: str = "",
+    auto_open_final: bool = False,
+) -> str:
+    """Pause automated browsing cleanly and ask before opening the visible browser.
+
+    Never auto-opens during unattended/non-interactive runs (`BAXX_NON_INTERACTIVE=1`).
+    Only auto-opens when `auto_open_final=True` (or `BAXX_AUTO_OPEN_HUMAN_BROWSER=1`)
+    and explicitly states the reason why human verification/login is required.
+    """
+    import os as _os
+
     url = str(getattr(exc, "url", "") or "").strip()
     title = str(getattr(exc, "title", "") or "").strip()
+    why = (reason or str(getattr(exc, "message", "") or "") or "CAPTCHA / bot verification or login required").strip()
     bm = getattr(baxx, "browser_manager", None)
     engine = bm._get_automated_engine() if (bm is not None and hasattr(bm, "_get_automated_engine")) else ""
+    non_interactive = _os.environ.get("BAXX_NON_INTERACTIVE") == "1"
+    should_auto_open = bool(
+        (auto_open_final or _os.environ.get("BAXX_AUTO_OPEN_HUMAN_BROWSER") == "1")
+        and not non_interactive
+        and not getattr(baxx, "_in_web_ui", False)
+    )
+    auto_opened = False
+    opened_msg = ""
+    if should_auto_open and bm is not None and url and callable(getattr(bm, "open_captcha_in_ai_profile", None)):
+        try:
+            res = bm.open_captcha_in_ai_profile(url)
+            if res.get("ok"):
+                auto_opened = True
+                opened_msg = (
+                    f"\nAuto-opened as final fallback (reason: {why}) "
+                    "in your isolated BAXX AI PROFILE browser window."
+                )
+        except (OSError, ValueError, KeyError, RuntimeError) as err:
+            logger.debug("Browser open fallback skipped: %s", err)
+
     baxx._pending_captcha_challenge = {
         "url": url,
         "title": title,
         "engine": engine,
+        "reason": why,
+        "auto_opened": auto_opened,
     }
-    opened_msg = ""
-    if not getattr(baxx, "_in_web_ui", False) and bm is not None and url and callable(getattr(bm, "open_captcha_in_ai_profile", None)):
-        try:
-            res = bm.open_captcha_in_ai_profile(url)
-            if res.get("ok"):
-                opened_msg = "\nI opened this page in your isolated BAXX AI PROFILE browser window."
-        except (OSError, ValueError, KeyError, RuntimeError) as exc:
-            logger.debug("Browser open fallback skipped: %s", exc)
     hdr = f" ({title})" if title else ""
+    action_hint = (
+        "Complete the verification/login yourself in that window, then choose Retry / Continue."
+        if auto_opened
+        else f"Open it in your Baxx browser? Choose [o] open (or run `/browser login {url or '<url>'}` to save encrypted cookies in SecretVault), or [s] skip."
+    )
     return (
-        f"Human verification required at {url or 'the target website'}{hdr}."
-        f"{opened_msg}\n"
-        "Please solve the CAPTCHA yourself in the Baxx AI browser profile "
-        "(or run `/browser open " + (url or "<url>") + "`), then click Continue / Retry (or ask me again once verified)."
+        f"Human verification/login required at {url or 'the target website'}{hdr}.\n"
+        f"Reason: {why}.{opened_msg}\n"
+        f"{action_hint}"
     )
 
 

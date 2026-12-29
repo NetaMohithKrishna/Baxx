@@ -71,3 +71,37 @@ def test_fetcher_rich_fallback_prefers_obscura_then_crawl4ai():
         title, txt = PageFetcher._try_rich_fetch_fallback("https://example.com")
         assert title == "Docs" and "Clean Markdown" in txt
         assert "rich_fetch:crawl4ai" in snapshot_turn_telemetry()["guard_events"]
+
+
+def test_human_verification_asks_first_and_only_auto_opens_as_final_fallback(monkeypatch):
+    from types import SimpleNamespace
+    from core.context_providers import handle_captcha_challenge
+
+    opened: list[str] = []
+    bm = SimpleNamespace(
+        _get_automated_engine=lambda: "obscura",
+        open_captcha_in_ai_profile=lambda u: opened.append(u) or {"ok": True},
+    )
+    baxx = SimpleNamespace(browser_manager=bm, _in_web_ui=False)
+    exc = SimpleNamespace(url="https://example.com/login", title="Sign In", message="Login wall")
+
+    # 1. Default: asks first, does NOT auto-open, explains reason
+    monkeypatch.delenv("BAXX_NON_INTERACTIVE", raising=False)
+    monkeypatch.delenv("BAXX_AUTO_OPEN_HUMAN_BROWSER", raising=False)
+    msg = handle_captcha_challenge(baxx, exc, reason="site requires sign-in")
+    assert opened == []
+    assert "site requires sign-in" in msg
+    assert "[o] open" in msg
+    assert baxx._pending_captcha_challenge["auto_opened"] is False
+
+    # 2. Non-interactive: NEVER auto-opens even with auto_open_final=True
+    monkeypatch.setenv("BAXX_NON_INTERACTIVE", "1")
+    handle_captcha_challenge(baxx, exc, reason="CAPTCHA detected", auto_open_final=True)
+    assert opened == []
+
+    # 3. Interactive final fallback: opens window AND tells user why
+    monkeypatch.delenv("BAXX_NON_INTERACTIVE", raising=False)
+    msg3 = handle_captcha_challenge(baxx, exc, reason="Cloudflare check", auto_open_final=True)
+    assert opened == ["https://example.com/login"]
+    assert "Cloudflare check" in msg3 and "final fallback" in msg3.lower()
+    assert baxx._pending_captcha_challenge["auto_opened"] is True
