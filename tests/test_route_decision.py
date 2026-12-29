@@ -38,3 +38,17 @@ def test_strict_handler_acceptance_never_substitutes_fallback_prompt():
         ("mcp_status", "Completely unrelated prompt about cooking pasta"),
     ):
         assert dispatch_by_category(baxx, category, prompt) is None, (category, prompt)
+
+
+def test_pre_generation_live_evidence_gate():
+    from core.research.grounding import needs_verified_live_evidence
+
+    assert needs_verified_live_evidence("How many GitHub stars and forks does voidorg/nonexistent-z9 have?") == "live_repo_metric"
+    assert needs_verified_live_evidence("Check the GitHub star count for ggml-org/llama.cpp") == "live_repo_metric"
+    assert needs_verified_live_evidence("List the CVSS score and affected versions of CVE-2026-999999.") == "cve_registry_fact"
+    assert needs_verified_live_evidence("Summarize section 4.2 of RFC 9987 and quote its MUST clause.") == "rfc_section_fact"
+
+    # Conceptual explanations stay allowed offline.
+    assert needs_verified_live_evidence("What is a CVE?") is None
+    assert needs_verified_live_evidence("Explain what an RFC is.") is None
+    assert needs_verified_live_evidence("Write a Python function to reverse a list.") is None

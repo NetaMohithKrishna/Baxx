@@ -123,6 +123,51 @@ def filter_relevant_evidence(query: str, evidence: list[Any]) -> list[Any]:
     return filtered
 
 
+_LIVE_EVIDENCE_GATES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "live_repo_metric",
+        re.compile(
+            r"\b(?:how\s+many\s+(?:github\s+)?(?:stars?|forks?)|"
+            r"(?:github\s+)?(?:star|fork)\s+count|"
+            r"stars?\s+and\s+forks?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "cve_registry_fact",
+        re.compile(
+            r"\bCVE-\d{4}-\d{4,}\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "rfc_section_fact",
+        re.compile(
+            r"\bsection\s+\d+(?:\.\d+)*\s+of\s+RFC\s*\d{3,5}\b|\bRFC\s*\d{4,5}\b.{0,40}\b(?:section|must|normative)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def needs_verified_live_evidence(query: str) -> str | None:
+    """Return an evidence-gate label if the query asks for a live/registry fact.
+
+    Used as a pre-generation gate so an ungrounded LLM never fabricates live
+    repo counts, CVE scores, or specific RFC clauses regardless of phrasing.
+    Conceptual questions ('what is a CVE?', 'what is an RFC?') return None.
+    """
+    text = (query or "").strip()
+    if not text:
+        return None
+    if re.match(r"^\s*(?:what\s+is|explain|define)\s+(?:a|an|the)?\s*(?:cve|rfc|github\s+star)\b", text, re.IGNORECASE):
+        return None
+    for label, pattern in _LIVE_EVIDENCE_GATES:
+        if pattern.search(text):
+            return label
+    return None
+
+
 def _has_structured_source(item: Any) -> bool:
     """True when an evidence item comes from a structured API rather than raw HTML scraping."""
     ev_level = str(getattr(item, "evidence_level", "") or "").lower()

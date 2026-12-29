@@ -38,14 +38,14 @@ def dispatch_deterministic(baxx: Any, user_input: str) -> DeterministicResult | 
     External (`mcp` / `plugin`) specs are tool executors, not raw-text Tier 1
     regex handlers, so they are skipped here.
     """
-    from core.turn_telemetry import record_route_decision
+    from core.route_decision import make_decision
 
     for spec in get_registry().all_specs():
         if spec.source != "builtin":
             continue
         res = spec.execute(baxx, user_input)
         if res is not None:
-            record_route_decision("tier1", f"handler:{spec.name}")
+            make_decision(res.route, "tier1", f"handler:{spec.name}", target=spec.name, evidence_required="runtime_state")
             return res
     return None
 
@@ -74,6 +74,6 @@ def dispatch_by_category(baxx: Any, category: str, user_input: str) -> Determini
         return None
     res = spec.execute(baxx, user_input)
     if res is not None:
-        from core.turn_telemetry import record_route_decision
-        record_route_decision("tier2", f"category:{category}")
+        from core.route_decision import make_decision
+        make_decision(res.route, "tier2", f"category:{category}", target=category, evidence_required="runtime_state")
     return res

@@ -208,6 +208,8 @@ def _resolve_route_and_prechecks(
 
     mcp_handled, mcp_out, mcp_route = baxx._try_explicit_mcp(user_input)
     if mcp_handled:
+        from core.route_decision import make_decision
+        make_decision(mcp_route, "tier1", "explicit_mcp_syntax", target=mcp_route, evidence_required="tool_verified", handled_early=True)
         request.route = mcp_route
         baxx._trace_step(
             "mcp",
@@ -220,8 +222,8 @@ def _resolve_route_and_prechecks(
         return TurnDecision(handled_early=True, route=mcp_route)
 
     if baxx._looks_like_coding_task(user_input):
-        from core.turn_telemetry import record_route_decision
-        record_route_decision("tier1", "looks_like_coding_task")
+        from core.route_decision import make_decision
+        make_decision("coding_agent", "tier1", "looks_like_coding_task", target="coding_agent", evidence_required="tool_verified", handled_early=True)
         request.route = "coding_agent"
         baxx._trace_step(
             "coding",

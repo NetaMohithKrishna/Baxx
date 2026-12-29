@@ -203,24 +203,24 @@ def handle_turn(baxx: Any, user_input: str) -> None:
 
         if route == "memory_recall":
             from core.dispatcher import recall_memory_entries
-            from core.turn_telemetry import record_route_decision
+            from core.route_decision import make_decision
 
-            record_route_decision("tier2", "route:memory_recall")
+            make_decision("memory_recall", "tier2", "route:memory_recall", evidence_required="memory")
             result = recall_memory_entries(baxx, user_input)
             emit(f"Baxx: {result}")
             baxx._record_turn(user_input, result)
             return
 
         if route == "memory_write":
-            from core.turn_telemetry import record_route_decision
-            record_route_decision("tier2", "route:memory_write")
+            from core.route_decision import make_decision
+            make_decision("memory_write", "tier2", "route:memory_write", evidence_required="memory")
             result = baxx._remember(user_input)
             baxx._record_turn(user_input, result)
             return
 
         if route == "memory_delete":
-            from core.turn_telemetry import record_route_decision
-            record_route_decision("tier2", "route:memory_delete")
+            from core.route_decision import make_decision
+            make_decision("memory_delete", "tier2", "route:memory_delete", evidence_required="memory")
             query = baxx._extract_forget_query(
                 user_input,
                 previous_user,
@@ -241,8 +241,8 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             return
 
         if intent == "search_request":
-            from core.turn_telemetry import record_route_decision
-            record_route_decision("tier2", "intent:search_request")
+            from core.route_decision import make_decision
+            make_decision("search_request", "tier2", "intent:search_request", evidence_required="live_api_or_web")
             _handle_search_intent(baxx, user_input, request)
             return
 
@@ -264,8 +264,8 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             return
 
         if route == "llm":
-            from core.turn_telemetry import record_route_decision
-            record_route_decision("fallback", f"llm_fallback:{intent or 'unknown'}")
+            from core.route_decision import make_decision
+            make_decision("llm", "fallback", f"llm_fallback:{intent or 'unknown'}")
             _handle_llm_route(baxx, user_input, request, intent)
             return
 

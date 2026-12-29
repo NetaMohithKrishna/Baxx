@@ -155,15 +155,37 @@ def _clean_plain_math_latex(text: str) -> str:
 
 
 def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | None) -> None:
-    from core.research.grounding import build_baxx_self_answer, is_pure_baxx_self_query
+    from core.research.grounding import (
+        build_baxx_self_answer,
+        is_pure_baxx_self_query,
+        needs_verified_live_evidence,
+    )
     if is_pure_baxx_self_query(user_input):
-        from core.turn_telemetry import record_guard_event, record_route_decision
-        record_route_decision("tier1", "self_knowledge_boundary")
+        from core.route_decision import make_decision
+        from core.turn_telemetry import record_guard_event
+        make_decision("deterministic", "tier1", "self_knowledge_boundary", evidence_required="runtime_state")
         record_guard_event("self_knowledge_intercept")
         self_out = build_baxx_self_answer(user_input)
         request.route = "deterministic"
         emit(f"Baxx: {self_out}")
         baxx._record_turn(user_input, self_out)
+        return
+
+    # Pre-generation live evidence gate (Approach 2): refuse unbacked live/registry
+    # facts BEFORE calling the 7B so no wording variant can ever fabricate them.
+    _missing_ev = needs_verified_live_evidence(user_input)
+    if _missing_ev:
+        from core.route_decision import make_decision
+        from core.turn_telemetry import record_guard_event
+        make_decision("refuse_unverified_live", "tier1", f"pre_gen_evidence_gate:{_missing_ev}", evidence_required="live_api_or_web")
+        record_guard_event(f"pre_gen_evidence_gate:{_missing_ev}")
+        request.route = "deterministic"
+        refuse = (
+            f"I cannot verify this {_missing_ev.replace('_', ' ')} without live structured "
+            "API or primary-source evidence, so I won't guess."
+        )
+        emit(f"Baxx: {refuse}")
+        baxx._record_turn(user_input, refuse)
         return
 
     prov_ok, prov_out = baxx._try_answer_provenance_followup(user_input)
