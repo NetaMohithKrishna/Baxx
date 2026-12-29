@@ -179,9 +179,17 @@ def extract_text_from_upload(filename: str, raw_bytes: bytes) -> str:
         return _extract_xlsx_text(raw_bytes)
     if ext == ".pdf":
         joined = ""
+        import os
+        if os.environ.get("BAXX_PDF_ENGINE", "").strip().lower() == "docling":
+            try:
+                from tools.rag_docling import extract_pdf_with_docling
+                dl_md = extract_pdf_with_docling(raw_bytes, filename=filename)
+                if dl_md:
+                    return dl_md
+            except Exception as exc:
+                logger.debug("Docling extraction skipped, falling back to pymupdf4llm: %s", exc)
         try:
             # Cap CPU threads so RapidOCR/ONNX Runtime never starves the desktop UI/mouse.
-            import os
             os.environ.setdefault("OMP_NUM_THREADS", "4")
             os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
             os.environ.setdefault("ORT_INTRA_OP_NUM_THREADS", "4")

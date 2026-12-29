@@ -58,3 +58,9 @@ def test_vision_qwen_vl_status() -> None:
     st = vision_status()
     assert st["vision_available"] is True
     assert "Qwen2.5-VL-3B" in str(st.get("vision_model") or "")
+
+
+def test_docling_available_for_math_formulas() -> None:
+    from tools.rag_docling import docling_available
+
+    assert docling_available() is True
