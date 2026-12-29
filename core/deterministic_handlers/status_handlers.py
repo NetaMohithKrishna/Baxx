@@ -62,7 +62,7 @@ def _handle_privacy_and_cloud(baxx: Any, text: str) -> DeterministicResult | Non
     low = (text or "").lower()
     asks_privacy = bool(
         re.search(
-            r"\b(?:privacy[\s_]+level|cloud\s+fallback|(?:restricted\s+to\s+)?local[\s_-]+(?:mode|only|inference))\b",
+            r"\b(?:privacy[\s_]+(?:level|mode|status|setting)|cloud\s+fallback|(?:restricted\s+to\s+)?local[\s_-]+(?:mode|only|inference))\b",
             low,
         )
     )
