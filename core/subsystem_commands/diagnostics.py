@@ -201,7 +201,6 @@ def _cmd_train(baxx, rest: str):
     emit()
     if act in ("collect", "prepare", "export"):
         from core.agents.lessons import DEFAULT_LESSONS_PATH
-        lessons_p = getattr(getattr(baxx, "account_paths", None), "root", None)
         man = curator.collect_and_export(
             skills=adp.skills.list_skills() if adp else None,
             lessons_path=os.environ.get("BAXX_CODING_LESSONS_FILE") or DEFAULT_LESSONS_PATH,
