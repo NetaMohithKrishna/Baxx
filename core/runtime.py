@@ -275,6 +275,18 @@ class LLMRuntime:
                 "--cache-reuse",
                 str(_cache_reuse),
             ])
+        _draft_model = os.environ.get("BAXX_DRAFT_MODEL", "").strip()
+        if _draft_model and Path(_draft_model).is_file():
+            command.extend([
+                "--model-draft",
+                _draft_model,
+            ])
+            _draft_n_max = int(os.environ.get("BAXX_DRAFT_N_MAX", "8") or "0")
+            if _draft_n_max > 0:
+                command.extend([
+                    "--spec-draft-n-max",
+                    str(_draft_n_max),
+                ])
 
         emit("Compute plan:", compute_plan.summary())
 

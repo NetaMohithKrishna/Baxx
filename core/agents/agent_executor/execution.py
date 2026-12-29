@@ -16,6 +16,17 @@ from .models import _MAX_USER_RETRIES
 logger = logging.getLogger(__name__)
 
 
+def _step_timeout_s(default: int = 120) -> int:
+    """Generous per-step coding timeout (configurable via BAXX_STEP_TIMEOUT_S)."""
+    raw = (os.environ.get("BAXX_STEP_TIMEOUT_S") or "").strip()
+    if raw:
+        try:
+            return max(15, int(raw))
+        except ValueError:
+            pass
+    return default
+
+
 class _ExecutionMixin:
     @staticmethod
     def _needs_test_authoring(description: str) -> bool:
@@ -147,7 +158,7 @@ class _ExecutionMixin:
             scaffold = aider_local.run(
                 task=scaffold_task,
                 cwd=str(self.workspace),
-                timeout=120,
+                timeout=_step_timeout_s(120),
                 files=files,
             )
         finally:
@@ -208,7 +219,7 @@ class _ExecutionMixin:
         complete = aider_cloud.run(
             task=complete_task,
             cwd=str(self.workspace),
-            timeout=120,
+            timeout=_step_timeout_s(120),
             files=files,
         )
         self._record_aider_telemetry(complete)
@@ -383,7 +394,7 @@ class _ExecutionMixin:
             result = aider.run(
                 task=aider_task,
                 cwd=str(self.workspace),
-                timeout=120,
+                timeout=_step_timeout_s(120),
                 files=aider_files,
                 **run_kwargs,
             )
@@ -450,7 +461,7 @@ class _ExecutionMixin:
             retry = aider.run(
                 task=repair_task,
                 cwd=str(self.workspace),
-                timeout=120,
+                timeout=_step_timeout_s(120),
                 files=retry_files,
                 **retry_kw,
             )
