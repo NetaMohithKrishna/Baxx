@@ -81,3 +81,17 @@ def test_multi_voice_catalog_and_pwa_assets() -> None:
     voice_html = (root / "core" / "ui" / "static" / "voice.html").read_text(encoding="utf-8")
     assert "/api/voice/voices" in voice_html
     assert "manifest.json" in voice_html
+
+
+def test_ui_server_serves_voice_and_artifact_assets_200() -> None:
+    import urllib.request
+    from core.ui.server import start_ui_server
+
+    httpd, url = start_ui_server(port=0, background=True, idle_timeout=0)
+    try:
+        for path in ("/", "/voice", "/manifest.json", "/static/jarvis_artifacts.css", "/static/jarvis_artifacts.js", "/api/voice/voices"):
+            with urllib.request.urlopen(url + path, timeout=5) as r:
+                assert r.status == 200, path
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
