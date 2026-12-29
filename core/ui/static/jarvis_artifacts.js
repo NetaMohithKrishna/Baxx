@@ -125,20 +125,55 @@
     });
   }
 
-  // ---------------- Jarvis Hands-Free Voice Mode ----------------
+  // ---------------- Jarvis Hands-Free Voice Mode (Inline in Chat Tab) ----------------
   let jarvisOn = false;
   let recognition = null;
   let lastSpokenHash = "";
   let activeAudio = null;
+  let voiceSelect = null;
+  let voiceStatusEl = null;
+  let voicePanel = null;
+  let contCheckbox = null;
+  let browserVoices = [];
+
+  const PREFERRED_BROWSER_RE = /(natural|neural|google uk english male|google us english|samantha|daniel|serena|oliver|ava|zoe|aria|jenny|ryan|libby|sonia)/i;
+
+  function loadInlineVoices() {
+    if (!voiceSelect) return;
+    const saved = localStorage.getItem("baxx_voice_id") || "";
+    browserVoices = ((window.speechSynthesis && window.speechSynthesis.getVoices()) || [])
+      .filter((v) => /^en/i.test(v.lang))
+      .sort((a, b) => Number(PREFERRED_BROWSER_RE.test(b.name)) - Number(PREFERRED_BROWSER_RE.test(a.name)));
+
+    fetch("/api/voice/voices").then((r) => r.json()).then((d) => {
+      const piper = (d && d.voices) || [];
+      voiceSelect.innerHTML = "";
+      piper.forEach((v) => {
+        const opt = document.createElement("option");
+        opt.value = "piper:" + v.id;
+        opt.textContent = (v.installed ? "★ " : "") + v.label + (v.installed ? " (local)" : "");
+        voiceSelect.appendChild(opt);
+      });
+      browserVoices.slice(0, 10).forEach((v) => {
+        const opt = document.createElement("option");
+        opt.value = "browser:" + v.name;
+        opt.textContent = v.name + " (" + v.lang + ")";
+        voiceSelect.appendChild(opt);
+      });
+      if (saved && Array.from(voiceSelect.options).some((o) => o.value === saved)) {
+        voiceSelect.value = saved;
+      } else {
+        const firstLocal = piper.find((v) => v.installed);
+        if (firstLocal) voiceSelect.value = "piper:" + firstLocal.id;
+        else if (browserVoices.length) voiceSelect.value = "browser:" + browserVoices[0].name;
+      }
+    }).catch(() => {});
+  }
 
   function pickJarvisVoice() {
-    const voices = (window.speechSynthesis && window.speechSynthesis.getVoices()) || [];
-    return (
-      voices.find((v) => /en-gb/i.test(v.lang) && /male|daniel|george|ryan/i.test(v.name)) ||
-      voices.find((v) => /en-(gb|us)/i.test(v.lang)) ||
-      voices[0] ||
-      null
-    );
+    const val = (voiceSelect && voiceSelect.value) || "";
+    const wantedName = val.startsWith("browser:") ? val.slice(8) : "";
+    return browserVoices.find((v) => v.name === wantedName) || browserVoices[0] || null;
   }
 
   function speakBrowserFallback(text) {
@@ -148,7 +183,7 @@
       const u = new SpeechSynthesisUtterance(text);
       const v = pickJarvisVoice();
       if (v) u.voice = v;
-      u.rate = 1.04;
+      u.rate = 1.03;
       u.pitch = 0.96;
       setJarvisVisual("speaking");
       u.onend = () => setJarvisVisual(jarvisOn ? "listening" : "idle");
@@ -169,11 +204,17 @@
       try { activeAudio.pause(); } catch (_e) {}
       activeAudio = null;
     }
+    const val = (voiceSelect && voiceSelect.value) || "";
+    if (val.startsWith("browser:")) {
+      speakBrowserFallback(text);
+      return;
+    }
+    const voiceId = val.startsWith("piper:") ? val.slice(6) : "";
     try {
       const resp = await fetch("/api/voice/speak", {
         method: "POST",
         headers: headersJson(),
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, voice_id: voiceId }),
       });
       const data = await resp.json();
       if (data && data.ok && data.wav_b64) {
@@ -192,17 +233,24 @@
 
   let jarvisBtn = null;
   function setJarvisVisual(state) {
-    if (!jarvisBtn) return;
-    jarvisBtn.classList.remove("active", "listening", "speaking");
-    const label = jarvisBtn.querySelector(".jarvis-label");
-    if (state === "listening") {
-      jarvisBtn.classList.add("active", "listening");
-      if (label) label.textContent = "Jarvis: Listening";
-    } else if (state === "speaking") {
-      jarvisBtn.classList.add("active", "speaking");
-      if (label) label.textContent = "Jarvis: Speaking";
-    } else {
-      if (label) label.textContent = "Jarvis Voice";
+    if (jarvisBtn) {
+      jarvisBtn.classList.remove("active", "listening", "speaking");
+      const label = jarvisBtn.querySelector(".jarvis-label");
+      if (state === "listening") {
+        jarvisBtn.classList.add("active", "listening");
+        if (label) label.textContent = "Jarvis: Listening";
+      } else if (state === "speaking") {
+        jarvisBtn.classList.add("active", "speaking");
+        if (label) label.textContent = "Jarvis: Speaking";
+      } else {
+        if (label) label.textContent = "Jarvis Voice";
+      }
+    }
+    if (voiceStatusEl) {
+      voiceStatusEl.textContent =
+        state === "listening" ? "Listening — speak normally…" :
+        state === "speaking" ? "Speaking reply…" :
+        "Mic off — click Jarvis Voice to talk";
     }
   }
 
@@ -222,6 +270,7 @@
   }
 
   function toggleJarvis() {
+    if (voicePanel) voicePanel.classList.add("open");
     jarvisOn = !jarvisOn;
     if (!jarvisOn) {
       if (recognition) { try { recognition.stop(); } catch (_e) {} }
@@ -232,13 +281,13 @@
     }
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) {
-      alert("Hands-free speech recognition is unavailable in this browser. Try Chrome/Edge or use /api/voice/transcribe.");
+      if (voiceStatusEl) voiceStatusEl.textContent = "Speech recognition unavailable in this browser (use Chrome/Edge).";
       jarvisOn = false;
       setJarvisVisual("idle");
       return;
     }
     recognition = new SR();
-    recognition.continuous = true;
+    recognition.continuous = !(contCheckbox && !contCheckbox.checked);
     recognition.interimResults = false;
     recognition.lang = "en-US";
     recognition.onresult = (ev) => {
@@ -248,7 +297,12 @@
       if (said.trim()) submitVoiceCommand(said.trim());
     };
     recognition.onend = () => {
-      if (jarvisOn) { try { recognition.start(); } catch (_e) {} }
+      if (jarvisOn && (!contCheckbox || contCheckbox.checked)) {
+        try { recognition.start(); } catch (_e) {}
+      } else if (jarvisOn) {
+        jarvisOn = false;
+        setJarvisVisual("idle");
+      }
     };
     try {
       recognition.start();
@@ -261,15 +315,55 @@
 
   function mountJarvisButton() {
     const headRow = document.querySelector(".chat-head .row");
-    if (!headRow || document.getElementById("btn-jarvis-voice")) return;
-    jarvisBtn = document.createElement("button");
-    jarvisBtn.type = "button";
-    jarvisBtn.id = "btn-jarvis-voice";
-    jarvisBtn.className = "jarvis-btn";
-    jarvisBtn.title = "Toggle hands-free Jarvis voice mode (listen + speak back)";
-    jarvisBtn.innerHTML = `<span class="jarvis-orb"></span><span class="jarvis-label">Jarvis Voice</span>`;
-    jarvisBtn.onclick = toggleJarvis;
-    headRow.insertBefore(jarvisBtn, headRow.firstChild);
+    const chatLog = document.getElementById("chat-log");
+    if (headRow && !document.getElementById("btn-jarvis-voice")) {
+      jarvisBtn = document.createElement("button");
+      jarvisBtn.type = "button";
+      jarvisBtn.id = "btn-jarvis-voice";
+      jarvisBtn.className = "jarvis-btn";
+      jarvisBtn.title = "Toggle hands-free Jarvis voice mode (listen + speak back)";
+      jarvisBtn.innerHTML = `<span class="jarvis-orb"></span><span class="jarvis-label">Jarvis Voice</span>`;
+      jarvisBtn.onclick = toggleJarvis;
+      headRow.insertBefore(jarvisBtn, headRow.firstChild);
+    }
+    if (chatLog && chatLog.parentElement && !document.getElementById("jarvis-inline-panel")) {
+      voicePanel = document.createElement("div");
+      voicePanel.id = "jarvis-inline-panel";
+      voicePanel.className = "jarvis-inline-panel";
+      voicePanel.innerHTML = `
+        <div class="row" style="gap:8px; align-items:center; flex-wrap:wrap;">
+          <strong style="color:#7dd3fc; font-size:0.82rem;">Voice</strong>
+          <select id="jarvis-inline-select" class="jarvis-inline-select" aria-label="Talkback voice"></select>
+          <label class="muted" style="font-size:0.76rem;"><input type="checkbox" id="jarvis-inline-cont" checked> Continuous</label>
+          <span id="jarvis-inline-status" class="jarvis-inline-status">Mic off — click Jarvis Voice to talk</span>
+        </div>
+        <div class="row" style="gap:6px;">
+          <button type="button" class="copy-btn" id="jarvis-inline-test">Test Voice</button>
+          <button type="button" class="copy-btn" id="jarvis-inline-close">&#10005;</button>
+        </div>
+      `;
+      chatLog.parentElement.insertBefore(voicePanel, chatLog);
+      voiceSelect = document.getElementById("jarvis-inline-select");
+      voiceStatusEl = document.getElementById("jarvis-inline-status");
+      contCheckbox = document.getElementById("jarvis-inline-cont");
+      voiceSelect.onchange = () => localStorage.setItem("baxx_voice_id", voiceSelect.value);
+      document.getElementById("jarvis-inline-test").onclick = () => {
+        lastSpokenHash = "";
+        speakReply("Good evening. Baxx voice is online and ready.");
+      };
+      document.getElementById("jarvis-inline-close").onclick = () => voicePanel.classList.remove("open");
+      if (window.speechSynthesis) window.speechSynthesis.onvoiceschanged = loadInlineVoices;
+      loadInlineVoices();
+    }
+    const topBtn = document.getElementById("btn-topbar-voice");
+    if (topBtn && !topBtn.dataset.wired) {
+      topBtn.dataset.wired = "1";
+      topBtn.onclick = () => {
+        const chatTabBtn = document.querySelector('#tab-bar button[data-tab="chat"]');
+        if (chatTabBtn) chatTabBtn.click();
+        if (voicePanel) voicePanel.classList.toggle("open");
+      };
+    }
   }
 
   function initObservers() {

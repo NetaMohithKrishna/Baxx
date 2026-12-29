@@ -99,3 +99,27 @@
 }
 .artifact-md h1, .artifact-md h2, .artifact-md h3 { color: #7dd3fc; margin: 0.7em 0 0.35em; }
 .artifact-md pre { background: #1e293b; padding: 10px; border-radius: 6px; overflow: auto; }
+
+.jarvis-inline-panel {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: rgba(12, 28, 52, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+}
+.jarvis-inline-panel.open { display: flex; }
+.jarvis-inline-select {
+  background: rgba(15, 23, 42, 0.95);
+  color: #e2e8f0;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  border-radius: 8px;
+  padding: 5px 8px;
+  font-size: 0.78rem;
+  max-width: 260px;
+}
+.jarvis-inline-status { font-size: 0.8rem; color: #93c5fd; }
