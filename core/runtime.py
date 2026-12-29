@@ -275,18 +275,20 @@ class LLMRuntime:
                 "--cache-reuse",
                 str(_cache_reuse),
             ])
-        _draft_model = os.environ.get("BAXX_DRAFT_MODEL", "").strip()
-        if _draft_model and Path(_draft_model).is_file():
-            command.extend([
-                "--model-draft",
-                _draft_model,
-            ])
-            _draft_n_max = int(os.environ.get("BAXX_DRAFT_N_MAX", "8") or "0")
-            if _draft_n_max > 0:
+        _draft_env = os.environ.get("BAXX_DRAFT_MODEL", "").strip()
+        if _draft_env.lower() not in ("0", "off", "false", "none"):
+            _draft_path = Path(_draft_env) if _draft_env else (BASE_DIR / "models" / "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf")
+            if _draft_path.is_file():
                 command.extend([
-                    "--spec-draft-n-max",
-                    str(_draft_n_max),
+                    "--model-draft",
+                    str(_draft_path),
                 ])
+                _draft_n_max = int(os.environ.get("BAXX_DRAFT_N_MAX", "8") or "0")
+                if _draft_n_max > 0:
+                    command.extend([
+                        "--spec-draft-n-max",
+                        str(_draft_n_max),
+                    ])
 
         emit("Compute plan:", compute_plan.summary())
 
@@ -417,6 +419,22 @@ class LLMRuntime:
             low = p.name.lower()
             if "1.5b" in low and "instruct" in low:
                 return p
+        return None
+
+    def find_coder_model(self) -> Path | None:
+        """Locate the local Coder-7B GGUF for on-demand coding_agent swaps."""
+        env_coder = os.environ.get("BAXX_CODER_MODEL", "").strip()
+        if env_coder:
+            p = Path(env_coder)
+            return p if p.is_file() else None
+        mdir = BASE_DIR / "models"
+        preferred = mdir / "Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf"
+        if preferred.is_file():
+            return preferred
+        if mdir.is_dir():
+            for p in sorted(mdir.glob("*.gguf")):
+                if "coder" in p.name.lower() and "7b" in p.name.lower():
+                    return p
         return None
 
     def is_using_worker_model(self) -> bool:

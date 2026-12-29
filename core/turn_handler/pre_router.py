@@ -251,7 +251,9 @@ def _resolve_route_and_prechecks(
         return TurnDecision(handled_early=True, route=mcp_route)
 
     if baxx._looks_like_coding_task(user_input):
+        import os as _os
         from core.route_decision import make_decision
+        from core.turn_telemetry import record_guard_event
         make_decision("coding_agent", "tier1", "looks_like_coding_task", target="coding_agent", evidence_required="tool_verified", handled_early=True)
         request.route = "coding_agent"
         baxx._trace_step(
@@ -260,7 +262,31 @@ def _resolve_route_and_prechecks(
             "Handed off to autonomous multi-worker coding agent",
             why="Prompt requested file creation/editing/bugfixing/testing in workspace",
         )
-        baxx._handle_coding_task(user_input)
+        rt = getattr(baxx, "runtime", None)
+        swapped = False
+        orig_model = getattr(rt, "_primary_model_path", None) if rt is not None else None
+        if (
+            rt is not None
+            and _os.environ.get("BAXX_AUTO_CODER_SWAP", "1") != "0"
+            and callable(getattr(rt, "find_coder_model", None))
+            and callable(getattr(rt, "switch_model", None))
+        ):
+            coder_path = rt.find_coder_model()
+            if coder_path is not None and str(getattr(rt, "model_path", "")) != str(coder_path):
+                try:
+                    swapped = bool(rt.switch_model(coder_path, alias="baxx-local-qwen2.5-7b"))
+                    if swapped:
+                        record_guard_event("coder_model_swap:on")
+                except (OSError, RuntimeError, ValueError):
+                    swapped = False
+        try:
+            baxx._handle_coding_task(user_input)
+        finally:
+            if swapped and orig_model is not None:
+                try:
+                    rt.switch_model(orig_model, alias="baxx-local-qwen2.5-7b")
+                except (OSError, RuntimeError, ValueError):
+                    pass
         return TurnDecision(handled_early=True, route="coding_agent")
 
     # Approach 2: Typed deterministic handlers & closed-world guard.
