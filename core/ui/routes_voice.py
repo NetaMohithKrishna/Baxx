@@ -1,18 +1,47 @@
-"""HTTP routes for Jarvis hands-free voice mode (STT/TTS/status)."""
+"""HTTP routes for Jarvis hands-free voice mode, multi-voice catalog, and /voice PWA."""
 
 from __future__ import annotations
 
 import base64
 from http import HTTPStatus
+from pathlib import Path
 from typing import Any
 
-from core.media.voice import synthesize_speech_wav, transcribe_audio_bytes, voice_status
+from core.media.voice import (
+    list_available_voices,
+    synthesize_speech_wav,
+    transcribe_audio_bytes,
+    voice_status,
+)
+
+_STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def _send_static(handler: Any, file_path: Path, content_type: str) -> bool:
+    if not file_path.is_file():
+        handler._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
+        return True
+    body = file_path.read_bytes()
+    handler.send_response(HTTPStatus.OK)
+    handler.send_header("Content-Type", content_type)
+    handler.send_header("Content-Length", str(len(body)))
+    handler._send_security_headers()
+    handler.end_headers()
+    handler.wfile.write(body)
+    return True
 
 
 def handle_voice_get(handler: Any, _app: Any, path: str) -> bool:
     if path == "/api/voice/status":
         handler._send_json(voice_status())
         return True
+    if path == "/api/voice/voices":
+        handler._send_json({"voices": list_available_voices()})
+        return True
+    if path == "/voice":
+        return _send_static(handler, _STATIC_DIR / "voice.html", "text/html; charset=utf-8")
+    if path == "/manifest.json":
+        return _send_static(handler, _STATIC_DIR / "manifest.json", "application/manifest+json; charset=utf-8")
     return False
 
 
@@ -38,7 +67,8 @@ def handle_voice_post(handler: Any, _app: Any, path: str, data: dict[str, Any]) 
 
     if path == "/api/voice/speak":
         text = str(data.get("text") or "").strip()
-        res = synthesize_speech_wav(text)
+        voice_id = str(data.get("voice_id") or "").strip() or None
+        res = synthesize_speech_wav(text, voice_id=voice_id)
         wav_bytes = res.pop("wav_bytes", b"")
         if res.get("ok") and wav_bytes:
             res["wav_b64"] = base64.b64encode(wav_bytes).decode("ascii")

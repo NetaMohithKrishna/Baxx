@@ -63,3 +63,21 @@ def test_ui_wires_jarvis_voice_and_artifacts_safely() -> None:
     assert 'iframe.setAttribute("sandbox", "allow-scripts")' in js
     code_lines = [ln for ln in js.splitlines() if not ln.lstrip().startswith("//")]
     assert not any("allow-same-origin" in ln for ln in code_lines)
+
+
+def test_multi_voice_catalog_and_pwa_assets() -> None:
+    from core.media.voice import list_available_voices
+
+    voices = list_available_voices()
+    ids = {v["id"] for v in voices}
+    assert "en_GB-alan-medium" in ids
+    assert "en_US-ryan-high" in ids
+    assert "en_US-lessac-medium" in ids
+    assert len(voices) >= 6
+
+    root = Path(__file__).resolve().parents[1]
+    assert (root / "core" / "ui" / "static" / "voice.html").is_file()
+    assert (root / "core" / "ui" / "static" / "manifest.json").is_file()
+    voice_html = (root / "core" / "ui" / "static" / "voice.html").read_text(encoding="utf-8")
+    assert "/api/voice/voices" in voice_html
+    assert "manifest.json" in voice_html

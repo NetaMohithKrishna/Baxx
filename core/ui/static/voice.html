@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0ea5e9">
+<link rel="manifest" href="/manifest.json">
+<title>Baxx Voice Satellite</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: space-between; padding: 20px 16px 28px;
+    background: radial-gradient(circle at 50% 35%, #0c1f3a 0%, #060b16 70%);
+    color: #e2e8f0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  .top { width: 100%; max-width: 520px; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+  .brand { font-weight: 700; letter-spacing: 0.04em; color: #7dd3fc; font-size: 1rem; }
+  select {
+    background: rgba(15, 23, 42, 0.9); color: #e2e8f0; border: 1px solid rgba(125, 211, 252, 0.35);
+    border-radius: 10px; padding: 7px 10px; font-size: 0.82rem; max-width: 68%;
+  }
+  .center { display: flex; flex-direction: column; align-items: center; gap: 22px; width: 100%; max-width: 520px; }
+  .orb {
+    width: 176px; height: 176px; border-radius: 50%; border: 2px solid rgba(56, 189, 248, 0.55);
+    background: radial-gradient(circle at 38% 32%, #38bdf8, #0369a1 58%, #0c192c 100%);
+    box-shadow: 0 0 42px rgba(56, 189, 248, 0.38); cursor: pointer;
+    transition: transform 0.18s ease, box-shadow 0.2s ease;
+  }
+  .orb.listening { animation: pulse 1.15s infinite ease-in-out; box-shadow: 0 0 65px rgba(34, 211, 238, 0.72); }
+  .orb.speaking {
+    background: radial-gradient(circle at 38% 32%, #c4b5fd, #6d28d9 58%, #1e1b4b 100%);
+    animation: pulse 0.7s infinite ease-in-out; box-shadow: 0 0 65px rgba(167, 139, 250, 0.72);
+  }
+  @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
+  .status { font-size: 0.95rem; color: #93c5fd; letter-spacing: 0.03em; }
+  .card {
+    width: 100%; max-width: 520px; padding: 14px 16px; border-radius: 14px;
+    background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.2);
+    font-size: 0.9rem; line-height: 1.48; min-height: 82px;
+  }
+  .muted { color: #94a3b8; font-size: 0.78rem; }
+  .hint { display: flex; gap: 14px; font-size: 0.8rem; color: #94a3b8; }
+  a { color: #7dd3fc; text-decoration: none; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="brand">BAXX VOICE</div>
+    <select id="voice-select" aria-label="Select talkback voice"></select>
+  </div>
+
+  <div class="center">
+    <button type="button" id="orb" class="orb" aria-label="Toggle hands-free voice"></button>
+    <div id="status" class="status">Tap orb to talk hands-free</div>
+    <div class="card">
+      <div class="muted" id="heard">You: —</div>
+      <div id="reply" style="margin-top:8px;">Ready when you are.</div>
+    </div>
+  </div>
+
+  <div class="hint">
+    <label><input type="checkbox" id="continuous" checked> Continuous mode</label>
+    <a href="/">Full UI</a>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+  const orb = document.getElementById("orb");
+  const statusEl = document.getElementById("status");
+  const heardEl = document.getElementById("heard");
+  const replyEl = document.getElementById("reply");
+  const sel = document.getElementById("voice-select");
+  const contEl = document.getElementById("continuous");
+
+  let active = false;
+  let rec = null;
+  let activeAudio = null;
+  let browserVoices = [];
+
+  const PREFERRED_BROWSER_RE = /(natural|neural|google uk english male|google us english|samantha|daniel|serena|oliver|ava|zoe|aria|jenny|ryan|libby|sonia)/i;
+
+  function loadVoices() {
+    const saved = localStorage.getItem("baxx_voice_id") || "";
+    browserVoices = ((window.speechSynthesis && window.speechSynthesis.getVoices()) || [])
+      .filter((v) => /^en/i.test(v.lang))
+      .sort((a, b) => Number(PREFERRED_BROWSER_RE.test(b.name)) - Number(PREFERRED_BROWSER_RE.test(a.name)));
+
+    fetch("/api/voice/voices").then((r) => r.json()).then((d) => {
+      const piper = (d && d.voices) || [];
+      sel.innerHTML = "";
+      piper.forEach((v) => {
+        const opt = document.createElement("option");
+        opt.value = "piper:" + v.id;
+        opt.textContent = (v.installed ? "★ " : "") + v.label + (v.installed ? " (local)" : "");
+        sel.appendChild(opt);
+      });
+      browserVoices.slice(0, 12).forEach((v) => {
+        const opt = document.createElement("option");
+        opt.value = "browser:" + v.name;
+        opt.textContent = v.name + " (" + v.lang + ")";
+        sel.appendChild(opt);
+      });
+      if (saved && Array.from(sel.options).some((o) => o.value === saved)) {
+        sel.value = saved;
+      } else {
+        const firstLocal = piper.find((v) => v.installed);
+        if (firstLocal) sel.value = "piper:" + firstLocal.id;
+        else if (browserVoices.length) sel.value = "browser:" + browserVoices[0].name;
+      }
+    }).catch(() => {});
+  }
+
+  sel.onchange = () => localStorage.setItem("baxx_voice_id", sel.value);
+  if (window.speechSynthesis) {
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+  }
+  loadVoices();
+
+  function setState(mode, msg) {
+    orb.classList.remove("listening", "speaking");
+    if (mode === "listening") orb.classList.add("listening");
+    if (mode === "speaking") orb.classList.add("speaking");
+    statusEl.textContent = msg;
+  }
+
+  function speakBrowser(text) {
+    if (!window.speechSynthesis || !text) { setState(active ? "listening" : "idle", active ? "Listening…" : "Tap orb to talk hands-free"); return; }
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    const val = sel.value || "";
+    const wantedName = val.startsWith("browser:") ? val.slice(8) : "";
+    const chosen = browserVoices.find((v) => v.name === wantedName) || browserVoices[0];
+    if (chosen) u.voice = chosen;
+    u.rate = 1.02; u.pitch = 0.97;
+    setState("speaking", "Speaking…");
+    u.onend = () => setState(active && contEl.checked ? "listening" : "idle", active && contEl.checked ? "Listening…" : "Tap orb to talk hands-free");
+    window.speechSynthesis.speak(u);
+  }
+
+  async function speakText(text) {
+    const val = sel.value || "";
+    if (val.startsWith("browser:")) { speakBrowser(text); return; }
+    const voiceId = val.startsWith("piper:") ? val.slice(6) : "";
+    try {
+      const r = await fetch("/api/voice/speak", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, voice_id: voiceId }),
+      });
+      const d = await r.json();
+      if (d && d.ok && d.wav_b64) {
+        if (activeAudio) { try { activeAudio.pause(); } catch (_e) {} }
+        activeAudio = new Audio("data:audio/wav;base64," + d.wav_b64);
+        setState("speaking", "Speaking…");
+        activeAudio.onended = () => setState(active && contEl.checked ? "listening" : "idle", active && contEl.checked ? "Listening…" : "Tap orb to talk hands-free");
+        await activeAudio.play();
+        return;
+      }
+      speakBrowser((d && d.speech_text) || text);
+    } catch (_e) {
+      speakBrowser(text);
+    }
+  }
+
+  async function sendPrompt(text) {
+    heardEl.textContent = "You: " + text;
+    setState("idle", "Thinking…");
+    try {
+      const r = await fetch("/api/chat", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text }),
+      });
+      const d = await r.json();
+      const out = (d && (d.reply || d.output || d.text || d.error)) || "Done.";
+      replyEl.textContent = out;
+      await speakText(out);
+    } catch (e) {
+      replyEl.textContent = "Connection error — make sure Baxx is reachable over HTTPS.";
+      setState("idle", "Tap orb to retry");
+    }
+  }
+
+  orb.onclick = () => {
+    active = !active;
+    if (!active) {
+      if (rec) { try { rec.stop(); } catch (_e) {} }
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      if (activeAudio) { try { activeAudio.pause(); } catch (_e) {} }
+      setState("idle", "Tap orb to talk hands-free");
+      return;
+    }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) {
+      active = false;
+      replyEl.textContent = "Browser speech recognition unavailable here. Open in Chrome/Edge over HTTPS.";
+      setState("idle", "Unsupported browser");
+      return;
+    }
+    rec = new SR();
+    rec.continuous = !!contEl.checked;
+    rec.interimResults = false;
+    rec.lang = "en-US";
+    rec.onresult = (ev) => {
+      const res = ev.results[ev.results.length - 1];
+      if (!res || !res.isFinal) return;
+      const said = (res[0] && res[0].transcript || "").trim();
+      if (said) sendPrompt(said);
+    };
+    rec.onend = () => { if (active && contEl.checked) { try { rec.start(); } catch (_e) {} } };
+    rec.start();
+    setState("listening", "Listening…");
+  };
+})();
+</script>
+</body>
+</html>

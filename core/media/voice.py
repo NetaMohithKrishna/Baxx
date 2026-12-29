@@ -32,6 +32,17 @@ _VOICE_DIRS = (
     BASE_DIR / "models" / "piper",
     BASE_DIR / "data" / "voices",
 )
+
+# Widely-used smooth, natural Piper neural voices (not robotic).
+CURATED_PIPER_VOICES: tuple[dict[str, str], ...] = (
+    {"id": "en_GB-alan-medium", "label": "Alan (British Male — Jarvis style)", "lang": "en-GB", "gender": "male"},
+    {"id": "en_GB-northern_english_male-medium", "label": "Northern (Warm British Male)", "lang": "en-GB", "gender": "male"},
+    {"id": "en_US-ryan-high", "label": "Ryan (Crisp American Male, High)", "lang": "en-US", "gender": "male"},
+    {"id": "en_US-joe-medium", "label": "Joe (Deep Calm American Male)", "lang": "en-US", "gender": "male"},
+    {"id": "en_US-lessac-medium", "label": "Lessac (Warm Clear Female)", "lang": "en-US", "gender": "female"},
+    {"id": "en_US-amy-medium", "label": "Amy (Smooth Natural Female)", "lang": "en-US", "gender": "female"},
+)
+_TTS_CACHE: dict[Path, Any] = {}
 _CODE_FENCE_RE = re.compile(r"```[\s\S]*?```")
 _URL_RE = re.compile(r"https?://\S+")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
@@ -39,8 +50,16 @@ _WS_RE = re.compile(r"\s+")
 _WAKE_RE = re.compile(r"^(?:hey\s+|ok\s+|okay\s+)?(?:baxx|jarvis)\b[\s,:.!?-]*", re.IGNORECASE)
 
 
-def find_piper_voice_model() -> Path | None:
-    """Locate a local Piper `.onnx` voice model if installed."""
+def find_piper_voice_model(voice_id: str | None = None) -> Path | None:
+    """Locate a local Piper `.onnx` voice model (optionally matching `voice_id`)."""
+    wanted = str(voice_id or "").strip().lower()
+    if wanted:
+        for d in _VOICE_DIRS:
+            if not d.is_dir():
+                continue
+            for p in sorted(d.glob("*.onnx")):
+                if p.stem.lower() == wanted or wanted in p.stem.lower():
+                    return p
     env_voice = os.environ.get("BAXX_PIPER_VOICE", "").strip()
     if env_voice:
         p = Path(env_voice)
@@ -52,6 +71,39 @@ def find_piper_voice_model() -> Path | None:
         if models:
             return models[0]
     return None
+
+
+def list_available_voices() -> list[dict[str, Any]]:
+    """Return installed local Piper voices plus curated smooth voice presets."""
+    installed: dict[str, Path] = {}
+    for d in _VOICE_DIRS:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("*.onnx")):
+            installed[p.stem] = p
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for meta in CURATED_PIPER_VOICES:
+        vid = meta["id"]
+        seen.add(vid)
+        out.append({
+            **meta,
+            "backend": "piper",
+            "installed": vid in installed,
+            "path": str(installed[vid]) if vid in installed else None,
+        })
+    for stem, p in installed.items():
+        if stem not in seen:
+            out.append({
+                "id": stem,
+                "label": stem.replace("_", " ").replace("-", " "),
+                "lang": "en",
+                "gender": "unknown",
+                "backend": "piper",
+                "installed": True,
+                "path": str(p),
+            })
+    return out
 
 
 def voice_status() -> dict[str, Any]:
@@ -181,30 +233,31 @@ def transcribe_audio_bytes(raw_bytes: bytes, *, ext: str = ".wav") -> dict[str, 
         }
 
 
-def _get_piper_voice() -> Any:
+def _get_piper_voice(voice_id: str | None = None) -> Any:
     global _TTS_VOICE, _TTS_VOICE_PATH
-    model_path = find_piper_voice_model()
+    model_path = find_piper_voice_model(voice_id=voice_id)
     if model_path is None:
         return None
-    if _TTS_VOICE is not None and _TTS_VOICE_PATH == model_path:
-        return _TTS_VOICE
+    if model_path in _TTS_CACHE:
+        return _TTS_CACHE[model_path]
     with _TTS_LOCK:
-        if _TTS_VOICE is None or _TTS_VOICE_PATH != model_path:
+        if model_path not in _TTS_CACHE:
             from piper import PiperVoice  # type: ignore
 
-            _TTS_VOICE = PiperVoice.load(str(model_path))
-            _TTS_VOICE_PATH = model_path
-        return _TTS_VOICE
+            _TTS_CACHE[model_path] = PiperVoice.load(str(model_path))
+        _TTS_VOICE = _TTS_CACHE[model_path]
+        _TTS_VOICE_PATH = model_path
+        return _TTS_CACHE[model_path]
 
 
-def synthesize_speech_wav(text: str) -> dict[str, Any]:
+def synthesize_speech_wav(text: str, *, voice_id: str | None = None) -> dict[str, Any]:
     """Synthesize Jarvis-cleaned reply text into WAV bytes via local Piper TTS."""
     t0 = time.perf_counter()
     speech_text = clean_text_for_speech(text)
     if not speech_text:
         return {"ok": False, "speech_text": "", "wav_bytes": b"", "fallback_browser_tts": False, "error": "Nothing to speak", "latency_ms": 0.0}
     try:
-        voice = _get_piper_voice()
+        voice = _get_piper_voice(voice_id=voice_id)
         if voice is None:
             return {
                 "ok": False,

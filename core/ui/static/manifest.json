@@ -1,0 +1,9 @@
+{
+  "name": "Baxx Voice",
+  "short_name": "Baxx",
+  "description": "Hands-free local AI voice satellite for Baxx",
+  "start_url": "/voice",
+  "display": "standalone",
+  "background_color": "#060b16",
+  "theme_color": "#0ea5e9"
+}
