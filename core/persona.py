@@ -28,6 +28,7 @@ _NAME_STOPWORDS = {
     "a", "an", "the", "baxx", "your", "trying", "asking", "looking", "building",
     "working", "testing", "going", "ready", "here", "back", "fine", "good",
     "sorry", "confused", "curious",
+    "user", "admin", "test", "tester", "guest", "assistant", "nobody", "unknown",
 }
 
 _NAME_TRAILING_STOPWORDS = {
@@ -281,7 +282,15 @@ class PersonaManager:
                     changed = True
                 if memory is not None:
                     try:
-                        memory.remember(f"User's name is {cand}", category="identity")
+                        if hasattr(memory, "upsert_slot"):
+                            memory.upsert_slot(
+                                "identity:user_name",
+                                f"User's name is {cand}",
+                                category="identity",
+                                legacy_prefixes=("User's name is ",),
+                            )
+                        else:
+                            memory.remember(f"User's name is {cand}", category="identity")
                     except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
                         logger.debug("Fallback skipped in core/persona.py: %s", exc)
 
@@ -300,7 +309,15 @@ class PersonaManager:
                     changed = True
                 if memory is not None:
                     try:
-                        memory.remember(f"User lives in {loc}", category="identity")
+                        if hasattr(memory, "upsert_slot"):
+                            memory.upsert_slot(
+                                "identity:location",
+                                f"User lives in {loc}",
+                                category="identity",
+                                legacy_prefixes=("User lives in ",),
+                            )
+                        else:
+                            memory.remember(f"User lives in {loc}", category="identity")
                     except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
                         logger.debug("Fallback skipped in core/persona.py: %s", exc)
 

@@ -253,6 +253,75 @@ class Memory(_MemoryScoringMixin):
                 return res_saved, True
         return self.remember(clean, category=category), False
 
+    def upsert_slot(
+        self,
+        slot_key: str,
+        text: str,
+        *,
+        category: str = "identity",
+        legacy_prefixes: tuple[str, ...] = (),
+        keep_history: bool = True,
+    ) -> dict:
+        """Replace any prior active value for a singular memory slot, preserving history."""
+        import time as _time
+
+        slot = str(slot_key or "").strip().lower()
+        clean = str(text or "").strip()
+        if not slot or not clean:
+            return {}
+        now = _time.time()
+        pfx_low = tuple(p.lower() for p in legacy_prefixes if p)
+        kept: list[dict] = []
+        superseded: list[dict] = []
+
+        for item in self.long:
+            if item.get("superseded_at"):
+                if keep_history:
+                    kept.append(item)
+                continue
+            item_slot = str(item.get("slot") or "").strip().lower()
+            item_txt_low = str(item.get("text") or "").strip().lower()
+            same_slot = (item_slot == slot) or (
+                not item_slot and any(item_txt_low.startswith(p) for p in pfx_low)
+            )
+            if same_slot:
+                if item_txt_low == clean.lower():
+                    item["slot"] = slot
+                    item["updated_at"] = now
+                    kept.append(item)
+                    self.long = kept + [x for x in self.long if x not in kept and x not in superseded]
+                    self._save_long()
+                    return item
+                if keep_history:
+                    old = dict(item)
+                    old["slot"] = slot
+                    old["superseded_at"] = now
+                    old["superseded_by"] = clean
+                    superseded.append(old)
+                continue
+            kept.append(item)
+
+        entry = {
+            "text": clean,
+            "category": category,
+            "slot": slot,
+            "updated_at": now,
+        }
+        self.long = kept + superseded + [entry]
+        self._save_long()
+        return entry
+
+    def slot_history(self, slot_key: str) -> list[dict]:
+        """Return active + superseded entries for `slot_key`, oldest first."""
+        slot = str(slot_key or "").strip().lower()
+        if not slot:
+            return []
+        return [
+            dict(item)
+            for item in self.long
+            if str(item.get("slot") or "").strip().lower() == slot
+        ]
+
     def forget(self, query):
 
         query = str(query).strip().lower()
@@ -316,9 +385,10 @@ class Memory(_MemoryScoringMixin):
             "short": list(
                 self.short
             ),
-            "long": list(
-                self.long
-            ),
+            "long": [
+                item for item in self.long
+                if not item.get("superseded_at")
+            ],
         }
 
     def clear_session(self):
