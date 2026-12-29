@@ -79,6 +79,18 @@ CODING_TASKS: list[tuple[str, str, str, str]] = [
     ("C08_semver", "Create semver_cmp.py with compare_semver(a, b) returning -1, 0, or 1 for major.minor.patch strings, plus pytest tests in test_semver_cmp.py.", "semver_cmp.py", "def compare_semver"),
 ]
 
+# Hidden proctored test snippets (never shown to the model!)
+HIDDEN_CHECKS: dict[str, tuple[str, str]] = {
+    "C01_clamp": ("clamp_util", "assert m.clamp(5,0,10)==5; assert m.clamp(-2,0,10)==0; assert m.clamp(99,0,10)==10; ok=False\ntry: m.clamp(1,5,2)\nexcept ValueError: ok=True\nassert ok"),
+    "C02_safe_path": ("path_guard", "assert m.is_safe_subpath('/tmp/r','/tmp/r/a.txt') is True; assert m.is_safe_subpath('/tmp/r','/tmp/r/../etc/passwd') is False"),
+    "C03_parse_kv": ("kv_parser", "assert m.parse_kv_lines('# c\\n\\na=1\\nb=two\\n')=={'a':'1','b':'two'}"),
+    "C04_retry": ("retry_util", "n=[0]\ndef f():\n n[0]+=1\n if n[0]==1: raise RuntimeError('x')\n return 42\nassert m.retry_once(f)==42"),
+    "C05_chunk": ("chunk_util", "assert list(m.chunk_list([1,2,3,4,5],2))==[[1,2],[3,4],[5]]; ok=False\ntry: list(m.chunk_list([1],0))\nexcept ValueError: ok=True\nassert ok"),
+    "C06_slug": ("slug_util", "assert m.slugify('Hello, World! 2026')=='hello-world-2026'"),
+    "C07_lru": ("ttl_cache", "t=[0]\nc=None\nfor nm in dir(m):\n obj=getattr(m,nm)\n if isinstance(obj,type):\n  try: c=obj(clock=lambda:t[0]); break\n  except Exception: pass\nassert c is not None"),
+    "C08_semver": ("semver_cmp", "assert m.compare_semver('1.2.3','1.2.4')==-1; assert m.compare_semver('2.0.0','1.9.9')==1; assert m.compare_semver('1.0.0','1.0.0')==0"),
+}
+
 
 def _append(row: dict) -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -303,7 +315,7 @@ def phase_draft_paired() -> list[str]:
 
 def phase_coding() -> list[str]:
     print("\n================ EXP 5: CODER-7B TIMEOUT SWEEP (8 TASKS) ================")
-    lines = ["## 5. `Coder-7B` Step-Timeout Sweep (8 Tasks, Clean WS + `pytest`)", "| Timeout (s) | File OK | `pytest` OK | Avg (s) | Total (s) |", "|---|---:|---:|---:|---:|"]
+    lines = ["## 5. `Coder-7B` Step-Timeout Sweep (8 Tasks, Clean WS + Self `pytest` + Hidden Proctored)", "| Timeout (s) | File OK | Self `pytest` | Hidden OK | Avg (s) | Total (s) |", "|---|---:|---:|---:|---:|---:|"]
     for step_t in ("90", "180"):
         wd = Path(f"/tmp/baxx_lab_cod_{step_t}")
         shutil.rmtree(wd, ignore_errors=True)
@@ -312,7 +324,7 @@ def phase_coding() -> list[str]:
         _apply_env({"BAXX_CACHE_REUSE": "512", "BAXX_DRAFT_MODEL": "0", "BAXX_STEP_TIMEOUT_S": step_t})
         from baxx import Baxx
         b = Baxx()
-        f_ok = p_ok = 0
+        f_ok = p_ok = h_ok = 0
         lats: list[float] = []
         try:
             for tid, q, fname, marker in CODING_TASKS:
@@ -325,14 +337,21 @@ def phase_coding() -> list[str]:
                 if file_hit and tfiles:
                     pr = subprocess.run([sys.executable, "-m", "pytest", "-q", "--tb=no", str(tfiles[0])], cwd=str(AIDER_WS), capture_output=True, text=True, timeout=30)
                     pytest_hit = pr.returncode == 0
+                hidden_hit = False
+                if file_hit and tid in HIDDEN_CHECKS:
+                    mod_name, body = HIDDEN_CHECKS[tid]
+                    code = f"import sys; sys.path.insert(0,'.'); import {mod_name} as m\n{body}\n"
+                    hp = subprocess.run([sys.executable, "-c", code], cwd=str(AIDER_WS), capture_output=True, text=True, timeout=15)
+                    hidden_hit = hp.returncode == 0
                 f_ok += int(file_hit)
                 p_ok += int(pytest_hit)
-                _append({"phase": "coding", "step_timeout": step_t, "id": tid, "file_ok": file_hit, "pytest_ok": pytest_hit, "ms": ms, "err": err})
-                print(f"[COD:{step_t}s] {tid:14s} | file={file_hit} | pytest={pytest_hit} | {ms/1000:6.1f}s")
+                h_ok += int(hidden_hit)
+                _append({"phase": "coding", "step_timeout": step_t, "id": tid, "file_ok": file_hit, "pytest_ok": pytest_hit, "hidden_ok": hidden_hit, "ms": ms, "err": err})
+                print(f"[COD:{step_t}s] {tid:14s} | file={file_hit} | self={pytest_hit} | hidden={hidden_hit} | {ms/1000:6.1f}s")
         finally:
             b.shutdown()
             _clean_aider_ws()
-        lines.append(f"| `{step_t}` | {f_ok}/{len(CODING_TASKS)} | {p_ok}/{len(CODING_TASKS)} | {round(sum(lats)/max(1,len(lats)),2)} | {round(sum(lats),2)} |")
+        lines.append(f"| `{step_t}` | {f_ok}/{len(CODING_TASKS)} | {p_ok}/{len(CODING_TASKS)} | **{h_ok}/{len(CODING_TASKS)}** | {round(sum(lats)/max(1,len(lats)),2)} | {round(sum(lats),2)} |")
     lines.append("")
     return lines
 
