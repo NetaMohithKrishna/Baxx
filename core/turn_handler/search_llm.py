@@ -261,9 +261,10 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
     from core.research.grounding import guard_ungrounded_zero_metrics
     result = guard_ungrounded_zero_metrics(user_input, result, [])
 
-    # Output-side fake-search recovery: catch pretend "[Researching: ...]" prose from local 7B
-    # on ungrounded LLM turns and fulfill it with real SearXNG -> Obscura research once.
-    if (request.route or "llm") == "llm":
+    # Output-side fake/deferred-search recovery: catch pretend "[Researching: ...]" or
+    # "I would need to perform a web search" prose from local 7B across ungrounded routes
+    # and route it through unified live research + ToolGate once.
+    if (request.route or "llm") in ("llm", "factual_question", "explanation", "comparison"):
         from core.turn_handler.fake_search_guard import recover_with_live_research
         recovered = recover_with_live_research(baxx, user_input, result)
         if recovered:

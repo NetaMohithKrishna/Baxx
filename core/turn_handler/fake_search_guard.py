@@ -20,14 +20,16 @@ logger = logging.getLogger(__name__)
 _FAKE_SEARCH_RE = re.compile(
     r"(?:\[\s*researching\b[^\]]*\]"
     r"|\b(?:let\s+me|i\s+will|i['’]ll|let['’]s)\s+(?:conduct|perform|run|do)\s+a\s+(?:web\s+)?search\b"
-    r"|\bi\s+will\s+search\s+the\s+web\b"
+    r"|\bi\s+would\s+need\s+to\s+(?:conduct|perform|run|do)\s+a\s+(?:web\s+)?search\b"
+    r"|\bwould\s+you\s+like\s+me\s+to\s+(?:do|perform|run|conduct)?\s*(?:a\s+|that\s+)?(?:web\s+)?search\b"
+    r"|\bi\s+(?:will|would\s+need\s+to)\s+search\s+the\s+web\b"
     r"|\blet\s+me\s+search\s+(?:the\s+web|online)\s+for\b)",
     re.IGNORECASE,
 )
 
 
 def looks_like_fake_search(text: str) -> bool:
-    """Return True if an ungrounded LLM draft pretends to run a web search."""
+    """Return True if an ungrounded LLM draft pretends or offers to run a web search."""
     raw = str(text or "").strip()
     if not raw:
         return False
@@ -41,10 +43,10 @@ def recover_with_live_research(
     *,
     max_sources: int = 5,
 ) -> str | None:
-    """Intercept a fake-search LLM draft and fulfill it via live research once.
+    """Intercept a fake/deferred search draft and route it through unified live research + ToolGate.
 
-    Returns the grounded answer string on success, or None if research is
-    unavailable or fails.
+    Returns the grounded answer string (or ToolGate block message) on success,
+    or None if research is unavailable.
     """
     if not looks_like_fake_search(draft_output):
         return None
@@ -65,6 +67,9 @@ def recover_with_live_research(
         text = getattr(res, "text", None) or (res.get("text") if isinstance(res, dict) else str(res))
         clean = str(text or "").strip()
         return clean if clean else None
+    except PermissionError as exc:
+        record_guard_event("fake_search_gate_denied")
+        return f"Web search blocked by ToolGate: {exc}"
     except Exception as exc:
         logger.debug("Fake-search recovery skipped: %s", exc)
         return None

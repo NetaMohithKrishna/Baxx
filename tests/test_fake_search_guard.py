@@ -14,7 +14,25 @@ def test_detects_pretend_search_prose() -> None:
     assert looks_like_fake_search('[Researching: "Python 3.12 tomllib official documentation"]') is True
     assert looks_like_fake_search("To find sources, let me conduct a search for you.") is True
     assert looks_like_fake_search("I will perform a web search to check the latest version.") is True
+    assert looks_like_fake_search(
+        "To provide you with the current stock price of NVIDIA, I would need to perform a web search. Would you like me to do that for you?"
+    ) is True
+    assert looks_like_fake_search("Would you like me to do a web search for that?") is True
     assert looks_like_fake_search("Python 3.11 added tomllib to the standard library.") is False
+
+
+def test_recover_propagates_toolgate_permission_denial() -> None:
+    class _DeniedRM:
+        def research(self, query: str, max_sources: int = 5):
+            raise PermissionError("policy:deny")
+
+    fake_baxx = SimpleNamespace(_get_research_manager=lambda: _DeniedRM())
+    out = recover_with_live_research(
+        fake_baxx,
+        "What is the stock price of nvidia now?",
+        "I would need to perform a web search. Would you like me to do that for you?",
+    )
+    assert out is not None and "ToolGate" in out and "policy:deny" in out
 
 
 def test_recover_with_live_research_invokes_manager_and_returns_grounded_text() -> None:
