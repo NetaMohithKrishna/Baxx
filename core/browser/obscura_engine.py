@@ -11,6 +11,8 @@ import logging
 import os
 import shutil
 import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 from core.integration.security import validate_public_url
@@ -22,6 +24,9 @@ def _resolve_obscura_bin() -> str | None:
     env_bin = os.environ.get("BAXX_OBSCURA_BIN", "").strip()
     if env_bin and os.path.isfile(env_bin) and os.access(env_bin, os.X_OK):
         return env_bin
+    venv_bin = Path(sys.executable).with_name("obscura")
+    if venv_bin.is_file() and os.access(venv_bin, os.X_OK):
+        return str(venv_bin)
     return shutil.which("obscura")
 
 
@@ -67,10 +72,10 @@ def fetch_with_obscura(url: str, *, timeout: float = 20.0) -> dict[str, Any]:
 
     try:
         proc = subprocess.run(
-            [binary, "fetch", raw_url],
+            [binary, "fetch", "--dump", "markdown", "--quiet", "--timeout", str(max(2, int(timeout))), raw_url],
             capture_output=True,
             text=True,
-            timeout=max(2.0, float(timeout)),
+            timeout=max(2.0, float(timeout)) + 5.0,
             check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
