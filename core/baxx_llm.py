@@ -12,6 +12,37 @@ from core.output import emit
 logger = logging.getLogger(__name__)
 
 
+_BULK_COUNT_RE = re.compile(
+    r"\b(?:give|list|write|generate|show|provide)\s+(?:me\s+)?(?:at\s+least\s+)?(\d{2,4})\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_requested_total(user_input: str) -> int | None:
+    """Extract requested list size (e.g. 50, 100) from a bulk-list prompt, if present."""
+    m = _BULK_COUNT_RE.search(user_input or "")
+    if not m:
+        return None
+    val = int(m.group(1))
+    return val if val >= 10 else None
+
+
+def _compute_paging_cursor(reply: str, requested_total: int | None) -> dict[str, int | None]:
+    """Compute exact Python-owned paging cursor from emitted numbered items."""
+    nums = [int(n) for n in re.findall(r"(?m)^\s*(\d+)[.)]\s+", reply or "")]
+    if nums:
+        items_shown = nums[-1]
+        next_start = items_shown + 1
+    else:
+        items_shown = 0
+        next_start = 1
+    return {
+        "items_shown": items_shown,
+        "next_start_index": next_start,
+        "requested_total": requested_total,
+    }
+
+
 def ask_llm(
     self,
     user_input,
@@ -124,12 +155,15 @@ def ask_llm(
     _hit_cap = _mt > 0 and _gen_delta >= _mt
     _bulk_paged = _is_bulk_list(user_input)
     if _hit_cap or _bulk_paged:
+        _req_total = _extract_requested_total(user_input) if _bulk_paged else None
+        _cursor = _compute_paging_cursor(reply, _req_total)
         self._pending_continuation = {
             "user_input": user_input,
             "reply": reply,
             "max_tokens": _mt,
             "temperature": _temp,
             "intent": _intent,
+            **_cursor,
         }
         from core.cli_theme import render_continuation_cue
         from core.output import emit as _emit_cue
@@ -202,9 +236,27 @@ def continue_pending_response(self, telemetry_request=None) -> tuple[bool, str, 
     mt = int(state.get("max_tokens") or max(MAX_TOKENS, 512))
     temp = state.get("temperature")
     anchor = prev_reply[-300:]
-    _nums = re.findall(r"(?m)^\s*(\d+)[.)]\s+", prev_reply)
+    _req_total = state.get("requested_total")
+    _next_idx = state.get("next_start_index")
+    if isinstance(_next_idx, int) and _next_idx >= 1 and int(state.get("items_shown") or 0) > 0:
+        _next_start = _next_idx
+    else:
+        _nums = re.findall(r"(?m)^\s*(\d+)[.)]\s+", prev_reply)
+        _next_start = (int(_nums[-1]) + 1) if _nums else 0
     _is_bullet = bool(re.search(r"(?m)^\s*[-*]\s+", prev_reply))
-    _fmt_hint = f"Continue numbering at {int(_nums[-1]) + 1}. (do NOT restart at 1).\n" if _nums else ("Continue using only '- ' bullets.\n" if _is_bullet else "")
+    if _next_start >= 1:
+        if isinstance(_req_total, int) and _next_start <= _req_total:
+            _end = min(_req_total, _next_start + 19)
+            _fmt_hint = (
+                f"Continue numbering at {_next_start}. (do NOT restart at 1). "
+                f"Output items {_next_start}-{_end} of {_req_total} total.\n"
+            )
+        else:
+            _fmt_hint = f"Continue numbering at {_next_start}. (do NOT restart at 1).\n"
+    elif _is_bullet:
+        _fmt_hint = "Continue using only '- ' bullets.\n"
+    else:
+        _fmt_hint = ""
     cont_prompt = f"Continue cleanly from the exact end below. No greetings, no prose recap, do not echo these instructions.\n{_fmt_hint}---\n{anchor}\n---"
     self.runtime.start()
     gen_before = int(getattr(telemetry_request, "generated_tokens", 0) or 0)
@@ -237,9 +289,15 @@ def continue_pending_response(self, telemetry_request=None) -> tuple[bool, str, 
     if isinstance(getattr(self, "_current_trace", None), dict):
         self._current_trace["output"] = combined
 
-    paused_again = bool(mt > 0 and gen_delta >= mt)
+    _new_cursor = _compute_paging_cursor(combined, _req_total if isinstance(_req_total, int) else None)
+    _more_remaining = bool(
+        isinstance(_req_total, int)
+        and int(_new_cursor["items_shown"] or 0) > int(state.get("items_shown") or 0)
+        and int(_new_cursor["items_shown"] or 0) < _req_total
+    )
+    paused_again = bool((mt > 0 and gen_delta >= mt) or _more_remaining)
     if paused_again:
-        self._pending_continuation = dict(state, reply=combined)
+        self._pending_continuation = dict(state, reply=combined, **_new_cursor)
     else:
         self._pending_continuation = None
     return True, str(addition or ""), paused_again
