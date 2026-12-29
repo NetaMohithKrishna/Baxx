@@ -269,6 +269,10 @@ def make_handler(app: BaxxUIApp) -> type[BaseHTTPRequestHandler]:
                 if handle_workbench_get(self, app, path):
                     return
 
+                from core.ui.routes_voice import handle_voice_get
+                if handle_voice_get(self, app, path):
+                    return
+
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
             except Exception as exc:
                 self._send_json({"error": f"{type(exc).__name__}: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
@@ -433,6 +437,10 @@ def make_handler(app: BaxxUIApp) -> type[BaseHTTPRequestHandler]:
 
                 from core.ui.routes_workbench import handle_workbench_post
                 if handle_workbench_post(self, app, path, data):
+                    return
+
+                from core.ui.routes_voice import handle_voice_post
+                if handle_voice_post(self, app, path, data):
                     return
 
                 self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)
