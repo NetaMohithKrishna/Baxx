@@ -180,6 +180,12 @@ def extract_text_from_upload(filename: str, raw_bytes: bytes) -> str:
     if ext == ".pdf":
         joined = ""
         try:
+            # Cap CPU threads so RapidOCR/ONNX Runtime never starves the desktop UI/mouse.
+            import os
+            os.environ.setdefault("OMP_NUM_THREADS", "4")
+            os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
+            os.environ.setdefault("ORT_INTRA_OP_NUM_THREADS", "4")
+            os.environ.setdefault("ORT_INTER_OP_NUM_THREADS", "1")
             import pymupdf  # type: ignore
             import pymupdf4llm  # type: ignore
 
