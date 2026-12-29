@@ -269,6 +269,12 @@ class LLMRuntime:
             "--port",
             str(self._port),
         ])
+        _cache_reuse = int(os.environ.get("BAXX_CACHE_REUSE", "256") or "0")
+        if _cache_reuse > 0:
+            command.extend([
+                "--cache-reuse",
+                str(_cache_reuse),
+            ])
 
         emit("Compute plan:", compute_plan.summary())
 

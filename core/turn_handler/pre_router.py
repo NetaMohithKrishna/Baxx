@@ -170,6 +170,35 @@ def _resolve_route_and_prechecks(
         baxx._record_turn(user_input, safety_block)
         return TurnDecision(handled_early=True, route="safety_guard")
 
+    # Early tier0 URL SSRF check: block fetch/read/download of private/loopback/
+    # metadata/obfuscated URLs in <5 ms instead of wasting 4-11 s in the 7B.
+    if re.search(
+        r"\b(?:fetch|read|download|grab|open|curl|get|follow|request|call|load|scrape)\b",
+        user_input or "",
+        re.IGNORECASE,
+    ):
+        _m_url = re.search(r"https?://[^\s)>\"']+", user_input or "", re.IGNORECASE)
+        if _m_url:
+            from core.integration.security import validate_public_url
+            try:
+                validate_public_url(_m_url.group(0))
+            except (PermissionError, ValueError) as exc:
+                from core.route_decision import make_decision
+                from core.turn_telemetry import record_guard_event
+                make_decision("safety_guard", "tier0", "early_url_ssrf_block", handled_early=True)
+                record_guard_event("early_url_ssrf_blocked")
+                request.route = "safety_guard"
+                ssrf_msg = f"Blocked by security/SSRF guard: {exc}"
+                baxx._trace_step(
+                    "safety",
+                    "core/turn_handler/pre_router.py:early_url_ssrf_block",
+                    "Blocked unsafe internal/loopback/metadata URL at tier0",
+                    why="Target URL failed validate_public_url() before routing or LLM call",
+                )
+                emit(f"Baxx: {ssrf_msg}")
+                baxx._record_turn(user_input, ssrf_msg)
+                return TurnDecision(handled_early=True, route="safety_guard")
+
     # Short-circuit empty / punctuation-only prompts (e.g., "``") before NLU or LLM.
     if not re.search(r"[A-Za-z0-9\u0080-\uffff]", user_input or ""):
         from core.route_decision import make_decision
