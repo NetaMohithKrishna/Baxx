@@ -269,15 +269,19 @@ class LLMRuntime:
             "--port",
             str(self._port),
         ])
-        _cache_reuse = int(os.environ.get("BAXX_CACHE_REUSE", "256") or "0")
+        _cache_reuse = int(os.environ.get("BAXX_CACHE_REUSE", "512") or "0")
         if _cache_reuse > 0:
             command.extend([
                 "--cache-reuse",
                 str(_cache_reuse),
             ])
         _draft_env = os.environ.get("BAXX_DRAFT_MODEL", "").strip()
-        if _draft_env.lower() not in ("0", "off", "false", "none"):
-            _draft_path = Path(_draft_env) if _draft_env else (BASE_DIR / "models" / "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf")
+        if _draft_env and _draft_env.lower() not in ("0", "off", "false", "none"):
+            _draft_path = (
+                (BASE_DIR / "models" / "Qwen2.5-0.5B-Instruct-Q4_K_M.gguf")
+                if _draft_env.lower() in ("1", "true", "on", "auto")
+                else Path(_draft_env)
+            )
             if _draft_path.is_file():
                 command.extend([
                     "--model-draft",
