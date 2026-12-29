@@ -11,21 +11,21 @@ from core.integration.models import IntegrationState
 
 @pytest.fixture
 def registry():
-    reg = IntegrationRegistry()
-    caps = CapabilityRegistry(integration_registry=reg)
+    from types import SimpleNamespace
+
+    fake_reg = SimpleNamespace(
+        get=lambda name: SimpleNamespace(name=name, state=IntegrationState.INTEGRATED),
+        is_integrated=lambda name: True,
+    )
+    caps = CapabilityRegistry(integration_registry=fake_reg)
     for tool, cap_list in [
         ("calculator", ["calculation"]),
         ("date_time", ["date_time"]),
         ("facts", ["factual_question"]),
         ("memory", ["memory_recall", "memory_write", "memory_delete"]),
     ]:
-        rec = reg.get(tool)
-        if rec and rec.state == IntegrationState.INTEGRATED:
-            for cap in cap_list:
-                try:
-                    caps.register(cap, tool, tool, priority=100)
-                except Exception:
-                    pass
+        for cap in cap_list:
+            caps.register(cap, tool, tool, priority=100)
     return caps
 
 
