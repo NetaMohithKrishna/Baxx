@@ -261,6 +261,15 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
     from core.research.grounding import guard_ungrounded_zero_metrics
     result = guard_ungrounded_zero_metrics(user_input, result, [])
 
+    # Output-side fake-search recovery: catch pretend "[Researching: ...]" prose from local 7B
+    # on ungrounded LLM turns and fulfill it with real SearXNG -> Obscura research once.
+    if (request.route or "llm") == "llm":
+        from core.turn_handler.fake_search_guard import recover_with_live_research
+        recovered = recover_with_live_research(baxx, user_input, result)
+        if recovered:
+            request.route = "auto_research"
+            result = recovered
+
     if (
         request.route in ("calculation", "math")
         or (

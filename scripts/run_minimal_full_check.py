@@ -96,7 +96,9 @@ def main() -> int:
     _install_isolated_env(workdir)
     _install_non_interactive_input()
     import os
-    os.environ["BAXX_AGENT_WORKSPACE"] = str(workdir / "workspace" / "coding")
+    coding_ws = workdir / "workspace" / "coding"
+    coding_ws.mkdir(parents=True, exist_ok=True)
+    os.environ["BAXX_AGENT_WORKSPACE"] = str(coding_ws)
 
     from baxx import Baxx
 

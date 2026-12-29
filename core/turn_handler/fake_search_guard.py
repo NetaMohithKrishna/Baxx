@@ -1,0 +1,70 @@
+"""Output-side fake-search recovery guard for ungrounded LLM turns.
+
+When a local 7B model skips tool routing and emits pretend-search prose
+(e.g. `[Researching: ...]`, "let me conduct a web search") without having
+retrieved any real sources, this guard intercepts the fake draft once,
+runs live research via Baxx's configured research manager (SearXNG -> Obscura),
+and returns the real grounded answer instead of a hallucination.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from typing import Any
+
+from core.turn_telemetry import record_guard_event
+
+logger = logging.getLogger(__name__)
+
+_FAKE_SEARCH_RE = re.compile(
+    r"(?:\[\s*researching\b[^\]]*\]"
+    r"|\b(?:let\s+me|i\s+will|i['’]ll|let['’]s)\s+(?:conduct|perform|run|do)\s+a\s+(?:web\s+)?search\b"
+    r"|\bi\s+will\s+search\s+the\s+web\b"
+    r"|\blet\s+me\s+search\s+(?:the\s+web|online)\s+for\b)",
+    re.IGNORECASE,
+)
+
+
+def looks_like_fake_search(text: str) -> bool:
+    """Return True if an ungrounded LLM draft pretends to run a web search."""
+    raw = str(text or "").strip()
+    if not raw:
+        return False
+    return bool(_FAKE_SEARCH_RE.search(raw))
+
+
+def recover_with_live_research(
+    baxx: Any,
+    user_input: str,
+    draft_output: str,
+    *,
+    max_sources: int = 5,
+) -> str | None:
+    """Intercept a fake-search LLM draft and fulfill it via live research once.
+
+    Returns the grounded answer string on success, or None if research is
+    unavailable or fails.
+    """
+    if not looks_like_fake_search(draft_output):
+        return None
+    query = str(user_input or "").strip()
+    if not query:
+        return None
+    get_rm = getattr(baxx, "_get_research_manager", None)
+    if not callable(get_rm):
+        return None
+    try:
+        rm = get_rm()
+        if rm is None:
+            return None
+        record_guard_event("fake_search_recovered")
+        res = rm.research(query, max_sources=max_sources)
+        if res is None:
+            return None
+        text = getattr(res, "text", None) or (res.get("text") if isinstance(res, dict) else str(res))
+        clean = str(text or "").strip()
+        return clean if clean else None
+    except Exception as exc:
+        logger.debug("Fake-search recovery skipped: %s", exc)
+        return None

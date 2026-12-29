@@ -35,6 +35,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from core.output import capture_output
+from core.turn_telemetry import capture_turn_telemetry
 from scripts.run_eval_500_isolated import _install_isolated_env, _install_non_interactive_input
 
 OUT_DIR = ROOT / "data" / "test_results"
@@ -394,8 +395,9 @@ def phase_soak(minutes: float, seed: int) -> list[str]:
                 prompt, rule = rng.choice(bank[bucket])
             t0 = time.perf_counter()
             err = ""
+            tel: dict = {}
             try:
-                with capture_output() as buf:
+                with capture_turn_telemetry() as tel, capture_output() as buf:
                     b.handle(prompt)
                 tr = getattr(b, "_last_finished_trace", None) or {}
                 ans = str(tr.get("output") or buf.text() or "").strip()
@@ -420,7 +422,18 @@ def phase_soak(minutes: float, seed: int) -> list[str]:
                 except ValueError:
                     status = "WARN"
             counts[status] += 1
-            _append_jsonl({"phase": "soak", "idx": idx, "bucket": bucket, "status": status, "route": route, "ms": dt_ms, "error": err})
+            _append_jsonl({
+                "phase": "soak",
+                "idx": idx,
+                "bucket": bucket,
+                "status": status,
+                "route": route,
+                "tier": tel.get("route_tier") or "",
+                "reason": tel.get("route_reason") or "",
+                "guards": tel.get("guard_events") or [],
+                "ms": dt_ms,
+                "error": err,
+            })
             if idx % 5 == 0 or status != "PASS":
                 print(f"[SOAK #{idx:03d}] {bucket:8s} | {status} | {route:15s} | {dt_ms:7.1f}ms")
     finally:
