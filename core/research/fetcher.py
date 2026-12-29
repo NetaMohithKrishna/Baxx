@@ -357,10 +357,11 @@ class PageFetcher:
             },
         )
 
-        # Optional A/B mode: try Obscura (Rust+V8) first on every URL when BAXX_OBSCURA_FIRST=1.
+        # Default winner from A/B matrix (14.55 s p50, 20.61 s max, richest Markdown):
+        # try Obscura (Rust+V8) first on every URL; set BAXX_OBSCURA_FIRST=0 to revert.
         import os as _os
         if (
-            _os.environ.get("BAXX_OBSCURA_FIRST") == "1"
+            _os.environ.get("BAXX_OBSCURA_FIRST", "1") != "0"
             and _os.environ.get("BAXX_OFFLINE") != "1"
         ):
             try:
