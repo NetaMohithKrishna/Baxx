@@ -412,22 +412,45 @@
     }
   }
 
+  let speakTimer = null;
+  let lastBubbleCount = 0;
+
   function initObservers() {
     mountJarvisButton();
     attachArtifactButtons();
     const log = document.getElementById("chat-log");
     if (!log) return;
+    lastBubbleCount = log.querySelectorAll(".msg.baxx").length;
     const obs = new MutationObserver(() => {
       attachArtifactButtons();
-      if (!jarvisOn) return;
-      const msgs = log.querySelectorAll(".msg.assistant, .chat-msg.assistant, [data-role='assistant']");
-      if (msgs.length) {
-        const last = msgs[msgs.length - 1];
-        const txt = (last.textContent || "").trim();
-        if (txt && txt.length >= 2) speakReply(txt);
+      const bubbles = log.querySelectorAll(".msg.baxx");
+      if (!bubbles.length) return;
+      const panelOpen = voicePanel && voicePanel.classList.contains("open");
+      if (!jarvisOn && !panelOpen) {
+        lastBubbleCount = bubbles.length;
+        return;
       }
+      if (bubbles.length < lastBubbleCount) {
+        lastBubbleCount = bubbles.length;
+        return;
+      }
+      const last = bubbles[bubbles.length - 1];
+      const bodyEl = last.querySelector(".md-body") || last;
+      const txt = (bodyEl.textContent || "").trim();
+      if (!txt || txt.length < 2) return;
+      if (speakTimer) clearTimeout(speakTimer);
+      // Wait for streaming reply to settle so Baxx speaks the complete sentence smoothly once.
+      speakTimer = setTimeout(() => {
+        const curBubbles = log.querySelectorAll(".msg.baxx");
+        lastBubbleCount = curBubbles.length;
+        const curLast = curBubbles[curBubbles.length - 1];
+        if (!curLast) return;
+        const curBody = curLast.querySelector(".md-body") || curLast;
+        const finalTxt = (curBody.textContent || "").trim();
+        if (finalTxt && finalTxt.length >= 2) speakReply(finalTxt);
+      }, 650);
     });
-    obs.observe(log, { childList: true, subtree: true });
+    obs.observe(log, { childList: true, subtree: true, characterData: true });
   }
 
   if (document.readyState === "loading") {

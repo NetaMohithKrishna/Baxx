@@ -178,10 +178,12 @@ def _get_stt_model() -> Any:
         if _STT_MODEL is None:
             from faster_whisper import WhisperModel  # type: ignore
 
-            model_name = os.environ.get("BAXX_WHISPER_MODEL", "base.en").strip() or "base.en"
+            os.environ.setdefault("OMP_NUM_THREADS", "4")
+            model_name = os.environ.get("BAXX_WHISPER_MODEL", "tiny.en").strip() or "tiny.en"
             device = os.environ.get("BAXX_WHISPER_DEVICE", "cpu").strip() or "cpu"
             compute_type = os.environ.get("BAXX_WHISPER_COMPUTE", "int8").strip() or "int8"
-            _STT_MODEL = WhisperModel(model_name, device=device, compute_type=compute_type)
+            cpu_threads = max(1, int(os.environ.get("BAXX_WHISPER_THREADS", "4") or "4"))
+            _STT_MODEL = WhisperModel(model_name, device=device, compute_type=compute_type, cpu_threads=cpu_threads)
         return _STT_MODEL
 
 
