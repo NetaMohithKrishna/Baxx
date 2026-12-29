@@ -451,6 +451,11 @@ class PageFetcher:
 
         html = raw_body
         title, text = extract_html_markdown(html)
+        if status == 200 and len((text or "").strip()) < 200:
+            rich_title, rich_text = self._try_rich_fetch_fallback(final_url)
+            if rich_text and len(rich_text) > len((text or "").strip()):
+                title = rich_title or title
+                text = rich_text
 
         return FetchedPage(
             url=final_url,
@@ -460,6 +465,38 @@ class PageFetcher:
             content_type=content_type,
             raw_html=html,
         )
+
+    @staticmethod
+    def _try_rich_fetch_fallback(url: str) -> tuple[str, str]:
+        """Try Obscura (if installed) then Crawl4AI when static HTML extraction is thin."""
+        import os
+
+        if os.environ.get("BAXX_OFFLINE") == "1" or os.environ.get("BAXX_RICH_FETCH_FALLBACK", "1") == "0":
+            return "", ""
+
+        from core.turn_telemetry import record_guard_event
+
+        try:
+            from core.browser.obscura_engine import fetch_with_obscura, obscura_status
+            if obscura_status()["installed"]:
+                res = fetch_with_obscura(url, timeout=15.0)
+                if res.get("ok") and res.get("text"):
+                    record_guard_event("rich_fetch:obscura")
+                    return "", str(res["text"]).strip()
+        except (ImportError, OSError, RuntimeError, ValueError):
+            pass
+
+        try:
+            from core.research.crawl4ai_adapter import crawl4ai_status, extract_markdown_with_crawl4ai
+            if crawl4ai_status()["available"]:
+                res = extract_markdown_with_crawl4ai(url, timeout=20.0)
+                if res.get("ok") and res.get("markdown"):
+                    record_guard_event("rich_fetch:crawl4ai")
+                    return str(res.get("title") or "").strip(), str(res["markdown"]).strip()
+        except (ImportError, OSError, RuntimeError, ValueError):
+            pass
+
+        return "", ""
 
     @staticmethod
     def _decompress(data: bytes, content_encoding: str, max_bytes: int) -> bytes:
