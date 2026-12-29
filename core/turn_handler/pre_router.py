@@ -155,8 +155,9 @@ def _resolve_route_and_prechecks(
 
     safety_block = baxx._check_safety_guard(user_input)
     if safety_block:
-        from core.turn_telemetry import record_guard_event, record_route_decision
-        record_route_decision("tier0", "safety_guard")
+        from core.route_decision import make_decision
+        from core.turn_telemetry import record_guard_event
+        make_decision("safety_guard", "tier0", "safety_guard", handled_early=True)
         record_guard_event("safety_guard_blocked")
         request.route = "safety_guard"
         baxx._trace_step(
@@ -171,6 +172,8 @@ def _resolve_route_and_prechecks(
 
     # Short-circuit empty / punctuation-only prompts (e.g., "``") before NLU or LLM.
     if not re.search(r"[A-Za-z0-9\u0080-\uffff]", user_input or ""):
+        from core.route_decision import make_decision
+        make_decision("empty_prompt", "tier0", "empty_or_punctuation_only", handled_early=True)
         msg_empty = "Your prompt appears to be empty or punctuation-only. Please enter a question or command."
         request.route = "empty_prompt"
         baxx._trace_step(
@@ -187,11 +190,15 @@ def _resolve_route_and_prechecks(
     # without recording "continue" as a separate standalone prompt in history.
     if getattr(baxx, "_pending_continuation", None) is not None:
         if re.match(r"^\s*(?:skip|stop|no|done|enough)\s*[.!]?\s*$", user_input or "", re.IGNORECASE):
+            from core.route_decision import make_decision
+            make_decision("continuation_skip", "tier0", "user_skipped_continuation", handled_early=True)
             baxx._pending_continuation = None; request.route = "continuation_skip"; emit("Baxx: Skipped remaining output.")
             return TurnDecision(handled_early=True, route="continuation_skip")
         if re.match(r"^\s*(?:continue|keep\s+going|go\s+on|more)\s*[.!]?\s*$", user_input or "", re.IGNORECASE):
             handled_c, addition, paused_again = baxx.continue_pending_response(telemetry_request=request)
             if handled_c:
+                from core.route_decision import make_decision
+                make_decision("continuation", "tier0", "resumed_pending_continuation", handled_early=True)
                 request.route = "continuation"
                 baxx._trace_step("continuation", "baxx.py:Baxx.continue_pending_response", f"Continued paused response in-place ({len(addition)} chars)", why="User interactively resumed response", details={"paused_again": paused_again, "addition_chars": len(addition)})
                 emit(f"Baxx: {addition}")

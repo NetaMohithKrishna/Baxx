@@ -62,7 +62,7 @@ def _handle_privacy_and_cloud(baxx: Any, text: str) -> DeterministicResult | Non
     low = (text or "").lower()
     asks_privacy = bool(
         re.search(
-            r"\b(?:privacy[\s_]+level|cloud\s+fallback)\b",
+            r"\b(?:privacy[\s_]+level|cloud\s+fallback|(?:restricted\s+to\s+)?local[\s_-]+(?:mode|only|inference))\b",
             low,
         )
     )
@@ -273,7 +273,7 @@ def _handle_mcp_status(baxx: Any, text: str) -> DeterministicResult | None:
 def _handle_repo_provenance(baxx: Any, text: str) -> DeterministicResult | None:
     low = (text or "").lower()
     if not re.search(
-        r"\b(?:repo(?:sitory)?\s+provenance|current\s+head\s+commit|your\s+own\s+repo)\b",
+        r"\b(?:repo(?:sitory)?\s+provenance|current\s+head\s+commit|your\s+own\s+repo|what\s+commit\s+am\s+i\s+on|which\s+repo\s+commit)\b",
         low,
     ):
         return None

@@ -60,20 +60,12 @@ def looks_multi_part_or_conceptual(text: str) -> bool:
     return False
 
 
-_FALLBACK_SUPPRESS_RE = re.compile(
-    r"\b(?:official\s+doc(?:s|umentation)?|man\s*page|check\s+.{0,25}\bdocumentation\b"
-    r"|search\s+github|find\s+(?:github|repo)"
-    r"|call\s+disabled\s+tool|mcp:[a-z0-9_:-]+)\b",
-    re.IGNORECASE,
-)
-
-
 def dispatch_by_category(baxx: Any, category: str, user_input: str) -> DeterministicResult | None:
     """Directly invoke a registered handler selected by Tier 2/3 in O(1).
 
-    Returns None for multi-part/conceptual prompts so callers don't silently drop
-    the user's second clause, and never forces `fallback_prompt` when a handler
-    declines an external doc/search or disabled-tool invocation prompt.
+    Strict handler acceptance: a handler may only answer if it explicitly accepts
+    the user's real input. Silent `fallback_prompt` substitution is never performed,
+    eliminating false-positive hijacks permanently.
     """
     if looks_multi_part_or_conceptual(user_input):
         return None
@@ -81,12 +73,6 @@ def dispatch_by_category(baxx: Any, category: str, user_input: str) -> Determini
     if spec is None or spec.source != "builtin" or (not spec.allow_grammar and not spec.allow_semantic):
         return None
     res = spec.execute(baxx, user_input)
-    if res is None and spec.fallback_prompt:
-        if _FALLBACK_SUPPRESS_RE.search(user_input or ""):
-            from core.turn_telemetry import record_guard_event
-            record_guard_event(f"fallback_prompt_suppressed:{category}")
-        else:
-            res = spec.execute(baxx, spec.fallback_prompt)
     if res is not None:
         from core.turn_telemetry import record_route_decision
         record_route_decision("tier2", f"category:{category}")
