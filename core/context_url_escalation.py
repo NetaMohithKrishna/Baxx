@@ -266,7 +266,8 @@ def maybe_auto_browser_research(
 
     from core.browser import CaptchaChallengeError
     from core.context_providers import clean_search_query, handle_captcha_challenge
-    query = clean_search_query(user_input)
+    from core.turn_handler.followup_query import resolve_followup_query
+    query = resolve_followup_query(clean_search_query(user_input), baxx)
     baxx._trace_step(
         "auto_research",
         "core/context_providers.py:maybe_auto_browser_research",

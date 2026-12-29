@@ -320,6 +320,8 @@ def handle_knowledge_rag_post(
         if rt is not None and not rt.is_healthy():
             if getattr(rt, "server_path", None) and getattr(rt, "model_path", None) and Path(rt.model_path).is_file():
                 rt.start()
+        from core.turn_handler.followup_query import resolve_followup_query
+        query = resolve_followup_query(query, app.baxx)
         r = (
             app.baxx._get_deep_research_manager().research(query)
             if deep
