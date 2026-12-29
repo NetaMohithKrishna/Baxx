@@ -682,7 +682,10 @@ class TestUnifiedWebWorkbenchAPI(unittest.TestCase):
             def __exit__(self, *_a):
                 return False
 
-        with patch("core.research.fetcher.build_opener", return_value=SimpleNamespace(open=lambda *_a, **_kw: _FakeResp())):
+        with (
+            patch.dict(os.environ, {"BAXX_OBSCURA_FIRST": "0", "BAXX_RICH_FETCH_FALLBACK": "0"}, clear=False),
+            patch("core.research.fetcher.build_opener", return_value=SimpleNamespace(open=lambda *_a, **_kw: _FakeResp())),
+        ):
             page = PageFetcher().fetch("https://example.com/README.md")
         self.assertEqual(page.status_code, 200)
         self.assertIn("Local modular AI assistant", page.text)
@@ -1627,7 +1630,10 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                     }
                 return {"ok": True, "api": name, "status": 200, "data": {}}
 
-            with patch.object(wm, "call", side_effect=_mock_call):
+            with (
+                patch.dict(os.environ, {"BAXX_SEARXNG_URL": ""}, clear=False),
+                patch.object(wm, "call", side_effect=_mock_call),
+            ):
                 serp_hits = wm.search_via_keyed_apis("latest release", max_results=3)
                 self.assertEqual(serp_hits[0]["source"], "serper_api")
                 self.assertEqual(serp_hits[0]["href"], "https://example.org/serper")
@@ -1696,7 +1702,8 @@ class TestRealTimeSSEWorkbench(unittest.TestCase):
                  contextlib.redirect_stdout(buf_cap):
                 b.handle("search the web for something behind captcha")
             self.assertIn("CAPTCHA", buf_cap.getvalue())
-            self.assertIn("Please solve the CAPTCHA yourself", buf_cap.getvalue())
+            self.assertIn("Reason:", buf_cap.getvalue())
+            self.assertIn("Open it in your Baxx browser?", buf_cap.getvalue())
 
             # 5. /browser surf <url> returns Google-AI-Overview-style cited summary
             buf_surf = io.StringIO()

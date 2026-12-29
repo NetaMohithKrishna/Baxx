@@ -133,7 +133,10 @@ class VaultApisBrowserTests(unittest.TestCase):
                 seen_headers.update({k.lower(): v for k, v in req.header_items()})
                 return _FakeHTTPResp()
 
-            with patch("core.apis.build_opener", return_value=SimpleNamespace(open=_fake_open)):
+            with (
+                patch.dict(os.environ, {"BAXX_SEARXNG_URL": ""}, clear=False),
+                patch("core.apis.build_opener", return_value=SimpleNamespace(open=_fake_open)),
+            ):
                 hits = wm.search_via_keyed_apis("baxx", max_results=3)
 
             self.assertEqual(len(hits), 1)
