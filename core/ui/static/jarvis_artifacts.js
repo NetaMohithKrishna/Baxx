@@ -176,21 +176,38 @@
     return browserVoices.find((v) => v.name === wantedName) || browserVoices[0] || null;
   }
 
+  function pauseRecForSpeech() {
+    if (recognition && jarvisOn) {
+      try { recognition.onend = null; recognition.stop(); } catch (_e) {}
+    }
+  }
+
+  function resumeRecAfterSpeech() {
+    if (!jarvisOn || !recognition || (contCheckbox && !contCheckbox.checked)) return;
+    setTimeout(() => {
+      if (!jarvisOn || !recognition) return;
+      recognition.onend = window._baxxRecOnEnd || null;
+      try { recognition.start(); setJarvisVisual("listening"); } catch (_e) {}
+    }, 350);
+  }
+
   function speakBrowserFallback(text) {
     if (!window.speechSynthesis || !text) return;
     try {
       window.speechSynthesis.cancel();
+      pauseRecForSpeech();
       const u = new SpeechSynthesisUtterance(text);
       const v = pickJarvisVoice();
       if (v) u.voice = v;
       u.rate = 1.03;
       u.pitch = 0.96;
       setJarvisVisual("speaking");
-      u.onend = () => setJarvisVisual(jarvisOn ? "listening" : "idle");
-      u.onerror = () => setJarvisVisual(jarvisOn ? "listening" : "idle");
+      u.onend = () => { setJarvisVisual(jarvisOn ? "listening" : "idle"); resumeRecAfterSpeech(); };
+      u.onerror = () => { setJarvisVisual(jarvisOn ? "listening" : "idle"); resumeRecAfterSpeech(); };
       window.speechSynthesis.speak(u);
     } catch (_err) {
       setJarvisVisual(jarvisOn ? "listening" : "idle");
+      resumeRecAfterSpeech();
     }
   }
 
@@ -218,10 +235,11 @@
       });
       const data = await resp.json();
       if (data && data.ok && data.wav_b64) {
+        pauseRecForSpeech();
         const audio = new Audio("data:audio/wav;base64," + data.wav_b64);
         activeAudio = audio;
         setJarvisVisual("speaking");
-        audio.onended = () => setJarvisVisual(jarvisOn ? "listening" : "idle");
+        audio.onended = () => { setJarvisVisual(jarvisOn ? "listening" : "idle"); resumeRecAfterSpeech(); };
         await audio.play();
         return;
       }
@@ -357,7 +375,7 @@
       jarvisOn = false;
       setJarvisVisual("idle");
     };
-    recognition.onend = () => {
+    window._baxxRecOnEnd = () => {
       if (jarvisOn && (!contCheckbox || contCheckbox.checked)) {
         try { recognition.start(); } catch (_e) {}
       } else if (jarvisOn) {
@@ -365,6 +383,7 @@
         setJarvisVisual("idle");
       }
     };
+    recognition.onend = window._baxxRecOnEnd;
     try {
       recognition.start();
       setJarvisVisual("listening");

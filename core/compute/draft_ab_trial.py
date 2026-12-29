@@ -123,13 +123,8 @@ def record_draft_trial_turn(
             flipped = True
         _save_state(st)
 
-    if flipped and runtime is not None:
-        try:
-            if getattr(runtime, "is_running", False) and not runtime.is_using_worker_model():
-                runtime.stop()
-                runtime.start()
-        except Exception as exc:
-            logger.debug("Draft A/B runtime restart skipped: %s", exc)
+    # Apply the flipped draft mode cleanly on the next server start/swap
+    # rather than stalling the active turn or leaking runtime logs into chat output.
     return flipped
 
 
