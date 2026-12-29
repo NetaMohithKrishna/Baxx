@@ -179,7 +179,6 @@ def extract_text_from_upload(filename: str, raw_bytes: bytes) -> str:
         return _extract_xlsx_text(raw_bytes)
     if ext == ".pdf":
         joined = ""
-        import os
         if os.environ.get("BAXX_PDF_ENGINE", "").strip().lower() == "docling":
             try:
                 from tools.rag_docling import extract_pdf_with_docling
