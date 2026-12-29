@@ -357,6 +357,30 @@ class PageFetcher:
             },
         )
 
+        # Optional A/B mode: try Obscura (Rust+V8) first on every URL when BAXX_OBSCURA_FIRST=1.
+        import os as _os
+        if (
+            _os.environ.get("BAXX_OBSCURA_FIRST") == "1"
+            and _os.environ.get("BAXX_OFFLINE") != "1"
+        ):
+            try:
+                from core.browser.obscura_engine import fetch_with_obscura, obscura_status
+                from core.turn_telemetry import record_guard_event
+                if obscura_status()["installed"]:
+                    ob_res = fetch_with_obscura(url, timeout=min(15.0, float(self.timeout)))
+                    if ob_res.get("ok") and len(str(ob_res.get("text") or "").strip()) >= 80:
+                        record_guard_event("rich_fetch:obscura_first")
+                        return FetchedPage(
+                            url=url,
+                            title="",
+                            text=str(ob_res["text"]).strip(),
+                            status_code=200,
+                            content_type="text/markdown",
+                            raw_html="",
+                        )
+            except (ImportError, OSError, RuntimeError, ValueError):
+                pass
+
         opener = build_opener(_SafeRedirectHandler())
         try:
             with opener.open(
