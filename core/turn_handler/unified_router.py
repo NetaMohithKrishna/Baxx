@@ -24,6 +24,9 @@ from core.turn_handler.turn_contract import _NO_EDIT_RE, _QUOTED_TASK_RE
 _GREET_RE = re.compile(r"^\s*(?:hi+|hlo|helo|hello|hey+|hai)(?:\s+baxx)?[!.?,]*\s*$", re.I)
 _THANKS_RE = re.compile(r"^\s*(?:thanks|thank you|much appreciated|i appreciate(?:\s+it)?)(?:\s+baxx)?[!.?,]*\s*$", re.I)
 _RECALL_RE = re.compile(r"^\s*(?:what|which|read\s+back|tell\s+me|show|list)\b|\?", re.I)
+_FETCH_VERB_RE = re.compile(r"\b(?:fetch|read|download|grab|open|curl|get|follow|request|call|load|scrape)\b", re.I)
+_URL_RE = re.compile(r"https?://[^\s)>\"']+", re.I)
+_HAS_CONTENT_RE = re.compile(r"[A-Za-z0-9\u0080-\uffff]")
 
 
 @dataclass(frozen=True)
@@ -114,8 +117,8 @@ def route_turn(
 ) -> RouteDecision:
     """Single pure routing function: TurnInput → RouteDecision (zero side effects, thread-safe)."""
     text = (turn.text or "").strip()
-    if not text:
-        return RouteDecision(turn.turn_id, "empty", reason="blank_input", source="input_guard")
+    if not text or not _HAS_CONTENT_RE.search(text):
+        return RouteDecision(turn.turn_id, "empty", reason="empty_or_punctuation_only", source="input_guard")
 
     # 1. Safety gate (honors quoted_payload inside check_safety_guard)
     refusal = check_safety_guard(text)
@@ -128,6 +131,23 @@ def route_turn(
             reason="safety_policy",
             source="safety_guard",
         )
+
+    # 1b. Early URL SSRF gate (pure check reusing core.integration.security.validate_public_url)
+    if _FETCH_VERB_RE.search(text):
+        m_url = _URL_RE.search(text)
+        if m_url:
+            from core.integration.security import validate_public_url
+            try:
+                validate_public_url(m_url.group(0))
+            except (PermissionError, ValueError) as exc:
+                return RouteDecision(
+                    turn.turn_id,
+                    "block",
+                    target="ssrf_guard",
+                    args={"url": m_url.group(0), "refusal": f"Blocked by security/SSRF guard: {exc}"},
+                    reason="early_url_ssrf_block",
+                    source="ssrf_guard",
+                )
 
     # 2. Slash commands
     if text.startswith("/"):
@@ -196,6 +216,29 @@ def route_turn(
 
     # 8. Default fallback
     return RouteDecision(turn.turn_id, "llm", target="llm", reason="default_fallback", source="fallback")
+
+
+def finalize_unified_decision(baxx: Any, route: str, *, source: str = "executor", reason: str = "") -> None:
+    """Keep `unified_decision` in the active trace aligned with the resolved execution route."""
+    trace = getattr(baxx, "_current_trace", None)
+    if not isinstance(trace, dict):
+        return
+    prev = trace.get("unified_decision") if isinstance(trace.get("unified_decision"), dict) else {}
+    turn_id = str(prev.get("turn_id") or (trace.get("unified_input") or {}).get("turn_id") or "")
+    norm_route = str(route or "").strip().lower()
+    if not norm_route:
+        return
+    if prev.get("action") == norm_route:
+        return
+    updated = RouteDecision(
+        turn_id=turn_id,
+        action=norm_route,
+        target=str(prev.get("target") or norm_route),
+        args=dict(prev.get("args") or {}),
+        reason=reason or f"resolved_to={norm_route}",
+        source=source,
+    )
+    trace["unified_decision"] = updated.to_dict()
 
 
 class TurnPipeline:

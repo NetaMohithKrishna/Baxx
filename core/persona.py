@@ -291,6 +291,8 @@ class PersonaManager:
                             )
                         else:
                             memory.remember(f"User's name is {cand}", category="identity")
+                        from core.memory_api import sync_identity_slot
+                        sync_identity_slot(memory, "name", cand)
                     except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
                         logger.debug("Fallback skipped in core/persona.py: %s", exc)
 
@@ -318,6 +320,8 @@ class PersonaManager:
                             )
                         else:
                             memory.remember(f"User lives in {loc}", category="identity")
+                        from core.memory_api import sync_identity_slot
+                        sync_identity_slot(memory, "location", loc)
                     except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
                         logger.debug("Fallback skipped in core/persona.py: %s", exc)
 

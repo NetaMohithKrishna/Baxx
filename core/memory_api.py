@@ -106,6 +106,17 @@ def enqueue_turn_extract(baxx: Any, route: str, user_input: str, assistant_reply
         return False
 
 
+def sync_identity_slot(baxx_or_memory: Any, field: str, value: str) -> dict[str, int] | None:
+    """Mirror singular identity slots (`name`, `location`, `timezone`) into StructuredMemoryStore."""
+    val = str(value or "").strip()
+    fld = str(field or "").strip().lower()
+    if not val or not fld:
+        return None
+    target = baxx_or_memory if hasattr(baxx_or_memory, "memory") else type("_MemWrap", (), {"memory": baxx_or_memory})()
+    ops = [{"op": "UPDATE", "entity": "identity", "field": fld, "value": val, "category": "identity"}]
+    return apply_memory_ops(target, ops)
+
+
 def active_structured_facts(baxx: Any) -> list[dict[str, Any]]:
     """Return all active structured facts for this account."""
     try:

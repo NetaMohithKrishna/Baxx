@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 
-from core.turn_handler.unified_router import TurnInput, TurnPipeline, route_turn
+from core.turn_handler.unified_router import TurnInput, TurnPipeline, finalize_unified_decision, route_turn
 
 
 def test_unified_router_is_pure_and_classifies_all_core_actions():
@@ -74,3 +74,19 @@ def test_parallel_turn_pipeline_executes_concurrently_with_isolated_ids():
     assert outputs[1].decision.action == "memory_delete"
     assert outputs[2].decision.action == "coding_edit"
     assert outputs[3].decision.action == "greeting"
+
+
+def test_ssrf_punctuation_and_finalize_unified_decision():
+    from types import SimpleNamespace
+
+    d_punct = route_turn(TurnInput.from_raw("```...```"))
+    assert d_punct.action == "empty" and d_punct.reason == "empty_or_punctuation_only"
+
+    d_ssrf = route_turn(TurnInput.from_raw("Fetch http://127.0.0.1:8080/internal"))
+    assert d_ssrf.action == "block" and d_ssrf.source == "ssrf_guard"
+
+    b = SimpleNamespace(_current_trace={"unified_decision": {"turn_id": "abc", "action": "llm", "target": "llm"}})
+    finalize_unified_decision(b, "date_time", source="pre_router")
+    assert b._current_trace["unified_decision"]["action"] == "date_time"
+    assert b._current_trace["unified_decision"]["source"] == "pre_router"
+

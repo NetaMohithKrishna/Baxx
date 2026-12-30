@@ -45,9 +45,10 @@ def looks_like_coding_task(text: str) -> bool:
         return False
 
     if re.search(
-        r"\b(?:without\s+(?:modifying|editing|touching|changing|creating)\s+(?:any\s+)?(?:repo(?:sitory)?\s+|project\s+|local\s+)?files?|"
-        r"do\s+not\s+(?:modify|edit|touch|create)\s+(?:any\s+)?files?|"
-        r"don'?t\s+(?:modify|edit|touch|create)\s+(?:any\s+)?files?)\b",
+        r"\b(?:without\s+(?:modifying|editing|touching|changing|creating)|"
+        r"do\s+not\s+(?:modify|edit|touch|change|create)|"
+        r"don'?t\s+(?:modify|edit|touch|change|create))\s+"
+        r"(?:any\s+)?(?:repo(?:sitory)?\s+|project\s+|local\s+)?files?\b",
         lower,
     ):
         return False

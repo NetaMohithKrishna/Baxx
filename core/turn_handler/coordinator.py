@@ -56,7 +56,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         previous_intent = baxx.last_intent
 
         from .turn_contract import build_turn_contract, record_turn_contract
-        from .unified_router import TurnInput, route_turn
+        from .unified_router import TurnInput, finalize_unified_decision, route_turn
 
         unified_in = TurnInput.from_raw(
             user_input,
@@ -75,16 +75,13 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         decision = _resolve_route_and_prechecks(
             baxx, user_input, previous_user, previous_intent, request, is_report_cmd
         )
-        if decision.handled_early:
-            return
         route = decision.route
         intent = decision.intent
+        finalize_unified_decision(baxx, route, source="pre_router" if decision.handled_early else "router")
+        record_turn_contract(baxx, build_turn_contract(user_input, route=route, intent=intent))
+        if decision.handled_early:
+            return
         data = decision.to_dispatch_data()
-
-        record_turn_contract(
-            baxx,
-            build_turn_contract(user_input, route=route, intent=intent),
-        )
 
         if re.fullmatch(_GREET_PAT, user_input, re.IGNORECASE):
             request.route = "greeting"
