@@ -218,19 +218,23 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
     if val_err or not server_name or not tool_name:
         return False, "", ""
 
-    if server_name == "ascii_art" and not re.search(
-        r"\b(?:ascii|figlet|banner|text\s+art|word\s+art|ascii\s+art|"
-        r"feeling|feelings|mood|emotion|express\s+yourself|vibe|draw)\b",
-        lowered_q,
-    ):
+    # Never fabricate a fresh tool call when the user asks to prove/verify a prior turn.
+    if re.search(r"\b(?:did\s+you\s+(?:actually|really)\s+run|prove\s+it\s+from\s+your\s+last)\b", lowered_q):
         return False, "", ""
 
-    # Never let the LLM hallucinate a math_solver call (e.g. x**2 - 5*x + 6) on non-math prompts.
-    if server_name == "math_solver" and not re.search(
-        r"(?:[\d+\-*/^=]|"
-        r"\b(?:solve|equation|integrate|integral|differentiate|derivative|simplify|factor|matrix|determinant|eigen|limit|algebra|polynomial|calculus)\b)",
-        lowered_q,
-    ):
+    # Unified table-driven relevance guards so the 7B cannot hallucinate unrelated MCP calls.
+    _mcp_guards: dict[str, str] = {
+        "ascii_art": r"\b(?:ascii|figlet|banner|text\s+art|word\s+art|ascii\s+art|feeling|feelings|mood|emotion|express\s+yourself|vibe|draw)\b",
+        "math_solver": r"(?:[\d+\-*/^=]|\b(?:solve|equation|integrate|integral|differentiate|derivative|simplify|factor|matrix|determinant|eigen|limit|algebra|polynomial|calculus)\b)",
+        "sqlite_db": r"\b(?:sql|sqlite|table|tables|database|db|select|insert|schema|query|rows?|columns?)\b|\.db\b",
+        "mcp_sqlite_npx": r"\b(?:sql|sqlite|table|tables|database|db|select|insert|schema|query|rows?|columns?)\b|\.db\b",
+        "code_intel": r"\b(?:git|commit|diff|branch|status|repo|file|function|class|symbol|lines?|code|ast|syntax|pytest|grep|search)\b|\.(?:py|js|ts|rs|go|md|json|ya?ml)\b",
+        "github": r"\b(?:github|repo|repository|stars?|forks?|issues?|pull\s+requests?|prs?|release|commit)\b",
+        "browser": r"(?:https?://|\b(?:browser|website|webpage|page|click|browse|navigate|url|open)\b)",
+        "mcp_slack_npx": r"\b(?:slack|channel|dm|thread)\b",
+    }
+    guard_pat = _mcp_guards.get(server_name)
+    if guard_pat and not re.search(guard_pat, lowered_q):
         return False, "", ""
 
     try:
