@@ -194,6 +194,13 @@ class StructuredMemoryStore:
             conn.commit()
             return int(cur.rowcount or 0)
 
+    def clear_all(self) -> int:
+        """Delete all facts from this structured store (used by /clear-memory)."""
+        with self._lock, sqlite3.connect(self.db_path) as conn:
+            cur = conn.execute("DELETE FROM memory_facts")
+            conn.commit()
+            return int(cur.rowcount or 0)
+
     def format_entity(self, entity: str) -> str:
         """Render an entity's current facts concisely with zero robot dumps."""
         rows = self.query(entity=entity)

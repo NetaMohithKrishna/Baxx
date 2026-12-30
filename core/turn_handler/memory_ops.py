@@ -141,8 +141,10 @@ def _execute_compound_memory_sequence(baxx: Any, payload: str) -> str | None:
             continue
         m_del = re.match(r"^(?:delete|forget|remove|erase)\s+(?:the\s+|my\s+)?(.+)$", clause, re.IGNORECASE)
         if m_del:
+            from core.memory_api import delete_memory
+
             target = m_del.group(1).strip().strip("\"'“”")
-            baxx.memory.forget(target)
+            delete_memory(baxx, target)
             wrote_or_deleted = True
 
     if not wrote_or_deleted:
@@ -202,8 +204,11 @@ def remember_entry(baxx: Any, text: str) -> str:
     wants_list = _wants_memory_list_after_write(text)
     wants_table = bool(re.search(r"\btable\b", text or "", re.IGNORECASE))
     try:
+        from core.memory_api import sync_structured_write
+
         seq_res = _execute_compound_memory_sequence(baxx, payload)
         if seq_res is not None:
+            sync_structured_write(baxx, text)
             baxx.last_memory_write = payload
             emit(f"Baxx: {seq_res}")
             return seq_res
@@ -216,6 +221,7 @@ def remember_entry(baxx: Any, text: str) -> str:
         )
         if is_attr_update and hasattr(baxx.memory, "apply_update"):
             stored, was_update = baxx.memory.apply_update(payload, category="general")
+            sync_structured_write(baxx, text)
             baxx.last_memory_write = payload
             result = "Updated memory." if (stored and was_update) else ("Remembered." if stored else "Already remembered.")
             if wants_list:
@@ -223,6 +229,7 @@ def remember_entry(baxx: Any, text: str) -> str:
             emit(f"Baxx: {result}")
             return result
         stored = baxx.memory.remember(payload, category="general")
+        sync_structured_write(baxx, text)
     except PermissionError as exc:
         result = f"Refused to store sensitive information: {exc}"
         emit(f"Baxx: {result}")
@@ -244,15 +251,9 @@ def forget_entry(baxx: Any, query: str, user_input: str = "") -> str:
         emit(f"Baxx: {result}")
         return result
 
-    deleted_legacy = bool(baxx.memory.forget(query))
-    deleted_graph = 0
-    try:
-        from core.memory_graph import store_for_baxx
-        deleted_graph = store_for_baxx(baxx).delete_by_query(query)
-    except Exception as exc:
-        logger.debug("StructuredMemoryStore delete skipped: %s", exc)
+    from core.memory_api import delete_memory
 
-    if deleted_legacy or deleted_graph > 0:
+    if delete_memory(baxx, query):
         if baxx.last_memory_write and query == baxx.last_memory_write:
             baxx.last_memory_write = None
         result = "Forgotten."

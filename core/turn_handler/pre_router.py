@@ -113,9 +113,11 @@ def _handle_builtin_slash_command(baxx: Any, user_input: str, request: Any) -> b
             emit("Baxx: Short-term memory cleared.")
             handled_legacy = True
         elif low == "/clear-memory":
+            from core.memory_api import clear_memory
+
             request.route = "command"
             baxx.memory.clear_session()
-            baxx.memory.clear_long()
+            clear_memory(baxx)
             emit("Baxx: All memory cleared.")
             handled_legacy = True
         elif user_input.startswith("/"):

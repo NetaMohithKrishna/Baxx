@@ -64,6 +64,13 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         intent = decision.intent
         data = decision.to_dispatch_data()
 
+        from .turn_contract import build_turn_contract, record_turn_contract
+
+        record_turn_contract(
+            baxx,
+            build_turn_contract(user_input, route=route, intent=intent),
+        )
+
         if re.fullmatch(_GREET_PAT, user_input, re.IGNORECASE):
             request.route = "greeting"
             result = "Hello! How can I help?"
