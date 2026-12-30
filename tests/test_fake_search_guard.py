@@ -18,7 +18,25 @@ def test_detects_pretend_search_prose() -> None:
         "To provide you with the current stock price of NVIDIA, I would need to perform a web search. Would you like me to do that for you?"
     ) is True
     assert looks_like_fake_search("Would you like me to do a web search for that?") is True
+    assert looks_like_fake_search("/research Python 3.12 tomllib") is True
     assert looks_like_fake_search("Python 3.11 added tomllib to the standard library.") is False
+
+
+def test_recover_extracts_research_answer_field_not_repr() -> None:
+    from dataclasses import dataclass
+
+    @dataclass
+    class _FakeResearchAnswer:
+        answer: str
+
+    class _RM:
+        def research(self, query: str, max_sources: int = 5):
+            return _FakeResearchAnswer(answer="Clean grounded summary with [S1]")
+
+    fake_baxx = SimpleNamespace(_get_research_manager=lambda: _RM())
+    out = recover_with_live_research(fake_baxx, "python tomllib", "/research python tomllib")
+    assert out == "Clean grounded summary with [S1]"
+    assert "ResearchAnswer(" not in out
 
 
 def test_recover_propagates_toolgate_permission_denial() -> None:

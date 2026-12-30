@@ -33,9 +33,9 @@ _MAX_WINDOW = 10
 def _draft_env_mode() -> tuple[str, Path | None]:
     raw = os.environ.get("BAXX_DRAFT_MODEL", "").strip()
     low = raw.lower()
-    if low in ("0", "off", "false", "none"):
+    if low in ("", "0", "off", "false", "none"):
         return "off", None
-    if low in ("", "auto", "ab"):
+    if low in ("auto", "ab"):
         return "ab", (DEFAULT_DRAFT_PATH if DEFAULT_DRAFT_PATH.is_file() else None)
     if low in ("1", "on", "true"):
         return "on", (DEFAULT_DRAFT_PATH if DEFAULT_DRAFT_PATH.is_file() else None)

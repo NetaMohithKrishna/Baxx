@@ -19,12 +19,13 @@ logger = logging.getLogger(__name__)
 
 _FAKE_SEARCH_RE = re.compile(
     r"(?:\[\s*researching\b[^\]]*\]"
+    r"|^\s*/research\s+\S+"
     r"|\b(?:let\s+me|i\s+will|i['’]ll|let['’]s)\s+(?:conduct|perform|run|do)\s+a\s+(?:web\s+)?search\b"
     r"|\bi\s+would\s+need\s+to\s+(?:conduct|perform|run|do)\s+a\s+(?:web\s+)?search\b"
     r"|\bwould\s+you\s+like\s+me\s+to\s+(?:do|perform|run|conduct)?\s*(?:a\s+|that\s+)?(?:web\s+)?search\b"
     r"|\bi\s+(?:will|would\s+need\s+to)\s+search\s+the\s+web\b"
     r"|\blet\s+me\s+search\s+(?:the\s+web|online)\s+for\b)",
-    re.IGNORECASE,
+    re.IGNORECASE | re.MULTILINE,
 )
 
 
@@ -66,7 +67,10 @@ def recover_with_live_research(
         res = rm.research(query, max_sources=max_sources)
         if res is None:
             return None
-        text = getattr(res, "text", None) or (res.get("text") if isinstance(res, dict) else str(res))
+        if isinstance(res, dict):
+            text = res.get("answer") or res.get("text") or ""
+        else:
+            text = getattr(res, "answer", None) or getattr(res, "text", None) or str(res)
         clean = str(text or "").strip()
         return clean if clean else None
     except PermissionError as exc:
