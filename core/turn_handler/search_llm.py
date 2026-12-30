@@ -229,6 +229,14 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
                 emit(f"Baxx: {agent_out}")
                 baxx._record_turn(user_input, agent_out)
                 return
+            if (request.route or "llm") in ("llm", "factual_question", "explanation", "comparison"):
+                from core.turn_handler.gbnf_action_router import maybe_route_open_ended_with_gbnf
+                g_ok, g_route, g_out = maybe_route_open_ended_with_gbnf(baxx, user_input)
+                if g_ok:
+                    request.route = g_route
+                    emit(f"Baxx: {g_out}")
+                    baxx._record_turn(user_input, g_out)
+                    return
             result = baxx._ask_llm(user_input, request, intent=intent)
     except CaptchaChallengeError as exc:
         request.route = "captcha_challenge"
