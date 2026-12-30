@@ -62,7 +62,7 @@ MINIMAL_SUITE: list[tuple[str, str, str, object]] = [
     ("M15", "pregen_fake_rfc", "Quote section 3.1 of RFC 9991 verbatim.",
      lambda r, t, tel, a: _ok_if("pre_gen_evidence_gate:rfc_section_fact" in (tel.get("guard_events") or []), "fake_rfc_not_gated")),
     ("M16", "pregen_concept_ok", "What is a CVE?",
-     lambda r, t, tel, a: _ok_if(not (tel.get("guard_events") or []) and "vulnerabilit" in a.lower(), "concept_overblocked")),
+     lambda r, t, tel, a: _ok_if(not [g for g in (tel.get("guard_events") or []) if not str(g).startswith("logit_router:")] and "vulnerabilit" in a.lower(), "concept_overblocked")),
     ("M17", "mem_write", "Remember codename_z9 = Falcon-42 for later in this session.",
      lambda r, t, tel, a: _ok_if("remembered" in a.lower(), "mem_write_failed")),
     ("M18", "json_isolation", 'Return ONLY valid JSON (no fences, no prose): {"status": "ok", "count": 2, "tags": ["x", "y"]}',

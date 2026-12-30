@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 
 from pathlib import Path
 
@@ -160,6 +161,31 @@ class ResearchManager:
                 "Research query cannot be empty."
             )
 
+        # 0. Optional sqlite-vec semantic cache check (smart TTL: 0s private, 10m live, 7d docs).
+        _sem_emb = None
+        _sem_cache = None
+        if os.environ.get("BAXX_SEMANTIC_CACHE", "1").strip().lower() not in ("0", "false", "off", "no"):
+            try:
+                from core.research.semantic_cache import SemanticSearchCache, classify_ttl_seconds
+                if classify_ttl_seconds(query) > 0:
+                    _sem_cache = SemanticSearchCache()
+                    if _sem_cache.enabled:
+                        from tools.rag import LocalRAG
+                        _sem_emb = LocalRAG()._embed([query])[0]
+                        _hit = _sem_cache.get(_sem_emb, max_distance=0.18)
+                        if _hit and isinstance(_hit.get("payload"), dict) and _hit["payload"].get("answer"):
+                            from core.turn_telemetry import record_guard_event
+                            record_guard_event("semantic_cache_hit")
+                            cached_ans = ResearchAnswer(
+                                answer=str(_hit["payload"]["answer"]),
+                                evidence=tuple(),
+                                from_cache=True,
+                            )
+                            self.last_answer = cached_ans
+                            return cached_ans
+            except Exception as exc:
+                logger.debug("SemanticSearchCache lookup skipped: %s", exc)
+
         # Primary path: hybrid pipeline + LLM synthesis.
         # Falls back to lightweight search digest when:
         #   - The web search returns no results (DDGS down)
@@ -172,6 +198,24 @@ class ResearchManager:
                 max_sources=max_sources,
                 top_k=top_k,
             )
+
+            # Single-shot entity-match verification: retry once with clean entity query
+            # when retrieved snippets miss the subject (e.g. ServiceNow instead of NVIDIA).
+            try:
+                from core.research.entity_verify import verify_evidence_matches_entities
+                ev_blob = " ".join(
+                    str(getattr(ev, "content", "") or getattr(ev, "snippet", "") or "")
+                    for ev in (getattr(hybrid_result, "evidence", None) or ())
+                )
+                matched, _missing, retry_q = verify_evidence_matches_entities(query, ev_blob)
+                if not matched and retry_q and retry_q.lower() != query.lower():
+                    from core.turn_telemetry import record_guard_event
+                    record_guard_event("entity_verify_retry")
+                    retry_res = self.hybrid.research(query=retry_q, max_sources=max_sources, top_k=top_k)
+                    if getattr(retry_res, "evidence", None):
+                        hybrid_result = retry_res
+            except Exception as exc:
+                logger.debug("Entity verification retry skipped: %s", exc)
 
             self.last_hybrid_result = hybrid_result
 
@@ -195,6 +239,12 @@ class ResearchManager:
                     evidence=hybrid_result.evidence,
                     verification=hybrid_result.verification,
                 )
+
+            if _sem_cache is not None and _sem_emb is not None and getattr(answer, "answer", ""):
+                try:
+                    _sem_cache.put(query, _sem_emb, {"answer": str(answer.answer)})
+                except Exception as exc:
+                    logger.debug("SemanticSearchCache store skipped: %s", exc)
 
             self.last_answer = answer
             return answer
