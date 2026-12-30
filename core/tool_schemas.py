@@ -222,11 +222,14 @@ def run_one_hop_tool_call(
     chat_fn: Any = None,
     endpoint: str | None = None,
     timeout_s: float = 12.0,
+    messages: list[dict[str, Any]] | None = None,
+    summarize_result: bool = False,
 ) -> tuple[bool, str, str]:
-    """Offer STANDARD_TOOL_SCHEMAS to an OpenAI-compatible chat endpoint for 1-hop tool execution.
+    """Offer auto-discovered tool schemas to an OpenAI-compatible chat endpoint (1-hop or 2-hop).
 
-    Returns `(handled, tool_name, result_text)`. Always fails open to `(False, "", "")`
-    on plain-text answers, unsupported endpoints, or errors so normal chat never breaks.
+    When `summarize_result=True`, feeds the tool output back as a standard `role: "tool"`
+    message for a natural final answer (falling back to raw tool output if the 2nd hop fails).
+    Returns `(handled, tool_name, result_text)`. Always fails open to `(False, "", "")`.
     """
     import os
     from urllib.request import Request, urlopen
@@ -237,27 +240,31 @@ def run_one_hop_tool_call(
     if chat_fn is None and os.environ.get("BAXX_NATIVE_TOOLS", "0") != "1":
         return False, "", ""
 
+    def _post(body: dict[str, Any]) -> Any:
+        if chat_fn is not None:
+            return chat_fn(body)
+        from core.config import LLM_SERVER_URL
+
+        url = str(endpoint or f"{LLM_SERVER_URL}/v1/chat/completions")
+        req = Request(
+            url,
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(req, timeout=timeout_s) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    convo = list(messages) if messages else [{"role": "user", "content": text}]
+    tools = build_tool_schemas(baxx)
     payload = {
-        "messages": [{"role": "user", "content": text}],
-        "tools": build_tool_schemas(baxx),
+        "messages": convo,
+        "tools": tools,
         "tool_choice": "auto",
         "temperature": 0.0,
     }
     try:
-        if chat_fn is not None:
-            resp_data = chat_fn(payload)
-        else:
-            from core.config import LLM_SERVER_URL
-
-            url = str(endpoint or f"{LLM_SERVER_URL}/v1/chat/completions")
-            req = Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urlopen(req, timeout=timeout_s) as resp:
-                resp_data = json.loads(resp.read().decode("utf-8"))
+        resp_data = _post(payload)
         choices = resp_data.get("choices") if isinstance(resp_data, dict) else None
         msg = (choices[0] or {}).get("message") if isinstance(choices, list) and choices else None
         parsed = parse_tool_call_response(msg)
@@ -265,6 +272,21 @@ def run_one_hop_tool_call(
             return False, "", ""
         name, args = parsed
         out = execute_tool_call(baxx, name, args)
+        if summarize_result:
+            try:
+                call_id = str(((msg or {}).get("tool_calls") or [{}])[0].get("id") or "call_1")
+                followup = convo + [
+                    msg,
+                    {"role": "tool", "tool_call_id": call_id, "name": name, "content": out},
+                ]
+                resp2 = _post({"messages": followup, "temperature": 0.2})
+                ch2 = resp2.get("choices") if isinstance(resp2, dict) else None
+                msg2 = (ch2[0] or {}).get("message") if isinstance(ch2, list) and ch2 else None
+                final_txt = str((msg2 or {}).get("content") or "").strip()
+                if final_txt:
+                    out = final_txt
+            except Exception:
+                pass
         trace = getattr(baxx, "_current_trace", None)
         if isinstance(trace, dict):
             calls = trace.setdefault("mcp_calls", [])

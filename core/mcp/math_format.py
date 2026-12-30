@@ -26,7 +26,29 @@ def format_math_solver_output(tool_name: str, raw_text: str) -> str:
         data = json.loads(text)
     except json.JSONDecodeError:
         return text
-    if not isinstance(data, dict) or "result" not in data:
+    if not isinstance(data, dict):
+        return text
+
+    if "solutions" in data and isinstance(data.get("solutions"), list):
+        sols = data["solutions"]
+        eqs = data.get("equations") or []
+        eq_str = ", ".join(str(e) for e in eqs) if isinstance(eqs, list) and eqs else str(data.get("input") or "").strip()
+        if not sols:
+            return f"No solutions found ({eq_str})." if eq_str else "No solutions found."
+        formatted_sols: list[str] = []
+        for s in sols:
+            if isinstance(s, dict):
+                parts = []
+                for var_name, val_obj in s.items():
+                    v_txt = val_obj.get("value", {}).get("text") if isinstance(val_obj, dict) and isinstance(val_obj.get("value"), dict) else val_obj
+                    parts.append(f"{var_name} = {v_txt}")
+                formatted_sols.append(", ".join(parts))
+            else:
+                formatted_sols.append(str(s))
+        prefix = f"Solutions ({eq_str}): " if eq_str else "Solutions: "
+        return prefix + ", ".join(formatted_sols)
+
+    if "result" not in data:
         return text
 
     res = data.get("result")

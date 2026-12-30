@@ -13,7 +13,7 @@ from typing import Any
 
 _BARE_SEARCH_RE = re.compile(
     r"^\s*(?:please\s+|ok(?:ay)?\s+|yes\s+)?(?:do|run|perform|try|make)\s+(?:that|the|a)?\s*(?:web\s+)?search\s*[.!?]*\s*$"
-    r"|^\s*(?:please\s+)?(?:search|look\s+up|google|check)\s+(?:that|it|this)(?:\s+(?:online|on\s+the\s+web))?\s*[.!?]*\s*$",
+    r"|^\s*(?:please\s+)?(?:search|look\s+up|google|check)(?:\s+(?:that|it|this))?(?:\s+(?:online|on\s+the\s+web))?(?:\s+(?:and\s+then|and|then)\s+(?:tell\s+me|explain|answer|check|confirm|reply|show(?:\s+me)?))?\s*[.!?]*\s*$",
     re.IGNORECASE,
 )
 _PRONOUN_REF_RE = re.compile(r"\b(?:this|that|it|its|these|those|them|the\s+same)\b", re.IGNORECASE)
