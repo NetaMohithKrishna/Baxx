@@ -56,8 +56,20 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         previous_intent = baxx.last_intent
 
         from .turn_contract import build_turn_contract, record_turn_contract
+        from .unified_router import TurnInput, route_turn
 
-        pre_contract = build_turn_contract(user_input, route="chat", intent=previous_intent or "")
+        unified_in = TurnInput.from_raw(
+            user_input,
+            account_id=str(getattr(getattr(baxx, "account_paths", None), "account_id", "default") or "default"),
+            previous_user=previous_user,
+            previous_intent=previous_intent,
+        )
+        unified_decision = route_turn(unified_in)
+        if isinstance(getattr(baxx, "_current_trace", None), dict):
+            baxx._current_trace["unified_input"] = unified_in.to_dict()
+            baxx._current_trace["unified_decision"] = unified_decision.to_dict()
+
+        pre_contract = build_turn_contract(user_input, route=unified_decision.action, intent=previous_intent or "")
         record_turn_contract(baxx, pre_contract)
 
         decision = _resolve_route_and_prechecks(
