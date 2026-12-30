@@ -163,3 +163,69 @@ def execute_tool_call(baxx: Any, name: str, arguments: dict[str, Any] | None = N
         return str(handler(task) or "done")
 
     return f"error: unknown tool '{tool}'"
+
+
+def run_one_hop_tool_call(
+    baxx: Any,
+    user_input: str,
+    *,
+    chat_fn: Any = None,
+    endpoint: str | None = None,
+    timeout_s: float = 12.0,
+) -> tuple[bool, str, str]:
+    """Offer STANDARD_TOOL_SCHEMAS to an OpenAI-compatible chat endpoint for 1-hop tool execution.
+
+    Returns `(handled, tool_name, result_text)`. Always fails open to `(False, "", "")`
+    on plain-text answers, unsupported endpoints, or errors so normal chat never breaks.
+    """
+    import os
+    from urllib.request import Request, urlopen
+
+    text = str(user_input or "").strip()
+    if not text:
+        return False, "", ""
+    if chat_fn is None and os.environ.get("BAXX_NATIVE_TOOLS", "0") != "1":
+        return False, "", ""
+
+    payload = {
+        "messages": [{"role": "user", "content": text}],
+        "tools": STANDARD_TOOL_SCHEMAS,
+        "tool_choice": "auto",
+        "temperature": 0.0,
+    }
+    try:
+        if chat_fn is not None:
+            resp_data = chat_fn(payload)
+        else:
+            from core.config import LLM_SERVER_URL
+
+            url = str(endpoint or f"{LLM_SERVER_URL}/v1/chat/completions")
+            req = Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(req, timeout=timeout_s) as resp:
+                resp_data = json.loads(resp.read().decode("utf-8"))
+        choices = resp_data.get("choices") if isinstance(resp_data, dict) else None
+        msg = (choices[0] or {}).get("message") if isinstance(choices, list) and choices else None
+        parsed = parse_tool_call_response(msg)
+        if parsed is None:
+            return False, "", ""
+        name, args = parsed
+        out = execute_tool_call(baxx, name, args)
+        trace = getattr(baxx, "_current_trace", None)
+        if isinstance(trace, dict):
+            calls = trace.setdefault("mcp_calls", [])
+            if isinstance(calls, list):
+                calls.append({"tool": f"native:{name}", "args": args})
+        try:
+            from core.turn_telemetry import record_guard_event
+
+            record_guard_event(f"native_tool_call:{name}")
+        except ImportError:
+            pass
+        return True, name, out
+    except Exception:
+        return False, "", ""

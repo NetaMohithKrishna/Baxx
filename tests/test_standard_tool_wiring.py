@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 from core.config import BASE_DIR
 from core.memory import Memory
-from core.tool_schemas import STANDARD_TOOL_SCHEMAS, execute_tool_call, parse_tool_call_response
+from core.tool_schemas import STANDARD_TOOL_SCHEMAS, execute_tool_call, parse_tool_call_response, run_one_hop_tool_call
 
 
 def _fake_model_msg(name: str, args: dict) -> dict:
@@ -55,3 +55,27 @@ def test_unknown_tool_and_malformed_args_fail_closed(tmp_path: Path):
     assert "unknown tool" in execute_tool_call(b, "nuke_everything", {})
     assert "requires" in execute_tool_call(b, "memory_save", {"key": "only_key"})
     assert parse_tool_call_response({"content": "plain text"}) is None
+
+
+def test_run_one_hop_tool_call_live_wiring(tmp_path: Path):
+    b = SimpleNamespace(memory=Memory(path=tmp_path / "memory.json"), _current_trace={"mcp_calls": []})
+
+    def _model_calls_save(payload):
+        assert len(payload["tools"]) == 5
+        return {"choices": [{"message": _fake_model_msg("memory_save", {"key": "env", "value": "prod"})}]}
+
+    handled, name, out = run_one_hop_tool_call(b, "Keep env as prod", chat_fn=_model_calls_save)
+    assert handled is True and name == "memory_save" and out == "Saved: env=prod."
+    assert b._current_trace["mcp_calls"][0]["tool"] == "native:memory_save"
+
+    # Plain-text answer fails open cleanly
+    handled2, name2, out2 = run_one_hop_tool_call(
+        b, "Tell me a joke", chat_fn=lambda _p: {"choices": [{"message": {"content": "Why..."}}]}
+    )
+    assert (handled2, name2, out2) == (False, "", "")
+
+    # Endpoint error fails open cleanly
+    def _boom(_p):
+        raise RuntimeError("timeout")
+
+    assert run_one_hop_tool_call(b, "Hello", chat_fn=_boom) == (False, "", "")

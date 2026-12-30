@@ -235,6 +235,13 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
                     emit(f"Baxx: {g_out}")
                     baxx._record_turn(user_input, g_out)
                     return
+                from core.tool_schemas import run_one_hop_tool_call
+                nt_ok, nt_name, nt_out = run_one_hop_tool_call(baxx, user_input)
+                if nt_ok:
+                    request.route = f"native_tool:{nt_name}"
+                    emit(f"Baxx: {nt_out}")
+                    baxx._record_turn(user_input, nt_out)
+                    return
             result = baxx._ask_llm(user_input, request, intent=intent)
     except CaptchaChallengeError as exc:
         request.route = "captcha_challenge"
