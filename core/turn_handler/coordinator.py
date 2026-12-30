@@ -55,6 +55,11 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         previous_user = baxx.conversation.last_user_message()
         previous_intent = baxx.last_intent
 
+        from .turn_contract import build_turn_contract, record_turn_contract
+
+        pre_contract = build_turn_contract(user_input, route="chat", intent=previous_intent or "")
+        record_turn_contract(baxx, pre_contract)
+
         decision = _resolve_route_and_prechecks(
             baxx, user_input, previous_user, previous_intent, request, is_report_cmd
         )
@@ -63,8 +68,6 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         route = decision.route
         intent = decision.intent
         data = decision.to_dispatch_data()
-
-        from .turn_contract import build_turn_contract, record_turn_contract
 
         record_turn_contract(
             baxx,

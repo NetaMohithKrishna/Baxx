@@ -195,17 +195,14 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
                     except Exception as exc:
                         logger.debug("Draft A/B trial hook skipped: %s", exc)
                 if not getattr(baxx, "_in_web_ui", False) or getattr(baxx, "_enable_bg_mem", True):
-                    try:
-                        from core.memory_graph import enqueue_background_extract, store_for_baxx
-                        enqueue_background_extract(
-                            baxx,
-                            _route_fin,
-                            str(fin_turn.get("prompt") or fin_turn.get("prompt_preview") or ""),
-                            str(fin_turn.get("output") or ""),
-                            store=store_for_baxx(baxx),
-                        )
-                    except Exception as exc:
-                        logger.debug("Background memory queue hook skipped: %s", exc)
+                    from core.memory_api import enqueue_turn_extract
+
+                    enqueue_turn_extract(
+                        baxx,
+                        _route_fin,
+                        str(fin_turn.get("prompt") or fin_turn.get("prompt_preview") or ""),
+                        str(fin_turn.get("output") or ""),
+                    )
                 if not getattr(baxx, "_in_web_ui", False) and getattr(baxx, "trace_store", None) is not None:
                     try:
                         baxx.trace_store.save_turn(fin_turn)

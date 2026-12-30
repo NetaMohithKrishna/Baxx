@@ -62,6 +62,50 @@ def clear_memory(baxx: Any) -> int:
     return cleared_graph
 
 
+def get_store(baxx: Any):
+    """Single canonical accessor for this account's StructuredMemoryStore."""
+    return store_for_baxx(baxx)
+
+
+def apply_memory_ops(baxx: Any, ops: list[dict[str, Any]]) -> dict[str, int] | None:
+    """Apply pre-parsed ADD/UPDATE/DELETE/NOOP ops and log them into the active turn trace."""
+    if not ops:
+        return None
+    try:
+        res = store_for_baxx(baxx).apply_ops(ops)
+        _record_op(baxx, "apply_ops", {"ops": ops, "counts": res})
+        return res
+    except Exception as exc:
+        logger.debug("StructuredMemoryStore apply_ops skipped: %s", exc)
+        return None
+
+
+def compact_facts_context(baxx: Any, *, max_chars: int = 400) -> str:
+    """Render active structured facts compactly for LLM prompt injection."""
+    try:
+        return store_for_baxx(baxx).format_compact_context(max_chars=max_chars)
+    except Exception as exc:
+        logger.debug("Structured facts context skipped: %s", exc)
+        return ""
+
+
+def enqueue_turn_extract(baxx: Any, route: str, user_input: str, assistant_reply: str = "") -> bool:
+    """Queue a finished turn for idle coalesced background extraction via the unified store."""
+    try:
+        from core.memory_graph import enqueue_background_extract
+
+        return enqueue_background_extract(
+            baxx,
+            route,
+            user_input,
+            assistant_reply,
+            store=store_for_baxx(baxx),
+        )
+    except Exception as exc:
+        logger.debug("Background memory queue hook skipped: %s", exc)
+        return False
+
+
 def active_structured_facts(baxx: Any) -> list[dict[str, Any]]:
     """Return all active structured facts for this account."""
     try:

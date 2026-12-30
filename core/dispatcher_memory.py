@@ -111,8 +111,8 @@ def recall_memory_entries(baxx: Any, user_input: str) -> str:
     )
     entries = _dedupe_active_entries(list(raw_entries))
     try:
-        from core.memory_graph import store_for_baxx
-        for fact in store_for_baxx(baxx).query():
+        from core.memory_api import active_structured_facts
+        for fact in active_structured_facts(baxx):
             ent = str(fact.get("entity") or "").strip()
             fld = str(fact.get("field") or "").strip()
             val = str(fact.get("value") or "").strip()

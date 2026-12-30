@@ -151,11 +151,12 @@ def maybe_route_open_ended_with_gbnf(
     # fall through to web search or the no-memory LLM.
     if complete_fn is None:
         try:
-            from core.memory_graph import parse_structured_kv_ops, store_for_baxx
-            _store = store_for_baxx(baxx)
+            from core.memory_api import active_structured_facts, apply_memory_ops
+            from core.memory_graph import parse_structured_kv_ops
+
             _kv_ops = parse_structured_kv_ops(user_input)
             if _kv_ops:
-                _store.apply_ops(_kv_ops)
+                apply_memory_ops(baxx, _kv_ops)
                 record_route_decision("tier1", "structured_memory_op")
                 parts = []
                 for op in _kv_ops:
@@ -170,7 +171,7 @@ def maybe_route_open_ended_with_gbnf(
             _q_low = str(user_input or "").lower()
             _is_q = "?" in _q_low or bool(re.search(r"^\s*(?:what|which|read\s+back|tell\s+me|show|list)\b", _q_low))
             if _is_q:
-                _all_facts = _store.query()
+                _all_facts = active_structured_facts(baxx)
                 _matched = [
                     f for f in _all_facts
                     if (f["field"] and len(f["field"]) >= 3 and re.search(rf"\b{re.escape(f['field'])}\b", _q_low))
