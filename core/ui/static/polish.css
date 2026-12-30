@@ -118,6 +118,81 @@
 }
 .baxx-copy-code:hover { opacity: 1; }
 
+/* ============================================================================
+   COSMIC Frost Matte Theme (Dark mode default)
+   Pure black base, frosted translucent panels, hairline borders, pill buttons
+   ============================================================================ */
+:root:not([data-theme="light"]) {
+  --bg: #000000;
+  --bg-elev: rgba(18, 18, 20, 0.80);
+  --panel: rgba(22, 22, 24, 0.78);
+  --panel-2: rgba(32, 32, 36, 0.84);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text: #f3f4f6;
+  --muted: #9ca3af;
+  --accent: #48b9c7;
+  --accent-2: #6fc276;
+  --user-bubble: color-mix(in srgb, var(--accent) 16%, rgba(22, 22, 24, 0.88));
+  --composer-bg: rgba(22, 22, 24, 0.82);
+  --shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+}
+
+:root:not([data-theme="light"]) aside.sidebar,
+:root:not([data-theme="light"]) header.top-bar,
+:root:not([data-theme="light"]) .composer-box,
+:root:not([data-theme="light"]) .panel,
+:root:not([data-theme="light"]) .notes-float-win {
+  backdrop-filter: blur(24px) saturate(110%);
+  -webkit-backdrop-filter: blur(24px) saturate(110%);
+}
+
+:root:not([data-theme="light"]) .btn,
+:root:not([data-theme="light"]) .tab-btn,
+:root:not([data-theme="light"]) .new-chat-side-btn {
+  border-radius: 9999px;
+}
+
+:root:not([data-theme="light"]) .btn.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #000000;
+  font-weight: 600;
+}
+
+:root:not([data-theme="light"]) .msg.user {
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+:root:not([data-theme="light"]) .msg.baxx {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  backdrop-filter: blur(18px) saturate(110%);
+  -webkit-backdrop-filter: blur(18px) saturate(110%);
+}
+
+.baxx-accent-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+}
+.baxx-swatch {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.baxx-swatch:hover { transform: scale(1.16); }
+.baxx-swatch.active { box-shadow: 0 0 0 2px #000, 0 0 0 3.5px var(--accent); }
+
 .baxx-tool-card {
   border: 1px solid var(--border);
   border-radius: 10px;

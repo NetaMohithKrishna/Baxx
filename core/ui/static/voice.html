@@ -8,42 +8,57 @@
 <link rel="manifest" href="/manifest.json">
 <title>Baxx Voice Satellite</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --bg: #000000;
+    --panel: rgba(22, 22, 24, 0.82);
+    --border: rgba(255, 255, 255, 0.08);
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --accent: #48b9c7;
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: flex; flex-direction: column;
     align-items: center; justify-content: space-between; padding: 20px 16px 28px;
-    background: radial-gradient(circle at 50% 35%, #0c1f3a 0%, #060b16 70%);
-    color: #e2e8f0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text); font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
   }
   .top { width: 100%; max-width: 520px; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
-  .brand { font-weight: 700; letter-spacing: 0.04em; color: #7dd3fc; font-size: 1rem; }
+  .brand { font-weight: 700; letter-spacing: 0.06em; color: var(--accent); font-size: 0.95rem; }
   select {
-    background: rgba(15, 23, 42, 0.9); color: #e2e8f0; border: 1px solid rgba(125, 211, 252, 0.35);
-    border-radius: 10px; padding: 7px 10px; font-size: 0.82rem; max-width: 68%;
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+    border-radius: 9999px; padding: 7px 14px; font-size: 0.82rem; max-width: 68%;
   }
   .center { display: flex; flex-direction: column; align-items: center; gap: 22px; width: 100%; max-width: 520px; }
   .orb {
-    width: 176px; height: 176px; border-radius: 50%; border: 2px solid rgba(56, 189, 248, 0.55);
-    background: radial-gradient(circle at 38% 32%, #38bdf8, #0369a1 58%, #0c192c 100%);
-    box-shadow: 0 0 42px rgba(56, 189, 248, 0.38); cursor: pointer;
+    width: 176px; height: 176px; border-radius: 50%; border: 1.5px solid rgba(72, 185, 199, 0.45);
+    background: radial-gradient(circle at 38% 32%, #48b9c7, #0c4a55 58%, #070b0d 100%);
+    box-shadow: 0 0 46px rgba(72, 185, 199, 0.30); cursor: pointer;
     transition: transform 0.18s ease, box-shadow 0.2s ease;
   }
-  .orb.listening { animation: pulse 1.15s infinite ease-in-out; box-shadow: 0 0 65px rgba(34, 211, 238, 0.72); }
+  .orb.listening { animation: pulse 1.15s infinite ease-in-out; box-shadow: 0 0 68px rgba(72, 185, 199, 0.65); }
   .orb.speaking {
-    background: radial-gradient(circle at 38% 32%, #c4b5fd, #6d28d9 58%, #1e1b4b 100%);
-    animation: pulse 0.7s infinite ease-in-out; box-shadow: 0 0 65px rgba(167, 139, 250, 0.72);
+    background: radial-gradient(circle at 38% 32%, #6fc276, #1f5f34 58%, #09120c 100%);
+    border-color: rgba(111, 194, 118, 0.65);
+    animation: pulse 0.7s infinite ease-in-out; box-shadow: 0 0 68px rgba(111, 194, 118, 0.58);
   }
   @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
-  .status { font-size: 0.95rem; color: #93c5fd; letter-spacing: 0.03em; }
+  .status { font-size: 0.95rem; color: var(--accent); letter-spacing: 0.02em; font-weight: 500; }
   .card {
-    width: 100%; max-width: 520px; padding: 14px 16px; border-radius: 14px;
-    background: rgba(15, 23, 42, 0.72); border: 1px solid rgba(148, 163, 184, 0.2);
-    font-size: 0.9rem; line-height: 1.48; min-height: 82px;
+    width: 100%; max-width: 520px; padding: 16px 18px; border-radius: 18px;
+    background: var(--panel); border: 1px solid var(--border);
+    backdrop-filter: blur(24px) saturate(110%); -webkit-backdrop-filter: blur(24px) saturate(110%);
+    font-size: 0.9rem; line-height: 1.5; min-height: 82px;
   }
-  .muted { color: #94a3b8; font-size: 0.78rem; }
-  .hint { display: flex; gap: 14px; font-size: 0.8rem; color: #94a3b8; }
-  a { color: #7dd3fc; text-decoration: none; }
+  .muted { color: var(--muted); font-size: 0.78rem; }
+  .hint { display: flex; gap: 16px; align-items: center; font-size: 0.8rem; color: var(--muted); }
+  a {
+    color: var(--text); text-decoration: none; border: 1px solid var(--border);
+    background: var(--panel); padding: 6px 14px; border-radius: 9999px;
+  }
+  a:hover { border-color: var(--accent); }
 </style>
 </head>
 <body>

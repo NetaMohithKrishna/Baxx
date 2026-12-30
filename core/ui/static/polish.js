@@ -262,8 +262,50 @@
     });
   }
 
+  const COSMIC_ACCENTS = [
+    { name: "COSMIC Teal", color: "#48b9c7" },
+    { name: "Pop Amber", color: "#f09a3e" },
+    { name: "Frost Sage", color: "#6fc276" },
+    { name: "Soft Slate", color: "#8a94a6" },
+  ];
+
+  function applyCosmicAccent(color) {
+    const val = String(color || "#48b9c7");
+    document.documentElement.style.setProperty("--accent", val);
+    try { localStorage.setItem("baxx-cosmic-accent", val); } catch (_) { /* ignore storage errors */ }
+    document.querySelectorAll(".baxx-swatch").forEach((el) => {
+      el.classList.toggle("active", el.dataset.color === val);
+    });
+  }
+
+  function initCosmicSwatches() {
+    if (document.querySelector(".baxx-accent-swatches")) return;
+    const host = document.querySelector(".top-right") || document.getElementById("tab-bar");
+    if (!host) return;
+    const saved = (() => {
+      try { return localStorage.getItem("baxx-cosmic-accent") || "#48b9c7"; } catch (_) { return "#48b9c7"; }
+    })();
+    const wrap = document.createElement("div");
+    wrap.className = "baxx-accent-swatches";
+    wrap.title = "COSMIC accent color";
+    COSMIC_ACCENTS.forEach((a) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "baxx-swatch";
+      btn.dataset.color = a.color;
+      btn.title = a.name;
+      btn.setAttribute("aria-label", a.name);
+      btn.style.background = a.color;
+      btn.addEventListener("click", () => applyCosmicAccent(a.color));
+      wrap.appendChild(btn);
+    });
+    host.insertBefore(wrap, host.firstChild);
+    applyCosmicAccent(saved);
+  }
+
   function boot() {
     initTheme();
+    initCosmicSwatches();
     initStagePill();
     initPaletteAndShortcuts();
     const log = document.getElementById("chat-log");
@@ -271,7 +313,7 @@
       attachCodeCopyButtons(log);
       new MutationObserver(() => attachCodeCopyButtons(log)).observe(log, { childList: true, subtree: true });
     }
-    window.BaxxUI = { applyTheme, applyTone, attachCodeCopyButtons, renderToolCallCard };
+    window.BaxxUI = { applyTheme, applyTone, applyCosmicAccent, attachCodeCopyButtons, renderToolCallCard };
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

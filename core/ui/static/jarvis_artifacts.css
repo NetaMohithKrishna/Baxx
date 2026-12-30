@@ -3,21 +3,23 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid rgba(99, 179, 237, 0.35);
-  background: rgba(20, 28, 44, 0.85);
-  color: #cfe8ff;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(22, 22, 24, 0.82);
+  backdrop-filter: blur(20px) saturate(110%);
+  -webkit-backdrop-filter: blur(20px) saturate(110%);
+  color: #f3f4f6;
   font-size: 0.78rem;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.16s ease;
 }
-.jarvis-btn:hover { border-color: #63b3ed; background: rgba(40, 62, 98, 0.9); }
+.jarvis-btn:hover { border-color: var(--accent, #48b9c7); background: rgba(34, 34, 38, 0.92); }
 .jarvis-btn.active {
-  border-color: #38bdf8;
-  background: rgba(14, 116, 144, 0.35);
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.35);
+  border-color: var(--accent, #48b9c7);
+  background: color-mix(in srgb, var(--accent, #48b9c7) 22%, rgba(22, 22, 24, 0.9));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent, #48b9c7) 35%, transparent);
 }
 .jarvis-orb {
   width: 8px;
@@ -51,30 +53,32 @@
   right: 0;
   width: min(560px, 92vw);
   height: 100vh;
-  background: #0f172a;
-  border-left: 1px solid rgba(148, 163, 184, 0.25);
-  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.55);
+  background: rgba(16, 16, 18, 0.88);
+  backdrop-filter: blur(26px) saturate(110%);
+  -webkit-backdrop-filter: blur(26px) saturate(110%);
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.65);
   z-index: 950;
   display: flex;
   flex-direction: column;
   transform: translateX(102%);
-  transition: transform 0.2s ease;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .artifact-drawer.open { transform: translateX(0); }
 .artifact-drawer-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   gap: 8px;
 }
 .artifact-drawer-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 12px 14px;
-  background: #0b1120;
+  padding: 12px 16px;
+  background: #0a0a0c;
 }
 .artifact-frame {
   width: 100%;
