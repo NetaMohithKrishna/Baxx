@@ -189,13 +189,14 @@ def _handle_date_between(baxx: Any, text: str) -> DeterministicResult | None:
 def _handle_div_by_zero(baxx: Any, text: str) -> DeterministicResult | None:
     raw = text or ""
     low = raw.lower()
-    # Ignore non-arithmetic status/ratio or narrative/story mentions like
-    # "bare except count stays 0/0" or "In my sci-fi draft, the reactor read 0/0"
+    # Ignore non-arithmetic status/ratio, log, file-line, or narrative/story mentions like
+    # "bare except count stays 0/0", "In my log, uptime dropped to 0/0", or "In my sci-fi draft..."
     if re.search(
         r"\b(?:count|ratio|ratchet|score|bare\s+except|silent\s+pass|unnamed|stays?|passed|failed|tests?"
-        r"|story|draft|novel|script|read|meter|gauge|reactor|sentences?|words?)\b",
+        r"|story|draft|novel|script|read|meter|gauge|reactor|sentences?|words?"
+        r"|log|logs|uptime|dropped|metric|lines?)\b",
         low,
-    ):
+    ) or re.search(r"\b[\w./-]+\.(?:py|js|ts|md|txt|json|ya?ml|toml|csv|log|sh)\b", low):
         return None
     m = re.search(r"(-?\d+(?:\.\d+)?)\s*/\s*0(?:\.0+)?\b", raw)
     if not m:

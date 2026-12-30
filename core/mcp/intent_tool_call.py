@@ -225,6 +225,14 @@ def try_mcp_tool_call(baxx: Any, user_input: str, telemetry_request: Any) -> tup
     ):
         return False, "", ""
 
+    # Never let the LLM hallucinate a math_solver call (e.g. x**2 - 5*x + 6) on non-math prompts.
+    if server_name == "math_solver" and not re.search(
+        r"(?:[\d+\-*/^=]|"
+        r"\b(?:solve|equation|integrate|integral|differentiate|derivative|simplify|factor|matrix|determinant|eigen|limit|algebra|polynomial|calculus)\b)",
+        lowered_q,
+    ):
+        return False, "", ""
+
     try:
         from core.trace_store import emit_trace_step
         emit_trace_step(
