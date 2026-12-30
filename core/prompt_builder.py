@@ -127,6 +127,13 @@ def build_llm_prompt(
         system = f"{base_system}\n\n[Current Date: {today_str}]"
 
     parts = [system]
+    try:
+        from core.memory_graph import store_for_baxx
+        _fact_ctx = store_for_baxx(baxx).format_compact_context(max_chars=400)
+        if _fact_ctx:
+            parts.append(f"[Known Facts: {_fact_ctx}]")
+    except Exception as exc:
+        logger.debug("Structured facts context skipped: %s", exc)
     from core.research.grounding import domain_disambiguation_note
     _disambig = domain_disambiguation_note(user_input)
     if _disambig:

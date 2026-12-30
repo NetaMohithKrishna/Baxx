@@ -196,12 +196,13 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
                         logger.debug("Draft A/B trial hook skipped: %s", exc)
                 if not getattr(baxx, "_in_web_ui", False) or getattr(baxx, "_enable_bg_mem", True):
                     try:
-                        from core.memory_graph import enqueue_background_extract
+                        from core.memory_graph import enqueue_background_extract, store_for_baxx
                         enqueue_background_extract(
                             baxx,
                             _route_fin,
                             str(fin_turn.get("prompt_preview") or ""),
                             str(fin_turn.get("output") or ""),
+                            store=store_for_baxx(baxx),
                         )
                     except Exception as exc:
                         logger.debug("Background memory queue hook skipped: %s", exc)

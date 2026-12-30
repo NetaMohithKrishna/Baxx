@@ -178,6 +178,34 @@ class StructuredMemoryStore:
         pairs = ", ".join(f"{r['field']}={r['value']}" for r in rows)
         return f"{entity}: {pairs}."
 
+    def format_compact_context(self, *, max_chars: int = 400) -> str:
+        """Render active facts compactly for LLM prompt injection (account-isolated)."""
+        rows = self.query()
+        if not rows:
+            return ""
+        grouped: dict[str, list[str]] = {}
+        for r in rows:
+            grouped.setdefault(r["entity"], []).append(f"{r['field']}={r['value']}")
+        lines = [f"{ent}: {', '.join(vals)}" for ent, vals in grouped.items()]
+        blob = "; ".join(lines)
+        return blob[:max_chars]
+
+
+def store_for_baxx(baxx: Any) -> StructuredMemoryStore:
+    """Return an account-isolated StructuredMemoryStore beside baxx.memory's storage path."""
+    mem = getattr(baxx, "memory", None)
+    storage_fn = getattr(mem, "_storage_path", None)
+    if callable(storage_fn):
+        try:
+            mem_path = Path(storage_fn())
+            return StructuredMemoryStore(db_path=mem_path.parent / "structured_facts.db")
+        except (OSError, TypeError, ValueError):
+            pass
+    long_path = getattr(mem, "long_path", None)
+    if long_path is not None:
+        return StructuredMemoryStore(db_path=Path(long_path).parent / "structured_facts.db")
+    return StructuredMemoryStore()
+
 
 def extract_ops_with_gbnf(
     llm: Any,

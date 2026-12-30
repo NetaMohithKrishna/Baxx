@@ -110,6 +110,19 @@ def recall_memory_entries(baxx: Any, user_input: str) -> str:
         or []
     )
     entries = _dedupe_active_entries(list(raw_entries))
+    try:
+        from core.memory_graph import store_for_baxx
+        for fact in store_for_baxx(baxx).query():
+            ent = str(fact.get("entity") or "").strip()
+            fld = str(fact.get("field") or "").strip()
+            val = str(fact.get("value") or "").strip()
+            if ent and fld and val:
+                label = f"User's name is {val}" if (ent == "identity" and fld in ("name", "user_name")) else (
+                    f"User lives in {val}" if (ent == "identity" and fld == "location") else f"{ent} {fld} is {val}"
+                )
+                entries.append((str(fact.get("category") or "general"), label))
+    except Exception as exc:
+        logger.debug("StructuredMemoryStore recall skipped: %s", exc)
     if re.search(r"^\s*(?:list|show|print|display)\s+(?:all|everything)\b", user_input or "", re.IGNORECASE):
         query_words = set()
     else:

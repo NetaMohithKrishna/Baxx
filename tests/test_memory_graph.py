@@ -69,3 +69,19 @@ def test_coalesce_ops_keeps_only_latest_value_per_slot(tmp_path: Path) -> None:
     counts = store.apply_ops(coalesced)
     assert counts["added"] == 2 and counts["updated"] == 0 and counts["deleted"] == 0
     assert store.format_entity("billing_v2") == "billing_v2: port=2000, owner=Priya."
+
+
+def test_store_for_baxx_isolates_accounts_and_feeds_recall(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from core.dispatcher_memory import recall_memory_entries
+    from core.memory_graph import store_for_baxx
+
+    acct1 = SimpleNamespace(memory=SimpleNamespace(long_path=tmp_path / "acct1" / "mem.json", current=lambda: {"long": []}), persona=None)
+    acct2 = SimpleNamespace(memory=SimpleNamespace(long_path=tmp_path / "acct2" / "mem.json", current=lambda: {"long": []}), persona=None)
+
+    store_for_baxx(acct1).apply_ops([{"op": "ADD", "entity": "billing_v2", "field": "port", "value": "19401"}])
+    assert "19401" in recall_memory_entries(acct1, "what is billing_v2 port?")
+    assert "19401" in store_for_baxx(acct1).format_compact_context()
+    # Account 2 stays strictly isolated
+    assert "19401" not in recall_memory_entries(acct2, "what is billing_v2 port?")
+    assert store_for_baxx(acct2).format_compact_context() == ""
