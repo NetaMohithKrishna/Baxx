@@ -19,18 +19,20 @@ logger = logging.getLogger(__name__)
 
 
 def _handle_search_intent(baxx: Any, user_input: str, request: Any) -> None:
-    prov_ok, prov_out = baxx._try_answer_provenance_followup(user_input)
-    if prov_ok:
-        request.route = "provenance"
-        baxx._trace_step(
-            "provenance",
-            "baxx.py:Baxx._try_answer_provenance_followup",
-            "Answered directly from previous turn execution trace",
-            why="User asked whether internet/browser/search was used on previous turn",
-        )
-        emit(f"Baxx: {prov_out}")
-        baxx._record_turn(user_input, prov_out)
-        return
+    _prov_fn = getattr(baxx, "_try_answer_provenance_followup", None)
+    if callable(_prov_fn):
+        prov_ok, prov_out = _prov_fn(user_input)
+        if prov_ok:
+            request.route = "provenance"
+            baxx._trace_step(
+                "provenance",
+                "baxx.py:Baxx._try_answer_provenance_followup",
+                "Answered directly from previous turn execution trace",
+                why="User asked whether internet/browser/search was used on previous turn",
+            )
+            emit(f"Baxx: {prov_out}")
+            baxx._record_turn(user_input, prov_out)
+            return
 
     if re.match(
         r"^(?:search\s+(?:the\s+|repo\s+)?code|grep\s+(?:the\s+)?code|find\s+in\s+(?:the\s+)?code)\b",

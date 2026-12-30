@@ -149,7 +149,7 @@ def recall_memory_entries(baxx: Any, user_input: str) -> str:
                 combined.append(("identity", f"User lives in {uloc}"))
         if combined:
             return _format_natural_recall(combined[:25])
-        return "I don't have anything saved in long-term memory yet."
+        return "I don't have anything saved — memory is currently empty."
 
     id_tokens = {w for w in query_words if "_" in w or any(ch.isdigit() for ch in w)}
     required_matches = 2 if len(query_words) >= 2 else 1

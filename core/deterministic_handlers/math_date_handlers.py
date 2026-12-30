@@ -190,10 +190,11 @@ def _handle_div_by_zero(baxx: Any, text: str) -> DeterministicResult | None:
     # Structural rule (no keyword whack-a-mole): only handle standalone arithmetic
     # division-by-zero queries (e.g. "5/0", "what is 10 / 0?", "calculate 0/0"),
     # never prose/log/multi-clause prompts that merely mention "0/0".
+    first_clause = re.split(r"[?.!]\s+", (text or "").strip(), maxsplit=1)[0]
     cleaned = re.sub(
         r"^\s*(?:what\s+(?:is|does)|calculate|compute|evaluate|solve|divide)\s+",
         "",
-        (text or "").strip(),
+        first_clause,
         flags=re.IGNORECASE,
     )
     cleaned = re.sub(r"(?:\s+(?:equal|equals|give|return))?\s*[?.!]*\s*$", "", cleaned, flags=re.IGNORECASE)

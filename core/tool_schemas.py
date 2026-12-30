@@ -7,9 +7,12 @@ choose tools directly using standard `tool_calls` instead of fragile custom rege
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from core.memory_api import active_structured_facts, apply_memory_ops, delete_memory
+
+logger = logging.getLogger(__name__)
 
 STANDARD_TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
@@ -285,8 +288,8 @@ def run_one_hop_tool_call(
                 final_txt = str((msg2 or {}).get("content") or "").strip()
                 if final_txt:
                     out = final_txt
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("2-hop tool summary skipped; returning raw tool output: %s", exc)
         trace = getattr(baxx, "_current_trace", None)
         if isinstance(trace, dict):
             calls = trace.setdefault("mcp_calls", [])
@@ -299,5 +302,6 @@ def run_one_hop_tool_call(
         except ImportError:
             pass
         return True, name, out
-    except Exception:
+    except Exception as exc:
+        logger.debug("Native tool call loop failed open: %s", exc)
         return False, "", ""
