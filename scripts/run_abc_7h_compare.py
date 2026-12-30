@@ -285,6 +285,14 @@ def main() -> int:
         from baxx import Baxx
 
         baxx = Baxx()
+        # Non-interactive unattended mode: never hang on [y/n/d] ToolGate prompts overnight.
+        _deny_confirm = lambda tool, capability=None, detail="": False
+        for _pol in (
+            getattr(getattr(baxx, "tool_gate", None), "policy", None),
+            getattr(baxx, "permission_policy", None),
+        ):
+            if _pol is not None and hasattr(_pol, "confirm_interactive"):
+                _pol.confirm_interactive = _deny_confirm
         baxx.runtime.start()
 
     runners = (
