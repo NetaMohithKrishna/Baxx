@@ -187,18 +187,17 @@ def _handle_date_between(baxx: Any, text: str) -> DeterministicResult | None:
     allow_grammar=False,
 )
 def _handle_div_by_zero(baxx: Any, text: str) -> DeterministicResult | None:
-    raw = text or ""
-    low = raw.lower()
-    # Ignore non-arithmetic status/ratio, log, file-line, or narrative/story mentions like
-    # "bare except count stays 0/0", "In my log, uptime dropped to 0/0", or "In my sci-fi draft..."
-    if re.search(
-        r"\b(?:count|ratio|ratchet|score|bare\s+except|silent\s+pass|unnamed|stays?|passed|failed|tests?"
-        r"|story|draft|novel|script|read|meter|gauge|reactor|sentences?|words?"
-        r"|log|logs|uptime|dropped|metric|lines?)\b",
-        low,
-    ) or re.search(r"\b[\w./-]+\.(?:py|js|ts|md|txt|json|ya?ml|toml|csv|log|sh)\b", low):
-        return None
-    m = re.search(r"(-?\d+(?:\.\d+)?)\s*/\s*0(?:\.0+)?\b", raw)
+    # Structural rule (no keyword whack-a-mole): only handle standalone arithmetic
+    # division-by-zero queries (e.g. "5/0", "what is 10 / 0?", "calculate 0/0"),
+    # never prose/log/multi-clause prompts that merely mention "0/0".
+    cleaned = re.sub(
+        r"^\s*(?:what\s+(?:is|does)|calculate|compute|evaluate|solve|divide)\s+",
+        "",
+        (text or "").strip(),
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"(?:\s+(?:equal|equals|give|return))?\s*[?.!]*\s*$", "", cleaned, flags=re.IGNORECASE)
+    m = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*(?:/|divided\s+by)\s*0(?:\.0+)?", cleaned, flags=re.IGNORECASE)
     if not m:
         return None
     numerator = m.group(1)

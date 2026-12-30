@@ -115,7 +115,7 @@ Calculator, date/time, memory, hardware facts, Obsidian notes, and RAG work **wi
 
 [![Baxx v5.0.0 Full Ecosystem Architecture](docs/baxx_ecosystem.png)](docs/baxx_ecosystem.png)
 
-*Click the diagram for full resolution (`2600×1740`).* **5-layer flow:** CLI/Web UI → Turn Handler & Tiered Routing (Tier 0 Safety Guard → Tier 1 deterministic handlers → Tier 2 MiniLM → Tier 3 GBNF) → centralized fail-closed `ToolGate` / `bwrap` / SecretVault chokepoint → 4 subsystems (Memory & Continuity, Knowledge & RAG, Web/APIs/Browser, Tools/MCP/Coding Agent) → Local `llama.cpp` inference, `FactsBundle` grounding guard, and live SSE traces. Verify the diagram's claims directly via [`check_file_size_ratchet.py`](scripts/check_file_size_ratchet.py) (`263` modules, `0` grandfathered), [`check_bare_except_ratchet.py`](scripts/check_bare_except_ratchet.py) (`0/0`), [`tests/test_recipes.py`](tests/test_recipes.py) (`1,100` recipes), and [`tests/test_eval_audit_regressions.py`](tests/test_eval_audit_regressions.py).
+*Click the diagram for full resolution (`2600×1740`).* **5-layer flow:** CLI/Web UI → Turn Handler & Tiered Routing (Tier 0 Safety Guard → Tier 1 deterministic handlers → Tier 2 MiniLM → Tier 3 GBNF) → centralized fail-closed `ToolGate` / `bwrap` / SecretVault chokepoint → 4 subsystems (Memory & Continuity, Knowledge & RAG, Web/APIs/Browser, Tools/MCP/Coding Agent) → Local `llama.cpp` inference, `FactsBundle` grounding guard, and live SSE traces. Verify the diagram's claims directly via [`check_file_size_ratchet.py`](scripts/check_file_size_ratchet.py) (`264` modules, `0` grandfathered), [`check_bare_except_ratchet.py`](scripts/check_bare_except_ratchet.py) (`0/0`), [`tests/test_recipes.py`](tests/test_recipes.py) (`1,100` recipes), and [`tests/test_eval_audit_regressions.py`](tests/test_eval_audit_regressions.py).
 
 [![Architecture diagram of netamohithkrishna/baxx](https://gitdiagram.com/netamohithkrishna/baxx/diagram.png)](https://gitdiagram.com/netamohithkrishna/baxx?utm_source=readme&utm_medium=picture)
 
@@ -199,7 +199,7 @@ All suites run isolated against temporary state and are verified in GitHub Actio
 ./.venv/bin/python verify_all.py                       # 11-subsystem import smoke check
 ./.venv/bin/python scripts/doctor.py                   # <2s health, collision, trace & plugin audit
 ./.venv/bin/python scripts/check_bare_except_ratchet.py # 0/0 bare except Exception ratchet
-./.venv/bin/python scripts/check_file_size_ratchet.py  # 263 files within ceiling (0 grandfathered, 600-line cap)
+./.venv/bin/python scripts/check_file_size_ratchet.py  # 264 files within ceiling (0 grandfathered, 600-line cap)
 ./.venv/bin/python -m core.training.benchmark_20 --offline # 26-task offline benchmark
 ./.venv/bin/python scripts/run_benchmark_100.py --mode all # 100-case routing & guard ablation
 ./.venv/bin/python scripts/smoke_live_behaviors.py     # Live 7B smoke check (GPU)

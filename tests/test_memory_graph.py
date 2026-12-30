@@ -1,0 +1,49 @@
+"""Unit tests for Mem0-style StructuredMemoryStore and whole-expression div_by_zero."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from core.deterministic_handlers.math_date_handlers import _handle_div_by_zero
+from core.memory_graph import StructuredMemoryStore, extract_ops_with_gbnf
+
+
+def test_structured_memory_add_update_delete_and_history(tmp_path: Path) -> None:
+    store = StructuredMemoryStore(db_path=tmp_path / "facts.db")
+    c1 = store.apply_ops([
+        {"op": "ADD", "entity": "billing_v2", "field": "owner", "value": "Priya"},
+        {"op": "ADD", "entity": "billing_v2", "field": "port", "value": "18400"},
+        {"op": "ADD", "entity": "identity", "field": "user_name", "value": "user"},  # junk blocked
+    ])
+    assert c1["added"] == 2 and c1["skipped"] == 1
+
+    c2 = store.apply_ops([
+        {"op": "UPDATE", "entity": "billing_v2", "field": "port", "value": "19401"},
+        {"op": "DELETE", "entity": "billing_v2", "field": "owner", "value": ""},
+    ])
+    assert c2["updated"] == 1 and c2["deleted"] == 1
+
+    active = store.query(entity="billing_v2")
+    assert [(r["field"], r["value"]) for r in active] == [("port", "19401")]
+    assert store.format_entity("billing_v2") == "billing_v2: port=19401."
+
+    hist = store.query(entity="billing_v2", field="port", include_history=True)
+    assert [r["value"] for r in hist] == ["18400", "19401"]
+    assert hist[0]["superseded_by"] == "19401"
+
+
+def test_extract_ops_with_gbnf_parses_array() -> None:
+    ops = extract_ops_with_gbnf(
+        None,
+        "Update billing_v2 port to 19401.",
+        complete_fn=lambda _p: '[{"op":"UPDATE","entity":"billing_v2","field":"port","value":"19401"}]',
+    )
+    assert ops == [{"op": "UPDATE", "entity": "billing_v2", "field": "port", "value": "19401"}]
+
+
+def test_div_by_zero_structural_whole_expression_rule() -> None:
+    assert _handle_div_by_zero(None, "5/0") is not None
+    assert _handle_div_by_zero(None, "What is 10 / 0?") is not None
+    assert _handle_div_by_zero(None, "calculate 0/0") is not None
+    assert _handle_div_by_zero(None, "In my telemetry, sensor read 0/0. How many lines in core/memory.py?") is None
+    assert _handle_div_by_zero(None, "In my log, uptime dropped to 0/0 right as the server hit Hyderabad.") is None
