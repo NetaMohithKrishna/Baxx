@@ -180,9 +180,8 @@ class CuriosityEngine:
         t_clean = _normalize_topic(topic) or "curiosity"
         if memory is not None and hasattr(memory, "remember"):
             try:
-                if hasattr(memory, "forget"):
-                    memory.forget(f"[{t_clean}]")
-                memory.remember(f"[{t_clean}] {summary}", category="curiosity")
+                from core.memory_api import upsert_curiosity_note
+                upsert_curiosity_note(memory, t_clean, summary)
             except (ImportError, AttributeError, OSError, ValueError, KeyError, TypeError, RuntimeError, PermissionError, TimeoutError, LookupError, ArithmeticError, UnicodeError, SyntaxError) as exc:
                 logger.debug("Fallback skipped in core/adaptive/curiosity.py: %s", exc)
 

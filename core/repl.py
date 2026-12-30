@@ -109,10 +109,8 @@ def prompt_startup_chat_selection(baxx: Any, input_fn: Any = None) -> str | None
             elif fb_raw.startswith("r"):
                 takeaway = cs.suggest_takeaway(prev["id"])
                 if getattr(baxx, "memory", None) is not None:
-                    try:
-                        baxx.memory.remember(takeaway, category="chat_takeaway")
-                    except PermissionError:
-                        pass
+                    from core.memory_api import save_takeaway
+                    save_takeaway(baxx, takeaway)
                 cs.save_chat(prev["id"], feedback="remember_takeaway")
             else:
                 cs.save_chat(prev["id"], feedback="saved")

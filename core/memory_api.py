@@ -117,6 +117,30 @@ def sync_identity_slot(baxx_or_memory: Any, field: str, value: str) -> dict[str,
     return apply_memory_ops(target, ops)
 
 
+def upsert_curiosity_note(memory: Any, topic: str, summary: str) -> None:
+    """Replace a curiosity summary in legacy Memory and mirror it into StructuredMemoryStore."""
+    if memory is None:
+        return
+    if hasattr(memory, "forget"):
+        memory.forget(f"[{topic}]")
+    if hasattr(memory, "remember"):
+        memory.remember(f"[{topic}] {summary}", category="curiosity")
+    target = memory if hasattr(memory, "memory") else type("_MemWrap", (), {"memory": memory})()
+    apply_memory_ops(target, [{"op": "UPDATE", "entity": "curiosity", "field": topic, "value": summary, "category": "curiosity"}])
+
+
+def save_takeaway(baxx: Any, takeaway: str) -> None:
+    """Store a chat takeaway via the unified memory API."""
+    mem = getattr(baxx, "memory", None)
+    if mem is None or not takeaway:
+        return
+    try:
+        mem.remember(takeaway, category="chat_takeaway")
+    except PermissionError:
+        return
+    _record_op(baxx, "takeaway", {"text": str(takeaway)[:120]})
+
+
 def active_structured_facts(baxx: Any) -> list[dict[str, Any]]:
     """Return all active structured facts for this account."""
     try:

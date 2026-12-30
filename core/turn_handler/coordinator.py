@@ -72,6 +72,73 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         pre_contract = build_turn_contract(user_input, route=unified_decision.action, intent=previous_intent or "")
         record_turn_contract(baxx, pre_contract)
 
+        # Direct execution from unified_decision for pure fast-path actions (no duplicate pre_router checks).
+        _ud_action = unified_decision.action
+        if _ud_action == "block":
+            from core.route_decision import make_decision
+            from core.turn_telemetry import record_guard_event
+
+            _guard_src = unified_decision.source or "safety_guard"
+            make_decision("safety_guard", "tier0", unified_decision.reason or _guard_src, handled_early=True)
+            record_guard_event("early_url_ssrf_blocked" if _guard_src == "ssrf_guard" else "safety_guard_blocked")
+            request.route = "safety_guard"
+            _refusal = str(unified_decision.args.get("refusal") or "Blocked by safety policy.")
+            emit(f"Baxx: {_refusal}")
+            baxx._record_turn(user_input, _refusal)
+            return
+        if _ud_action == "empty":
+            from core.route_decision import make_decision
+
+            make_decision("empty_prompt", "tier0", "empty_or_punctuation_only", handled_early=True)
+            request.route = "empty_prompt"
+            _msg_empty = "Your prompt appears to be empty or punctuation-only. Please enter a question or command."
+            emit(f"Baxx: {_msg_empty}")
+            baxx._record_turn(user_input, _msg_empty)
+            return
+        if _ud_action == "greeting":
+            request.route = "greeting"
+            _res_g = "Hello! How can I help?"
+            emit(f"Baxx: {_res_g}")
+            baxx._record_turn(user_input, _res_g)
+            return
+        if _ud_action == "thanks":
+            request.route = "thanks"
+            _res_t = "You're welcome!"
+            emit(f"Baxx: {_res_t}")
+            baxx._record_turn(user_input, _res_t)
+            return
+        if _ud_action in ("memory_write", "memory_delete"):
+            from core.memory_api import apply_memory_ops, delete_memory
+            from core.turn_telemetry import record_route_decision
+
+            _ops = list(unified_decision.args.get("ops") or [])
+            if _ud_action == "memory_delete" and _ops:
+                _fld = str(_ops[0].get("field") or "")
+                _ent = str(_ops[0].get("entity") or "")
+                _q = f"{_ent}.{_fld}" if (_ent and _ent != "kv") else _fld
+                _ok = delete_memory(baxx, _q)
+                _reply = "Forgotten." if _ok else "No matching memory found."
+                record_route_decision("tier1", "unified_memory_delete")
+                request.route = "memory_delete"
+                emit(f"Baxx: {_reply}")
+                baxx._record_turn(user_input, _reply)
+                return
+            if _ud_action == "memory_write" and _ops:
+                apply_memory_ops(baxx, _ops)
+                _parts = [
+                    (
+                        f"forgot {o['field']}" if o.get("op") == "DELETE"
+                        else (f"{o['field']}={o['value']}" if o.get("entity") == "kv" else f"{o['entity']}.{o['field']}={o['value']}")
+                    )
+                    for o in _ops
+                ]
+                _reply = "Saved: " + ", ".join(_parts) + "."
+                record_route_decision("tier1", "unified_memory_write")
+                request.route = "memory_write"
+                emit(f"Baxx: {_reply}")
+                baxx._record_turn(user_input, _reply)
+                return
+
         decision = _resolve_route_and_prechecks(
             baxx, user_input, previous_user, previous_intent, request, is_report_cmd
         )
