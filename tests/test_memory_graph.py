@@ -85,3 +85,30 @@ def test_store_for_baxx_isolates_accounts_and_feeds_recall(tmp_path: Path) -> No
     # Account 2 stays strictly isolated
     assert "19401" not in recall_memory_entries(acct2, "what is billing_v2 port?")
     assert store_for_baxx(acct2).format_compact_context() == ""
+
+
+def test_parse_structured_kv_ops_handles_all_real_chat_prompts() -> None:
+    from core.memory_graph import parse_structured_kv_ops
+
+    ops1 = parse_structured_kv_ops("Save: token_alpha is ZETA-7741, region is ap-south-1, and freeze_window is off.")
+    assert [(o["field"], o["value"]) for o in ops1] == [
+        ("token_alpha", "ZETA-7741"),
+        ("region", "ap-south-1"),
+        ("freeze_window", "off"),
+    ]
+    ops2 = parse_structured_kv_ops("Store release_tag = v4.0.0-rc1.")
+    assert ops2 == [{"op": "ADD", "entity": "kv", "field": "release_tag", "value": "v4.0.0-rc1", "category": "project"}]
+
+    ops3 = parse_structured_kv_ops("Actually, release_tag is now v4.0.0-rc2; also set rollback_enabled = false.")
+    assert [(o["field"], o["value"]) for o in ops3] == [
+        ("release_tag", "v4.0.0-rc2"),
+        ("rollback_enabled", "false"),
+    ]
+    ops4 = parse_structured_kv_ops("Update billing_v2 port to 19401.")
+    assert ops4 == [{"op": "UPDATE", "entity": "billing_v2", "field": "port", "value": "19401"}]
+
+    ops5 = parse_structured_kv_ops("Forget the owner of billing_v2 completely.")
+    assert ops5 == [{"op": "DELETE", "entity": "billing_v2", "field": "owner", "value": ""}]
+
+    # Normal questions must NOT produce write ops
+    assert parse_structured_kv_ops("What is the current release_tag?") == []

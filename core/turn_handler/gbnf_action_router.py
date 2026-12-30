@@ -143,10 +143,53 @@ def maybe_route_open_ended_with_gbnf(
     complete_fn: Callable[[str], str] | None = None,
     max_sources: int = 5,
 ) -> tuple[bool, str, str]:
-    """Run GBNF main action router; execute unified research + ToolGate on `web_search`.
+    """Handle deterministic structured KV ops/recalls first, then GBNF/logit open-ended routing.
 
     Returns `(handled, route_name, output_text)`.
     """
+    # Fast structural memory path (<1 ms): never let "Store X = Y" or "What is release_tag?"
+    # fall through to web search or the no-memory LLM.
+    if complete_fn is None:
+        try:
+            from core.memory_graph import parse_structured_kv_ops, store_for_baxx
+            _store = store_for_baxx(baxx)
+            _kv_ops = parse_structured_kv_ops(user_input)
+            if _kv_ops:
+                _store.apply_ops(_kv_ops)
+                record_route_decision("tier1", "structured_memory_op")
+                parts = []
+                for op in _kv_ops:
+                    if op["op"] == "DELETE":
+                        parts.append(f"forgot {op['entity']}.{op['field']}")
+                    elif op["entity"] == "kv":
+                        parts.append(f"{op['field']}={op['value']}")
+                    else:
+                        parts.append(f"{op['entity']}.{op['field']}={op['value']}")
+                return True, "memory_write", "Saved: " + ", ".join(parts) + "."
+            # Check if the user is asking about any known structured key/entity.
+            _q_low = str(user_input or "").lower()
+            _is_q = "?" in _q_low or bool(re.search(r"^\s*(?:what|which|read\s+back|tell\s+me|show|list)\b", _q_low))
+            if _is_q:
+                _all_facts = _store.query()
+                _matched = [
+                    f for f in _all_facts
+                    if (f["field"] and len(f["field"]) >= 3 and re.search(rf"\b{re.escape(f['field'])}\b", _q_low))
+                    or (f["entity"] not in ("kv", "identity") and len(f["entity"]) >= 3 and re.search(rf"\b{re.escape(f['entity'])}\b", _q_low))
+                ]
+                if _matched:
+                    record_route_decision("tier1", "structured_memory_recall")
+                    if len(_matched) == 1:
+                        f0 = _matched[0]
+                        prefix = f"{f0['entity']}.{f0['field']}" if f0["entity"] not in ("kv", "identity") else f0["field"]
+                        return True, "memory_recall", f"{prefix} is {f0['value']}."
+                    lines = [
+                        f"- {f['entity'] + '.' if f['entity'] not in ('kv', 'identity') else ''}{f['field']}: {f['value']}"
+                        for f in _matched
+                    ]
+                    return True, "memory_recall", "Here's what I have saved:\n" + "\n".join(lines)
+        except Exception as exc:
+            logger.debug("Structured memory fast-path skipped: %s", exc)
+
     decision = decide_open_ended_action(baxx, user_input, complete_fn=complete_fn)
     if not decision:
         return False, "", ""

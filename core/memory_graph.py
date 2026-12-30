@@ -254,6 +254,68 @@ def extract_ops_with_gbnf(
         return []
 
 
+def parse_structured_kv_ops(text: str) -> list[dict[str, Any]]:
+    """Deterministically parse explicit Save/Store/Update/Set/Forget key-value directives (<0.1 ms).
+
+    Handles multi-item saves ('Save: a is 1, b is 2, and c is off.'),
+    updates ('Actually, release_tag is now v4.0.0-rc2; also set rollback_enabled = false.'),
+    scoped updates ('Update billing_v2 port to 19401.'), and deletes ('Forget the owner of billing_v2.').
+    """
+    raw = _norm(text)
+    if not raw:
+        return []
+    ops: list[dict[str, Any]] = []
+
+    # 1. Explicit delete: "Forget [the] <field> of <entity>" or "Forget <key>"
+    m_del_of = re.match(
+        r"^(?:forget|delete|remove)\s+(?:the\s+)?([a-z][a-z0-9_]*)\s+(?:of|for)\s+([a-z][a-z0-9_]*)\b",
+        raw,
+        flags=re.I,
+    )
+    if m_del_of:
+        return [{"op": "DELETE", "entity": m_del_of.group(2).lower(), "field": m_del_of.group(1).lower(), "value": ""}]
+
+    # 2. Explicit scoped update: "Update <entity> <field> to <value>"
+    m_upd_scoped = re.match(
+        r"^(?:update|change|set)\s+([a-z][a-z0-9_]*)\s+([a-z][a-z0-9_]*)\s+(?:to|=)\s+([^\s,;]+)",
+        raw,
+        flags=re.I,
+    )
+    if m_upd_scoped:
+        return [{
+            "op": "UPDATE",
+            "entity": m_upd_scoped.group(1).lower(),
+            "field": m_upd_scoped.group(2).lower(),
+            "value": m_upd_scoped.group(3).strip("."),
+        }]
+
+    # Only run general KV extraction when the message clearly signals storage/update intent.
+    if not re.search(
+        r"^\s*(?:save|store|remember|keep|update|set|actually)\b|\b(?:also\s+set|is\s+now|now\s+set)\b",
+        raw,
+        flags=re.I,
+    ):
+        return []
+
+    body = re.sub(r"^\s*(?:save|store|remember|keep|actually)\s*[:,-]?\s*", "", raw, flags=re.I)
+    clauses = re.split(r"[;,]\s*(?:and\s+|also\s+)?|\s+\band\b\s+", body, flags=re.I)
+    for cl in clauses:
+        cl = re.sub(r"^\s*(?:also\s+)?(?:set|update|store|save)\s+", "", cl.strip(), flags=re.I)
+        m_kv = re.match(
+            r"^([a-z][a-z0-9_]{1,40})\s*(?:=|\bis\s+now\b|\bis\b|\bto\b)\s*([A-Za-z0-9._:/+\-]+)\s*[.!?]*$",
+            cl,
+            flags=re.I,
+        )
+        if not m_kv:
+            continue
+        key, val = m_kv.group(1).lower(), m_kv.group(2).strip(".")
+        if key in ("it", "this", "that", "they", "my", "your", "the", "a", "an", "what", "which", "who"):
+            continue
+        op = "UPDATE" if re.search(r"\b(?:is\s+now|actually|update)\b", raw, re.I) else "ADD"
+        ops.append({"op": op, "entity": "kv", "field": key, "value": val, "category": "project"})
+    return ops
+
+
 def coalesce_ops(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Last-write-wins compaction: for duplicate `(entity, field)` ops, keep ONLY the latest."""
     latest: dict[tuple[str, str], dict[str, Any]] = {}
