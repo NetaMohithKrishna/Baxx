@@ -109,7 +109,17 @@ def decide_open_ended_action(
     llm = getattr(baxx, "llm", None)
     if complete_fn is None and (llm is None or not hasattr(llm, "_build_completion_payload")):
         return None
-    prompt = _build_router_prompt(q, _recent_context(baxx, q))
+    ctx = _recent_context(baxx, q)
+    # Fast 1-token logit pre-gate (~20-50 ms): skip 20-token GBNF JSON generation when confident direct.
+    if complete_fn is None:
+        from core.turn_handler.logit_router import classify_with_logits
+
+        logit_res = classify_with_logits(baxx, q, context=ctx)
+        if logit_res is not None:
+            record_guard_event(f"logit_router:{logit_res['label']}:{logit_res['p_search']:.2f}")
+            if logit_res["p_search"] < 0.60:
+                return {"action": logit_res["action"] if logit_res["label"] != "S" else "answer_direct", "query": q}
+    prompt = _build_router_prompt(q, ctx)
     try:
         raw = complete_fn(prompt) if complete_fn is not None else _call_gbnf_completion(llm, prompt)
         start, end = raw.find("{"), raw.rfind("}")

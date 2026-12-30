@@ -265,6 +265,10 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
 
     result = _strip_leaked_prompt_directives(result)
 
+    # Zero-cost style polish: remove robotic RAG/meta-preamble tells ("in the provided evidence").
+    from core.turn_handler.style_polish import strip_rag_plumbing_phrases
+    result = strip_rag_plumbing_phrases(result)
+
     # Exit boundary guard: never allow fabricated '0 stars' / '0 forks' on plain LLM turns either.
     from core.research.grounding import guard_ungrounded_zero_metrics
     result = guard_ungrounded_zero_metrics(user_input, result, [])
