@@ -16,15 +16,100 @@ _RECALL_FILLER = frozenset({
 })
 
 
+_SINGULAR_SLOT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("identity:user_name", re.compile(r"^user'?s\s+name\s+is\s+(.+)$", re.I)),
+    ("identity:location", re.compile(r"^user\s+lives\s+in\s+(.+)$", re.I)),
+)
+_JUNK_NAMES = {"user", "admin", "test", "tester", "guest", "assistant", "nobody", "unknown"}
+
+
+def _infer_slot(item: Any, text: str) -> str:
+    if isinstance(item, dict) and item.get("slot"):
+        return str(item["slot"]).strip().lower()
+    for slot_key, pat in _SINGULAR_SLOT_PATTERNS:
+        if pat.match(text):
+            return slot_key
+    return ""
+
+
+def _dedupe_active_entries(entries: list[Any]) -> list[tuple[str, str]]:
+    """Return active `(category, text)` pairs keeping ONLY the latest value per singular slot."""
+    last_for_slot: dict[str, tuple[str, str]] = {}
+    ordered: list[tuple[str, str, str]] = []
+    seen_texts: set[str] = set()
+    for item in entries:
+        if isinstance(item, dict):
+            if item.get("superseded_at"):
+                continue
+            text = str(item.get("text") or item.get("content") or item.get("memory") or item.get("value") or "").strip()
+            category = str(item.get("category") or "general").strip()
+        else:
+            text = str(item).strip()
+            category = "general"
+        if not text:
+            continue
+        slot = _infer_slot(item, text)
+        if slot == "identity:user_name":
+            m = _SINGULAR_SLOT_PATTERNS[0][1].match(text)
+            if m and m.group(1).strip().strip(".").lower() in _JUNK_NAMES:
+                continue
+        if slot:
+            last_for_slot[slot] = (category, text)
+            ordered.append((slot, category, text))
+            continue
+        key = text.lower()
+        if key not in seen_texts:
+            seen_texts.add(key)
+            ordered.append(("", category, text))
+
+    emitted_slots: set[str] = set()
+    out: list[tuple[str, str]] = []
+    for slot, category, text in ordered:
+        if slot:
+            if slot in emitted_slots:
+                continue
+            emitted_slots.add(slot)
+            out.append(last_for_slot[slot])
+        else:
+            out.append((category, text))
+    return out
+
+
+def _humanize_memory_text(text: str) -> str:
+    """Turn internal memory phrasing into natural, human phrasing (<0.1 ms)."""
+    m_name = _SINGULAR_SLOT_PATTERNS[0][1].match(text)
+    if m_name:
+        val = m_name.group(1).strip().rstrip(".")
+        return f"Your name is {val[:1].upper() + val[1:] if val and val.islower() else val}."
+    m_loc = _SINGULAR_SLOT_PATTERNS[1][1].match(text)
+    if m_loc:
+        val = m_loc.group(1).strip().rstrip(".")
+        return f"You live in {val}."
+    if text.lower().startswith("user preference:"):
+        pref = text.split(":", 1)[1].strip().rstrip(".")
+        return f"You prefer {pref}."
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def _format_natural_recall(items: list[tuple[str, str]]) -> str:
+    if not items:
+        return "I don't have any saved memory matching that."
+    human = [_humanize_memory_text(txt) for _, txt in items]
+    if len(human) == 1:
+        return human[0]
+    return "Here's what I have saved:\n" + "\n".join(f"- {h}" for h in human)
+
+
 def recall_memory_entries(baxx: Any, user_input: str) -> str:
-    """Shared memory recall helper supporting both topic search and full memory dump."""
+    """Shared memory recall helper supporting deduplicated singular slots and natural phrasing."""
     data = baxx.memory.current()
-    entries = (
+    raw_entries = (
         data.get("long")
         or data.get("long_memory")
         or data.get("long_term")
         or []
     )
+    entries = _dedupe_active_entries(list(raw_entries))
     if re.search(r"^\s*(?:list|show|print|display)\s+(?:all|everything)\b", user_input or "", re.IGNORECASE):
         query_words = set()
     else:
@@ -38,68 +123,39 @@ def recall_memory_entries(baxx: Any, user_input: str) -> str:
         query_words -= _RECALL_FILLER
 
     if not query_words:
-        lines: list[str] = []
-        seen_all: set[str] = set()
-        for item in entries:
-            if isinstance(item, dict):
-                text = str(item.get("text") or item.get("content") or item.get("memory") or item.get("value") or "").strip()
-                category = item.get("category") or "general"
-            else:
-                text = str(item).strip()
-                category = "general"
-            if text and text.lower() not in seen_all:
-                seen_all.add(text.lower())
-                lines.append(f"Memory ({category}): {text}")
+        combined = list(entries)
+        existing_low = {txt.lower() for _, txt in combined}
         persona_mgr = getattr(baxx, "persona", None)
         if persona_mgr is not None:
             st = persona_mgr.state
-            if getattr(st, "user_name", ""):
-                lines.append(f"Profile (name): {st.user_name}")
-            if getattr(st, "location", ""):
-                lines.append(f"Profile (location): {st.location}")
-        if lines:
-            return "I remember:\n" + "\n".join(lines[:25])
-        return "My long-term memory is currently empty (nothing has been saved yet)."
+            uname = str(getattr(st, "user_name", "") or "").strip()
+            if uname and uname.lower() not in _JUNK_NAMES and not any("name is " in t for t in existing_low):
+                combined.append(("identity", f"User's name is {uname}"))
+            uloc = str(getattr(st, "location", "") or "").strip()
+            if uloc and not any("lives in " in t for t in existing_low):
+                combined.append(("identity", f"User lives in {uloc}"))
+        if combined:
+            return _format_natural_recall(combined[:25])
+        return "I don't have anything saved in long-term memory yet."
 
     id_tokens = {w for w in query_words if "_" in w or any(ch.isdigit() for ch in w)}
     required_matches = 2 if len(query_words) >= 2 else 1
     matches: list[tuple[int, str, str]] = []
-    seen: set[str] = set()
-    for item in entries:
-        if isinstance(item, dict):
-            text = (
-                item.get("text")
-                or item.get("content")
-                or item.get("memory")
-                or item.get("value")
-                or ""
-            )
-            category = item.get("category") or "general"
-        else:
-            text = str(item)
-            category = "general"
-        text = str(text).strip()
-        if not text:
-            continue
-        key = text.lower()
-        if key in seen:
-            continue
-        seen.add(key)
+    for category, text in entries:
         text_words = {word.lower() for word in re.findall(r"[A-Za-z0-9_]+", text)}
         overlap = query_words & text_words
         score = len(overlap)
         has_exact_id = bool(id_tokens & overlap)
         if has_exact_id or score >= required_matches:
-            # Prioritize exact identifier hits above generic word overlap
             rank_score = score + (10 if has_exact_id else 0)
             matches.append((rank_score, str(category), text))
 
     matches.sort(key=lambda item: item[0], reverse=True)
     from core.turn_telemetry import record_memory_hits
     if matches:
-        record_memory_hits([txt[:48] for _, _, txt in matches[:5]])
-        lines = [f"Memory ({cat}): {txt}" for _, cat, txt in matches[:5]]
-        return "I remember:\n" + "\n".join(lines)
+        top = [(cat, txt) for _, cat, txt in matches[:5]]
+        record_memory_hits([txt[:48] for _, txt in top])
+        return _format_natural_recall(top)
     record_memory_hits([])
     return "I don't have any saved memory matching that."
 

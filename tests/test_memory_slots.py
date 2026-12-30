@@ -44,3 +44,24 @@ def test_persona_blocks_placeholder_names_and_upserts_location(tmp_path: Path) -
     assert "User lives in Hyderabad" in active
     assert "User lives in Kurnool" not in active
     assert len(mem.slot_history("identity:location")) == 2
+
+
+def test_recall_memory_entries_dedupes_legacy_and_sounds_natural() -> None:
+    from types import SimpleNamespace
+    from core.dispatcher_memory import recall_memory_entries
+
+    fake_baxx = SimpleNamespace(
+        memory=SimpleNamespace(
+            current=lambda: {
+                "long": [
+                    {"text": "User's name is user", "category": "identity"},
+                    {"text": "User's name is mohith", "category": "identity"},
+                ]
+            }
+        ),
+        persona=None,
+    )
+    out = recall_memory_entries(fake_baxx, "what is my name?")
+    assert out == "Your name is Mohith."
+    assert "Memory (" not in out
+    assert "I remember:" not in out
