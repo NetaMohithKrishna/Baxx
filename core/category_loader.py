@@ -1,4 +1,4 @@
-"""Category-first tool plugin system: CategorySpec, ToolResult, preflight, and ToolHub loader.
+"""Category-first tool plugin system: CategorySpec, CategoryToolResult, preflight, and ToolHub loader.
 
 Enforces:
   1. Fail-closed schema validation at load time (no runtime surprises).
@@ -42,7 +42,7 @@ ToolErrorCode = Literal[
     "SANDBOX_BLOCKED",
     "RUNTIME_ERROR",
 ]
-ToolResultSource = Literal["builtin", "mcp", "adapter"]
+CategoryToolResultSource = Literal["builtin", "mcp", "adapter"]
 
 _FORBIDDEN_MOUNTS = {".", "./", "/", "data", "data/", ".git", ".git/"}
 
@@ -51,7 +51,7 @@ class CategoryValidationError(ValueError):
     """Raised when a category manifest violates the CategorySpec contract."""
 
 
-class ToolResult(BaseModel):
+class CategoryToolResult(BaseModel):
     """Unified structured execution envelope so local 7B models and traces never choke on raw tracebacks."""
 
     model_config = ConfigDict(frozen=True)
@@ -61,15 +61,15 @@ class ToolResult(BaseModel):
     error_code: ToolErrorCode | None = None
     error: str | None = None
     retryable: bool = False
-    source: ToolResultSource = "builtin"
+    source: CategoryToolResultSource = "builtin"
 
     @classmethod
     def success(
         cls,
         data: dict[str, Any] | str | None,
         *,
-        source: ToolResultSource = "builtin",
-    ) -> "ToolResult":
+        source: CategoryToolResultSource = "builtin",
+    ) -> "CategoryToolResult":
         return cls(ok=True, data=data, source=source)
 
     @classmethod
@@ -79,8 +79,8 @@ class ToolResult(BaseModel):
         error: str,
         *,
         retryable: bool = False,
-        source: ToolResultSource = "builtin",
-    ) -> "ToolResult":
+        source: CategoryToolResultSource = "builtin",
+    ) -> "CategoryToolResult":
         return cls(ok=False, data=None, error_code=error_code, error=error, retryable=retryable, source=source)
 
 
@@ -294,13 +294,13 @@ def parse_category_manifest(path: Path) -> CategorySpec:
         raise CategoryValidationError(f"Invalid category manifest {path}: {exc}") from exc
 
 
-def provision_category_install(spec: CategorySpec, *, human_confirmed: bool = False) -> ToolResult:
+def provision_category_install(spec: CategorySpec, *, human_confirmed: bool = False) -> CategoryToolResult:
     """Human-only gate for provisioning an `install` category; always blocked inside autonomous turns."""
     try:
         assert_human_install_allowed(f"category_install:{spec.category}", human_confirmed=human_confirmed)
     except PermissionError as exc:
-        return ToolResult.failure("PERMISSION_DENIED", str(exc), retryable=False, source="adapter")
-    return ToolResult.success({"category": spec.category, "status": "approved"}, source="adapter")
+        return CategoryToolResult.failure("PERMISSION_DENIED", str(exc), retryable=False, source="adapter")
+    return CategoryToolResult.success({"category": spec.category, "status": "approved"}, source="adapter")
 
 
 def validate_pack_with_category(pack: dict[str, Any]) -> CategorySpec:

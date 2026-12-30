@@ -1,4 +1,4 @@
-"""Unified, pure, concurrency-safe routing level for Baxx (`TurnInput → RouteDecision → TurnOutput`).
+"""Unified, pure, concurrency-safe routing level for Baxx (`TurnInput → UnifiedRouteDecision → TurnOutput`).
 
 Designed for both single-turn CLI/UI and future always-on multi-worker execution:
 - Zero side effects during routing (no printing, no DB writes, no tool launches).
@@ -71,7 +71,7 @@ class TurnInput:
 
 
 @dataclass(frozen=True)
-class RouteDecision:
+class UnifiedRouteDecision:
     """Pure, side-effect-free routing decision returned for every TurnInput."""
 
     turn_id: str
@@ -91,7 +91,7 @@ class TurnOutput:
 
     turn_id: str
     account_id: str
-    decision: RouteDecision
+    decision: UnifiedRouteDecision
     text: str
     duration_ms: float
     guards: tuple[str, ...] = ()
@@ -114,17 +114,17 @@ class TurnOutput:
 def route_turn(
     turn: TurnInput,
     *,
-    extra_classifier: Callable[[TurnInput], RouteDecision | None] | None = None,
-) -> RouteDecision:
-    """Single pure routing function: TurnInput → RouteDecision (zero side effects, thread-safe)."""
+    extra_classifier: Callable[[TurnInput], UnifiedRouteDecision | None] | None = None,
+) -> UnifiedRouteDecision:
+    """Single pure routing function: TurnInput → UnifiedRouteDecision (zero side effects, thread-safe)."""
     text = (turn.text or "").strip()
     if not text or not _HAS_CONTENT_RE.search(text):
-        return RouteDecision(turn.turn_id, "empty", reason="empty_or_punctuation_only", source="input_guard")
+        return UnifiedRouteDecision(turn.turn_id, "empty", reason="empty_or_punctuation_only", source="input_guard")
 
     # 1. Safety gate (honors quoted_payload inside check_safety_guard)
     refusal = check_safety_guard(text)
     if refusal:
-        return RouteDecision(
+        return UnifiedRouteDecision(
             turn.turn_id,
             "block",
             target="safety_guard",
@@ -141,7 +141,7 @@ def route_turn(
             try:
                 validate_public_url(m_url.group(0))
             except (PermissionError, ValueError) as exc:
-                return RouteDecision(
+                return UnifiedRouteDecision(
                     turn.turn_id,
                     "block",
                     target="ssrf_guard",
@@ -153,20 +153,20 @@ def route_turn(
     # 2. Slash commands
     if text.startswith("/"):
         cmd = text.split()[0].lower()
-        return RouteDecision(turn.turn_id, "command", target=cmd, reason="slash_command", source="command_router")
+        return UnifiedRouteDecision(turn.turn_id, "command", target=cmd, reason="slash_command", source="command_router")
 
     # 3. Conversational fast-paths
     if _GREET_RE.fullmatch(text):
-        return RouteDecision(turn.turn_id, "greeting", reason="greeting_pattern", source="fast_path")
+        return UnifiedRouteDecision(turn.turn_id, "greeting", reason="greeting_pattern", source="fast_path")
     if _THANKS_RE.fullmatch(text):
-        return RouteDecision(turn.turn_id, "thanks", reason="thanks_pattern", source="fast_path")
+        return UnifiedRouteDecision(turn.turn_id, "thanks", reason="thanks_pattern", source="fast_path")
 
     # 4. Structured memory ops (write / update / delete)
     kv_ops = parse_structured_kv_ops(text)
     if kv_ops:
         action = "memory_delete" if all(op.get("op") == "DELETE" for op in kv_ops) else "memory_write"
         is_compound = (action == "memory_write") and bool(_TRAILING_TASK_RE.search(text))
-        return RouteDecision(
+        return UnifiedRouteDecision(
             turn.turn_id,
             action,
             target="memory_api",
@@ -183,7 +183,7 @@ def route_turn(
             if len(k) >= 3 and re.search(rf"\b{re.escape(k.lower())}\b", low)
         ]
         if matched_keys:
-            return RouteDecision(
+            return UnifiedRouteDecision(
                 turn.turn_id,
                 "memory_recall",
                 target="memory_api",
@@ -195,14 +195,14 @@ def route_turn(
     # 6. Coding gate (pure, respects edits_files_allowed)
     if looks_like_coding_task(text):
         if turn.edits_files_allowed:
-            return RouteDecision(
+            return UnifiedRouteDecision(
                 turn.turn_id,
                 "coding_edit",
                 target="coding_agent",
                 reason="coding_task_with_edits",
                 source="coding_gate",
             )
-        return RouteDecision(
+        return UnifiedRouteDecision(
             turn.turn_id,
             "code_qa",
             target="llm",
@@ -217,7 +217,7 @@ def route_turn(
             return custom
 
     # 8. Default fallback
-    return RouteDecision(turn.turn_id, "llm", target="llm", reason="default_fallback", source="fallback")
+    return UnifiedRouteDecision(turn.turn_id, "llm", target="llm", reason="default_fallback", source="fallback")
 
 
 def finalize_unified_decision(baxx: Any, route: str, *, source: str = "executor", reason: str = "") -> None:
@@ -232,7 +232,7 @@ def finalize_unified_decision(baxx: Any, route: str, *, source: str = "executor"
         return
     if prev.get("action") == norm_route:
         return
-    updated = RouteDecision(
+    updated = UnifiedRouteDecision(
         turn_id=turn_id,
         action=norm_route,
         target=str(prev.get("target") or norm_route),
@@ -275,8 +275,8 @@ def _split_sentences_outside_quotes(text: str) -> list[str]:
 def plan_prompt_tasks(
     turn: TurnInput,
     *,
-    extra_classifier: Callable[[TurnInput], RouteDecision | None] | None = None,
-) -> list[tuple[TurnInput, RouteDecision]]:
+    extra_classifier: Callable[[TurnInput], UnifiedRouteDecision | None] | None = None,
+) -> list[tuple[TurnInput, UnifiedRouteDecision]]:
     """Split multi-sentence prompts outside quotes, merge related consecutive actions, queue distinct tasks."""
     sents = _split_sentences_outside_quotes(turn.text)
     if len(sents) <= 1 or turn.quoted_payload:
@@ -299,7 +299,7 @@ def plan_prompt_tasks(
             grouped.append([seg])
             grouped_actions.append(sub_dec.action)
 
-    plan: list[tuple[TurnInput, RouteDecision]] = []
+    plan: list[tuple[TurnInput, UnifiedRouteDecision]] = []
     for idx, segs in enumerate(grouped):
         merged = " ".join(segs)
         sub_in = TurnInput.from_raw(
@@ -319,10 +319,10 @@ class TurnPipeline:
 
     def __init__(
         self,
-        executor: Callable[[TurnInput, RouteDecision], str | TurnOutput],
+        executor: Callable[[TurnInput, UnifiedRouteDecision], str | TurnOutput],
         *,
         max_workers: int = 4,
-        classifier: Callable[[TurnInput], RouteDecision | None] | None = None,
+        classifier: Callable[[TurnInput], UnifiedRouteDecision | None] | None = None,
     ) -> None:
         self._executor = executor
         self._classifier = classifier

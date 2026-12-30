@@ -11,7 +11,7 @@ from core.category_loader import (
     BUILTIN_CATEGORIES_DIR,
     CategorySpec,
     CategoryValidationError,
-    ToolResult,
+    CategoryToolResult,
     load_categories,
     provision_category_install,
     validate_pack_with_category,
@@ -164,10 +164,10 @@ class TestCategoryLoader(unittest.TestCase):
         self.assertEqual(spec.sandbox.ro_mounts, ("docs",))
 
     def test_tool_result_envelope(self) -> None:
-        ok = ToolResult.success({"value": 42}, source="builtin")
+        ok = CategoryToolResult.success({"value": 42}, source="builtin")
         self.assertTrue(ok.ok)
         self.assertIsNone(ok.error_code)
-        err = ToolResult.failure("MISSING_DEP", "tesseract not found", retryable=False, source="adapter")
+        err = CategoryToolResult.failure("MISSING_DEP", "tesseract not found", retryable=False, source="adapter")
         self.assertFalse(err.ok)
         self.assertEqual(err.error_code, "MISSING_DEP")
 

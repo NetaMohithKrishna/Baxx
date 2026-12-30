@@ -1,4 +1,4 @@
-"""Tests for the pure, parallel-safe unified router (`TurnInput → RouteDecision → TurnOutput`)."""
+"""Tests for the pure, parallel-safe unified router (`TurnInput → UnifiedRouteDecision → TurnOutput`)."""
 
 from __future__ import annotations
 
