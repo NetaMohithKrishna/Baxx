@@ -200,7 +200,7 @@ def _finalize_turn_trace(baxx: Any, request: Any, is_report_cmd: bool, prev_trac
                         enqueue_background_extract(
                             baxx,
                             _route_fin,
-                            str(fin_turn.get("prompt_preview") or ""),
+                            str(fin_turn.get("prompt") or fin_turn.get("prompt_preview") or ""),
                             str(fin_turn.get("output") or ""),
                             store=store_for_baxx(baxx),
                         )
