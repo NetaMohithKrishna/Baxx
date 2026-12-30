@@ -57,7 +57,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
 
         from core.memory_api import active_structured_facts
         from .turn_contract import build_turn_contract, record_turn_contract
-        from .unified_router import TurnInput, finalize_unified_decision, route_turn
+        from .unified_router import TurnInput, finalize_unified_decision, plan_prompt_tasks, route_turn
 
         _fact_keys = tuple({
             str(f.get("field") or "")
@@ -75,10 +75,16 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             previous_intent=previous_intent,
             active_fact_keys=_fact_keys,
         )
-        unified_decision = route_turn(unified_in)
+        _task_plan = plan_prompt_tasks(unified_in)
+        unified_decision = _task_plan[0][1] if len(_task_plan) == 1 else route_turn(unified_in)
         if isinstance(getattr(baxx, "_current_trace", None), dict):
             baxx._current_trace["unified_input"] = unified_in.to_dict()
             baxx._current_trace["unified_decision"] = unified_decision.to_dict()
+            if len(_task_plan) > 1:
+                baxx._current_trace["task_plan"] = [
+                    {"turn_id": ti.turn_id, "text": ti.text, "action": dec.action}
+                    for ti, dec in _task_plan
+                ]
 
         pre_contract = build_turn_contract(user_input, route=unified_decision.action, intent=previous_intent or "")
         record_turn_contract(baxx, pre_contract)

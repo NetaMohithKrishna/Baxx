@@ -243,6 +243,77 @@ def finalize_unified_decision(baxx: Any, route: str, *, source: str = "executor"
     trace["unified_decision"] = updated.to_dict()
 
 
+def _split_sentences_outside_quotes(text: str) -> list[str]:
+    """Split text into sentences on `. ` / `! ` / `? ` without breaking quoted spans."""
+    parts: list[str] = []
+    buf: list[str] = []
+    in_quote: str | None = None
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in ('"', "“", "”"):
+            if in_quote is None:
+                in_quote = ch
+            elif (in_quote == '"' and ch == '"') or (in_quote in ("“", "”") and ch in ("“", "”")):
+                in_quote = None
+        buf.append(ch)
+        if in_quote is None and ch in ".!?" and i + 1 < n and text[i + 1].isspace():
+            seg = "".join(buf).strip()
+            if seg:
+                parts.append(seg)
+            buf = []
+            while i + 1 < n and text[i + 1].isspace():
+                i += 1
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def plan_prompt_tasks(
+    turn: TurnInput,
+    *,
+    extra_classifier: Callable[[TurnInput], RouteDecision | None] | None = None,
+) -> list[tuple[TurnInput, RouteDecision]]:
+    """Split multi-sentence prompts outside quotes, merge related consecutive actions, queue distinct tasks."""
+    sents = _split_sentences_outside_quotes(turn.text)
+    if len(sents) <= 1 or turn.quoted_payload:
+        return [(turn, route_turn(turn, extra_classifier=extra_classifier))]
+
+    grouped: list[list[str]] = []
+    grouped_actions: list[str] = []
+    for seg in sents:
+        sub_in = TurnInput.from_raw(
+            seg,
+            account_id=turn.account_id,
+            previous_user=turn.previous_user,
+            previous_intent=turn.previous_intent,
+            active_fact_keys=turn.active_fact_keys,
+        )
+        sub_dec = route_turn(sub_in, extra_classifier=extra_classifier)
+        if grouped and grouped_actions[-1] == sub_dec.action:
+            grouped[-1].append(seg)
+        else:
+            grouped.append([seg])
+            grouped_actions.append(sub_dec.action)
+
+    plan: list[tuple[TurnInput, RouteDecision]] = []
+    for idx, segs in enumerate(grouped):
+        merged = " ".join(segs)
+        sub_in = TurnInput.from_raw(
+            merged,
+            account_id=turn.account_id,
+            previous_user=turn.previous_user,
+            previous_intent=turn.previous_intent,
+            active_fact_keys=turn.active_fact_keys,
+            turn_id=f"{turn.turn_id}-{idx + 1}",
+        )
+        plan.append((sub_in, route_turn(sub_in, extra_classifier=extra_classifier)))
+    return plan
+
+
 class TurnPipeline:
     """Always-on friendly concurrent turn pipeline using bounded parallel workers."""
 
