@@ -23,7 +23,7 @@ import time
 from contextlib import redirect_stdout
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from unittest import mock
 
 from core.contracts import BrowserPlanContract, MCPToolCallContract

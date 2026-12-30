@@ -80,7 +80,7 @@ class SpacyLayer:
 
         matches: list[tuple[int, int, str, str]] = []
 
-        for label, term, pattern in self._patterns:
+        for label, _term, pattern in self._patterns:
             for match in pattern.finditer(text):
                 matches.append(
                     (

@@ -72,7 +72,6 @@ class DirectCodeBackend(AgentBackend):
             from core.providers import (
                 ChainManager,
                 ChainResolver,
-                HealthChecker,
                 QuotaTracker,
             )
             from core.providers.registry import default_registry

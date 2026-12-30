@@ -4,14 +4,12 @@ and Baxx IntegrationManager / CapabilityRegistry / ToolGate synchronization.
 
 from __future__ import annotations
 
-import json
 import logging
-from pathlib import Path
 from typing import Any
 
 from core.config import BASE_DIR
 from ..client import MCPError, MCPHttpClient, MCPStdioClient, connect_mcp_client
-from ..models import MCPCallResult, MCPServerConfig, MCPToolSpec
+from ..models import MCPServerConfig, MCPToolSpec
 
 logger = logging.getLogger(__name__)
 

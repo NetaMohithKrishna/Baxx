@@ -4,25 +4,15 @@ import logging
 import re
 from typing import Any
 
-from core.facts import get_direct_answer
 from core.llm import LLMError
 from core.output import capture_output, emit
 from core.telemetry import telemetry
 from tools.calculator import CalculatorError, calculate, format_result
 from tools.date_time import get_date, get_time
 
-from .browser_blocked import _handle_pending_blocked_task, build_blocked_search_prompt
-from .memory_ops import (
-    _execute_compound_memory_sequence,
-    _format_active_memory_list,
-    _wants_memory_list_after_write,
-    extract_forget_query,
-    extract_memory_payload,
-    forget_entry,
-    remember_entry,
-)
+from .browser_blocked import _handle_pending_blocked_task
 from .pre_router import _handle_builtin_slash_command, _resolve_route_and_prechecks
-from .search_llm import _clean_plain_math_latex, _handle_llm_route, _handle_search_intent
+from .search_llm import _handle_llm_route, _handle_search_intent
 from .trace_hooks import _finalize_turn_trace, _init_turn_trace
 
 logger = logging.getLogger(__name__)

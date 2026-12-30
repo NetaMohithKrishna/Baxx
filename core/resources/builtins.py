@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import shutil
-from pathlib import Path
 
 from core.config import BASE_DIR
 from core.integration.models import IntegrationState

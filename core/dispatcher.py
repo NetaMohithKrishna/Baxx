@@ -11,7 +11,6 @@ import re
 from typing import Any
 
 from core.integration.manager import IntegrationManager
-from core.integration.models import IntegrationState
 from core.integration.tool_gate import ToolGate
 from core.resources.capabilities import CapabilityRegistry
 

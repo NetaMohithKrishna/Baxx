@@ -14,7 +14,6 @@ from urllib.parse import urlparse
 
 from core.integration.security import validate_public_url
 
-from .models import detect_playwright_browser
 
 logger = logging.getLogger(__name__)
 

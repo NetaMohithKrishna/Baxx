@@ -170,6 +170,30 @@ class StructuredMemoryStore:
             for r in rows
         ]
 
+    def delete_by_query(self, query: str) -> int:
+        """Mark active facts matching a key/field or `entity.field` as deleted."""
+        raw = _norm(query).strip(".,!?\"'").lower()
+        raw = re.sub(r"^(?:only|the|my|your|our|a|an)\s+", "", raw).strip()
+        if not raw:
+            return 0
+        now = time.time()
+        with self._lock, sqlite3.connect(self.db_path) as conn:
+            if "." in raw:
+                ent, fld = raw.split(".", 1)
+                cur = conn.execute(
+                    "UPDATE memory_facts SET superseded_at = ?, superseded_by = '__deleted__' "
+                    "WHERE entity = ? AND field = ? AND superseded_at IS NULL",
+                    (now, ent.strip(), fld.strip()),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE memory_facts SET superseded_at = ?, superseded_by = '__deleted__' "
+                    "WHERE (field = ? OR entity = ?) AND superseded_at IS NULL",
+                    (now, raw, raw),
+                )
+            conn.commit()
+            return int(cur.rowcount or 0)
+
     def format_entity(self, entity: str) -> str:
         """Render an entity's current facts concisely with zero robot dumps."""
         rows = self.query(entity=entity)
@@ -197,13 +221,18 @@ def store_for_baxx(baxx: Any) -> StructuredMemoryStore:
     storage_fn = getattr(mem, "_storage_path", None)
     if callable(storage_fn):
         try:
-            mem_path = Path(storage_fn())
+            mem_path = Path(storage_fn()).resolve()
+            if mem_path.parent == BASE_DIR.resolve():
+                return StructuredMemoryStore(db_path=DEFAULT_GRAPH_DB)
             return StructuredMemoryStore(db_path=mem_path.parent / "structured_facts.db")
         except (OSError, TypeError, ValueError):
             pass
     long_path = getattr(mem, "long_path", None)
     if long_path is not None:
-        return StructuredMemoryStore(db_path=Path(long_path).parent / "structured_facts.db")
+        lp = Path(long_path).resolve()
+        if lp.parent == BASE_DIR.resolve():
+            return StructuredMemoryStore(db_path=DEFAULT_GRAPH_DB)
+        return StructuredMemoryStore(db_path=lp.parent / "structured_facts.db")
     return StructuredMemoryStore()
 
 
@@ -220,7 +249,7 @@ def extract_ops_with_gbnf(
         return []
     prompt = (
         "Extract durable personal or project facts to remember/update/delete as a JSON array.\n"
-        "Use entity='identity' for user name/location/timezone. Use the project name for project facts.\n"
+        "Use entity='identity' for user name/location/timezone. Use entity='kv' for standalone key-value variables. Use the project name for named project facts.\n"
         "Return [] if the message contains no fact to store, update, or forget.\n"
         f"User: {text[:320]}\n"
         f"Assistant: {_norm(assistant_reply)[:200]}\n"
@@ -266,7 +295,7 @@ def parse_structured_kv_ops(text: str) -> list[dict[str, Any]]:
         return []
     ops: list[dict[str, Any]] = []
 
-    # 1. Explicit delete: "Forget [the] <field> of <entity>" or "Forget <key>"
+    # 1. Explicit delete: "Forget [the] <field> of <entity>" or "Remove [only] <key>"
     m_del_of = re.match(
         r"^(?:forget|delete|remove)\s+(?:the\s+)?([a-z][a-z0-9_]*)\s+(?:of|for)\s+([a-z][a-z0-9_]*)\b",
         raw,
@@ -274,6 +303,16 @@ def parse_structured_kv_ops(text: str) -> list[dict[str, Any]]:
     )
     if m_del_of:
         return [{"op": "DELETE", "entity": m_del_of.group(2).lower(), "field": m_del_of.group(1).lower(), "value": ""}]
+
+    m_del_key = re.match(
+        r"^(?:forget|delete|remove)\s+(?:only\s+|the\s+|my\s+)?([a-z][a-z0-9_]{1,40})\s*[.!?]*$",
+        raw,
+        flags=re.I,
+    )
+    if m_del_key:
+        k = m_del_key.group(1).lower()
+        if k not in ("it", "this", "that", "everything", "all", "memory", "memories"):
+            return [{"op": "DELETE", "entity": "kv", "field": k, "value": ""}]
 
     # 2. Explicit scoped update: "Update <entity> <field> to <value>"
     m_upd_scoped = re.match(

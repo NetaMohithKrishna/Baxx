@@ -5,8 +5,6 @@ from __future__ import annotations
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from pathlib import Path
-import re
-from typing import Any
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB upload cap
 _REMOTE_COOKIE_NAME = "baxx_remote_session"

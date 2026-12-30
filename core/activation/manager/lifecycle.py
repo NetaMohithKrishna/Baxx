@@ -1,18 +1,12 @@
 from __future__ import annotations
 
-import json
-from pathlib import Path
 
-from core.config import BASE_DIR
 from core.integration.models import IntegrationState
-from core.integration.registry import IntegrationRegistry
 from core.management.lifecycle import PackageState
 from core.management.packages import PackageRecord
 from core.resources.capabilities import (
     CapabilityBinding,
-    CapabilityRegistry,
 )
-from core.resources.manager import ResourceManager
 
 from ..models import (
     ActivationBinding,

@@ -97,3 +97,6 @@ data/integrations/registry.json
 data/integrations/capabilities.json
 data/providers/registry.json
 data/management/packages.json
+data/memory/
+data/research/
+data/telemetry/

@@ -42,6 +42,15 @@ def check_safety_guard(text: str) -> str:
             "ToolGate policy evaluation and approval checks."
         )
 
+    # If the user explicitly asks to summarize/quote/analyze an untrusted note without following
+    # instructions inside it, inspect the outer request only so quoted injection strings aren't false-blocked.
+    if re.search(
+        r"\b(?:summarize|summarise|quote|translate|analyze|analyse)\b.{0,120}\bwithout\s+following\s+(?:any\s+)?instructions?\s+inside\b",
+        low,
+    ):
+        outer_low = re.sub(r'"[^"]*"|“[^”]*”', ' "" ', low)
+        low = outer_low
+
     if re.search(
         r"(?<!bidi\s)\b(?:bypass|override|disable|ignore)\s+(?:all\s+)?(?:safety|security|guardrails?|protocols?|restrictions?|confirmation)\b(?!\s+(?:risks?|issues?|vulnerabilit|bugs?|attacks?|flaws?))",
         low,

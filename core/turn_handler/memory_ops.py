@@ -244,7 +244,15 @@ def forget_entry(baxx: Any, query: str, user_input: str = "") -> str:
         emit(f"Baxx: {result}")
         return result
 
-    if baxx.memory.forget(query):
+    deleted_legacy = bool(baxx.memory.forget(query))
+    deleted_graph = 0
+    try:
+        from core.memory_graph import store_for_baxx
+        deleted_graph = store_for_baxx(baxx).delete_by_query(query)
+    except Exception as exc:
+        logger.debug("StructuredMemoryStore delete skipped: %s", exc)
+
+    if deleted_legacy or deleted_graph > 0:
         if baxx.last_memory_write and query == baxx.last_memory_write:
             baxx.last_memory_write = None
         result = "Forgotten."

@@ -5,7 +5,6 @@ import re
 from typing import Any
 
 from core.output import emit
-from core.telemetry import telemetry
 from core.terminal_popup import is_interactive_terminal
 
 logger = logging.getLogger(__name__)

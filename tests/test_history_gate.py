@@ -90,7 +90,7 @@ def test_history_budget_scales_for_long_and_very_long_prompts():
     long_b = history_budget_for_prompt("give me a detailed step-by-step architecture plan")
     vlong_b = history_budget_for_prompt("x" * 950)
 
-    assert short_b["recent_messages"] == 4
+    assert short_b["recent_messages"] == 6
     assert long_b["recent_messages"] == 8
     assert vlong_b["recent_messages"] == 12
     assert short_b["recent_total_chars"] < long_b["recent_total_chars"] < vlong_b["recent_total_chars"]

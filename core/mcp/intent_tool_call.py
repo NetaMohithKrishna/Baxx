@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import json as _json
 import logging
 import re
 from typing import Any
 
 from core.mcp.intent_router import extract_json_object, validate_tool_arguments
-from core.result import ToolResult
 
 logger = logging.getLogger(__name__)
 

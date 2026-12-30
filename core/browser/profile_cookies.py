@@ -12,14 +12,12 @@ import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from .models import (
     BROWSER_STATE_VAULT_KEY,
     DEFAULT_BROWSER_PROFILE_DIR,
     _LOCAL_COOKIE_HOSTS,
     _MOZ_COOKIES_DDL,
-    detect_playwright_browser,
 )
 
 logger = logging.getLogger(__name__)

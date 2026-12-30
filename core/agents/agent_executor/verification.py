@@ -9,10 +9,9 @@ import shlex
 import sys
 import time
 from pathlib import Path
-from typing import Any
 
 from ..todo import TodoItem, TodoKind, TodoList, TodoStatus
-from .models import DEFAULT_TEST_COMMAND, _MAX_USER_RETRIES
+from .models import DEFAULT_TEST_COMMAND
 
 logger = logging.getLogger(__name__)
 

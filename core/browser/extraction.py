@@ -6,15 +6,13 @@ import hashlib
 import logging
 import os
 import re
-import time
 from contextlib import suppress
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from core.integration.security import validate_public_url
 
-from .models import _CAPTCHA_MARKERS, CaptchaChallengeError
+from .models import _CAPTCHA_MARKERS
 
 logger = logging.getLogger(__name__)
 

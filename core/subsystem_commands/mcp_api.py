@@ -10,7 +10,6 @@ from pathlib import Path
 from core.output import emit
 
 logger = logging.getLogger(__name__)
-from .gates import _check_gate
 from .vault import _get_vault_stack
 
 def _cmd_mcp(baxx, rest: str):

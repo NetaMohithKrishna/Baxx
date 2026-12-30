@@ -2,14 +2,8 @@
 
 from __future__ import annotations
 
-import os
-import shutil
-import sys
-import tempfile
-from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
-from core.config import BASE_DIR
 
 CURATED_CATALOG: tuple[dict[str, Any], ...] = (
     {

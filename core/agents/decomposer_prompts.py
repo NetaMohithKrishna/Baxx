@@ -11,12 +11,9 @@ Public interface unchanged: decompose(task) -> TodoList.
 
 from __future__ import annotations
 
-import json
 import logging
-from pathlib import Path
-import re
 
-from .todo import TodoItem, TodoKind, TodoList
+from .todo import TodoKind
 
 logger = logging.getLogger(__name__)
 

@@ -6,7 +6,6 @@ import re
 import shutil
 import sys
 import time
-from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -15,12 +14,9 @@ from core.integration.security import validate_public_url
 from core.mcp.models import MCPServerConfig, MCPToolSpec
 
 from .archive_scan import (
-    PERMISSION_LABELS,
-    RepoProposal,
     _safe_rel_path,
     _sanitize_tool_name,
     classify_trust_tier,
-    translate_warning,
 )
 
 logger = logging.getLogger(__name__)

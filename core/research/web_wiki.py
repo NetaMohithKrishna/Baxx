@@ -5,8 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 logger = logging.getLogger(__name__)

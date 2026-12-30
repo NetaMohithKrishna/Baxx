@@ -6,7 +6,6 @@ from .capabilities import (
 )
 from .policy import ComputePolicy
 from .types import (
-    AcceleratorKind,
     ComputePlan,
     ComputeRequest,
 )

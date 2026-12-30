@@ -19,16 +19,10 @@ import logging
 logger = logging.getLogger(__name__)
 
 import ast
-import json
 import re
-import secrets
 import shutil
 import stat
-import sys
 import tarfile
-import tempfile
-import time
-import tomllib
 import warnings
 import zipfile
 from dataclasses import asdict, dataclass, field
@@ -37,9 +31,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from core.config import BASE_DIR
-from core.integration.models import IntegrationState
-from core.integration.security import SecurityAuditLogger, safe_stream_download, validate_public_url
-from core.mcp.models import MCPServerConfig, MCPToolSpec
+from core.integration.security import validate_public_url
 
 MAX_ARCHIVE_BYTES = 100 * 1024 * 1024  # 100 MB uncompressed cap
 MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024

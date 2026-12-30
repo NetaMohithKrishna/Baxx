@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from core.integration.security import redact_secrets
 
-from .http_helpers import MAX_UPLOAD_BYTES, _AI_PROFILE_COOKIE_NAME, _REMOTE_COOKIE_NAME, _REMOTE_LOGIN_HTML
+from .http_helpers import MAX_UPLOAD_BYTES, _AI_PROFILE_COOKIE_NAME, _REMOTE_COOKIE_NAME
 
 
 class _HandlerHelpersMixin:

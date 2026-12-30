@@ -25,7 +25,6 @@ import logging
 import os
 
 from core.output import emit
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 

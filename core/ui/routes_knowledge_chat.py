@@ -6,9 +6,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-import base64
 from http import HTTPStatus
-from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 

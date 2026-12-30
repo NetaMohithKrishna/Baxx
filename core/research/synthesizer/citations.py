@@ -1,17 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime as _dt
 import json
-import os
 import re
 import time
-from dataclasses import dataclass
 from urllib.request import Request, urlopen
 
 from ..hybrid_client import RetrievedEvidence
-from ..retrieved_verifier import (
-    RetrievedVerificationReport,
-)
 from core.telemetry import telemetry
 
 

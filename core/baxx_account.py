@@ -195,7 +195,6 @@ def bind_account(self, account_id: str, *, host_module=None):
     active_lora = self.lora_manager.get_active_adapter()
     if getattr(self, "runtime", None) is not None and hasattr(self.runtime, "set_lora_adapters"):
         self.runtime.set_lora_adapters([active_lora] if active_lora else [], restart_if_running=False)
-    import sys as _sys
     try:
         from core.integration.install import attach_gate
         attach_gate(self, host_module)

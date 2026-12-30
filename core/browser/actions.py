@@ -3,17 +3,14 @@
 from __future__ import annotations
 
 import logging
-import os
-import re
 import time
 from contextlib import suppress
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from core.integration.security import validate_public_url
 
-from .models import _SENSITIVE_ACTION_RE, BrowserApprovalNeededError, CaptchaChallengeError
+from .models import _SENSITIVE_ACTION_RE, BrowserApprovalNeededError
 
 logger = logging.getLogger(__name__)
 

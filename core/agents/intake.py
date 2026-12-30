@@ -6,7 +6,6 @@ from core.output import emit
 import os
 import re
 import shutil
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +40,14 @@ def looks_like_coding_task(text: str) -> bool:
         and not _mutates_or_runs_code
     ) or re.search(
         r"\b(?:persistent\s+memor(?:y|ies)|(?:from|to|in)\s+(?:your|ur|my|the)?\s*memor(?:y|ies))\b",
+        lower,
+    ):
+        return False
+
+    if re.search(
+        r"\b(?:without\s+(?:modifying|editing|touching|changing|creating)\s+(?:any\s+)?(?:repo(?:sitory)?\s+|project\s+|local\s+)?files?|"
+        r"do\s+not\s+(?:modify|edit|touch|create)\s+(?:any\s+)?files?|"
+        r"don'?t\s+(?:modify|edit|touch|create)\s+(?:any\s+)?files?)\b",
         lower,
     ):
         return False

@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any
 
 from core.config import LLM_TIMEOUT, MAX_TOKENS, TEMPERATURE
 from core.telemetry import telemetry
@@ -39,7 +38,7 @@ class _LLMChatMixin:
             )
 
         last_error = None
-        for idx, entry in enumerate(resolution.entries, 1):
+        for _idx, entry in enumerate(resolution.entries, 1):
             try:
                 result = self._chat_completion(
                     base_url=entry.provider.base_url,

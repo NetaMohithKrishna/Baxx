@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import logging
-import time
-from pathlib import Path
 from typing import Any
 
-from .archive_scan import PERMISSION_LABELS, classify_trust_tier, translate_warning
+from .archive_scan import PERMISSION_LABELS, classify_trust_tier
 
 logger = logging.getLogger(__name__)
 

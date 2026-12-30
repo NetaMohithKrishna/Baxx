@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .aider_backend import AiderBackend
-from .base import AgentResult
 from .direct_backend import DirectCodeBackend
 from .miniswe_backend import MiniSWEBackend
 from .test_runner import TestResult, TestRunner

@@ -10,7 +10,6 @@ import re
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any
 from xml.etree import ElementTree as ET
 
 logger = logging.getLogger(__name__)

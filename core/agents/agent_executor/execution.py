@@ -4,13 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
-import re
-import time
 from pathlib import Path
-from typing import Any
 
 from ..direct_backend import DirectCodeBackend
-from ..todo import TodoItem, TodoKind, TodoList, TodoStatus
+from ..todo import TodoItem, TodoKind
 from .models import _MAX_USER_RETRIES
 
 logger = logging.getLogger(__name__)

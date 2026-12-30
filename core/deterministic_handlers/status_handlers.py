@@ -16,12 +16,11 @@ import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
 
 from core.config import APP_VERSION, BASE_DIR
-from core.handler_registry import get_registry, register_handler
+from core.handler_registry import register_handler
 
 
 @dataclass(frozen=True)

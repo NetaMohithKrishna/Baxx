@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 
 def _format_chatml_if_raw(prompt: str) -> str:
     """Wrap raw User:/Assistant: prompts in ChatML tags so Instruct GGUF models stop cleanly at <|im_end|>."""

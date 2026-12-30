@@ -5,7 +5,6 @@ from core.output import emit
 
 import json as _json
 import logging
-import os
 import re
 from typing import Any
 from urllib.parse import urlsplit as _urlsplit

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import ast
 import json
 import logging
 import re
@@ -22,11 +21,9 @@ from .archive_scan import (
     _sanitize_tool_name,
     _scan_js_text,
     _scan_python_ast,
-    _zero_arg_init_ok,
     classify_trust_tier,
     normalize_github_archive_urls,
     safe_extract_archive,
-    translate_warning,
 )
 
 logger = logging.getLogger(__name__)

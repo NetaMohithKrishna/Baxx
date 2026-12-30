@@ -8,7 +8,7 @@ import os
 import re
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, quote_plus, urlparse
+from urllib.parse import quote, urlparse
 from urllib.request import Request
 
 logger = logging.getLogger(__name__)

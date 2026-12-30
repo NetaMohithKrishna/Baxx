@@ -6,7 +6,6 @@ import json
 import logging
 from pathlib import Path
 import re
-from typing import Any
 
 from core.agents.decomposer_prompts import (
     MAX_DESCRIPTION_CHARS,
@@ -337,7 +336,7 @@ class TaskDecomposer:
     @staticmethod
     def _build_items(parsed: list) -> list[TodoItem]:
         items: list[TodoItem] = []
-        for idx, entry in enumerate(parsed):
+        for _idx, entry in enumerate(parsed):
             if not isinstance(entry, dict):
                 continue
             desc = str(entry.get("description", "")).strip()

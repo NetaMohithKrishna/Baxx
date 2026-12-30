@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from .models import IntentResult, _contains_any, _has_versus, _looks_like_expression
+from .models import IntentResult, _contains_any
 
 
 def _hard_intent_actions(

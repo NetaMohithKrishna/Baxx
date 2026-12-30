@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-from pathlib import Path
 
 from core.output import emit
 
 logger = logging.getLogger(__name__)
-from .gates import _check_gate
 
 def _cmd_subsystems(baxx, rest):
     emit()

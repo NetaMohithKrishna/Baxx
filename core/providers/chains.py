@@ -19,11 +19,10 @@ from __future__ import annotations
 import json
 import logging
 import os
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .health import HealthChecker, HealthReport
+from .health import HealthChecker
 from .models import ProviderSpec, ModelSpec
 from .quota import QuotaTracker
 from .registry import ProviderRegistry
