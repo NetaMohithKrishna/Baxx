@@ -92,3 +92,13 @@ def test_gbnf_skips_strict_json_and_env_disable() -> None:
             "What is the latest pytest release?",
             complete_fn=lambda _p: (_ for _ in ()).throw(AssertionError("should skip")),
         ) is None
+    for local_q in (
+        "Recall codename_z9 from earlier.",
+        "How many lines are in missing_notes_88.py? Do not guess.",
+        "Give me 26 concise Python profiling tips.",
+    ):
+        assert decide_open_ended_action(
+            b,
+            local_q,
+            complete_fn=lambda _p: (_ for _ in ()).throw(AssertionError(f"should skip {local_q}")),
+        ) is None

@@ -24,12 +24,15 @@ logger = logging.getLogger(__name__)
 
 ACTION_GBNF = (
     'root ::= "{" "\\"action\\":" action-val "," "\\"query\\":" str-val "}"\n'
-    'action-val ::= "\\"web_search\\"" | "\\"answer_direct\\"" | "\\"clarify\\""\n'
+    'action-val ::= "\\"answer_direct\\"" | "\\"web_search\\"" | "\\"clarify\\""\n'
     'str-val ::= "\\"" [^"\\\\\\n\\r]{0,140} "\\""\n'
 )
 
 _SKIP_RE = re.compile(
-    r"(?:\breturn\s+only\s+valid\s+json\b|\boutput\s+only\s+json\b|\bjson\s+only\b)",
+    r"(?:\breturn\s+only\s+valid\s+json\b|\boutput\s+only\s+json\b|\bjson\s+only\b"
+    r"|\b(?:recall|remembered?)\b|\bfrom\s+earlier\b|\bearlier\s+in\s+this\s+(?:chat|session)\b"
+    r"|\b[\w./-]+\.(?:py|js|ts|md|txt|json|ya?ml|toml|csv|log|sh)\b"
+    r"|\b(?:give|list|write)\s+me\s+\d+\s+\w+)",
     re.IGNORECASE,
 )
 
@@ -62,12 +65,14 @@ def _recent_context(baxx: Any, current: str) -> str:
 def _build_router_prompt(user_input: str, context: str) -> str:
     ctx_block = f"Recent user context:\n{context}\n\n" if context else ""
     return (
-        "Decide whether this user message needs a live web search (current prices, news, "
-        "latest versions, movie ratings/reviews, URLs, credible sources, external facts) "
-        "or can be answered directly from general knowledge / conversation.\n"
-        "If action is web_search, write a clean standalone search query resolving any pronouns "
-        "(like 'this', 'that', 'it') from context and stripping filler words like 'now' if they "
-        "aren't needed.\n"
+        "Choose answer_direct by DEFAULT for definitions/concepts ('What is a CVE?'), "
+        "general explanations, tutorials, lists/tips, coding, follow-up clarifications, "
+        "and conversation memory.\n"
+        "Choose web_search ONLY when the message clearly requires LIVE, CURRENT, or "
+        "EXTERNAL sources (today's stock prices, latest releases, movie ratings/reviews, "
+        "explicit requests for credible sources or URLs).\n"
+        "If action is web_search, write a clean standalone search query resolving pronouns "
+        "from context.\n"
         "Output ONLY JSON matching {\"action\":\"...\",\"query\":\"...\"}.\n\n"
         f"{ctx_block}Message: {user_input.strip()[:280]}\nJSON:"
     )
