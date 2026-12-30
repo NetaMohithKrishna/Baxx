@@ -24,7 +24,12 @@ if [ "${1:-}" = "--isolated" ]; then
     TARGET_DIR="/opt/baxx"
     mkdir -p "$TARGET_DIR"
     cp -a "$SCRIPT_DIR/." "$TARGET_DIR/"
-    rm -rf "$TARGET_DIR/.git" "$TARGET_DIR/.venv" "$TARGET_DIR/.venv-trial" 2>/dev/null || true
+    rm -rf "$TARGET_DIR/.git" "$TARGET_DIR/.venv" "$TARGET_DIR/.venv-trial" \
+        "$TARGET_DIR/.env" "$TARGET_DIR/memory.json" "$TARGET_DIR"/memory.json.* \
+        "$TARGET_DIR/logs" "$TARGET_DIR/data/chats" "$TARGET_DIR/data/memory" \
+        "$TARGET_DIR/data/browser_profile" "$TARGET_DIR/data/traces" \
+        "$TARGET_DIR/data/accounts" "$TARGET_DIR/data/secrets.vault.enc" \
+        "$TARGET_DIR/data/persona.json" "$TARGET_DIR/data/audit.jsonl" 2>/dev/null || true
     python3 -m venv "$TARGET_DIR/.venv"
     "$TARGET_DIR/.venv/bin/pip" install --no-cache-dir -r "$TARGET_DIR/requirements.txt" --quiet || true
     (cd "$TARGET_DIR" && "$TARGET_DIR/.venv/bin/python" scripts/setup_core.py)
@@ -113,22 +118,24 @@ source "$VENV_DIR/bin/activate"
 # ------------------------------------------------------------------------------
 echo "[3/5] Installing core dependencies (requirements.txt)..."
 
-if pip install --timeout 5 --retries 1 -r requirements.txt --quiet 2>/dev/null; then
+if pip install --timeout 30 --retries 2 -r requirements.txt --quiet; then
     echo "  [✓] Core runtime packages installed successfully."
     for _flag in "$@"; do
         case "$_flag" in
             --with-training|--with-all)
                 echo "  Installing optional training & document packages (requirements-training.txt)..."
-                pip install --timeout 10 --retries 1 -r requirements-training.txt --quiet || true
+                pip install --timeout 30 --retries 2 -r requirements-training.txt --quiet
                 ;;
             --with-docs)
                 echo "  Installing optional document conversion package (markitdown)..."
-                pip install --timeout 10 --retries 1 pypdf markitdown --quiet || true
+                pip install --timeout 30 --retries 2 pypdf markitdown --quiet
                 ;;
         esac
     done
 else
-    echo "  [i] Remote package index unreachable; using existing installed environment."
+    echo "  [ERROR] Failed to install core dependencies from requirements.txt." >&2
+    echo "          Check your network connection or package build errors above and re-run ./setup.sh." >&2
+    exit 1
 fi
 
 # ------------------------------------------------------------------------------
@@ -187,8 +194,9 @@ echo "  • Hardware Facts: ESP32, STM32, LoRa specs"
 echo "  • Obsidian Notes: /obsidian [list|read|write|daily|search]"
 echo "  • Local RAG DB  : /rag [status|index|query]"
 echo
+VENV_REL="${VENV_DIR#"$SCRIPT_DIR"/}"
 echo "To start Baxx:"
-echo "  source .venv/bin/activate"
+echo "  source $VENV_REL/bin/activate"
 echo "  python baxx.py"
 echo
 echo "Or use the portable interactive launcher:"
