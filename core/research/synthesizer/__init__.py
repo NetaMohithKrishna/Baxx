@@ -47,6 +47,8 @@ class ResearchAnswer:
 
     verification: RetrievedVerificationReport | None = None
 
+    from_cache: bool = False
+
 
 
 class ResearchSynthesizer(_CitationsMixin):

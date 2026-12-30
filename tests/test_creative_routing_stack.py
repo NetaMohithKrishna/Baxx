@@ -95,3 +95,11 @@ def test_entity_verify_catches_servicenow_vs_nvidia_mismatch() -> None:
         "NVIDIA Corporation (NVDA) closed at $140.11.",
     )
     assert ok2 is True
+
+
+def test_research_answer_accepts_from_cache_flag() -> None:
+    from core.research.synthesizer import ResearchAnswer
+
+    a = ResearchAnswer(answer="cached reply", evidence=tuple(), from_cache=True)
+    assert a.from_cache is True
+    assert ResearchAnswer(answer="fresh reply", evidence=tuple()).from_cache is False
