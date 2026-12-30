@@ -110,6 +110,42 @@ def parse_tool_call_response(message: dict[str, Any] | None) -> tuple[str, dict[
     return name, {}
 
 
+def build_tool_schemas(baxx: Any = None, *, include_core: bool = True) -> list[dict[str, Any]]:
+    """Return core schemas plus auto-discovered OpenAI-valid schemas for active MCP tools."""
+    schemas = list(STANDARD_TOOL_SCHEMAS) if include_core else []
+    seen = {s["function"]["name"] for s in schemas}
+    mgr = getattr(baxx, "mcp_manager", None) if baxx is not None else None
+    tools_cache = getattr(mgr, "_tools_cache", None) if mgr is not None else None
+    servers = getattr(mgr, "_servers", {}) if mgr is not None else {}
+    if isinstance(tools_cache, dict):
+        for sname, tool_list in sorted(tools_cache.items()):
+            cfg = servers.get(sname) if isinstance(servers, dict) else None
+            if cfg is not None and not getattr(cfg, "enabled", True):
+                continue
+            for t in tool_list or []:
+                t_name = str(getattr(t, "name", "") or "").strip()
+                srv = str(getattr(t, "server_name", sname) or sname).strip()
+                if not t_name or not srv:
+                    continue
+                fn_name = f"mcp__{srv}__{t_name}".replace("-", "_").replace(":", "_")
+                if fn_name in seen:
+                    continue
+                seen.add(fn_name)
+                raw_schema = getattr(t, "input_schema", None)
+                params = dict(raw_schema) if isinstance(raw_schema, dict) and raw_schema else {"type": "object", "properties": {}}
+                params.setdefault("type", "object")
+                params.setdefault("properties", {})
+                schemas.append({
+                    "type": "function",
+                    "function": {
+                        "name": fn_name,
+                        "description": str(getattr(t, "description", "") or f"MCP tool {srv}:{t_name}"),
+                        "parameters": params,
+                    },
+                })
+    return schemas
+
+
 def execute_tool_call(baxx: Any, name: str, arguments: dict[str, Any] | None = None) -> str:
     """Execute one standard tool call directly against Baxx's real APIs (fail-closed)."""
     args = arguments if isinstance(arguments, dict) else {}
@@ -162,6 +198,20 @@ def execute_tool_call(baxx: Any, name: str, arguments: dict[str, Any] | None = N
             return "error: coding_agent unavailable"
         return str(handler(task) or "done")
 
+    if tool.startswith("mcp__"):
+        parts = tool.split("__", 2)
+        if len(parts) != 3 or not parts[1] or not parts[2]:
+            return f"error: invalid MCP tool name '{tool}'"
+        srv, t_name = parts[1], parts[2]
+        mgr = getattr(baxx, "mcp_manager", None)
+        if mgr is None or not callable(getattr(mgr, "call_tool_result", None)):
+            return "error: mcp_manager unavailable"
+        gate = getattr(baxx, "tool_gate", None)
+        res = mgr.call_tool_result(srv, t_name, args, tool_gate=gate)
+        if getattr(res, "ok", False):
+            return str(getattr(res, "data", "") or "ok")
+        return f"error: {getattr(res, 'error', 'MCP call failed')}"
+
     return f"error: unknown tool '{tool}'"
 
 
@@ -189,7 +239,7 @@ def run_one_hop_tool_call(
 
     payload = {
         "messages": [{"role": "user", "content": text}],
-        "tools": STANDARD_TOOL_SCHEMAS,
+        "tools": build_tool_schemas(baxx),
         "tool_choice": "auto",
         "temperature": 0.0,
     }

@@ -8,7 +8,13 @@ from types import SimpleNamespace
 
 from core.config import BASE_DIR
 from core.memory import Memory
-from core.tool_schemas import STANDARD_TOOL_SCHEMAS, execute_tool_call, parse_tool_call_response, run_one_hop_tool_call
+from core.tool_schemas import (
+    STANDARD_TOOL_SCHEMAS,
+    build_tool_schemas,
+    execute_tool_call,
+    parse_tool_call_response,
+    run_one_hop_tool_call,
+)
 
 
 def _fake_model_msg(name: str, args: dict) -> dict:
@@ -79,3 +85,41 @@ def test_run_one_hop_tool_call_live_wiring(tmp_path: Path):
         raise RuntimeError("timeout")
 
     assert run_one_hop_tool_call(b, "Hello", chat_fn=_boom) == (False, "", "")
+
+
+def test_build_tool_schemas_auto_discovers_mcp_and_dispatches(tmp_path: Path):
+    called: list[tuple[str, str, dict]] = []
+
+    class _FakeMgr:
+        _servers = {"calc": SimpleNamespace(enabled=True), "off": SimpleNamespace(enabled=False)}
+        _tools_cache = {
+            "calc": [
+                SimpleNamespace(
+                    server_name="calc",
+                    name="add",
+                    description="Add two numbers",
+                    input_schema={"type": "object", "properties": {"a": {"type": "number"}, "b": {"type": "number"}}, "required": ["a", "b"]},
+                )
+            ],
+            "off": [
+                SimpleNamespace(server_name="off", name="hidden", description="Disabled tool", input_schema={})
+            ],
+        }
+
+        def call_tool_result(self, srv, t_name, args, tool_gate=None):
+            called.append((srv, t_name, dict(args)))
+            return SimpleNamespace(ok=True, data=str(args["a"] + args["b"]), error="")
+
+    b = SimpleNamespace(memory=Memory(path=tmp_path / "memory.json"), mcp_manager=_FakeMgr(), tool_gate=None, _current_trace={"mcp_calls": []})
+    schemas = build_tool_schemas(b)
+    names = {s["function"]["name"] for s in schemas}
+    assert "mcp__calc__add" in names
+    assert "mcp__off__hidden" not in names
+
+    handled, t_name, out = run_one_hop_tool_call(
+        b,
+        "add 2 and 3",
+        chat_fn=lambda p: {"choices": [{"message": _fake_model_msg("mcp__calc__add", {"a": 2, "b": 3})}]},
+    )
+    assert handled is True and t_name == "mcp__calc__add" and out == "5"
+    assert called == [("calc", "add", {"a": 2, "b": 3})]
