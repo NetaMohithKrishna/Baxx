@@ -55,14 +55,25 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         previous_user = baxx.conversation.last_user_message()
         previous_intent = baxx.last_intent
 
+        from core.memory_api import active_structured_facts
         from .turn_contract import build_turn_contract, record_turn_contract
         from .unified_router import TurnInput, finalize_unified_decision, route_turn
 
+        _fact_keys = tuple({
+            str(f.get("field") or "")
+            for f in active_structured_facts(baxx)
+            if f.get("field")
+        } | {
+            str(f.get("entity") or "")
+            for f in active_structured_facts(baxx)
+            if f.get("entity") not in ("", "kv", "identity")
+        })
         unified_in = TurnInput.from_raw(
             user_input,
             account_id=str(getattr(getattr(baxx, "account_paths", None), "account_id", "default") or "default"),
             previous_user=previous_user,
             previous_intent=previous_intent,
+            active_fact_keys=_fact_keys,
         )
         unified_decision = route_turn(unified_in)
         if isinstance(getattr(baxx, "_current_trace", None), dict):
@@ -134,7 +145,31 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                 ]
                 _reply = "Saved: " + ", ".join(_parts) + "."
                 record_route_decision("tier1", "unified_memory_write")
-                request.route = "memory_write"
+                if not unified_decision.args.get("compound"):
+                    request.route = "memory_write"
+                    emit(f"Baxx: {_reply}")
+                    baxx._record_turn(user_input, _reply)
+                    return
+                # Compound prompt (e.g. "Save: ... Convert 512 MiB to bytes."): save facts now,
+                # emit confirmation, and continue so the trailing task executes too.
+                emit(f"Baxx: {_reply}")
+        if _ud_action == "memory_recall":
+            from core.memory_api import active_structured_facts
+            from core.turn_telemetry import record_route_decision
+
+            _keys = {str(k).lower() for k in (unified_decision.args.get("keys") or [])}
+            _facts = [
+                f for f in active_structured_facts(baxx)
+                if str(f.get("field") or "").lower() in _keys or str(f.get("entity") or "").lower() in _keys
+            ]
+            if _facts:
+                _lines = [
+                    (f"{f['field']}: {f['value']}" if f.get("entity") in ("kv", "identity") else f"{f['entity']}.{f['field']}: {f['value']}")
+                    for f in _facts
+                ]
+                _reply = ", ".join(_lines) + "."
+                record_route_decision("tier1", "unified_memory_recall")
+                request.route = "memory_recall"
                 emit(f"Baxx: {_reply}")
                 baxx._record_turn(user_input, _reply)
                 return

@@ -23,7 +23,8 @@ from core.turn_handler.turn_contract import _NO_EDIT_RE, _QUOTED_TASK_RE
 
 _GREET_RE = re.compile(r"^\s*(?:hi+|hlo|helo|hello|hey+|hai)(?:\s+baxx)?[!.?,]*\s*$", re.I)
 _THANKS_RE = re.compile(r"^\s*(?:thanks|thank you|much appreciated|i appreciate(?:\s+it)?)(?:\s+baxx)?[!.?,]*\s*$", re.I)
-_RECALL_RE = re.compile(r"^\s*(?:what|which|read\s+back|tell\s+me|show|list)\b|\?", re.I)
+_RECALL_RE = re.compile(r"^\s*(?:what|which|read\s+back|recall|tell\s+me|show|list)\b|\?", re.I)
+_TRAILING_TASK_RE = re.compile(r"(?<=[.!?])\s+(?:convert|calculate|compute|translate|search|find|summarize|explain|list|write|tell|what|how|why)\b", re.I)
 _FETCH_VERB_RE = re.compile(r"\b(?:fetch|read|download|grab|open|curl|get|follow|request|call|load|scrape)\b", re.I)
 _URL_RE = re.compile(r"https?://[^\s)>\"']+", re.I)
 _HAS_CONTENT_RE = re.compile(r"[A-Za-z0-9\u0080-\uffff]")
@@ -164,11 +165,12 @@ def route_turn(
     kv_ops = parse_structured_kv_ops(text)
     if kv_ops:
         action = "memory_delete" if all(op.get("op") == "DELETE" for op in kv_ops) else "memory_write"
+        is_compound = (action == "memory_write") and bool(_TRAILING_TASK_RE.search(text))
         return RouteDecision(
             turn.turn_id,
             action,
             target="memory_api",
-            args={"ops": kv_ops},
+            args={"ops": kv_ops, "compound": is_compound},
             reason="structured_memory_directive",
             source="memory_router",
         )
