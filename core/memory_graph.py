@@ -226,6 +226,107 @@ def extract_ops_with_gbnf(
         return []
 
 
+def coalesce_ops(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Last-write-wins compaction: for duplicate `(entity, field)` ops, keep ONLY the latest."""
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    order: list[tuple[str, str]] = []
+    for raw in ops or []:
+        if not isinstance(raw, dict):
+            continue
+        op = _norm(raw.get("op")).upper()
+        entity = _norm(raw.get("entity")).lower()
+        field = _norm(raw.get("field")).lower()
+        if op not in _ALLOWED_OPS or op == "NOOP" or not entity or not field:
+            continue
+        key = (entity, field)
+        if key in latest:
+            order.remove(key)
+        latest[key] = raw
+        order.append(key)
+    return [latest[k] for k in order]
+
+
+class _MemoryExtractQueue:
+    """Single FIFO background worker with idle gating and last-write-wins coalescing."""
+
+    def __init__(self, *, idle_delay_s: float = 1.5) -> None:
+        self._lock = threading.Lock()
+        self._pending: list[tuple[Any, str, str, StructuredMemoryStore | None]] = []
+        self._last_enqueue = 0.0
+        self._idle_delay_s = float(idle_delay_s)
+        self._worker_running = False
+
+    def enqueue(
+        self,
+        baxx: Any,
+        user_input: str,
+        assistant_reply: str = "",
+        *,
+        store: StructuredMemoryStore | None = None,
+    ) -> None:
+        with self._lock:
+            self._pending.append((baxx, str(user_input or ""), str(assistant_reply or ""), store))
+            self._last_enqueue = time.monotonic()
+            if self._worker_running:
+                return
+            self._worker_running = True
+        t = threading.Thread(target=self._drain_loop, name="baxx-mem-queue", daemon=True)
+        t.start()
+
+    def _drain_loop(self) -> None:
+        while True:
+            time.sleep(0.25)
+            with self._lock:
+                if not self._pending:
+                    self._worker_running = False
+                    return
+                last_baxx = self._pending[-1][0]
+                if getattr(last_baxx, "_in_turn", False):
+                    continue
+                if (time.monotonic() - self._last_enqueue) < self._idle_delay_s:
+                    continue
+                batch = list(self._pending)
+                self._pending.clear()
+            all_ops: list[dict[str, Any]] = []
+            target_store: StructuredMemoryStore | None = None
+            for baxx_obj, u_txt, a_txt, st in batch:
+                if getattr(baxx_obj, "_in_turn", False):
+                    # Re-queue remaining turns cleanly if user started a new prompt mid-drain.
+                    with self._lock:
+                        self._pending = [(baxx_obj, u_txt, a_txt, st)] + self._pending
+                        self._last_enqueue = time.monotonic()
+                    break
+                ops = extract_ops_with_gbnf(getattr(baxx_obj, "llm", None), u_txt, assistant_reply=a_txt)
+                if ops:
+                    all_ops.extend(ops)
+                target_store = st or target_store
+            coalesced = coalesce_ops(all_ops)
+            if coalesced:
+                (target_store or StructuredMemoryStore()).apply_ops(coalesced)
+
+
+_EXTRACT_QUEUE = _MemoryExtractQueue()
+_SKIP_ROUTES = frozenset({"safety_guard", "calculation", "command", "greeting", "thanks", "captcha_challenge"})
+_STRICT_JSON_RE = re.compile(r"\breturn\s+only\s+valid\s+json\b|\boutput\s+only\s+json\b", re.I)
+
+
+def enqueue_background_extract(
+    baxx: Any,
+    route: str,
+    user_input: str,
+    assistant_reply: str = "",
+    *,
+    store: StructuredMemoryStore | None = None,
+) -> bool:
+    """Queue eligible finished turns for idle, coalesced background extraction."""
+    rt = str(route or "").strip().lower()
+    txt = str(user_input or "").strip()
+    if rt in _SKIP_ROUTES or len(txt) < 8 or _STRICT_JSON_RE.search(txt):
+        return False
+    _EXTRACT_QUEUE.enqueue(baxx, txt, assistant_reply, store=store)
+    return True
+
+
 def schedule_background_extract(
     baxx: Any,
     user_input: str,
@@ -233,16 +334,6 @@ def schedule_background_extract(
     *,
     delay_s: float = 1.5,
     store: StructuredMemoryStore | None = None,
-) -> threading.Timer:
-    """Run Mem0-style fact extraction on an idle daemon timer (0 ms foreground wait)."""
-    def _worker() -> None:
-        if getattr(baxx, "_in_turn", False):
-            return
-        ops = extract_ops_with_gbnf(getattr(baxx, "llm", None), user_input, assistant_reply=assistant_reply)
-        if ops:
-            (store or StructuredMemoryStore()).apply_ops(ops)
-
-    timer = threading.Timer(max(0.1, float(delay_s)), _worker)
-    timer.daemon = True
-    timer.start()
-    return timer
+) -> bool:
+    """Back-compat alias queuing through the single coalescing FIFO worker."""
+    return enqueue_background_extract(baxx, "llm", user_input, assistant_reply, store=store)

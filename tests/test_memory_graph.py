@@ -47,3 +47,25 @@ def test_div_by_zero_structural_whole_expression_rule() -> None:
     assert _handle_div_by_zero(None, "calculate 0/0") is not None
     assert _handle_div_by_zero(None, "In my telemetry, sensor read 0/0. How many lines in core/memory.py?") is None
     assert _handle_div_by_zero(None, "In my log, uptime dropped to 0/0 right as the server hit Hyderabad.") is None
+
+
+def test_coalesce_ops_keeps_only_latest_value_per_slot(tmp_path: Path) -> None:
+    from core.memory_graph import coalesce_ops
+
+    raw = [
+        {"op": "ADD", "entity": "billing_v2", "field": "port", "value": "1000"},
+        {"op": "DELETE", "entity": "billing_v2", "field": "port", "value": ""},
+        {"op": "ADD", "entity": "billing_v2", "field": "port", "value": "2000"},
+        {"op": "ADD", "entity": "billing_v2", "field": "owner", "value": "Priya"},
+    ]
+    coalesced = coalesce_ops(raw)
+    assert len(coalesced) == 2
+    assert coalesced == [
+        {"op": "ADD", "entity": "billing_v2", "field": "port", "value": "2000"},
+        {"op": "ADD", "entity": "billing_v2", "field": "owner", "value": "Priya"},
+    ]
+
+    store = StructuredMemoryStore(db_path=tmp_path / "coalesce.db")
+    counts = store.apply_ops(coalesced)
+    assert counts["added"] == 2 and counts["updated"] == 0 and counts["deleted"] == 0
+    assert store.format_entity("billing_v2") == "billing_v2: port=2000, owner=Priya."
