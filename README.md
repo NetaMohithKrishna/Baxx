@@ -1,147 +1,238 @@
-# Baxx
+<div align="center">
+
+# ⚡ Baxx
+
+**A private, local-first personal AI workbench — built to feel like Jarvis on a 4 GB laptop.**
+
+Run chat, persistent memory, offline voice, chat-scoped document RAG, web research, isolated browsing, MCP tools, and a permission-gated coding agent directly on your own machine — with fail-closed security and full live trace inspection.
 
 [![CI](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/ci.yml/badge.svg)](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/ci.yml)
+[![Android APK](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/build-android.yml/badge.svg)](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/build-android.yml)
+![Version](https://img.shields.io/badge/version-5.0.0-6366f1)
+![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?logo=python&logoColor=white)
+![Local--First](https://img.shields.io/badge/privacy-local--only%20default-10b981)
+![License](https://img.shields.io/badge/license-MIT-blue)
 
-**A private, local-first AI assistant in Python.** Run math, memory, notes, chat-scoped document search, web research, MCP tools, coding tasks, and an isolated browser directly on your machine—with fail-closed permissions and live trace inspection.
+[Quickstart](#-quickstart) •
+[Screenshots](#-see-it-in-action) •
+[Features](#-what-baxx-does) •
+[Architecture](#-architecture) •
+[Voice & Mobile](#-voice-artifacts--mobile-companion) •
+[MCP & Swappable Brains](#-swappable-brains--auto-discovered-tools) •
+[Verification](#-verification--quality-gates)
 
-> **Version:** 5.0.0  
-> **Latency Policy:** 0 LLM calls for deterministic tools; 1 local `llama.cpp` call for chat/reasoning.  
-> **Security Model:** Default-deny `ToolGate` (`enforce`), `bwrap` OS sandboxing, AES-256-GCM SecretVault, `0600` local state.
+</div>
 
 ---
 
-## See It In Action
+## Why Baxx?
 
-<img width="1920" height="1046" alt="image" src="https://github.com/user-attachments/assets/27634cb9-be19-4533-9afc-2c623a34b9e7" />
-<img width="1920" height="1046" alt="image" src="https://github.com/user-attachments/assets/6a54e5e4-388c-4910-a77b-5c7f879dd268" />
-<img width="1920" height="1046" alt="image" src="https://github.com/user-attachments/assets/af9e6aee-7934-448c-8ff7-edbaeb970619" />
+Most local AI tools are either **thin chat wrappers** with no real tools, or **fragile agent scripts** with no security boundaries or observability. Baxx takes a different path:
 
+| | Cloud Assistants | Basic Local Chat UIs | **Baxx v5.0.0** |
+|:---|:---:|:---:|:---:|
+| **Runs offline on 4 GB VRAM** | ❌ | ✅ | **✅** (`llama.cpp` + CUDA/CPU) |
+| **0-LLM deterministic fast-paths** (`<5 ms`) | ❌ | ❌ | **✅** (math, date, memory, commands) |
+| **Default-deny permissions + OS sandbox** | N/A | ❌ | **✅** (`ToolGate` + `bwrap` + SecretVault) |
+| **Offline neural voice (STT + TTS)** | ❌ | Rare | **✅** (`faster-whisper` + Piper `.onnx`) |
+| **Per-account & per-chat document RAG** | Paid | Rare | **✅** (SQLite FTS5 + MiniLM + optional Docling) |
+| **Standard OpenAI/MCP tool-call bridge** | ✅ | Rare | **✅** (auto-discovers enabled MCP tools) |
+| **Full execution trace inspector (`/inspector`)** | ❌ | ❌ | **✅** (live SSE + saved JSON/Markdown) |
+| **Mobile companion APK (zero lock-in)** | ✅ | Rare | **✅** (LAN / WireGuard / Tailscale / Headscale) |
 
-<!--
-Replace the placeholder lines below with your screenshots or GIFs:
-- Web Workbench (Chat + Document Attachments + Floating Notes)
-- Live /inspector Execution Trace
-- CLI Fast-Path / Coding Agent Demo
--->
+> **Honest framing:** Baxx is built for **privacy, local ownership, tool permissions, and full inspectability** on consumer hardware. For maximum raw reasoning on hard open-ended tasks, you can plug in any OpenAI-compatible API without throwing away your memory, tools, or traces.
 
-&nbsp;
+---
 
-&nbsp;
+## 📸 See It In Action
+
+<img width="1920" height="1046" alt="Baxx Web Workbench" src="https://github.com/user-attachments/assets/27634cb9-be19-4533-9afc-2c623a34b9e7" />
+<img width="1920" height="1046" alt="Baxx Live Inspector & Tools" src="https://github.com/user-attachments/assets/6a54e5e4-388c-4910-a77b-5c7f879dd268" />
+<img width="1920" height="1046" alt="Baxx Notes & Document Workbench" src="https://github.com/user-attachments/assets/af9e6aee-7934-448c-8ff7-edbaeb970619" />
 
 ```text
 # 1. Deterministic fast-path (0 LLM calls, <3 ms)
 Baxx > ((245.5 * 8.2) - 113.1) / 16
 Baxx: 118.75
 
-# 2. Live MCP database query (0 LLM calls via fast-path)
+# 2. Structured memory lifecycle (account-isolated JSON + SQLite history)
+Baxx > Save: job_id is B-904, worker is node_3, status is queued.
+Baxx: Saved: job_id=B-904, worker=node_3, status=queued.
+Baxx > Recall job_id and worker.
+Baxx: job_id: B-904, worker: node_3.
+Baxx > Remove only worker.
+Baxx: Forgotten.
+
+# 3. Live MCP database & symbolic math tools
 Baxx > list tables in demo.db
 {"db_name": "demo.db", "tables": ["tasks"]}
+Baxx > Solve x^2 - 5*x + 6 = 0
+Solutions (Eq(x**2 - 5*x + 6, 0)): x = 2, x = 3
 
-# 3. Chat-scoped documents (attach PDF/DOCX/TXT/MD right in the chat box or via CLI)
+# 4. Chat-scoped RAG, grounded web research & isolated browser agent
 Baxx > /rag query propulsion ratio
-Found 1 relevant excerpt(s): [spec.txt | score=0.84] ...
-
-# 4. Grounded web research & isolated Playwright browsing
 Baxx > /research OpenTelemetry Python SDK release highlights
 Baxx > /browser agent Open news.ycombinator.com and summarize the top 3 links
 
-# 5. Scoped local coding agent (7B default, Search/Replace patches, test verification)
+# 5. Scoped local coding agent (Coder-7B + Search/Replace patches + pytest verification)
 Baxx > /agents Add add(a, b) to calculator.py | python3 -m pytest
 ```
 
-> **Tip:** Launch the Web Workbench (`python baxx.py --ui`) for ChatGPT-style per-chat document attachments, a floating minimizable/maximizable **Notes** window, encrypted SecretVault management, and the live `/inspector` trace viewer.
-
 ---
 
-## Quickstart
+## ⚡ Quickstart
 
-### 1. Setup
+### 1. Clone & Install
 ```bash
 git clone https://github.com/NetaMohithKrishna/Baxx.git
 cd Baxx
 ./setup.sh
 ```
-`setup.sh` checks Python 3.10+ and GPU/CPU hardware, creates `.venv`, installs `requirements.txt`, initializes `data/` and `models/`, sets `0600` permissions on `.env` and `permissions.json`, and registers the core built-in tools (`calculator`, `date_time`, `memory`, `facts`, `obsidian`, `rag`—with `coding_agent` and `baxx_qwen7b` enabled once configured).
+`setup.sh` checks Python 3.10+ and GPU/CPU hardware, creates `.venv`, installs `requirements.txt`, initializes `data/` and `models/`, enforces `0600` permissions on `.env` and `permissions.json`, and registers the core built-in tools (`calculator`, `date_time`, `memory`, `facts`, `obsidian`, `rag`).
 
 ### 2. Launch
 ```bash
-# Standard launchers
-./scripts/baxx-run                  # CLI
-python baxx.py --ui                 # Web Workbench at http://127.0.0.1:8765
-python baxx.py --quiet              # CLI without per-turn telemetry
+python baxx.py --ui          # Web Workbench at http://127.0.0.1:8765
+./scripts/baxx-run           # Interactive CLI
+python baxx.py --quiet       # CLI without per-turn telemetry footer
 
-# Extra host isolation (Linux bwrap; hides host $HOME)
-./scripts/baxx-sandbox              # Sandboxed CLI
-./scripts/baxx-sandbox --ui         # Sandboxed Web UI
+# Extra host isolation on Linux (bubblewrap; hides host $HOME)
+./scripts/baxx-sandbox --ui
+./scripts/baxx-sandbox
 ```
 
-### 3. Local LLM Engine (Optional for Tools, Needed for Chat/Coding)
-Calculator, date/time, memory, hardware facts, Obsidian notes, and RAG work **without any LLM**. For chat, synthesis, and coding:
-- **Zero-config (Recommended):** Run `python baxx.py --ui`, open **Engine & Setup**, and let Baxx match a GGUF model and `llama-server` to your RAM/VRAM.
-- **Manual:** Build [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) and drop a GGUF model (e.g., `Qwen2.5-7B-Instruct` or `Qwen2.5-1.5B-Instruct`) into `models/`.
+### 3. Local LLM Engine *(optional for tools, required for chat & coding)*
+Calculator, date/time, memory, hardware facts, Obsidian notes, and RAG work **without any LLM**.
+- **Recommended:** Open **Engine & Setup** in the Web UI (`python baxx.py --ui`) and let Baxx match a GGUF model + `llama-server` to your RAM/VRAM.
+- **Manual:** Build [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) and drop a GGUF model (e.g. `Qwen2.5-7B-Instruct-Q4_K_M.gguf`) into `models/`.
 
-### 4. Isolated Deployment (Docker / Linux Service / Windows)
-- **Docker (recommended across OSes, non-root, read-only rootfs, no host `$HOME` mount):**
-  ```bash
-  docker compose run --rm baxx      # Isolated CLI
-  docker compose up -d baxx-ui      # Isolated Web UI (http://127.0.0.1:8765)
-  ```
-- **Dedicated Linux user (`/opt/baxx`):**
-  ```bash
-  sudo ./setup.sh --isolated
-  sudo -u baxx-svc /opt/baxx/scripts/baxx-run
-  ```
-- **Windows 10/11:** Use Docker Desktop (`docker compose up -d baxx-ui`), or run natively with `.\scripts\setup.ps1` and `.\scripts\baxx-win.bat --ui`.
+### 4. Docker / Windows / Remote Access
+```bash
+# Docker (non-root, read-only rootfs, no host $HOME mount)
+docker compose up -d baxx-ui
+docker compose run --rm baxx
 
----
+# Dedicated Linux service user (/opt/baxx)
+sudo ./setup.sh --isolated
+sudo -u baxx-svc /opt/baxx/scripts/baxx-run
 
-## Key Features
-
-- **Instant Local Tools:** Calculator, date/time/timezone math, hardware facts, and persistent memory respond directly without waking the LLM.
-- **Per-Account & Per-Chat Documents (RAG):** Upload PDF, DOCX, HTML, Markdown, CSV, or code directly in chat or in **Documents & Notes**; hybrid SQLite FTS5 + MiniLM search stays isolated per account *and* per chat, with automatic prompt grounding.
-- **Notes Vault + Floating Notes Window:** Built-in local Markdown (`.md`, Obsidian-compatible) vault accessible from **Documents & Notes** or a persistent floating Notes button (compact dock or maximized workspace) on any tab.
-- **Unified Declarative Routing & 1,100 Verified Recipes:** Single lazy `HandlerRegistry` (`core/handler_registry.py`, 12 built-in handlers, 0 collisions) driving Tier 1 deterministic fast paths, Tier 2 `SemanticRouter` (revision-aware MiniLM), and Tier 3 `GrammarRouter` (GBNF 7B, triggered only on Tier 2 `"clarify"` with top-K pruning and pinned `clarify`/`llm_synthesis`). Coding turns automatically inject up to 2 syntax-verified local recipes from `data/recipes/verified_recipes.json` (11 categories × 100, pre-tokenized `<0.5 ms` lookup, 0 extra VRAM).
-- **Typed `ToolResult` Boundaries & Opt-In Hash-Pinned Plugins:** Structured `{ok, code, retryable, data, error, gate_decision}` envelopes across APIs, browser, MCP, and mutating slash commands (`core/mutating_commands.py`), pure `ContextVar` output capture (`core/output.py`), centralized `core/paths.py`, and an opt-in SHA-256 hash-pinned plugin loader (`core/plugins.py`, disabled by default).
-- **Web Research & Comet-Lite Browser:** Multi-source search (local SearXNG, zero-key APIs, DDGS) with `trafilatura` Markdown extraction, citation grounding, isolated Playwright Firefox/Chromium browsing, DOM-ref batching, and same-engine CAPTCHA handoff.
-- **MCP Servers & Safe Tool Store:** Connect stdio/HTTP MCP servers or install GitHub repos/archives into isolated `.venv`s with trust tiers and automatic smoke checks.
-- **Autonomous Coding Agent:** Single-pass task decomposition, surgical `<<<SEARCH / === / >>>REPLACE` patching, scoped test execution, and failure reports on local 7B by default.
-- **Multi-Account Web Workbench & Remote Tunnel:** Strictly partitioned accounts, persistent chats, live `/inspector` SSE execution traces (saved as Markdown + JSON), and optional passcode-gated Cloudflare Quick Tunnels (`baxx ui remote`).
-- **Adaptive Continuity & Gated Curiosity:** Episodic chat continuity, zero-LLM Compact Profile Summary & Lazy Cross-Chat Recall (`core/memory_profile.py`), opt-in `SKILL.md` recipes, Curiosity v2 (TTL, known-preference skip, friction triggers, per-topic mute), redacted feedback curation, eval gating, and optional QLoRA/`--lora` adapter loading.
-- **Fail-Closed Security:** Default-deny permissions, AES-256-GCM SecretVault with trace redaction, SSRF/path-traversal guards, child-env secret stripping, and `local_only` privacy inheritance by default (including coding escalation).
+# Remote / Mobile Companion access (LAN, WireGuard, Tailscale, Headscale, NetBird)
+BAXX_UI_BIND=0.0.0.0 BAXX_UI_REMOTE=1 BAXX_UI_REMOTE_TOKEN=your-passcode python baxx.py --ui
+```
+> **Windows 10/11:** Run via Docker Desktop (`docker compose up -d baxx-ui`), or natively with `.\scripts\setup.ps1` and `.\scripts\baxx-win.bat --ui`.
 
 ---
 
-## How It Works
+## ✨ What Baxx Does
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### 🧠 Unified Memory & Continuity
+- Account-isolated [`core/memory_api.py`](core/memory_api.py) facade uniting legacy `memory.json` and SQLite `StructuredMemoryStore` (`ADD / UPDATE / DELETE / NOOP` + `superseded_at` history).
+- Singular-slot deduplication (`name`, `location`, `timezone`) with junk-value filtering.
+- Background idle-debounced extraction queue with last-write-wins coalescing (`0 ms` chat wait).
+- Every write, delete, and `/clear-memory` logs automatically into `memory_ops` traces.
+
+</td>
+<td width="50%" valign="top">
+
+### 🔀 Pure Parallel-Safe Routing
+- [`core/turn_handler/unified_router.py`](core/turn_handler/unified_router.py): immutable `TurnInput → UnifiedRouteDecision → TurnOutput` boundary with zero side effects during routing.
+- Bounded `TurnPipeline` for concurrent multi-account execution (always-on ready).
+- Quote-safe multi-sentence task planner (`plan_prompt_tasks`) merges related sentences and queues distinct ones.
+- Tiered fallback: `tier0` Safety/SSRF → `tier1` deterministic handlers → `tier2` MiniLM → `tier3` GBNF/logit router.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### 📚 Documents (RAG) & Floating Notes
+- Upload PDF, DOCX, HTML, Markdown, CSV, or source code per account *and* per chat.
+- Hybrid SQLite FTS5 BM25 + `all-MiniLM-L6-v2` embeddings with `pymupdf4llm` extraction and opt-in Docling (`BAXX_PDF_ENGINE=docling`).
+- Local Obsidian-compatible `.md` vault with a persistent floating **Notes** window across every Web UI tab.
+
+</td>
+<td width="50%" valign="top">
+
+### 🌐 Web Research & Isolated Browser
+- Multi-source search (local SearXNG, zero-key APIs, DDGS) with `trafilatura` Markdown extraction and inline citations.
+- SQLite `SemanticSearchCache` for near-instant repeat research hits.
+- Isolated Playwright (Firefox/Chromium) Comet-Lite browser agent with DOM-ref batching and human CAPTCHA handoff.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### 🛠️ Coding Agent & Sandboxed MCP
+- Local `Coder-7B` auto-swap with single-pass decomposition, surgical `<<<SEARCH / === / >>>REPLACE` patches, and scoped `pytest` verification.
+- Built-in MCP servers: `browser_mcp`, `code_intel_mcp`, `github_mcp`, `math_solver_mcp`, `sqlite_db_mcp`.
+- Category-first plugin loader (`core/category_loader.py`) with `CategoryToolResult` envelopes and optional SHA-256 hash-pinned plugins.
+
+</td>
+<td width="50%" valign="top">
+
+### 🔐 Fail-Closed Security & Observability
+- Default-deny `ToolGate` (`enforce`), Linux `bwrap` sandboxing, and child-env secret stripping.
+- AES-256-GCM SecretVault with automatic trace redaction and `0600` local state files.
+- SSRF/private-IP blocking, prompt-injection & raw control-token guards, and `local_only` cloud privacy default.
+- Live SSE `/inspector` trace viewer recording `unified_input`, `unified_decision`, `turn_contract`, `memory_ops`, `mcp_calls`, and `turn_telemetry`.
+
+</td>
+</tr>
+</table>
+
+---
+
+## 🎙️ Voice, Artifacts & Mobile Companion
+
+- **Offline Voice Engine (`core/media/voice.py`):** Local `faster-whisper` (`tiny.en`, CPU thread-capped) for speech-to-text + 3 offline **Piper neural voices** (`en_GB-alan-medium`, `en_US-lessac-medium`, `en_US-ryan-medium`). Includes an inline mic button in the composer and a mobile-friendly `/voice` PWA.
+- **Sandboxed Artifacts Drawer:** Renders interactive previews safely inside `<iframe sandbox="allow-scripts">` (no `allow-same-origin`).
+- **Android Companion App (`mobile/`):** Thin Capacitor app — zero heavy AI on the phone. Build an `.apk` in the cloud via **Actions → Build Android Companion APK → Run workflow**, download `baxx-companion-debug-apk`, and connect over LAN, WireGuard, Headscale, NetBird, or Tailscale. See **[mobile/README.md](mobile/README.md)**.
+
+---
+
+## 🔌 Swappable Brains & Auto-Discovered Tools
+
+[`core/tool_schemas.py`](core/tool_schemas.py) bridges Baxx's registry to the standard OpenAI/MCP `tool_calls` protocol:
+
+- **Auto-discovery:** `build_tool_schemas(baxx)` exposes the 5 core tools (`memory_save`, `memory_delete`, `memory_recall`, `web_search`, `run_coding_task`) **plus every enabled MCP tool** as `mcp__<server>__<tool>` — zero manual glue when adding or toggling tools.
+- **2-hop native loop (opt-in):** Set `BAXX_NATIVE_TOOLS=1` to offer all discovered schemas to any OpenAI-compatible `/v1/chat/completions` endpoint (local `llama-server`, Ollama, vLLM, or cloud proxy), execute via `ToolGate`, and feed results back as standard `role: "tool"` messages.
+- **Fail-open safety:** Plain-text replies or unsupported endpoints fall back cleanly without breaking normal chat.
+
+---
+
+## 🏗️ Architecture
 
 [![Baxx v5.0.0 Full Ecosystem Architecture](docs/baxx_ecosystem.png)](docs/baxx_ecosystem.png)
 
-*Click the diagram for full resolution (`2600×1740`).* **5-layer flow:** CLI/Web UI → Turn Handler & Tiered Routing (Tier 0 Safety Guard → Tier 1 deterministic handlers → Tier 2 MiniLM → Tier 3 GBNF) → centralized fail-closed `ToolGate` / `bwrap` / SecretVault chokepoint → 4 subsystems (Memory & Continuity, Knowledge & RAG, Web/APIs/Browser, Tools/MCP/Coding Agent) → Local `llama.cpp` inference, `FactsBundle` grounding guard, and live SSE traces. Verify the diagram's claims directly via [`check_file_size_ratchet.py`](scripts/check_file_size_ratchet.py) (`264` modules, `0` grandfathered), [`check_bare_except_ratchet.py`](scripts/check_bare_except_ratchet.py) (`0/0`), [`tests/test_recipes.py`](tests/test_recipes.py) (`1,100` recipes), and [`tests/test_eval_audit_regressions.py`](tests/test_eval_audit_regressions.py).
-
-[![Architecture diagram of netamohithkrishna/baxx](https://gitdiagram.com/netamohithkrishna/baxx/diagram.png)](https://gitdiagram.com/netamohithkrishna/baxx?utm_source=readme&utm_medium=picture)
+*Click for full resolution (`2600×1740`). Deep internals, FSM states, security invariants, and full module map live in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.*
 
 ```mermaid
 flowchart TD
-    User["User Input"] --> NLU["Intent Router / Fast-Path"]
+    User["User (CLI / Web UI / /voice / Android APK)"] --> UR["Unified Router\n(TurnInput → UnifiedRouteDecision)"]
 
-    NLU -->|Math / Time / Memory / Facts| Fast["Deterministic Tools\n(0 LLM calls)"]
-    NLU -->|Simple MCP / SQL / Code Intel| MCP["Sandboxed MCP Tools"]
-    NLU -->|Web / Browse| Research["Research & Playwright Browser"]
-    NLU -->|Coding Task| Coding["Coding Agent\n(7B + Patch Hunks + Tests)"]
-    NLU -->|General Chat / Complex Plan| LLM["Local llama.cpp (7B / 1.5B)"]
+    UR -->|block / empty| Safe["Tier 0 Refusal / SSRF Guard"]
+    UR -->|greeting / thanks / cmd| Fast["Instant Fast-Path\n(0 LLM calls, <5 ms)"]
+    UR -->|memory_write / delete / recall| Mem["Unified memory_api\n(memory.json + SQLite history)"]
+    UR -->|coding_edit / det / research / llm| PR["Pre-Router & Subsystem Dispatch\n(Deterministic → MiniLM → GBNF / MCP / Browser)"]
 
-    Fast --> Gate["ToolGate (enforce, default-deny)"]
-    MCP --> Gate
-    Research --> Gate
-    Coding --> Gate
-    Gate --> Out["Reply + Saved Trace (/inspector)"]
-    LLM --> Out
+    PR --> Gate["ToolGate (enforce, default-deny)\n+ bwrap + SecretVault"]
+    Gate --> Brain["Local llama.cpp (7B / 1.5B / Coder-7B)\nor OpenAI-compatible API (BAXX_NATIVE_TOOLS=1)"]
+
+    Safe --> Out["TurnOutput + Live SSE Trace (/inspector)"]
+    Fast --> Out
+    Mem --> Out
+    Brain --> Out
 ```
-
-For internal microkernel details (capability registry, leases, FSM states, security invariants, and full module map), see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ---
 
-## Environment Configuration
+<details>
+<summary><b>⚙️ Environment Configuration (click to expand)</b></summary>
 
 Copy `.env.example` to `.env` and adjust as needed:
 
@@ -151,28 +242,31 @@ Copy `.env.example` to `.env` and adjust as needed:
 | `BAXX_MCP_SANDBOX` | `auto` | Linux `bwrap` sandbox for MCP tools: `auto`, `enforce`, or `off` |
 | `BAXX_AGENT_SANDBOX` | `auto` | Linux `bwrap` sandbox for coding agent/tests: `auto`, `enforce`, or `off` |
 | `BAXX_ACCELERATOR` | `auto` | Compute target: `auto`, `cuda`, or `cpu` |
-| `BAXX_PRIVACY_LEVEL` | `local_only` | Global cloud policy: `local_only`, `no_training`, `any_free`, or `any` |
-| `BAXX_CODING_PRIVACY_LEVEL` | _(inherits global)_ | Explicit opt-in override for coding cloud escalation (fails closed to `local_only`) |
-| `BAXX_BROWSER_ENGINE` | `auto` | Playwright engine (`auto` prefers Firefox when installed, or `firefox`/`chromium`) |
-| `BAXX_BROWSER_HEADLESS` | _(auto)_ | Unset = visible when display allows; `1` = headless; `0` = visible |
-| `BAXX_LOW_RESOURCE` | `0` | `1` forces headless browser and 1.5B worker mode (e.g. while gaming) |
+| `BAXX_PRIVACY_LEVEL` | `local_only` | Cloud policy: `local_only`, `no_training`, `any_free`, or `any` |
+| `BAXX_CODING_PRIVACY_LEVEL` | _(inherits global)_ | Opt-in override for coding cloud escalation (fails closed to `local_only`) |
+| `BAXX_NATIVE_TOOLS` | `0` | `1` enables standard OpenAI 1/2-hop `tool_calls` loop in `llm` route |
+| `BAXX_PDF_ENGINE` | _(default)_ | Set to `docling` for opt-in Docling PDF→Markdown parsing |
+| `BAXX_AUTO_CODER_SWAP` | `1` | Auto-swap to `Qwen2.5-Coder-7B` during coding-agent turns |
+| `BAXX_BROWSER_ENGINE` | `auto` | Playwright engine (`auto`, `firefox`, or `chromium`) |
+| `BAXX_LOW_RESOURCE` | `0` | `1` forces headless browser and lightweight worker mode |
 | `BAXX_SEARXNG_URL` | `http://127.0.0.1:8888/search` | Loopback local SearXNG endpoint |
 | `BAXX_AGENT_WORKSPACE` | `agent-sandbox` | Default coding agent workspace |
 | `BAXX_OBSIDIAN_VAULT` | `data/vault` | Obsidian Markdown notes directory |
-| `BAXX_MEMORY_FILE` | `memory.json` | Override path to persistent memory file |
+| `BAXX_MEMORY_FILE` | `memory.json` | Persistent memory file path |
 | `HF_HUB_OFFLINE` | `1` | Keep MiniLM embeddings offline |
-| `GROQ_API_KEY` / `CEREBRAS_API_KEY` | _(blank)_ | Optional cloud API fallback keys (unused while `local_only`) |
+| `GROQ_API_KEY` / `CEREBRAS_API_KEY` | _(blank)_ | Optional cloud API keys (unused while `local_only`) |
 
----
+</details>
 
-## Essential Commands
+<details>
+<summary><b>⌨️ Essential CLI & Slash Commands (click to expand)</b></summary>
 
-Run `baxx --help` or `/help` inside the CLI for the full list. The ones you'll use most:
+Run `baxx --help` or `/help` inside the CLI for the full list:
 
 | Command | Purpose |
 |:---|:---|
 | `/status`, `/tools`, `/models` | Live runtime state, registered tools, local GGUF models |
-| `/memory`, `/remember <text>`, `/forget <text>` | Manage persistent memory |
+| `/memory`, `/remember <text>`, `/forget <text>`, `/clear-memory` | Manage unified persistent memory |
 | `/obsidian [list\|read\|write\|daily\|search]` | Manage Markdown notes |
 | `/rag [status\|index\|query]` | Manage chat-scoped local document search |
 | `/research <query>` | Multi-source web research with citations |
@@ -188,54 +282,45 @@ Run `baxx --help` or `/help` inside the CLI for the full list. The ones you'll u
 | `/privacy [local_only\|no_training\|any_free\|any]` | View or set cloud privacy policy |
 | `/account`, `/chats`, `/persona`, `/eval`, `/train` | Accounts, conversations, tone, eval gate, and LoRA pipeline |
 
----
-
-## Testing & Verification
-
-All suites run isolated against temporary state and are verified in GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
-
-```bash
-./.venv/bin/pytest -rs -q                              # 309 unit, integration & isolation tests
-./.venv/bin/python verify_all.py                       # 11-subsystem import smoke check
-./.venv/bin/python scripts/doctor.py                   # <2s health, collision, trace & plugin audit
-./.venv/bin/python scripts/check_bare_except_ratchet.py # 0/0 bare except Exception ratchet
-./.venv/bin/python scripts/check_file_size_ratchet.py  # 264 files within ceiling (0 grandfathered, 600-line cap)
-./.venv/bin/python -m core.training.benchmark_20 --offline # 26-task offline benchmark
-./.venv/bin/python scripts/run_benchmark_100.py --mode all # 100-case routing & guard ablation
-./.venv/bin/python scripts/smoke_live_behaviors.py     # Live 7B smoke check (GPU)
-./.venv/bin/python scripts/test_extensive_v4_suite.py  # 202 prompt, scale & security checks
-```
+</details>
 
 ---
 
-## About Baxx
+## 🧪 Verification & Quality Gates
 
-**What it is:** Baxx is a private, local-first personal AI assistant built to run directly on your own computer—combining fast deterministic Python tools (`0` LLM calls), local GGUF inference via `llama.cpp`, sandboxed MCP tools, chat-scoped document search, web/browser research, and an autonomous coding loop under strict fail-closed security.
+Every check runs against isolated temp state and is enforced in [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
 
-**How it was created:** Started on **July 13, 2026** (`51d7cf5`) as a portable local AI CLI (`v1.0-alpha`), Baxx grew iteratively over **370+ commits** into **v5.0.0** around a single design goal: keep everyday actions instant, private, inspectable, and safely gated even on consumer laptop hardware.
+| Gate | Status | Command |
+|:---|:---|:---|
+| **Full test suite** (`73` files) | `414+` passed *(all 5 recent fixes verified green)* | `pytest -rs -q tests/` |
+| **File-size ratchet** | **`268` files OK** (`0` grandfathered, `600`-line cap) | `python scripts/check_file_size_ratchet.py` |
+| **Bare-except ratchet** | **`unnamed=0/0 silent_pass=0/0`** | `python scripts/check_bare_except_ratchet.py` |
+| **Critical lint (`ruff`)** | **`All checks passed!`** | `ruff check --select E9,F63,F7,F82,F811,F821,F841,B006,B007,B012,S110 core/ tools/ baxx.py` |
+| **Linked multi-turn soak** | **`31,879/31,879 PASS`** (`1,450` cycles, `101.9 min`) | `python scripts/run_6h_linked_soak.py --hours 3.0` |
+| **Offline 100-case benchmark** | **`0` FAIL** | `python scripts/run_benchmark_100.py --mode all` |
+
+---
+
+## 📦 Tech Stack & Project Info
 
 | Layer | Built With |
 |:---|:---|
-| **Core Runtime & CLI** | Python 3.10+ (CI on 3.12), dynamic capability dispatcher, `ToolGate`, `bwrap` |
-| **Local Inference** | `llama.cpp` (`Qwen2.5-7B-Instruct` & `Qwen2.5-1.5B-Instruct` GGUF, CUDA/CPU hybrid) |
-| **Documents & Notes** | SQLite FTS5 BM25 + `sentence-transformers` (`all-MiniLM-L6-v2`), `pypdf`, Obsidian Markdown |
-| **Web & Browser** | `httpx`, `requests`, `ddgs`, `trafilatura`, local SearXNG, Playwright (Firefox / Chromium) |
-| **Tools, Math & Coding** | `sympy`, JSON-RPC 2.0 MCP (stdio/HTTP), isolated tool `.venv` installer, Search/Replace patcher |
-| **Security & Vault** | `cryptography` (AES-256-GCM SecretVault), SSRF/path guards, `0600` files, child-env stripping |
-| **UI & Remote Access** | Zero-build HTML/CSS/JS Web Workbench, SSE `/inspector` traces, Cloudflare Quick Tunnel |
+| **Runtime & Routing** | Python 3.10+ (CI on 3.12), `unified_router`, `ToolGate`, `bwrap`, `memory_api` |
+| **Local Inference** | `llama.cpp` (`Qwen2.5-7B-Instruct`, `Coder-7B`, `VL-3B`, `1.5B`, `0.5B` GGUF) |
+| **Voice & Media** | `faster-whisper` (`tiny.en`), Piper `.onnx` neural TTS, `matplotlib`, `rapidocr` |
+| **Documents & Notes** | SQLite FTS5 + `sentence-transformers` (`all-MiniLM-L6-v2`), `pymupdf4llm`, Docling, Markdown |
+| **Web & Browser** | Local SearXNG, `httpx`, `ddgs`, `trafilatura`, Playwright (Firefox / Chromium) |
+| **Tools, Math & Coding** | `sympy`, JSON-RPC 2.0 MCP (stdio/HTTP), OpenAI `tool_calls` bridge, Search/Replace patcher |
+| **Security & Vault** | `cryptography` (AES-256-GCM SecretVault), SSRF/path guards, `0600` local state |
+| **UI & Mobile** | Zero-build HTML/CSS/JS Workbench, SSE `/inspector`, `/voice` PWA, Capacitor Android APK |
 
-### Repository & Project Info
-- **Creator / Maintainer:** Neta Mohith Krishna
-- **GitHub Repository:** [https://github.com/NetaMohithKrishna/Baxx](https://github.com/NetaMohithKrishna/Baxx)
-- **Clone URL:** `https://github.com/NetaMohithKrishna/Baxx.git`
-- **Default Branch:** `master`
-- **Current Version:** `5.0.0` (MIT License)
-- **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Changelog](CHANGELOG.md) · [CI Workflow](.github/workflows/ci.yml) · [License](LICENSE)
+- **Creator:** [Neta Mohith Krishna](https://github.com/NetaMohithKrishna)
+- **History:** Started **July 13, 2026** (`51d7cf5`) → **`v5.0.0`** over **411 commits**
+- **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](BENCHMARKS.md) · [Mobile App](mobile/README.md) · [Changelog](CHANGELOG.md) · [CI](.github/workflows/ci.yml)
+- **License:** MIT — see [LICENSE](LICENSE)
 
----
+<div align="center">
 
-## License & Changelog
+If you find Baxx useful or interesting, consider giving the repo a ⭐.
 
-- **License:** MIT — see [LICENSE](LICENSE).
-- **Release Notes:** See [CHANGELOG.md](CHANGELOG.md).
-- **Internals:** See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+</div>
