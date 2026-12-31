@@ -487,6 +487,9 @@ def build_llm_prompt(
                     label = "User" if role == "user" else "Assistant"
                     lines.append(f"{label}: {content}")
                 parts.append("Recent conversation:\n" + "\n".join(lines))
+        pending_offer = str(history_window.get("pending_offer") or "").strip()
+        if pending_offer and pending_offer not in (history_msgs[-1].get("content", "") if history_msgs and isinstance(history_msgs[-1], dict) else ""):
+            parts.append(f"Previous assistant question/offer: {pending_offer}")
 
     if is_bare_style_directive:
         parts.append(

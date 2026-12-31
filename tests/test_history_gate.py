@@ -37,8 +37,24 @@ def test_should_include_history_allows_anaphora_and_code_quote_bypass():
 
 def test_should_include_history_allows_short_replies():
     prev = "How did u do it?what do i need to know to do like this"
-    for reply in ("Yes", "yes!", "yeah", "yep", "sure", "ok", "okay", "go ahead", "another one", "no", "nope", "both", "1"):
+    for reply in ("Yes", "yes!", "yeah", "yep", "yess", "ha", "sure", "sure, go ahead", "ok", "okay", "go ahead", "another one", "no", "nope", "both", "1"):
         assert should_include_history(reply, prev) is True, f"Expected history included for {reply!r}"
+
+
+def test_build_three_tier_history_extracts_pending_offer_and_bm25_deep_recall():
+    msgs = [
+        {"role": "user", "content": "Configure bwrap sandbox with --unshare-net on port 18432"},
+        {"role": "assistant", "content": "Done. Configured bwrap sandbox on port 18432."},
+        {"role": "user", "content": "Explain SQLite WAL mode"},
+        {"role": "assistant", "content": "WAL allows concurrent readers with one writer."},
+        {"role": "user", "content": "Explain Python generators"},
+        {"role": "assistant", "content": "Generators yield values lazily using constant memory."},
+        {"role": "user", "content": "Summarize our latest check"},
+        {"role": "assistant", "content": ("Details. " + "Context sentence. " * 15) + "Would you like practice with another integral?"},
+    ]
+    w = build_three_tier_history(msgs, "what port did we set for the bwrap sandbox?", recent_messages=4)
+    assert w["pending_offer"] == "Would you like practice with another integral?"
+    assert any("18432" in r["assistant"] for r in w["recalled"])
 
 
 def test_clip_history_messages_respects_budget_and_clips_assistant():
