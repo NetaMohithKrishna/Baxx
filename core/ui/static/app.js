@@ -334,19 +334,16 @@ async function refreshHealthAndSetup() {
     const p2 = document.createElement("p");
     p2.className = "muted";
     p2.textContent = "Detected hardware: " + (hw.ram_gb || "?") + " GB RAM"
-      + (hw.gpu_name ? (" • GPU: " + hw.gpu_name + " (" + hw.vram_gb + " GB VRAM)") : " • CPU mode")
-      + " • Recommended: " + ((s.recommended_model || {}).name || "");
+      + (hw.gpu_name ? (" • GPU: " + hw.gpu_name + " (" + hw.vram_gb + " GB VRAM)") : " • CPU mode");
     box.appendChild(p1);
     box.appendChild(p2);
 
     const sel = document.getElementById("model-select");
     sel.innerHTML = "";
-    const recId = (s.recommended_model || {}).id;
     (s.available_models || []).forEach(m => {
       const opt = document.createElement("option");
       opt.value = m.id;
-      opt.textContent = m.name + (m.id === recId ? " (Recommended)" : "");
-      if (m.id === recId) opt.selected = true;
+      opt.textContent = m.name;
       sel.appendChild(opt);
     });
 
