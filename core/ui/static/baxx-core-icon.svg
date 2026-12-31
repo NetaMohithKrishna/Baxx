@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <!-- Outer isometric cube shell -->
+  <path d="M32 6L55 19.25V44.75L32 58L9 44.75V19.25L32 6Z"
+        stroke="#e5e7eb" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Frosted top facet -->
+  <path d="M32 6L55 19.25L32 32.5L9 19.25L32 6Z"
+        fill="#f3f4f6" fill-opacity="0.14"/>
+  <!-- Frosted left facet -->
+  <path d="M9 19.25L32 32.5V58L9 44.75V19.25Z"
+        fill="#48b9c7" fill-opacity="0.16"/>
+  <!-- Frosted right facet -->
+  <path d="M55 19.25L32 32.5V58L55 44.75V19.25Z"
+        fill="#48b9c7" fill-opacity="0.28"/>
+  <!-- Inner structural edges -->
+  <path d="M9 19.25L32 32.5L55 19.25M32 32.5V58"
+        stroke="#f3f4f6" stroke-opacity="0.72" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Inner modular socket diamond -->
+  <path d="M32 22.5L40.5 27.4V37.2L32 42.1L23.5 37.2V27.4L32 22.5Z"
+        stroke="#48b9c7" stroke-width="2" stroke-linejoin="round" fill="#48b9c7" fill-opacity="0.22"/>
+  <!-- Central teal core -->
+  <circle cx="32" cy="32.3" r="4.2" fill="#48b9c7"/>
+  <circle cx="32" cy="32.3" r="1.8" fill="#e0f7fa"/>
+</svg>
