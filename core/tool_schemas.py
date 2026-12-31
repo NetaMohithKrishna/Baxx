@@ -265,6 +265,7 @@ def run_one_hop_tool_call(
         "tools": tools,
         "tool_choice": "auto",
         "temperature": 0.0,
+        "cache_prompt": True,
     }
     try:
         resp_data = _post(payload)

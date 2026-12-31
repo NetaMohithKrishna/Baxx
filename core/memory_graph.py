@@ -385,7 +385,7 @@ def coalesce_ops(ops: list[dict[str, Any]]) -> list[dict[str, Any]]:
 class _MemoryExtractQueue:
     """Single FIFO background worker with idle gating and last-write-wins coalescing."""
 
-    def __init__(self, *, idle_delay_s: float = 1.5) -> None:
+    def __init__(self, *, idle_delay_s: float = 8.0) -> None:
         self._lock = threading.Lock()
         self._pending: list[tuple[Any, str, str, StructuredMemoryStore | None]] = []
         self._last_enqueue = 0.0

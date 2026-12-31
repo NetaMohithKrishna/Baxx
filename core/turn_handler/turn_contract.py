@@ -47,9 +47,10 @@ _QUOTED_TASK_RE = re.compile(
     re.I,
 )
 _NO_EDIT_RE = re.compile(
-    r"\b(?:without\s+(?:modifying|editing|touching|changing|creating)\s+(?:any\s+)?(?:repo(?:sitory)?\s+|project\s+|local\s+)?files?|"
-    r"do\s+not\s+(?:modify|edit|touch|create)\s+(?:any\s+)?files?|"
-    r"don'?t\s+(?:modify|edit|touch|create)\s+(?:any\s+)?files?)\b",
+    r"\b(?:without\s+(?:modifying|editing|touching|changing|creating)|"
+    r"do\s+not\s+(?:modify|edit|touch|change|create)|"
+    r"don'?t\s+(?:modify|edit|touch|change|create))\s+"
+    r"(?:any\s+)?(?:repo(?:sitory)?\s+|project\s+|local\s+)?files?\b",
     re.I,
 )
 
