@@ -334,7 +334,7 @@ class Router:
         norm = re.sub(r"\bu\b", "you", re.sub(r"\s+", " ", (lower or "").strip()))
         norm = re.sub(r"\bur\b", "your", norm)
         patterns = (
-            r"^did you (?:even |actually )?(?:use|check|browse|search|fetch|access|read|get)\b.*\b(?:internet|web|web search|search|browser|url|github|online|sources?|report(?:ed)?)\b",
+            r"^did you (?:even |actually |really )?(?:search|browse|fetch|use|check|access|read|get)\b(?:\s+or\s+not\??$|\b.*\b(?:internet|web|web search|search|browser|url|github|online|sources?|report(?:ed)?)\b)",
             r"^how did you (?:get|find|know|retrieve|fetch|obtain|generate|produce)\b",
             r"^where did you (?:get|find|read|see|pull)\b",
             r"^are (?:the )?(?:results|report|details|info) ready\??$",
