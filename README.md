@@ -1,6 +1,6 @@
 <div align="center">
 
-# ⚡ Baxx
+<img src="docs/baxx_banner.jpg" alt="Baxx — Local-First AI Workbench" width="100%" style="max-width:920px; border-radius:14px;" />
 
 **A private, local-first personal AI workbench — built to feel like Jarvis on a 4 GB laptop.**
 

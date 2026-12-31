@@ -4,6 +4,13 @@
   "description": "Hands-free local AI voice satellite for Baxx",
   "start_url": "/voice",
   "display": "standalone",
-  "background_color": "#060b16",
-  "theme_color": "#0ea5e9"
+  "background_color": "#000000",
+  "theme_color": "#48b9c7",
+  "icons": [
+    {
+      "src": "/static/baxx-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
 }
