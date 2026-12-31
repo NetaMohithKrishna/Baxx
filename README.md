@@ -4,10 +4,9 @@
 
 **A private, local-first personal AI workbench — fast, autonomous, and inspectable on a 4 GB laptop.**
 
-Run chat, persistent memory, offline voice, chat-scoped document RAG, web research, isolated browsing, MCP tools, and a permission-gated coding agent directly on your own machine — with fail-closed security and full live trace inspection.
+Run chat, persistent memory, chat-scoped document RAG, web research, isolated browsing, MCP tools, and a permission-gated coding agent directly on your own machine — with fail-closed security and full live trace inspection.
 
 [![CI](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/ci.yml/badge.svg)](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/ci.yml)
-[![Android APK](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/build-android.yml/badge.svg)](https://github.com/NetaMohithKrishna/Baxx/actions/workflows/build-android.yml)
 ![Version](https://img.shields.io/badge/version-5.0.0-6366f1)
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?logo=python&logoColor=white)
 ![Local--First](https://img.shields.io/badge/privacy-local--only%20default-10b981)
@@ -17,7 +16,7 @@ Run chat, persistent memory, offline voice, chat-scoped document RAG, web resear
 [Screenshots](#-see-it-in-action) •
 [Features](#-what-baxx-does) •
 [Architecture](#-architecture) •
-[Voice & Mobile](#-voice-artifacts--mobile-companion) •
+[Sandboxed Artifacts](#-sandboxed-artifacts) •
 [MCP & Swappable Brains](#-swappable-brains--auto-discovered-tools) •
 [Verification](#-verification--quality-gates)
 
@@ -34,11 +33,9 @@ Most local AI tools are either **thin chat wrappers** with no real tools, or **f
 | **Runs offline on 4 GB VRAM** | ❌ | ✅ | **✅** (`llama.cpp` + CUDA/CPU) |
 | **0-LLM deterministic fast-paths** (`<5 ms`) | ❌ | ❌ | **✅** (math, date, memory, commands) |
 | **Default-deny permissions + OS sandbox** | N/A | ❌ | **✅** (`ToolGate` + `bwrap` + SecretVault) |
-| **Offline neural voice (STT + TTS)** | ❌ | Rare | **✅** (`faster-whisper` + Piper `.onnx`) |
 | **Per-account & per-chat document RAG** | Paid | Rare | **✅** (SQLite FTS5 + MiniLM + optional Docling) |
 | **Standard OpenAI/MCP tool-call bridge** | ✅ | Rare | **✅** (auto-discovers enabled MCP tools) |
 | **Full execution trace inspector (`/inspector`)** | ❌ | ❌ | **✅** (live SSE + saved JSON/Markdown) |
-| **Mobile companion APK (zero lock-in)** | ✅ | Rare | **✅** (LAN / WireGuard / Tailscale / Headscale) |
 
 > **Honest framing:** Baxx is built for **privacy, local ownership, tool permissions, and full inspectability** on consumer hardware. For maximum raw reasoning on hard open-ended tasks, you can plug in any OpenAI-compatible API without throwing away your memory, tools, or traces.
 
@@ -116,7 +113,7 @@ docker compose run --rm baxx
 sudo ./setup.sh --isolated
 sudo -u baxx-svc /opt/baxx/scripts/baxx-run
 
-# Remote / Mobile Companion access (LAN, WireGuard, Tailscale, Headscale, NetBird)
+# Remote Web UI access (LAN, WireGuard, Tailscale, Headscale, NetBird)
 BAXX_UI_BIND=0.0.0.0 BAXX_UI_REMOTE=1 BAXX_UI_REMOTE_TOKEN=your-passcode python baxx.py --ui
 ```
 > **Windows 10/11:** Run via Docker Desktop (`docker compose up -d baxx-ui`), or natively with `.\scripts\setup.ps1` and `.\scripts\baxx-win.bat --ui`.
@@ -187,13 +184,9 @@ BAXX_UI_BIND=0.0.0.0 BAXX_UI_REMOTE=1 BAXX_UI_REMOTE_TOKEN=your-passcode python 
 
 ---
 
-## 🎙️ Voice, Artifacts & Mobile Companion
+## 🧩 Sandboxed Artifacts
 
-> **Status:** Voice and the Android Mobile Companion App are currently **under active development** (experimental). Core Web UI chat, memory, RAG, research, MCP tools, coding agent, and `/inspector` are the primary focus.
-
-- **Offline Voice Engine (`core/media/voice.py` — *under development*):** Local `faster-whisper` (`tiny.en`, CPU thread-capped) for speech-to-text + 3 offline **Piper neural voices** (`en_GB-alan-medium`, `en_US-lessac-medium`, `en_US-ryan-medium`). Includes an inline mic button in the composer and a mobile-friendly `/voice` PWA.
-- **Sandboxed Artifacts Drawer:** Renders interactive previews safely inside `<iframe sandbox="allow-scripts">` (no `allow-same-origin`).
-- **Android Companion App (`mobile/` — *under development*):** Thin Capacitor app — zero heavy AI on the phone. Build an `.apk` in the cloud via **Actions → Build Android Companion APK → Run workflow**, download `baxx-companion-debug-apk`, and connect over LAN, WireGuard, Headscale, NetBird, or Tailscale. See **[mobile/README.md](mobile/README.md)**.
+- **Sandboxed Artifacts Drawer:** Renders interactive HTML/JS previews safely inside `<iframe sandbox="allow-scripts">` (no `allow-same-origin`).
 
 ---
 
@@ -215,7 +208,7 @@ BAXX_UI_BIND=0.0.0.0 BAXX_UI_REMOTE=1 BAXX_UI_REMOTE_TOKEN=your-passcode python 
 
 ```mermaid
 flowchart TD
-    User["User (CLI / Web UI / /voice / Android APK)"] --> UR["Unified Router\n(TurnInput → UnifiedRouteDecision)"]
+    User["User (CLI / Web UI)"] --> UR["Unified Router\n(TurnInput → UnifiedRouteDecision)"]
 
     UR -->|block / empty| Safe["Tier 0 Refusal / SSRF Guard"]
     UR -->|greeting / thanks / cmd| Fast["Instant Fast-Path\n(0 LLM calls, <5 ms)"]
@@ -279,7 +272,7 @@ Run `baxx --help` or `/help` inside the CLI for the full list:
 | `/api [list\|directory\|test\|call]` | Manage zero-key & keyed Web APIs |
 | `/curiosity [on\|off\|status\|clear\|mute\|unmute]` | Control gated curiosity questions & muted topics |
 | `/skill [list\|save\|delete]` | Save/manage opt-in `SKILL.md` workflow rules |
-| `/ui [port\|remote\|stop]` | Start/stop Web Workbench & mobile tunnel |
+| `/ui [port\|remote\|stop]` | Start/stop Web Workbench & remote tunnel |
 | `/traces [list\|show\|clear]` | Inspect or clear saved execution traces |
 | `/privacy [local_only\|no_training\|any_free\|any]` | View or set cloud privacy policy |
 | `/account`, `/chats`, `/persona`, `/eval`, `/train` | Accounts, conversations, tone, eval gate, and LoRA pipeline |
@@ -309,16 +302,16 @@ Every check runs against isolated temp state and is enforced in [`.github/workfl
 |:---|:---|
 | **Runtime & Routing** | Python 3.10+ (CI on 3.12), `unified_router`, `ToolGate`, `bwrap`, `memory_api` |
 | **Local Inference** | `llama.cpp` (`Qwen2.5-7B-Instruct`, `Coder-7B`, `VL-3B`, `1.5B`, `0.5B` GGUF) |
-| **Voice & Media** | `faster-whisper` (`tiny.en`), Piper `.onnx` neural TTS, `matplotlib`, `rapidocr` |
+| **Media & OCR** | `matplotlib`, `rapidocr` |
 | **Documents & Notes** | SQLite FTS5 + `sentence-transformers` (`all-MiniLM-L6-v2`), `pymupdf4llm`, Docling, Markdown |
 | **Web & Browser** | Local SearXNG, `httpx`, `ddgs`, `trafilatura`, Playwright (Firefox / Chromium) |
 | **Tools, Math & Coding** | `sympy`, JSON-RPC 2.0 MCP (stdio/HTTP), OpenAI `tool_calls` bridge, Search/Replace patcher |
 | **Security & Vault** | `cryptography` (AES-256-GCM SecretVault), SSRF/path guards, `0600` local state |
-| **UI & Mobile** | Zero-build HTML/CSS/JS Workbench, SSE `/inspector`, `/voice` PWA, Capacitor Android APK |
+| **UI** | Zero-build HTML/CSS/JS Workbench, SSE `/inspector` |
 
 - **Creator:** [Neta Mohith Krishna](https://github.com/NetaMohithKrishna)
 - **History:** Started **July 13, 2026** (`51d7cf5`) → **`v5.0.0`** over **411 commits**
-- **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](BENCHMARKS.md) · [Mobile App](mobile/README.md) · [Changelog](CHANGELOG.md) · [CI](.github/workflows/ci.yml)
+- **Docs:** [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](BENCHMARKS.md) · [Changelog](CHANGELOG.md) · [CI](.github/workflows/ci.yml)
 - **License:** MIT — see [LICENSE](LICENSE)
 
 <div align="center">

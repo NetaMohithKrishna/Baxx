@@ -51,7 +51,7 @@ Baxx already separates the **body** from the **brain gear**:
    - Slot 1 runs the background memory extraction daemon + `TurnPipeline` parallel tasks with **zero KV eviction**.
 2. **Swap `baxx-qwen2.5-7b` → `14B` model** (no code changes needed — drop GGUF into `models/`).
 3. **Re-run `scripts/test_hybrid_matrix_36.py`:** test whether `C4_native_min_spine` (`BAXX_NATIVE_TOOLS=1`) beats `gbnf_spine` on accuracy & tool selection.
-4. Keep **Docling** (`BAXX_PDF_ENGINE=docling`), **Whisper**, and **Piper** running smoothly with headroom.
+4. Keep **Docling** (`BAXX_PDF_ENGINE=docling`) running smoothly with headroom.
 
 ### Tier C — High Hardware (`16–24 GB+ VRAM`, `32B Q4` or Cloud OpenAI-Compatible Hybrid)
 1. **Switch primary gear to `BAXX_NATIVE_TOOLS=1`** (standard OpenAI/MCP multi-hop `tool_calls`).
@@ -62,14 +62,13 @@ Baxx already separates the **body** from the **brain gear**:
    - Overlapping `core/turn_handler/` heuristics
 3. **Keep ONLY the permanent spine:**
    - Security/firewall regexes (`security.py`, control tokens, SSRF, `ToolGate`, `bwrap`, `SecretVault`).
-   - Exact parsers/formatters (`citations.py`, `calculator.py`, `date_time.py`, `voice.py`, `archive_scan.py`).
+   - Exact parsers/formatters (`citations.py`, `calculator.py`, `date_time.py`, `archive_scan.py`).
    - `<1 ms` obvious fast-paths (`empty`, `/commands`, `greeting`, `thanks`).
-4. **Always-on concurrent service:** Run `TurnPipeline(max_workers=4..6)` across multi-account Web UI, `/voice`, and mobile companion simultaneously.
+4. **Always-on concurrent service:** Run `TurnPipeline(max_workers=4..6)` across multi-account Web UI sessions simultaneously.
 5. **Skip 2nd hop for already-formatted tool replies** (`Saved: ...`, `Forgotten.`, `Solutions (...): ...`) to keep latency crisp.
 
 ### Tier D — Optional Long-Term Upgrades (Any Tier)
 - **QLoRA tool-calling adapter** trained on curated `data/traces/` (once `500–1,000+` real verified `(prompt, tool, args)` turns exist) — boosts local 7B/14B accuracy with zero extra VRAM.
-- **Stable-signed Android APK + in-app update check** (GitHub Release asset + persistent signing keystore in GitHub Secrets).
 - **Scheduled research automations** (Khoj-style morning digest) only once daily use justifies it.
 
 ---
