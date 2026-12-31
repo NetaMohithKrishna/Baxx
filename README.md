@@ -189,9 +189,11 @@ BAXX_UI_BIND=0.0.0.0 BAXX_UI_REMOTE=1 BAXX_UI_REMOTE_TOKEN=your-passcode python 
 
 ## 🎙️ Voice, Artifacts & Mobile Companion
 
-- **Offline Voice Engine (`core/media/voice.py`):** Local `faster-whisper` (`tiny.en`, CPU thread-capped) for speech-to-text + 3 offline **Piper neural voices** (`en_GB-alan-medium`, `en_US-lessac-medium`, `en_US-ryan-medium`). Includes an inline mic button in the composer and a mobile-friendly `/voice` PWA.
+> **Status:** Voice and the Android Mobile Companion App are currently **under active development** (experimental). Core Web UI chat, memory, RAG, research, MCP tools, coding agent, and `/inspector` are the primary focus.
+
+- **Offline Voice Engine (`core/media/voice.py` — *under development*):** Local `faster-whisper` (`tiny.en`, CPU thread-capped) for speech-to-text + 3 offline **Piper neural voices** (`en_GB-alan-medium`, `en_US-lessac-medium`, `en_US-ryan-medium`). Includes an inline mic button in the composer and a mobile-friendly `/voice` PWA.
 - **Sandboxed Artifacts Drawer:** Renders interactive previews safely inside `<iframe sandbox="allow-scripts">` (no `allow-same-origin`).
-- **Android Companion App (`mobile/`):** Thin Capacitor app — zero heavy AI on the phone. Build an `.apk` in the cloud via **Actions → Build Android Companion APK → Run workflow**, download `baxx-companion-debug-apk`, and connect over LAN, WireGuard, Headscale, NetBird, or Tailscale. See **[mobile/README.md](mobile/README.md)**.
+- **Android Companion App (`mobile/` — *under development*):** Thin Capacitor app — zero heavy AI on the phone. Build an `.apk` in the cloud via **Actions → Build Android Companion APK → Run workflow**, download `baxx-companion-debug-apk`, and connect over LAN, WireGuard, Headscale, NetBird, or Tailscale. See **[mobile/README.md](mobile/README.md)**.
 
 ---
 

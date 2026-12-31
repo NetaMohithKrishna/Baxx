@@ -331,6 +331,7 @@
     modal.innerHTML =
       '<div class="voice-card">' +
       '<div id="voiceStatus" class="voice-card-status">Play, sing, or hum...</div>' +
+      '<div style="font-size:11px;color:var(--muted);padding:2px 9px;border:1px solid var(--border);border-radius:9999px;">Under Development</div>' +
       '<canvas id="voiceSphere" width="440" height="440" style="width:220px;height:220px;"></canvas>' +
       '<div class="voice-card-actions">' +
       '<button type="button" class="btn primary" id="voiceMicToggle">Use Real Mic</button>' +

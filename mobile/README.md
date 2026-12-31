@@ -1,5 +1,7 @@
 # Baxx Mobile Companion App (Transport-Agnostic)
 
+> **Status: Under Development (Experimental).** Features and UI are actively changing; for daily use, prefer the main Web UI (`python baxx.py --ui`).
+
 A thin, private mobile voice & chat companion for Baxx. It runs zero heavy AI on the phone — your phone captures voice, sends it to your Baxx laptop, and plays back smooth local **Piper neural voices** (`Alan`, `Lessac`, `Ryan`).
 
 ## Zero Vendor Lock-In (Works With Any Network)
