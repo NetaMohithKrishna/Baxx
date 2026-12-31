@@ -1,0 +1,37 @@
+{
+  "ablation": [
+    {
+      "mode": "t1",
+      "total_cases": 100,
+      "handled_t1": 19,
+      "handled_t2": 0,
+      "handled_t3": 0,
+      "guard_checked": 0,
+      "false_refusals": 0,
+      "p50_ms": 0.021,
+      "p95_ms": 0.184
+    },
+    {
+      "mode": "t1+t2",
+      "total_cases": 100,
+      "handled_t1": 19,
+      "handled_t2": 10,
+      "handled_t3": 0,
+      "guard_checked": 0,
+      "false_refusals": 0,
+      "p50_ms": 0.072,
+      "p95_ms": 0.197
+    },
+    {
+      "mode": "t1+t2+t3+guard",
+      "total_cases": 100,
+      "handled_t1": 19,
+      "handled_t2": 10,
+      "handled_t3": 0,
+      "guard_checked": 29,
+      "false_refusals": 0,
+      "p50_ms": 0.089,
+      "p95_ms": 0.207
+    }
+  ]
+}

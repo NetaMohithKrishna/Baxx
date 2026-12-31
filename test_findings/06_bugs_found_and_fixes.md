@@ -1,0 +1,17 @@
+# 06 — Bugs Found by Tests & Real Chats (With Fix Commits)
+
+| Commit | Issue Uncovered | Root Cause / Fix |
+|---|---|---|
+| `c29d26a` | Repo-root `structured_facts.db` leak | `store_for_baxx()` wrote to `./structured_facts.db` instead of `data/memory/structured_facts.db`. Fixed DB path, unified `delete_by_query()` & `entity='kv'`, fixed `looks_like_coding_task` no-edit guard & quoted-summary `safety_guard`. |
+| `c4cb8ab` / `212c9f1` | Scattered direct memory writers | Created unified `core/memory_api.py` (with `memory_ops` trace ledger & `clear_memory()`) and `core/turn_handler/turn_contract.py` (`TurnContract` + `TURN_CONTRACT_GBNF`). |
+| `4c85837` / `3ec2b51` / `7304763` | Routing side effects & unsafe parallel state | Built pure parallel-safe `core/turn_handler/unified_router.py` (`TurnPipeline`), mirrored `persona.py` identity slots, unified remaining writers (`curiosity.py`, `repl.py`) through `memory_api.py`. |
+| `cac9fe0` / `dcb4535` / `2b1c07a` / `a65c1e5` | MCP formatting & follow-up/provenance ordering | Fixed `core/mcp/math_format.py` (`solutions` JSON), `core/turn_handler/followup_query.py` (`"Search and then tell me"`), and moved provenance check to top of `_handle_search_intent()`. |
+| `07629b8` / `ed9511c` | Multi-sentence task splitting inside quotes | Quote-safe `plan_prompt_tasks()` and sentence-boundary split in `parse_structured_kv_ops()`. |
+| `c5969c5` | 4 bugs surfaced by full `pytest` (`414 passed, 5 failed`) | Fixed silent/unnamed `except Exception` in `core/tool_schemas.py`, `callable(getattr(..., "_try_answer_provenance_followup", None))` in `search_llm.py`, prose `div_by_zero` false positive in `math_date_handlers.py`, and empty recall wording in `dispatcher_memory.py`. |
+| `7a80a0e` | Duplicate class names across modules | Renamed `RouteDecision` → `UnifiedRouteDecision` (`unified_router.py`) and `ToolResult` → `CategoryToolResult` (`category_loader.py`). |
+| `8ebe2ae` | `native_tool_calls` timed out on coding prompts (`C3` `111/111` fail in 7h A/B/C) | Raised `timeout_s` in `core/tool_schemas.py` (`12.0 → 30.0`) and added memory instructions to `_gbnf_pick_tool()`. |
+| `cd5737c` / `a412394` / `d5d70c6` | `C02` no-edit leak, KV eviction, slow routing | Synced `_NO_EDIT_RE` in `turn_contract.py`, added `core/tool_index.py` (SQLite FTS5), built `core/turn_handler/gbnf_spine_router.py` with `cache_prompt=True`, bumped `memory_graph.py` `idle_delay_s` `1.5 → 8.0`. |
+| `eb4fb04` / `08cd54e` | `PR1_prov` & `M5_keep_note` misses in default `gbnf_spine` | Fixed `Router._is_provenance_followup` (`really` + `or not?`) and `parse_structured_kv_ops` (`a note:` / `this:` / `that`). |
+| `2f9b320` | Regex fast-path misfiring on `"what is your name?"` / `"what is baxx's name?"` | Restricted `gbnf_spine` fast-paths strictly to firewall, `empty`, and slash commands (`/ui`, `/help`, `/memory`); humanized identity recall (`"Your name is Mohith."`). |
+| `fd64d40` / `1910e61` | Double-routing (`gbnf_spine` + `logit_router` / `SemanticRouter` / `GrammarRouter`) | Guarded `logit_router`, `SemanticRouter`, and `GrammarRouter` when `"gbnf_spine" in baxx._current_trace`; added `_HAS_MATH_SIGNAL_RE` guard in `gbnf_spine_router.py`; widened `fake_search_guard.py`. |
+| `b7ea9fa` | Silent `pip` failures & personal state in isolated setup | Hardened `setup.sh` with `--timeout 30 --retries 2`, stripped personal state in `--isolated`, printed actual `$VENV_REL`. |
