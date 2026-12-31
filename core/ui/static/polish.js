@@ -303,9 +303,151 @@
     applyCosmicAccent(saved);
   }
 
+  function initVoiceCaptureOverlay() {
+    if (document.getElementById("voiceModal")) return;
+    const host = document.querySelector(".topbar-right") || document.getElementById("tab-bar");
+    if (!host) return;
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.id = "voiceCaptureBtn";
+    trigger.className = "btn voice-trigger";
+    trigger.setAttribute("aria-label", "Voice / Song Capture");
+    trigger.innerHTML =
+      '<span class="voice-dots" aria-hidden="true">' +
+      '<i style="background:#4285F4"></i>' +
+      '<i style="background:#EA4335"></i>' +
+      '<i style="background:#FBBC04"></i>' +
+      '<i style="background:#34A853"></i>' +
+      "</span><span>Voice</span>";
+    host.insertBefore(trigger, host.firstChild);
+
+    const modal = document.createElement("div");
+    modal.id = "voiceModal";
+    modal.className = "voice-modal hidden";
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-label", "Song and Voice Capture");
+    modal.innerHTML =
+      '<div class="voice-card">' +
+      '<div id="voiceStatus" class="voice-card-status">Play, sing, or hum...</div>' +
+      '<canvas id="voiceSphere" width="440" height="440" style="width:220px;height:220px;"></canvas>' +
+      '<div class="voice-card-actions">' +
+      '<button type="button" class="btn primary" id="voiceMicToggle">Use Real Mic</button>' +
+      '<a class="btn" href="/voice" style="text-decoration:none;">Open Full PWA</a>' +
+      '<button type="button" class="btn" id="voiceCloseBtn">Close</button>' +
+      "</div></div>";
+    document.body.appendChild(modal);
+
+    const statusEl = modal.querySelector("#voiceStatus");
+    const canvas = modal.querySelector("#voiceSphere");
+    const ctx = canvas.getContext("2d");
+    const micBtn = modal.querySelector("#voiceMicToggle");
+    const closeBtn = modal.querySelector("#voiceCloseBtn");
+
+    let voiceRaf = null;
+    let voiceAngle = 0;
+    let voiceStream = null;
+    let voiceCtx = null;
+    let voiceAnalyser = null;
+    let voiceData = null;
+
+    const colors = ["#4285F4", "#EA4335", "#FBBC04", "#34A853"];
+    const dots = Array.from({ length: 180 }, (_, i) => {
+      const y = 1 - (i / 179) * 2;
+      const r = Math.sqrt(Math.max(0, 1 - y * y));
+      const theta = Math.PI * (3 - Math.sqrt(5)) * i;
+      return { x: Math.cos(theta) * r, y, z: Math.sin(theta) * r, color: colors[i % 4], phase: Math.random() * 6.28 };
+    });
+
+    function stopMic() {
+      if (voiceStream) {
+        voiceStream.getTracks().forEach((tr) => tr.stop());
+        voiceStream = null;
+      }
+      if (voiceCtx) {
+        voiceCtx.close().catch(() => {});
+        voiceCtx = null;
+      }
+      voiceAnalyser = null;
+      voiceData = null;
+      micBtn.textContent = "Use Real Mic";
+    }
+
+    function openVoiceCapture() {
+      modal.classList.remove("hidden");
+      statusEl.textContent = "Listening...";
+      const render = (t) => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        voiceAngle += 0.012;
+        const cosA = Math.cos(voiceAngle);
+        const sinA = Math.sin(voiceAngle);
+        if (voiceAnalyser && voiceData) voiceAnalyser.getByteFrequencyData(voiceData);
+        const pts = dots.map((d, i) => {
+          const spike = voiceData
+            ? (voiceData[i % voiceData.length] / 255) * 48
+            : (Math.sin(t * 0.006 + d.phase) * 0.5 + 0.5) * 26;
+          const rx = d.x * cosA - d.z * sinA;
+          const rz = d.x * sinA + d.z * cosA;
+          const rad = 108 + spike;
+          return { x: 220 + rx * rad, y: 220 + d.y * rad, z: rz, color: d.color, r: 3.2 + (rz + 1) * 1.6, a: 0.3 + (rz + 1) * 0.35 };
+        }).sort((a, b) => a.z - b.z);
+        for (const p of pts) {
+          ctx.globalAlpha = Math.min(1, p.a);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        voiceRaf = requestAnimationFrame(render);
+      };
+      if (voiceRaf) cancelAnimationFrame(voiceRaf);
+      voiceRaf = requestAnimationFrame(render);
+    }
+
+    function closeVoiceCapture() {
+      if (voiceRaf) { cancelAnimationFrame(voiceRaf); voiceRaf = null; }
+      stopMic();
+      modal.classList.add("hidden");
+    }
+
+    async function toggleVoiceMic() {
+      if (voiceStream) {
+        stopMic();
+        statusEl.textContent = "Listening (Simulated)...";
+        return;
+      }
+      try {
+        voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        voiceCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = voiceCtx.createMediaStreamSource(voiceStream);
+        voiceAnalyser = voiceCtx.createAnalyser();
+        voiceAnalyser.fftSize = 128;
+        voiceData = new Uint8Array(voiceAnalyser.frequencyBinCount);
+        src.connect(voiceAnalyser);
+        micBtn.textContent = "Stop Mic";
+        statusEl.textContent = "Listening (Real Mic)...";
+      } catch (_) {
+        statusEl.textContent = "Mic blocked — using simulated demo";
+      }
+    }
+
+    trigger.addEventListener("click", openVoiceCapture);
+    micBtn.addEventListener("click", toggleVoiceMic);
+    closeBtn.addEventListener("click", closeVoiceCapture);
+    modal.addEventListener("click", (e) => { if (e.target === modal) closeVoiceCapture(); });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !modal.classList.contains("hidden")) closeVoiceCapture();
+    });
+    window.openVoiceCapture = openVoiceCapture;
+    window.closeVoiceCapture = closeVoiceCapture;
+  }
+
   function boot() {
     initTheme();
     initCosmicSwatches();
+    initVoiceCaptureOverlay();
     initStagePill();
     initPaletteAndShortcuts();
     const log = document.getElementById("chat-log");
