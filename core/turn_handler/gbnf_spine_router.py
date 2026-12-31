@@ -2,7 +2,7 @@
 
 Combines:
   1. Unbreakable Firewall FIRST (<1 ms): safety_guard, SSRF URL check, edits_files_allowed veto.
-  2. Obvious Fast-Paths (<1 ms, 0 LLM calls): empty/punct, /commands, greeting, thanks.
+  2. Command Fast-Path (<1 ms, 0 LLM calls): empty/punct and Baxx slash commands (/ui, /help, /memory, ...).
   3. Dynamic Tool Discovery (SQLite FTS5 top-K over `build_tool_schemas(baxx)`).
   4. Short GBNF JSON (`{"t":"<tool>"}` ~7 tokens) with static prefix + `cache_prompt: True`
      and optional 1-token logit fast check.
@@ -29,8 +29,6 @@ logger = logging.getLogger(__name__)
 _FETCH_RE = re.compile(r"\b(?:fetch|read|download|grab|open|curl|get|call|load|scrape)\b", re.I)
 _URL_RE = re.compile(r"https?://[^\s)>\"']+", re.I)
 _HAS_CONTENT_RE = re.compile(r"[A-Za-z0-9\u0080-\uffff]")
-_GREET_RE = re.compile(r"^\s*(?:hi+|hlo|helo|hello|hey+|hai)(?:\s+baxx)?[!.?,]*\s*$", re.I)
-_THANKS_RE = re.compile(r"^\s*(?:thanks|thank you|much appreciated|i appreciate(?:\s+it)?)(?:\s+baxx)?[!.?,]*\s*$", re.I)
 
 _BASE_EXTRA_TOOLS = ("none", "math_calc", "date_time", "provenance")
 
@@ -109,13 +107,9 @@ def route_with_gbnf_spine(
             except (PermissionError, ValueError) as exc:
                 return SpineDecision("firewall", "block", f"SSRF: {exc}", (time.perf_counter() - t0) * 1000)
 
-    # Layer 2: Obvious Fast-Paths (<1 ms, 0 LLM calls)
+    # Layer 2: Fast-path ONLY for Baxx slash commands (/ui, /help, /memory, ...)
     if txt.startswith("/"):
         return SpineDecision("fast_path", "command", txt.split()[0].lower(), (time.perf_counter() - t0) * 1000)
-    if _GREET_RE.fullmatch(txt):
-        return SpineDecision("fast_path", "greeting", "greeting_pattern", (time.perf_counter() - t0) * 1000)
-    if _THANKS_RE.fullmatch(txt):
-        return SpineDecision("fast_path", "thanks", "thanks_pattern", (time.perf_counter() - t0) * 1000)
 
     no_edit = bool(_NO_EDIT_RE.search(txt))
 

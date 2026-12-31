@@ -76,16 +76,26 @@ def handle_turn(baxx: Any, user_input: str) -> None:
             previous_intent=previous_intent,
             active_fact_keys=_fact_keys,
         )
+        _router_mode = _os_rm.environ.get("BAXX_ROUTER_MODE", "gbnf_spine").strip().lower()
         _task_plan = plan_prompt_tasks(unified_in)
         unified_decision = _task_plan[0][1] if len(_task_plan) == 1 else route_turn(unified_in)
 
         # Default KV-cached short GBNF spine router (`BAXX_ROUTER_MODE=gbnf_spine`).
         # Set `BAXX_ROUTER_MODE=legacy` for instant rollback to regex-only routing.
-        # Only runs when `<1 ms` firewall/fast-paths returned `llm`, keeping deterministic paths instant.
-        if (
-            _os_rm.environ.get("BAXX_ROUTER_MODE", "gbnf_spine").strip().lower() == "gbnf_spine"
-            and unified_decision.action == "llm"
-        ):
+        # In `gbnf_spine` mode, ONLY security firewall (`block`), blank input (`empty`),
+        # and Baxx slash commands (`command`: /ui, /help, /memory, ...) take the fast-path;
+        # all natural-language prompts go through GBNF so regexes never hijack them.
+        if _router_mode == "gbnf_spine" and unified_decision.action not in ("block", "empty", "command"):
+            unified_decision = type(unified_decision)(
+                turn_id=unified_decision.turn_id,
+                action="llm",
+                target="llm",
+                args={},
+                reason="gbnf_spine_only_commands_fast_path",
+                source="unified_router",
+            )
+
+        if _router_mode == "gbnf_spine" and unified_decision.action == "llm":
             from .gbnf_spine_router import route_with_gbnf_spine
             from core.turn_telemetry import record_guard_event
 
@@ -253,10 +263,16 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                 if not _facts:
                     _facts = active_structured_facts(baxx)[:5]
                 if _facts:
-                    _lines = [
-                        (f"{f['field']}: {f['value']}" if f.get("entity") in ("kv", "identity") else f"{f['entity']}.{f['field']}: {f['value']}")
-                        for f in _facts
-                    ]
+                    _lines = []
+                    for f in _facts:
+                        if f.get("entity") == "identity" and f.get("field") in ("name", "user_name"):
+                            _lines.append(f"Your name is {f['value']}")
+                        elif f.get("entity") == "identity" and f.get("field") == "location":
+                            _lines.append(f"You live in {f['value']}")
+                        elif f.get("entity") in ("kv", "identity"):
+                            _lines.append(f"{f['field']}: {f['value']}")
+                        else:
+                            _lines.append(f"{f['entity']}.{f['field']}: {f['value']}")
                     _reply = ", ".join(_lines) + "."
                 else:
                     _reply = "I don't have any matching saved facts."

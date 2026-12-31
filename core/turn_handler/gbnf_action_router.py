@@ -147,9 +147,11 @@ def maybe_route_open_ended_with_gbnf(
 
     Returns `(handled, route_name, output_text)`.
     """
-    # Fast structural memory path (<1 ms): never let "Store X = Y" or "What is release_tag?"
-    # fall through to web search or the no-memory LLM.
-    if complete_fn is None:
+    # Fast structural memory path (<1 ms): only active in legacy router mode.
+    # In default `gbnf_spine` mode, fast-paths are restricted to slash commands so regexes
+    # never hijack natural-language questions (e.g. "what is ur name?").
+    import os as _os_gar
+    if complete_fn is None and _os_gar.environ.get("BAXX_ROUTER_MODE", "gbnf_spine").strip().lower() == "legacy":
         try:
             from core.memory_api import active_structured_facts, apply_memory_ops
             from core.memory_graph import parse_structured_kv_ops
