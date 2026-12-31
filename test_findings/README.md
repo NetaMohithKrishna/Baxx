@@ -27,6 +27,7 @@ This branch (`test-findings`) documents every major test suite, benchmark, soak 
 | [06_bugs_found_and_fixes.md](06_bugs_found_and_fixes.md) | Concrete bugs uncovered by testing and real chats, paired with the exact commits that fixed them. |
 | [07_agent_builder_lessons.md](07_agent_builder_lessons.md) | Reusable playbook of architectural, memory, hardware, security, and testing lessons for building future agents. |
 | [08_evolution_llm_to_gbnf_spine.md](08_evolution_llm_to_gbnf_spine.md) | Full evolution from early "LLM for everything" (`4.5–7.1 s` avg) → deterministic tiers (`0.021–0.089 ms`) → OpenAI `tool_calls` (`5.1–7.3 s`) → KV-cached `gbnf_spine` (`936.2 ms`). |
+| [09_history_strategies_benchmark.md](09_history_strategies_benchmark.md) | 5-strategy 10+ turn history benchmark (BM25+recency won `10/10` at `84.6` avg tok, `0.062 ms`) + `PendingOffer:` upgrade. |
 | [raw_reports/](raw_reports/) | Verbatim Markdown reports copied from `data/test_results/` (including `eval_500_isolated_report.md`). |
 | [raw_json/](raw_json/) | Compact JSON benchmark baselines (`benchmark_100_*.json`, `ab_matrix_web_latest.json`). |
 
