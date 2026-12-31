@@ -31,6 +31,10 @@ _URL_RE = re.compile(r"https?://[^\s)>\"']+", re.I)
 _HAS_CONTENT_RE = re.compile(r"[A-Za-z0-9\u0080-\uffff]")
 
 _BASE_EXTRA_TOOLS = ("none", "math_calc", "date_time", "provenance")
+_HAS_MATH_SIGNAL_RE = re.compile(
+    r"\d|[+\-*/^=%]|(?:\b(?:solve|integrate|differentiate|derivative|equation|sqrt|log|sin|cos|tan|convert|mib|gib|km|mph|celsius|fahrenheit)\b)",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -73,10 +77,10 @@ def _static_routing_prefix(tool_names: list[str]) -> str:
         "- memory_delete: forget/remove/delete a saved key.\n"
         "- web_search: factual/place/history/current-events or 'search and tell me'.\n"
         "- run_coding_task: ONLY create/edit/modify repository files.\n"
-        "- math_calc: arithmetic, equations, division, units.\n"
+        "- math_calc: arithmetic, equations, division, or units (ONLY if prompt contains numbers/math symbols).\n"
         "- date_time: current date/time or date math.\n"
         "- provenance: asking whether previous turn searched the web.\n"
-        "- none: quoted-note summaries, no-edit code Q&A, unverifiable deleted files, chat.\n"
+        "- none: greetings, 'yes'/'proceed'/short replies, 'what can you do?', quoted-note summaries, no-edit code Q&A, chat.\n"
     )
 
 
@@ -153,6 +157,8 @@ def route_with_gbnf_spine(
         tool = str(json.loads(raw[s : e + 1]).get("t") or "none").strip()
         if no_edit and tool == "run_coding_task":
             return SpineDecision("gbnf_router", "none", "no_edit_spine_veto", (time.perf_counter() - t0) * 1000, cached_prefix_used=True)
+        if tool == "math_calc" and not _HAS_MATH_SIGNAL_RE.search(txt):
+            return SpineDecision("gbnf_router", "none", "math_calc_no_math_signal", (time.perf_counter() - t0) * 1000, cached_prefix_used=True)
         return SpineDecision("gbnf_router", tool, "short_gbnf_cached", (time.perf_counter() - t0) * 1000, cached_prefix_used=True)
     except Exception as exc:
         logger.debug("GBNF spine router fell back: %s", exc)

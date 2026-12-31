@@ -22,7 +22,8 @@ _FAKE_SEARCH_RE = re.compile(
     r"|^\s*/research\s+\S+"
     r"|\b(?:let\s+me|i\s+will|i['’]ll|let['’]s)\s+(?:conduct|perform|run|do)\s+a\s+(?:web\s+)?search\b"
     r"|\bi\s+would\s+need\s+to\s+(?:conduct|perform|run|do)\s+a\s+(?:web\s+)?search\b"
-    r"|\bwould\s+you\s+like\s+me\s+to\s+(?:do|perform|run|conduct)?\s*(?:a\s+|that\s+)?(?:web\s+)?search\b"
+    r"|\bwould\s+you\s+like\s+me\s+to\s+(?:proceed\s+with|do|perform|run|conduct)?\s*(?:a\s+|that\s+)?(?:web\s+)?search\b"
+    r"|\bi\s+will\s+use\s+the\s+`?/research`?\s+command\b"
     r"|\bi\s+(?:will|would\s+need\s+to)\s+search\s+the\s+web\b"
     r"|\blet\s+me\s+search\s+(?:the\s+web|online)\s+for\b)",
     re.IGNORECASE | re.MULTILINE,

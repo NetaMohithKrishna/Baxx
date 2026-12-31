@@ -242,14 +242,16 @@ def _handle_llm_route(baxx: Any, user_input: str, request: Any, intent: str | No
                 emit(f"Baxx: {agent_out}")
                 baxx._record_turn(user_input, agent_out)
                 return
+            _spine_already_ran = isinstance(getattr(baxx, "_current_trace", None), dict) and "gbnf_spine" in baxx._current_trace
             if (request.route or "llm") in ("llm", "factual_question", "explanation", "comparison"):
-                from core.turn_handler.gbnf_action_router import maybe_route_open_ended_with_gbnf
-                g_ok, g_route, g_out = maybe_route_open_ended_with_gbnf(baxx, user_input)
-                if g_ok:
-                    request.route = g_route
-                    emit(f"Baxx: {g_out}")
-                    baxx._record_turn(user_input, g_out)
-                    return
+                if not _spine_already_ran:
+                    from core.turn_handler.gbnf_action_router import maybe_route_open_ended_with_gbnf
+                    g_ok, g_route, g_out = maybe_route_open_ended_with_gbnf(baxx, user_input)
+                    if g_ok:
+                        request.route = g_route
+                        emit(f"Baxx: {g_out}")
+                        baxx._record_turn(user_input, g_out)
+                        return
                 from core.tool_schemas import run_one_hop_tool_call
                 nt_ok, nt_name, nt_out = run_one_hop_tool_call(baxx, user_input)
                 if nt_ok:
