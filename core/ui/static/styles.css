@@ -291,11 +291,13 @@
   .msg-role::before {
     content: "";
     display: inline-block;
-    width: 18px;
-    height: 18px;
-    border-radius: 5px;
-    background: #000 url("/static/baxx-core-icon.jpg") center / cover no-repeat;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent url("/static/baxx-core-icon.jpg") center / contain no-repeat;
+    mix-blend-mode: lighten;
     flex-shrink: 0;
   }
   .copy-btn {
