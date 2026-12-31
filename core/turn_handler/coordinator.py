@@ -56,6 +56,7 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         previous_intent = baxx.last_intent
 
         from core.memory_api import active_structured_facts
+        import os as _os_rm
         from .turn_contract import build_turn_contract, record_turn_contract
         from .unified_router import TurnInput, finalize_unified_decision, plan_prompt_tasks, route_turn
 
@@ -77,6 +78,39 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         )
         _task_plan = plan_prompt_tasks(unified_in)
         unified_decision = _task_plan[0][1] if len(_task_plan) == 1 else route_turn(unified_in)
+
+        # Opt-in KV-cached short GBNF spine router (`BAXX_ROUTER_MODE=gbnf_spine`).
+        # Only runs when `<1 ms` firewall/fast-paths returned `llm`, keeping deterministic paths instant.
+        if (
+            _os_rm.environ.get("BAXX_ROUTER_MODE", "legacy").strip().lower() == "gbnf_spine"
+            and unified_decision.action == "llm"
+        ):
+            from .gbnf_spine_router import route_with_gbnf_spine
+            from core.turn_telemetry import record_guard_event
+
+            _sp = route_with_gbnf_spine(baxx, user_input, active_keys=list(_fact_keys))
+            if isinstance(getattr(baxx, "_current_trace", None), dict):
+                baxx._current_trace["gbnf_spine"] = {
+                    "layer": _sp.layer,
+                    "tool": _sp.tool,
+                    "reason": _sp.reason,
+                    "ms": round(_sp.ms, 2),
+                    "valid": _sp.valid,
+                    "cached_prefix_used": _sp.cached_prefix_used,
+                }
+            if _sp.valid and _sp.tool not in ("none", ""):
+                record_guard_event(f"gbnf_spine:{_sp.tool}")
+                _mapped = "coding_edit" if _sp.tool == "run_coding_task" else _sp.tool
+                finalize_unified_decision(baxx, _mapped, source="gbnf_spine", reason=_sp.reason)
+                unified_decision = type(unified_decision)(
+                    turn_id=unified_decision.turn_id,
+                    action=_mapped,
+                    target=_sp.tool,
+                    args=dict(unified_decision.args),
+                    reason=_sp.reason,
+                    source="gbnf_spine",
+                )
+
         if isinstance(getattr(baxx, "_current_trace", None), dict):
             baxx._current_trace["unified_input"] = unified_in.to_dict()
             baxx._current_trace["unified_decision"] = unified_decision.to_dict()
