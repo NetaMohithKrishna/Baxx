@@ -302,8 +302,10 @@ def _resolve_route_and_prechecks(
 
     # Approach 5 (Tier 2): Optional MiniLM semantic router for paraphrased
     # deterministic queries (reuses shared RAG MiniLM model; no extra VRAM).
+    # Skip when gbnf_spine already routed this turn to prevent double routing.
+    _spine_ran = isinstance(getattr(baxx, "_current_trace", None), dict) and "gbnf_spine" in baxx._current_trace
     s_decision = ""
-    if getattr(baxx, "_enable_semantic_router", False):
+    if not _spine_ran and getattr(baxx, "_enable_semantic_router", False):
         from core.semantic_router import get_semantic_router
 
         s_match = get_semantic_router().route(user_input)
@@ -327,10 +329,13 @@ def _resolve_route_and_prechecks(
     # already-loaded 7B model (~15-25 tokens, zero model swap).
     # Triggered either explicitly (_enable_grammar_router=True) OR only when
     # Tier 2 lands in the ambiguous "clarify" band (0 ms tax on normal chat).
-    tier3_needed = bool(getattr(baxx, "_enable_grammar_router", False)) or (
-        s_decision == "clarify"
-        and bool(getattr(baxx, "_enable_grammar_on_clarify", True))
-        and getattr(baxx, "llm", None) is not None
+    tier3_needed = not _spine_ran and (
+        bool(getattr(baxx, "_enable_grammar_router", False))
+        or (
+            s_decision == "clarify"
+            and bool(getattr(baxx, "_enable_grammar_on_clarify", True))
+            and getattr(baxx, "llm", None) is not None
+        )
     )
     if tier3_needed:
         from core.grammar_router import GrammarRouter
