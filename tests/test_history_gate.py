@@ -35,6 +35,12 @@ def test_should_include_history_allows_anaphora_and_code_quote_bypass():
     assert should_include_history("anything", "prior", intent="follow_up") is True
 
 
+def test_should_include_history_allows_short_replies():
+    prev = "How did u do it?what do i need to know to do like this"
+    for reply in ("Yes", "yes!", "yeah", "yep", "sure", "ok", "okay", "go ahead", "another one", "no", "nope", "both", "1"):
+        assert should_include_history(reply, prev) is True, f"Expected history included for {reply!r}"
+
+
 def test_clip_history_messages_respects_budget_and_clips_assistant():
     msgs = [
         {"role": "user", "content": "q1"},

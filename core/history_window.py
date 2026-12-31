@@ -19,6 +19,17 @@ _CODE_QUOTE_EDIT_BYPASS_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Short affirmative, negative, or continuation replies always depend on the previous turn.
+_SHORT_REPLY_RE = re.compile(
+    r"^\s*(?:"
+    r"yes(?:\s+please)?|yeah|yep|yup|sure|ok|okay|alright|go\s+ahead|proceed|do\s+it|try\s+it|"
+    r"show\s+me|tell\s+me|give\s+me\s+(?:one|another|more)|more|another(?:\s+one)?|next|one\s+more|"
+    r"no(?:\s+thanks)?|nope|nah|not\s+now|skip|maybe|both|either|"
+    r"first|second|third|last|option\s*[1-9]|[1-9]"
+    r")[\s!.?,]*$",
+    re.IGNORECASE,
+)
+
 def should_include_history(
     user_input: str,
     previous_user_text: str = "",
@@ -30,6 +41,8 @@ def should_include_history(
     if not q:
         return False
     if intent == "follow_up":
+        return True
+    if _SHORT_REPLY_RE.match(q):
         return True
     if _CODE_QUOTE_EDIT_BYPASS_RE.search(q):
         return True
