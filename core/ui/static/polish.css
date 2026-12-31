@@ -193,6 +193,121 @@
 .baxx-swatch:hover { transform: scale(1.16); }
 .baxx-swatch.active { box-shadow: 0 0 0 2px #000, 0 0 0 3.5px var(--accent); }
 
+/* ============================================================================
+   Fluid Motion & Scroll Layer (COSMIC smooth curves, reduced-motion safe)
+   ============================================================================ */
+:root {
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+html,
+.chat-log,
+aside.sidebar,
+main.workspace,
+.artifact-drawer-body {
+  scroll-behavior: smooth;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+:root[data-theme="light"] html,
+:root[data-theme="light"] .chat-log,
+:root[data-theme="light"] aside.sidebar {
+  scrollbar-color: rgba(15, 23, 42, 0.22) transparent;
+}
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
+:root[data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.18); }
+
+/* Smooth sidebar & layout glide */
+.app-shell {
+  transition: grid-template-columns 0.30s var(--ease-spring) !important;
+}
+aside.sidebar {
+  transition: opacity 0.24s var(--ease-soft), transform 0.30s var(--ease-spring), padding 0.28s var(--ease-spring) !important;
+}
+
+/* Fluid view & tab transitions */
+.view.active,
+.subview.active {
+  animation: baxxSlideFade 0.28s var(--ease-spring) both !important;
+}
+@keyframes baxxSlideFade {
+  from { opacity: 0; transform: translateY(8px) scale(0.996); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Smooth message entrance */
+.msg {
+  animation: baxxMsgIn 0.26s var(--ease-spring) both;
+  transition: border-color 0.2s var(--ease-soft), background-color 0.2s var(--ease-soft), box-shadow 0.2s var(--ease-soft);
+}
+@keyframes baxxMsgIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.988); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Tactile controls & soft focus rings */
+.btn,
+.subtab-btn,
+.drawer-btn,
+.chip-btn,
+.source-card,
+.new-chat-side-btn,
+.chat-item-btn,
+.tab-btn {
+  transition:
+    background-color 0.2s var(--ease-soft),
+    border-color 0.2s var(--ease-soft),
+    color 0.18s var(--ease-soft),
+    box-shadow 0.22s var(--ease-soft),
+    transform 0.16s var(--ease-spring) !important;
+}
+.btn:active:not(:disabled),
+.chip-btn:active,
+.drawer-btn:active,
+.new-chat-side-btn:active {
+  transform: scale(0.97) !important;
+}
+.chip-btn:hover,
+.source-card:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
+}
+
+/* Smooth composer & input focus glow */
+.composer-box {
+  transition: border-color 0.22s var(--ease-soft), box-shadow 0.24s var(--ease-soft), background-color 0.22s var(--ease-soft);
+}
+.composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 62%, transparent) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent), 0 12px 32px rgba(0, 0, 0, 0.35);
+}
+
+/* Floating Notes window & Command Palette smooth pop-in */
+.notes-float-win {
+  transition: transform 0.28s var(--ease-spring), opacity 0.22s var(--ease-soft), width 0.28s var(--ease-spring), height 0.28s var(--ease-spring);
+}
+.baxx-palette-backdrop.open .baxx-palette {
+  animation: baxxSlideFade 0.22s var(--ease-spring) both;
+}
+.toast {
+  animation: baxxSlideFade 0.24s var(--ease-spring) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 .baxx-tool-card {
   border: 1px solid var(--border);
   border-radius: 10px;
