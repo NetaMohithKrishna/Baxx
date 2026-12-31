@@ -343,7 +343,12 @@ def parse_structured_kv_ops(text: str) -> list[dict[str, Any]]:
     ):
         return []
 
-    body = re.sub(r"^\s*(?:save|store|remember|keep|actually)\s*[:,-]?\s*", "", raw, flags=re.I)
+    body = re.sub(
+        r"^\s*(?:save|store|remember|keep|actually)\s*(?:a\s+note\s*[:,-]?\s*|this\s*[:,-]?\s*|that\s+|[:,-]?\s*)",
+        "",
+        raw,
+        flags=re.I,
+    )
     clauses = re.split(r"[;,]\s*(?:and\s+|also\s+)?|\s+\band\b\s+|(?<=[.!?])\s+", body, flags=re.I)
     for cl in clauses:
         cl = re.sub(r"^\s*(?:also\s+)?(?:set|update|store|save)\s+", "", cl.strip(), flags=re.I)
