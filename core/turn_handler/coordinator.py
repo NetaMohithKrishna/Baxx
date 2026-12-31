@@ -79,10 +79,11 @@ def handle_turn(baxx: Any, user_input: str) -> None:
         _task_plan = plan_prompt_tasks(unified_in)
         unified_decision = _task_plan[0][1] if len(_task_plan) == 1 else route_turn(unified_in)
 
-        # Opt-in KV-cached short GBNF spine router (`BAXX_ROUTER_MODE=gbnf_spine`).
+        # Default KV-cached short GBNF spine router (`BAXX_ROUTER_MODE=gbnf_spine`).
+        # Set `BAXX_ROUTER_MODE=legacy` for instant rollback to regex-only routing.
         # Only runs when `<1 ms` firewall/fast-paths returned `llm`, keeping deterministic paths instant.
         if (
-            _os_rm.environ.get("BAXX_ROUTER_MODE", "legacy").strip().lower() == "gbnf_spine"
+            _os_rm.environ.get("BAXX_ROUTER_MODE", "gbnf_spine").strip().lower() == "gbnf_spine"
             and unified_decision.action == "llm"
         ):
             from .gbnf_spine_router import route_with_gbnf_spine
@@ -213,6 +214,71 @@ def handle_turn(baxx: Any, user_input: str) -> None:
                 emit(f"Baxx: {_reply}")
                 baxx._record_turn(user_input, _reply)
                 return
+        if unified_decision.source == "gbnf_spine":
+            from core.memory_api import active_structured_facts, apply_memory_ops, delete_memory
+            from core.turn_telemetry import record_route_decision
+
+            if _ud_action == "provenance":
+                _prov_fn = getattr(baxx, "_try_answer_provenance_followup", None)
+                if callable(_prov_fn):
+                    _p_ok, _p_out = _prov_fn(user_input)
+                    if _p_ok:
+                        record_route_decision("tier3_gbnf", "gbnf_spine:provenance")
+                        request.route = "provenance"
+                        emit(f"Baxx: {_p_out}")
+                        baxx._record_turn(user_input, _p_out)
+                        return
+            elif _ud_action == "web_search":
+                record_route_decision("tier3_gbnf", "gbnf_spine:web_search")
+                _handle_search_intent(baxx, user_input, request)
+                return
+            elif _ud_action == "memory_save":
+                _m_kv = re.search(r"([a-z][a-z0-9_]{1,40})\s*(?:=|\bis\s+now\b|\bis\b|\bto\b)\s*([A-Za-z0-9._:/+\-]+)", user_input, re.I)
+                if _m_kv:
+                    _k, _v = _m_kv.group(1).lower(), _m_kv.group(2).strip(".")
+                    if _k not in ("it", "this", "that", "they", "my", "your", "the", "a", "an", "what", "which", "who"):
+                        apply_memory_ops(baxx, [{"op": "UPDATE", "entity": "kv", "field": _k, "value": _v, "category": "project"}])
+                        _reply = f"Saved: {_k}={_v}."
+                        record_route_decision("tier3_gbnf", "gbnf_spine:memory_save")
+                        request.route = "memory_write"
+                        emit(f"Baxx: {_reply}")
+                        baxx._record_turn(user_input, _reply)
+                        return
+            elif _ud_action == "memory_recall":
+                _low = user_input.lower()
+                _facts = [
+                    f for f in active_structured_facts(baxx)
+                    if f.get("field") and re.search(rf"\b{re.escape(str(f['field']).lower())}\b", _low)
+                ]
+                if not _facts:
+                    _facts = active_structured_facts(baxx)[:5]
+                if _facts:
+                    _lines = [
+                        (f"{f['field']}: {f['value']}" if f.get("entity") in ("kv", "identity") else f"{f['entity']}.{f['field']}: {f['value']}")
+                        for f in _facts
+                    ]
+                    _reply = ", ".join(_lines) + "."
+                else:
+                    _reply = "I don't have any matching saved facts."
+                record_route_decision("tier3_gbnf", "gbnf_spine:memory_recall")
+                request.route = "memory_recall"
+                emit(f"Baxx: {_reply}")
+                baxx._record_turn(user_input, _reply)
+                return
+            elif _ud_action == "memory_delete":
+                _del_key = ""
+                for _k in _fact_keys:
+                    if re.search(rf"\b{re.escape(_k.lower())}\b", user_input.lower()):
+                        _del_key = _k
+                        break
+                if _del_key:
+                    _ok = delete_memory(baxx, _del_key)
+                    _reply = "Forgotten." if _ok else "No matching memory found."
+                    record_route_decision("tier3_gbnf", "gbnf_spine:memory_delete")
+                    request.route = "memory_delete"
+                    emit(f"Baxx: {_reply}")
+                    baxx._record_turn(user_input, _reply)
+                    return
 
         decision = _resolve_route_and_prechecks(
             baxx, user_input, previous_user, previous_intent, request, is_report_cmd
