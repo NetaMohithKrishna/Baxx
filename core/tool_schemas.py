@@ -224,7 +224,7 @@ def run_one_hop_tool_call(
     *,
     chat_fn: Any = None,
     endpoint: str | None = None,
-    timeout_s: float = 12.0,
+    timeout_s: float = 30.0,
     messages: list[dict[str, Any]] | None = None,
     summarize_result: bool = False,
 ) -> tuple[bool, str, str]:

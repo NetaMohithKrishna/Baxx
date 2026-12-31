@@ -113,9 +113,12 @@ def _gbnf_pick_tool(prompt: str, *, llm: Any = None, timeout_s: float = 12.0) ->
         return "none", "", True
     ask = (
         "Choose the single best tool for the user's request.\n"
-        "Use 'none' for greetings, math, coding questions without file edits, or general chat.\n"
+        "Use 'memory_save' when the user asks to save, store, keep, or remember key=value facts.\n"
+        "Use 'memory_delete' when the user asks to remove, delete, or forget a saved key.\n"
+        "Use 'memory_recall' when the user asks what/recall a saved key or value is.\n"
         "Use 'run_coding_task' ONLY if the user wants repository files created or edited.\n"
-        "Use 'web_search' for factual/location/date/current-events lookups.\n"
+        "Use 'web_search' for factual, location, date, or current-events lookups.\n"
+        "Use 'none' for greetings, math, coding questions without file edits, or general chat.\n"
         f"User: {prompt[:320]}\n"
         "JSON:"
     )
