@@ -2,7 +2,7 @@
 
 <img src="docs/baxx_banner.jpg" alt="Baxx — Local-First AI Workbench" width="100%" style="max-width:920px; border-radius:14px;" />
 
-**A private, local-first personal AI workbench — built to feel like Jarvis on a 4 GB laptop.**
+**A private, local-first personal AI workbench — fast, autonomous, and inspectable on a 4 GB laptop.**
 
 Run chat, persistent memory, offline voice, chat-scoped document RAG, web research, isolated browsing, MCP tools, and a permission-gated coding agent directly on your own machine — with fail-closed security and full live trace inspection.
 

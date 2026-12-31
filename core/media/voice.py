@@ -1,4 +1,4 @@
-"""Local Jarvis-style Voice Engine for Baxx (faster-whisper STT + Piper TTS + VAD).
+"""Local hands-free Voice Engine for Baxx (faster-whisper STT + Piper TTS + VAD).
 
 Runs STT on CPU (int8) by default so it never steals VRAM from the local 7B LLM
 on 4 GB GPUs. All functions fail closed gracefully with clear status metadata.
@@ -35,7 +35,7 @@ _VOICE_DIRS = (
 
 # Widely-used smooth, natural Piper neural voices (not robotic).
 CURATED_PIPER_VOICES: tuple[dict[str, str], ...] = (
-    {"id": "en_GB-alan-medium", "label": "Alan (British Male — Jarvis style)", "lang": "en-GB", "gender": "male"},
+    {"id": "en_GB-alan-medium", "label": "Alan (British Male)", "lang": "en-GB", "gender": "male"},
     {"id": "en_GB-northern_english_male-medium", "label": "Northern (Warm British Male)", "lang": "en-GB", "gender": "male"},
     {"id": "en_US-ryan-high", "label": "Ryan (Crisp American Male, High)", "lang": "en-US", "gender": "male"},
     {"id": "en_US-joe-medium", "label": "Joe (Deep Calm American Male)", "lang": "en-US", "gender": "male"},
@@ -146,7 +146,7 @@ def clean_text_for_speech(text: str, *, max_chars: int = 900) -> str:
 
 
 def strip_wake_word(text: str) -> tuple[bool, str]:
-    """Return `(matched_wake, remainder)` for Jarvis/Baxx wake words."""
+    """Return `(matched_wake, remainder)` for Baxx wake words."""
     clean = str(text or "").strip()
     m = _WAKE_RE.match(clean)
     if not m:
@@ -253,7 +253,7 @@ def _get_piper_voice(voice_id: str | None = None) -> Any:
 
 
 def synthesize_speech_wav(text: str, *, voice_id: str | None = None) -> dict[str, Any]:
-    """Synthesize Jarvis-cleaned reply text into WAV bytes via local Piper TTS."""
+    """Synthesize cleaned reply text into WAV bytes via local Piper TTS."""
     t0 = time.perf_counter()
     speech_text = clean_text_for_speech(text)
     if not speech_text:

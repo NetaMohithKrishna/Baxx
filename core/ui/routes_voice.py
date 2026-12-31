@@ -1,4 +1,4 @@
-"""HTTP routes for Jarvis hands-free voice mode, multi-voice catalog, and /voice PWA."""
+"""HTTP routes for local hands-free voice mode, multi-voice catalog, and /voice PWA."""
 
 from __future__ import annotations
 
