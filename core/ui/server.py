@@ -83,7 +83,7 @@ def make_handler(app: BaxxUIApp) -> type[BaseHTTPRequestHandler]:
                     self.end_headers()
                     return
 
-                static_map = {"/static/styles.css": ("styles.css", "text/css; charset=utf-8"), "/static/polish.css": ("polish.css", "text/css; charset=utf-8"), "/static/jarvis_artifacts.css": ("jarvis_artifacts.css", "text/css; charset=utf-8"), "/static/app.js": ("app.js", "application/javascript; charset=utf-8"), "/static/polish.js": ("polish.js", "application/javascript; charset=utf-8"), "/static/jarvis_artifacts.js": ("jarvis_artifacts.js", "application/javascript; charset=utf-8"), "/static/baxx-logo.jpg": ("baxx-logo.jpg", "image/jpeg")}
+                static_map = {"/static/styles.css": ("styles.css", "text/css; charset=utf-8"), "/static/polish.css": ("polish.css", "text/css; charset=utf-8"), "/static/jarvis_artifacts.css": ("jarvis_artifacts.css", "text/css; charset=utf-8"), "/static/app.js": ("app.js", "application/javascript; charset=utf-8"), "/static/polish.js": ("polish.js", "application/javascript; charset=utf-8"), "/static/jarvis_artifacts.js": ("jarvis_artifacts.js", "application/javascript; charset=utf-8"), "/static/baxx-logo.jpg": ("baxx-logo.jpg", "image/jpeg"), "/static/baxx-core-icon.jpg": ("baxx-core-icon.jpg", "image/jpeg")}
                 if path in static_map:
                     fname, ctype = static_map[path]
                     asset_path = STATIC_INDEX.parent / fname

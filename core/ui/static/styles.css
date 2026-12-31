@@ -294,7 +294,7 @@
     width: 18px;
     height: 18px;
     border-radius: 5px;
-    background: #000 url("/static/baxx-logo.jpg") center / cover no-repeat;
+    background: #000 url("/static/baxx-core-icon.jpg") center / cover no-repeat;
     border: 1px solid rgba(255, 255, 255, 0.14);
     flex-shrink: 0;
   }
