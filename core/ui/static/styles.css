@@ -289,7 +289,14 @@
   }
   .msg-role { display: inline-flex; align-items: center; gap: 7px; color: var(--text); font-weight: 600; }
   .msg-role::before {
-    content: "✦"; font-size: 0.85rem; color: var(--accent);
+    content: "";
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+    background: #000 url("/static/baxx-logo.jpg") center / cover no-repeat;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    flex-shrink: 0;
   }
   .copy-btn {
     background: transparent; border: 1px solid var(--border); color: var(--muted);
